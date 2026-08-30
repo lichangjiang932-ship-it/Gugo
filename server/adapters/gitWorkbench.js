@@ -3,11 +3,11 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { authenticateRequest } from '../middleware.js'
 import { readJson, sendJson } from '../utils.js'
-import { isToolPermittedForUser } from '../db.js'
 import { resolveAuthorizedLocalPath } from '../services/localFileAccessService.js'
 import { getRuntimeEnv } from '../utils/runtimeEnv.js'
 import { assertWorkspaceCapability } from '../services/workspaceTrustService.js'
 import { resolveForShellCwd } from './fsShellTools.js'
+import { assertGitToolPermitted, runAuditedProjectCheckHttp } from './gitWorkbenchPolicy.js'
 
 const MAX_OUTPUT = 1024 * 1024
 const DEFAULT_TIMEOUT = 60_000
@@ -171,13 +171,6 @@ async function currentStatusFiles(cwd) {
   return parsePorcelainZ(status.stdout)
 }
 
-function assertGitToolPermitted(userId, toolName) {
-  if (!userId || isToolPermittedForUser(userId, toolName)) return
-  const error = badReq(`工具 ${toolName} 已被该用户在权限中心关闭`, 403)
-  error.code = 'TOOL_DISABLED'
-  throw error
-}
-
 function effectivePermissionToolName(permissionToolName, fallback) {
   return typeof permissionToolName === 'string' && permissionToolName.trim()
     ? permissionToolName.trim()
@@ -252,6 +245,7 @@ export async function runProjectCheckTool({ check, cwd: rawCwd, userId = null } 
   if (!ALLOWED_CHECKS.has(name)) {
     throw badReq('run_project_check only supports lint, test, build')
   }
+  assertGitToolPermitted(userId, 'run_project_check')
   const resolvedCwd = resolveForShellCwd(rawCwd, { userId })
   const root = resolvedCwd.fullPath
   if (!fs.statSync(root).isDirectory()) throw badReq('cwd must be a directory')
@@ -491,7 +485,7 @@ export async function handleGitWorkbenchRequest(req, res) {
     let result
     if (url.pathname === '/api/tools/git/status' || url.pathname === '/api/workbench/git/status') result = await gitStatusTool(bodyWithUser)
     else if (url.pathname === '/api/tools/git/diff' || url.pathname === '/api/workbench/git/diff') result = await gitDiffTool(bodyWithUser)
-    else if (url.pathname === '/api/tools/check/run' || url.pathname === '/api/workbench/check/run') result = await runProjectCheckTool(bodyWithUser)
+    else if (url.pathname === '/api/tools/check/run' || url.pathname === '/api/workbench/check/run') result = await runAuditedProjectCheckHttp({ body, userId: req.userId, execute: runProjectCheckTool })
     else if (url.pathname === '/api/workbench/git/commit') result = await gitCommitTool(bodyWithUser)
     else if (url.pathname === '/api/workbench/git/push') result = await gitPushTool(bodyWithUser)
     else if (url.pathname === '/api/workbench/git/rollback') result = await gitRollbackTool(bodyWithUser)

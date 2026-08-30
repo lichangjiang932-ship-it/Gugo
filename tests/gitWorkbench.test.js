@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'
+import http from 'node:http'
 import test from 'node:test'
 
 import {
@@ -14,9 +15,11 @@ import {
   gitPushTool,
   gitRollbackTool,
   gitWriteTool,
+  handleGitWorkbenchRequest,
   GIT_TOOL_SPECS,
 } from '../server/adapters/gitWorkbench.js'
-import { createUser, setUserToolPermission } from '../server/db.js'
+import { createUser, getDb, setUserToolPermission } from '../server/db.js'
+import { issueTestSession } from './helpers/testAuth.js'
 
 function git(cwd, args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' })
@@ -123,6 +126,57 @@ test('run_project_check requires shell authorization instead of the Git gate', a
       (error) => error?.code === 'WORKSPACE_SHELL_DISABLED',
     )
   })
+})
+
+test('run_project_check HTTP audits success, check failure, and permission denial', async () => {
+  const cwd = withTempRepo()
+  const session = issueTestSession({ email: `project-check-audit-${process.pid}@example.com` })
+  const server = http.createServer((req, res) => handleGitWorkbenchRequest(req, res))
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const endpoint = `http://127.0.0.1:${server.address().port}/api/tools/check/run`
+  const request = () => fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${session.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ check: 'lint' }),
+  })
+
+  try {
+    await withEnv({
+      WORKSPACE_ROOT: cwd,
+      WORKSPACE_GIT_ENABLED: '0',
+      WORKSPACE_SHELL_ENABLED: '1',
+    }, async () => {
+      getDb().prepare('DELETE FROM tool_audit WHERE user_id = ? AND tool_name = ?')
+        .run(session.userId, 'run_project_check')
+      setUserToolPermission({ userId: session.userId, toolName: 'run_project_check', enabled: true })
+
+      const success = await request()
+      assert.equal(success.status, 200)
+      assert.equal((await success.json()).ok, true)
+
+      fs.writeFileSync(path.join(cwd, 'lint-ok.js'), 'process.exitCode = 1\n', 'utf8')
+      const failed = await request()
+      assert.equal(failed.status, 200)
+      assert.equal((await failed.json()).ok, false)
+
+      setUserToolPermission({ userId: session.userId, toolName: 'run_project_check', enabled: false })
+      const denied = await request()
+      assert.equal(denied.status, 403)
+      assert.equal((await denied.json()).code, 'TOOL_DISABLED')
+
+      const audit = getDb().prepare(`
+        SELECT status FROM tool_audit
+        WHERE user_id = ? AND tool_name = ?
+        ORDER BY id ASC
+      `).all(session.userId, 'run_project_check')
+      assert.deepEqual(audit.map(({ status }) => status), ['ok', 'error', 'denied'])
+    })
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
 })
 
 test('git_commit requires mutation gate, non-empty message, selected changed files', async () => {
