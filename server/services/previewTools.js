@@ -9,11 +9,15 @@ import { requestPageFacts } from './previewPageFacts.js'
  * page facts travel through the window that owns the docked view (see
  * previewPageFacts), so what the agent reads is the page the reader is looking at.
  *
- * Every tool answers with the same shape — { success, output, error } — because a
- * model deciding what to do next should not have to learn a different envelope
- * per tool. A page that has no such element is `success: false` with a reason, not
- * a failed call: that answer is the point of asking.
+ * Every tool answers with the same shape — { ok, code, retryable, success, output,
+ * error } — because a model deciding what to do next should not have to learn a
+ * different envelope per tool. A page that has no such element is `ok: false`
+ * with a stable code and a reason: asking succeeded, but the action did not
+ * happen, so the loop must not count it as success. `success` mirrors `ok` for
+ * existing consumers.
  */
+
+const DEFAULT_FAILURE_CODE = 'PREVIEW_ACTION_FAILED'
 
 const definitions = [
   ['preview_start_server',
@@ -59,8 +63,17 @@ export const PREVIEW_TOOL_SPECS = definitions.map(([name, description, propertie
   function: { name, description, parameters: { type: 'object', properties, required } },
 }))
 
-function verdict({ success, output = '', error = '', ...rest }) {
-  return { ok: true, success, output, error, ...rest }
+function verdict({ success, output = '', error = '', code = '', ...rest }) {
+  if (success) return { ok: true, success: true, output, error, ...rest }
+  return {
+    ...rest,
+    ok: false,
+    success: false,
+    code: code || DEFAULT_FAILURE_CODE,
+    error,
+    output,
+    retryable: false,
+  }
 }
 
 function describeServer(state) {
@@ -72,10 +85,10 @@ function describeServer(state) {
 
 async function runStartServer({ workspaceRoot, userId, args }) {
   const started = await startPreviewServer({ userId, workspaceRoot, name: String(args?.configName || '') })
-  if (!started.ok) return verdict({ success: false, error: started.error })
+  if (!started.ok) return verdict({ success: false, code: started.code, error: started.error })
   const ready = await waitForPreviewServer({ userId, workspaceRoot, timeoutMs: 30_000 })
   if (!ready.ok) {
-    return verdict({ success: false, output: describeServer(ready), error: ready.error, log: ready.log || '' })
+    return verdict({ success: false, code: ready.code, output: describeServer(ready), error: ready.error, log: ready.log || '' })
   }
   return verdict({
     success: true,
@@ -100,10 +113,10 @@ function firstResult(results, kind) {
 
 async function runScreenshot({ workspaceRoot, userId, signal, requestFacts }) {
   const facts = await collectPageFacts({ workspaceRoot, userId, ops: [{ kind: 'screenshot' }], signal, requestFacts })
-  if (!facts.ok) return verdict({ success: false, error: facts.error })
+  if (!facts.ok) return verdict({ success: false, code: facts.code, error: facts.error })
   const shot = firstResult(facts.results, 'screenshot')
   if (!shot?.ok || typeof shot.dataUrl !== 'string') {
-    return verdict({ success: false, error: shot?.message || '预览面板没有返回截图' })
+    return verdict({ success: false, code: 'PREVIEW_SCREENSHOT_FAILED', error: shot?.message || '预览面板没有返回截图' })
   }
   const base64 = shot.dataUrl.split(',')[1] || ''
   return verdict({
@@ -132,21 +145,21 @@ async function runInspectDom({ workspaceRoot, userId, args, signal, requestFacts
     signal,
     requestFacts,
   })
-  if (!facts.ok) return verdict({ success: false, error: facts.error })
+  if (!facts.ok) return verdict({ success: false, code: facts.code, error: facts.error })
   const dom = firstResult(facts.results, 'dom')
-  if (!dom?.ok) return verdict({ success: false, error: dom?.message || '读取页面失败' })
+  if (!dom?.ok) return verdict({ success: false, code: 'PREVIEW_INSPECT_FAILED', error: dom?.message || '读取页面失败' })
   const parsed = parseScriptResult(dom.result)
   // "That selector matches nothing" is a real answer, and the model can only act
-  // on it if it arrives as one.
+  // on it if it arrives as a failure it can correct.
   if (parsed?.found === false) {
-    return verdict({ success: false, error: `页面里没有匹配 ${selector} 的元素` })
+    return verdict({ success: false, code: 'PREVIEW_ELEMENT_NOT_FOUND', error: `页面里没有匹配 ${selector} 的元素` })
   }
   return verdict({ success: true, output: String(dom.result || '').slice(0, 16_000) })
 }
 
 async function runConsoleLogs({ workspaceRoot, userId, signal, requestFacts }) {
   const facts = await collectPageFacts({ workspaceRoot, userId, ops: [{ kind: 'console' }], signal, requestFacts })
-  if (!facts.ok) return verdict({ success: false, error: facts.error })
+  if (!facts.ok) return verdict({ success: false, code: facts.code, error: facts.error })
   const entries = firstResult(facts.results, 'console')?.entries || []
   const errors = entries.filter((entry) => entry.level === 'error' || entry.level === 'warning')
   const lines = entries.map((entry) => `[${entry.level}] ${entry.message}`)
@@ -160,17 +173,21 @@ async function runConsoleLogs({ workspaceRoot, userId, signal, requestFacts }) {
 
 async function runPageAction({ workspaceRoot, userId, ops, kind, signal, requestFacts }) {
   const facts = await collectPageFacts({ workspaceRoot, userId, ops, signal, requestFacts })
-  if (!facts.ok) return verdict({ success: false, error: facts.error })
+  if (!facts.ok) return verdict({ success: false, code: facts.code, error: facts.error })
   const step = firstResult(facts.results, kind)
-  if (!step?.ok) return verdict({ success: false, error: step?.message || step?.reason || `${kind} 未执行` })
+  if (!step?.ok) return verdict({ success: false, code: 'PREVIEW_ACTION_FAILED', error: step?.message || step?.reason || `${kind} 未执行` })
   const outcome = parseScriptResult(step.result)
-  // The page reports what happened; a selector that matched nothing is a failure
-  // of the action, not of the call.
+  // The page reports what happened; a selector that matched nothing is a failed
+  // action, not a successful call that merely carries bad news.
   if (outcome?.ok === false) {
     const reason = outcome.reason === 'not-found'
       ? `页面里没有匹配 ${outcome.selector || '该选择器'} 的元素`
       : (outcome.reason || `${kind} 未执行`)
-    return verdict({ success: false, error: reason })
+    return verdict({
+      success: false,
+      code: outcome.reason === 'not-found' ? 'PREVIEW_ELEMENT_NOT_FOUND' : 'PREVIEW_ACTION_FAILED',
+      error: reason,
+    })
   }
   return verdict({ success: true, output: typeof step.result === 'string' ? step.result.slice(0, 4_000) : JSON.stringify(step.result ?? null) })
 }
@@ -203,7 +220,11 @@ export async function executePreviewTool(name, args = {}, {
   userId = null, workspaceRoot = '', signal = null, requestFacts = requestPageFacts,
 } = {}) {
   if (!workspaceRoot) {
-    return verdict({ success: false, error: '这次对话还没有绑定项目目录，预览不知道要看哪个工程' })
+    return verdict({
+      success: false,
+      code: 'PREVIEW_WORKSPACE_REQUIRED',
+      error: '这次对话还没有绑定项目目录，预览不知道要看哪个工程',
+    })
   }
   if (name === 'preview_start_server') return runStartServer({ workspaceRoot, userId, args })
   if (name === 'preview_stop_server') {
@@ -228,7 +249,7 @@ export async function executePreviewTool(name, args = {}, {
   }
   if (name === 'preview_navigate') {
     const url = previewUrl(args.url)
-    if (!url) return verdict({ success: false, error: '预览只接受 http(s) 地址' })
+    if (!url) return verdict({ success: false, code: 'PREVIEW_URL_INVALID', error: '预览只接受 http(s) 地址' })
     return runPageAction({ workspaceRoot, userId, kind: 'navigate', ops: [{ kind: 'navigate', url }], signal, requestFacts })
   }
   throw new Error(`Unknown preview tool: ${name}`)

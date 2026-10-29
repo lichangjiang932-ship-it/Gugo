@@ -1,5 +1,46 @@
 import { localizedTerminalModelText } from './incompleteTerminalPresentation.js'
 import { scheduleMutationVerificationRecovery } from './mutationVerificationRecovery.js'
+import {
+  readSessionToolDisclosures,
+  unionDisclosedToolNames,
+  writeSessionToolDisclosures,
+} from '../sessionToolDisclosureStore.js'
+
+/**
+ * A tool the model discovered mid-turn has to stay disclosed for the rest of the
+ * conversation.
+ *
+ * The turn-start union records what the selector chose, but a `search_tools`
+ * activation happens after that, so without this write the tool re-hides on the
+ * next turn: the model has to discover it again and the provider re-bills the
+ * whole prefix behind it. Writing here rather than at a completion gate is
+ * deliberate — the tool really was shown to the model, even if this particular
+ * finalize call defers for verification.
+ *
+ * Generators are excluded exactly as the turn-start union excludes them: the
+ * visible list is the execution allow-list, so carrying one over from an earlier
+ * turn would make it runnable again.
+ */
+function recordDisclosedDynamicTools(s) {
+  const names = [...(s.dynamicallyMountedToolNames || [])]
+    .map((name) => String(name || '').trim())
+    .filter((name) => name && !s.d?.isFileArtifactTool?.(name))
+  const userId = s.job?.userId
+  const sessionId = s.job?.sessionId
+  if (!names.length || !userId || !sessionId) return
+  try {
+    writeSessionToolDisclosures({
+      userId,
+      sessionId,
+      names: unionDisclosedToolNames({
+        disclosed: readSessionToolDisclosures({ userId, sessionId }),
+        selected: names,
+      }),
+    })
+  } catch {
+    // Disclosure is an optimization: losing it costs a cache miss, never a tool.
+  }
+}
 
 /**
  * Apply the host-owned terminal gates in their canonical priority order.
@@ -100,6 +141,7 @@ function iterationLimitWrapUpPrompt(locale, maxIterations) {
 
 export async function finalizeRuntime(s) {
   const { mergeCompactionRecovery, writeToolAudit } = s.d
+  recordDisclosedDynamicTools(s)
   if (await scheduleMutationVerificationRecovery(s, { atBoundary: true })) {
     return { deferredForVerification: true }
   }

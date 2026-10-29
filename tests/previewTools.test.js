@@ -5,6 +5,8 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { PREVIEW_TOOL_SPECS, executePreviewTool } from '../server/services/previewTools.js'
+import { isSuccessfulToolResult } from '../server/services/loop/heuristics/resultStatus.js'
+import { normalizeToolResult } from '../server/utils/toolCallErrors.js'
 
 const WORKSPACE = 'D:/work/app'
 
@@ -40,14 +42,18 @@ test('the preview tool family is one coherent set of schemas', () => {
 
 test('a conversation without a project cannot preview anything', async () => {
   const result = await executePreviewTool('preview_screenshot', {}, { userId: 'u1', workspaceRoot: '' })
-  assert.equal(result.ok, true)
+  assert.equal(result.ok, false)
   assert.equal(result.success, false)
+  assert.equal(result.code, 'PREVIEW_WORKSPACE_REQUIRED')
+  assert.equal(result.retryable, false)
   assert.match(result.error, /还没有绑定项目目录/)
 })
 
 test('a screenshot comes back as the image the model can look at', async () => {
   const window = fakeWindow({ ok: true, results: [{ kind: 'screenshot', ok: true, width: 800, height: 600, dataUrl: 'data:image/png;base64,cG5n' }] })
   const result = await executePreviewTool('preview_screenshot', {}, { userId: 'u1', workspaceRoot: WORKSPACE, requestFacts: window.requestFacts })
+  assert.equal(result.ok, true)
+  assert.equal(isSuccessfulToolResult(result), true)
   assert.equal(result.success, true)
   assert.equal(result.output, 'screenshot 800x600')
   assert.deepEqual(result.image, { data: 'cG5n', mimeType: 'image/png' })
@@ -83,17 +89,35 @@ test('a click or a type that matched nothing is a failure with a reason', async 
   const missing = fakeWindow({ ok: true, results: [{ kind: 'click', ok: true, result: JSON.stringify({ ok: false, reason: 'not-found', selector: '#go' }) }] })
   const failed = await executePreviewTool('preview_click', { selector: '#go' }, { workspaceRoot: WORKSPACE, requestFacts: missing.requestFacts })
   assert.equal(failed.success, false)
-  assert.equal(failed.ok, true, 'the call itself succeeded: the page answered')
+  assert.equal(failed.ok, false, 'the action failed, so the tool result is not a success')
+  assert.equal(failed.code, 'PREVIEW_ELEMENT_NOT_FOUND')
   assert.match(failed.error, /没有匹配 #go 的元素/)
 
   const clicked = fakeWindow({ ok: true, results: [{ kind: 'click', ok: true, result: JSON.stringify({ ok: true, selector: '#go', tag: 'button' }) }] })
   const done = await executePreviewTool('preview_click', { selector: '#go' }, { workspaceRoot: WORKSPACE, requestFacts: clicked.requestFacts })
   assert.equal(done.success, true)
+  assert.equal(done.ok, true)
 
   const typed = fakeWindow({ ok: true, results: [{ kind: 'type', ok: true, result: JSON.stringify({ ok: true, value: 'hello' }) }] })
   const filled = await executePreviewTool('preview_type', { selector: '#name', text: 'hello' }, { workspaceRoot: WORKSPACE, requestFacts: typed.requestFacts })
   assert.equal(filled.success, true)
+  assert.equal(filled.ok, true)
   assert.deepEqual(typed.seen, [[{ kind: 'type', selector: '#name', text: 'hello' }]])
+})
+
+test('a failed preview action is not counted as success by the loop', async () => {
+  const missing = fakeWindow({ ok: true, results: [{ kind: 'click', ok: true, result: JSON.stringify({ ok: false, reason: 'not-found', selector: '#go' }) }] })
+  const failed = await executePreviewTool('preview_click', { selector: '#go' }, { workspaceRoot: WORKSPACE, requestFacts: missing.requestFacts })
+  assert.equal(failed.ok, false)
+  assert.equal(isSuccessfulToolResult(failed), false)
+
+  // The loop normalizes executor results before accounting for them; the
+  // preview failure has to remain a failure through that path too.
+  const normalized = normalizeToolResult(failed)
+  assert.equal(normalized.ok, false)
+  assert.equal(normalized.code, 'PREVIEW_ELEMENT_NOT_FOUND')
+  assert.equal(normalized.retryable, false)
+  assert.equal(isSuccessfulToolResult(normalized), false)
 })
 
 test('inspecting the DOM reads the page, or one element of it', async () => {
@@ -110,7 +134,9 @@ test('inspecting the DOM reads the page, or one element of it', async () => {
 
   const absent = fakeWindow({ ok: true, results: [{ kind: 'dom', ok: true, result: JSON.stringify({ found: false, selector: '.nope' }) }] })
   const missingElement = await executePreviewTool('preview_inspect_dom', { selector: '.nope' }, { workspaceRoot: WORKSPACE, requestFacts: absent.requestFacts })
+  assert.equal(missingElement.ok, false)
   assert.equal(missingElement.success, false)
+  assert.equal(missingElement.code, 'PREVIEW_ELEMENT_NOT_FOUND')
   assert.match(missingElement.error, /没有匹配 .nope 的元素/)
 })
 
@@ -130,6 +156,8 @@ test('the preview opens the address it was given, and refuses anything that is n
   for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'not a url', '']) {
     const refused = await executePreviewTool('preview_navigate', { url }, { workspaceRoot: WORKSPACE, requestFacts: window.requestFacts })
     assert.equal(refused.success, false, url)
+    assert.equal(refused.ok, false, url)
+    assert.equal(refused.code, 'PREVIEW_URL_INVALID', url)
     assert.match(refused.error, /只接受 http\(s\) 地址/)
   }
   assert.equal(window.seen.length, 2, 'nothing but the two pages reached the window')
@@ -138,8 +166,9 @@ test('the preview opens the address it was given, and refuses anything that is n
 test('when no panel answers, the tool says so instead of pretending', async () => {
   const silent = fakeWindow(null)
   const result = await executePreviewTool('preview_screenshot', {}, { workspaceRoot: WORKSPACE, requestFacts: silent.requestFacts })
-  assert.equal(result.ok, true)
+  assert.equal(result.ok, false)
   assert.equal(result.success, false)
+  assert.equal(result.code, 'PREVIEW_FACTS_TIMEOUT')
   assert.match(result.error, /no window|没有回应/)
 })
 

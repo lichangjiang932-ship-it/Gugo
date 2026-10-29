@@ -16,6 +16,12 @@ export const TRUNCATED_TOOL_RESULT_METADATA_KEY = '_gugoResultMetadata'
 const TRUNCATED_TOOL_RESULT_METADATA_VERSION = 1
 const MAX_RECEIPT_PATH_CHARS = 4_096
 const MAX_RECEIPT_PATHS = 64
+// A failed command is only actionable if its exit status, command, and final
+// stderr survive truncation. These caps bound that receipt before the shared
+// metadataBudget decides how much of each value actually fits.
+const MAX_RECEIPT_COMMAND_CHARS = 512
+const MAX_RECEIPT_STREAM_CHARS = 2_000
+const TRUNCATED_PREVIEW_MARKER = '\n…[result middle omitted]…\n'
 
 // Reserve most of the model window for instructions, history, tool-call
 // protocol, and the next answer. At 0.75 chars per context token, four tool
@@ -56,6 +62,39 @@ function receiptInteger(value) {
   return Number.isInteger(number) && number >= 0 ? number : null
 }
 
+function receiptExitCode(value) {
+  if (value === null || value === '' || typeof value === 'boolean') return null
+  const number = Number(value)
+  return Number.isInteger(number) && Math.abs(number) <= 1_000_000 ? number : null
+}
+
+function receiptCommand(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  return text ? text.slice(0, MAX_RECEIPT_COMMAND_CHARS) : null
+}
+
+function receiptStreamTail(value) {
+  return typeof value === 'string' ? value.slice(-MAX_RECEIPT_STREAM_CHARS) : ''
+}
+
+/**
+ * Keep both ends of an oversized payload instead of only its opening.
+ *
+ * A failing command prints thousands of passing lines before the diagnostic at
+ * the end, so a head-only preview shows the model everything except the error.
+ * This mirrors truncateHeadAndTailByChars in contextCompactionMetrics (55/45
+ * split) without importing the compaction module into this low-level utility.
+ */
+function truncateHeadAndTailByChars(value, maxChars) {
+  const text = String(value || '')
+  const limit = Math.max(1, Math.floor(Number(maxChars) || 1))
+  if (text.length <= limit) return text
+  if (limit <= TRUNCATED_PREVIEW_MARKER.length + 2) return text.slice(0, limit)
+  const available = limit - TRUNCATED_PREVIEW_MARKER.length
+  const prefixChars = Math.ceil(available * 0.55)
+  return `${text.slice(0, prefixChars)}${TRUNCATED_PREVIEW_MARKER}${text.slice(-(available - prefixChars))}`
+}
+
 function truncatedToolResultMetadata(value, limit) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const metadata = { version: TRUNCATED_TOOL_RESULT_METADATA_VERSION }
@@ -71,6 +110,42 @@ function truncatedToolResultMetadata(value, limit) {
     metadata.sourceTruncated = value.truncated === true
   }
   if (typeof value.dry_run === 'boolean') metadata.dry_run = value.dry_run
+
+  const appendTextWithinBudget = (key, text, { tail = false } = {}) => {
+    if (!text) return false
+    const slice = (length) => (tail ? text.slice(-length) : text.slice(0, length))
+    let low = 0
+    let high = text.length
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      const candidate = { ...metadata, [key]: slice(middle) }
+      if ((safeStringify(candidate) || '').length <= metadataBudget) low = middle
+      else high = middle - 1
+    }
+    if (low <= 0) return false
+    metadata[key] = slice(low)
+    return true
+  }
+
+  // A command result's failure reason (exit code, stderr tail) is the part the
+  // model must still see after an otherwise successful-looking log is clipped.
+  const commandShaped = receiptExitCode(value.exitCode) !== null
+    || typeof value.command === 'string'
+    || typeof value.stderr === 'string'
+    || typeof value.stdout === 'string'
+  if (commandShaped) {
+    if (typeof value.ok === 'boolean') metadata.ok = value.ok
+    const exitCode = receiptExitCode(value.exitCode)
+    if (exitCode !== null) metadata.exitCode = exitCode
+    const command = receiptCommand(value.command)
+    if (command) appendTextWithinBudget('command', command)
+    const stderrTail = receiptStreamTail(value.stderr)
+    const stdoutTail = receiptStreamTail(value.stdout)
+    appendTextWithinBudget('stderrTail', stderrTail, { tail: true })
+    if (stdoutTail && stdoutTail !== stderrTail) {
+      appendTextWithinBudget('stdoutTail', stdoutTail, { tail: true })
+    }
+  }
 
   const appendWithinBudget = (key, item) => {
     const nextItems = [...(metadata[key] || []), item]
@@ -122,7 +197,7 @@ export function serializeToolResult(value, { maxChars = DEFAULT_TOOL_OUTPUT_CHAR
   do {
     clipped = safeStringify({
       ...base,
-      preview: json.slice(0, previewChars),
+      preview: truncateHeadAndTailByChars(json, previewChars),
     })
     previewChars = Math.max(0, previewChars - 100)
   } while (clipped.length > limit && previewChars > 0)

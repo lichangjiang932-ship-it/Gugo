@@ -91,10 +91,18 @@ test('production chat uses a compact recoverable initial catalog', () => {
     return { names: namesOf(selected), decision }
   }
 
+  // Inspection is ambient, not a tier: a plain question still gets only the
+  // small cap set, but that set now includes the read primitives so a request
+  // that turns out to need a file can be served without a discovery guess.
+  // Everything else — mutation, shell, git, artifacts — stays behind search_tools.
   const answer = selectProduction('Explain OAuth refresh-token rotation.')
   assert.deepEqual(answer.names, [
-    'load_skill', 'request_clarification', 'search_tools', 'set_deliverables', 'web_search',
+    'grep_code', 'list_directory', 'load_skill', 'read_file',
+    'request_clarification', 'search_tools', 'set_deliverables', 'web_search',
   ])
+  for (const name of ['write_file', 'edit_file', 'apply_patch', 'bash_exec', 'git_diff', 'Agent']) {
+    assert.equal(answer.names.includes(name), false, `${name} must stay behind discovery on an answer turn`)
+  }
 
   const coding = selectProduction('Fix the failing tests in this project and verify the result.')
   assert.equal(coding.names.length, 16)
@@ -111,13 +119,28 @@ test('production chat uses a compact recoverable initial catalog', () => {
   assert.ok(coding.names.includes('web_search'), 'web search stays callable without an explicit search phrase')
 
   assert.deepEqual(selectProduction('Search the web for the current Node.js LTS.').names, [
-    'fetch_url', 'load_skill', 'request_clarification', 'search_tools',
-    'set_deliverables', 'web_search',
+    'fetch_url', 'grep_code', 'list_directory', 'load_skill', 'read_file',
+    'request_clarification', 'search_tools', 'set_deliverables', 'web_search',
   ])
   const combined = selectProduction(String.raw`Search the web, then write D:\demo\result.txt.`).names
   for (const name of ['web_search', 'fetch_url', 'write_file', 'run_project_check']) {
     assert.ok(combined.includes(name), name)
   }
+
+  // A generated artifact is written by its own tool. Mounting the writer and
+  // shell tier on the same turn cost ~6 KB of schema that turn never used, and
+  // it granted write authority the request did not ask for.
+  const deck = selectProduction('Create a PowerPoint presentation about our Q3 results.')
+  assert.ok(deck.names.includes('create_pptx'), 'the generator is mounted')
+  for (const name of ['write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_command', 'run_project_check']) {
+    assert.equal(deck.names.includes(name), false, `${name} must not ride along on an artifact-only turn`)
+  }
+  assert.ok(deck.names.includes('read_file'), 'inspection stays available')
+
+  // Mixed requests keep the authority they asked for: this one also edits a file.
+  const mixed = selectProduction('Create a PowerPoint presentation about our Q3 results. Then update D:/repo/README.md.')
+  assert.ok(mixed.names.includes('create_pptx'))
+  assert.ok(mixed.names.includes('write_file'), 'a deck request that also patches a file keeps the writer')
   const slack = selectProduction('Send a release notice to Slack.').names
   assert.ok(slack.includes('slack_send_message'))
   assert.equal(slack.includes('notion_search'), false)

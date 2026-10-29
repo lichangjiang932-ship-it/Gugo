@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildModelProviderRequest } from '../server/adapters/modelRequestBuilder.js'
 import { prepareOutboundMessages } from '../server/adapters/outboundMessagePipeline.js'
+import { ensureSafetySystemMessages } from '../server/services/promptCompiler.js'
+import { describeRuntimePrompt } from '../server/services/promptPrefixFingerprint.js'
 
 const PROFILE = { kind: 'openai-compatible', supportsTools: true, supportsVision: true }
 const CONFIG = { baseUrl: 'https://api.openai.com/v1', modelName: 'gpt-4.1', providerId: 'fixture-provider' }
@@ -100,21 +102,61 @@ test('Anthropic cache markers only survive for the built-in Anthropic path and n
   assert.equal(retained[0].__gugoPromptStability, 'stable')
 })
 
-test('turn prompt producers mark exactly the compiled stable prefix and never the volatile tail', () => {
-  const identity = { text: 'identity block' }
-  const ishiki = { text: 'ishiki block' }
-  const skills = { text: 'skills block' }
-  const instructions = { text: 'instructions block' }
-  const blocks = [
-    ...[identity, ishiki, skills, instructions].filter((block) => block.text)
-      .map((block) => ({ role: 'system', content: block.text, __gugoPromptStability: 'stable' })),
-    { role: 'system', content: 'session block' },
+/**
+ * The previous version of this test built its own marked blocks and then
+ * asserted on those same literals, so it could not observe the production
+ * assembly. It passed while the real turn reported zero stable blocks, because
+ * the safety contract — the first system block of every turn — was never
+ * marked. This version goes through the producer that actually runs.
+ */
+test('the production safety block is marked stable so the cacheable head is not empty', () => {
+  const compiled = [
+    { role: 'system', content: 'identity block', __gugoPromptStability: 'stable' },
+    { role: 'system', content: 'soul block', __gugoPromptStability: 'stable' },
+    { role: 'system', content: 'output contract', __gugoPromptStability: 'stable' },
+    { role: 'system', content: 'workspace instructions', __gugoPromptStability: 'stable' },
     { role: 'system', content: 'memory block' },
-    { role: 'system', content: '# Runtime Plugin Context: hints\nSource: fixture\n\nplugin block' },
+    { role: 'system', content: '[RUNTIME CAPABILITIES]' },
   ]
-  const stable = blocks.filter((message) => message.__gugoPromptStability === 'stable')
-  assert.deepEqual(stable.map((message) => message.content), ['identity block', 'ishiki block', 'skills block', 'instructions block'])
-  assert.ok(blocks.indexOf(stable.at(-1)) < blocks.findIndex((message) => !message.__gugoPromptStability))
-  const unmarkedTail = blocks.filter((message) => !message.__gugoPromptStability).map((message) => message.content)
-  assert.deepEqual(unmarkedTail, ['session block', 'memory block', '# Runtime Plugin Context: hints\nSource: fixture\n\nplugin block'])
+  const convo = ensureSafetySystemMessages(compiled)
+
+  assert.equal(convo[0].__gugoPromptStability, 'stable', 'the safety contract anchors the cacheable prefix')
+  // The prefix scan walks from index 0 and stops at the first unmarked block, so
+  // the count must cover the safety contract plus every compiled stable block.
+  assert.equal(describeRuntimePrompt({ messages: convo, tools: TOOLS }).diagnostics.stableBlockCount, 5)
+  // The volatile tail must stay outside the anchor: memory is query-dependent.
+  const firstVolatile = convo.findIndex((message) => message.__gugoPromptStability !== 'stable')
+  assert.equal(firstVolatile, 5)
+  assert.equal(convo[firstVolatile].content, 'memory block')
+  // Idempotent: ensureSafetySystemMessages must not prepend a second contract.
+  assert.equal(ensureSafetySystemMessages(convo).length, convo.length)
+})
+
+test('a contract restored from a checkpoint regains its stable marker', () => {
+  // The marker is stripped from every outbound body, so a resumed conversation
+  // holds the contract text without it. Without re-attaching the marker the
+  // cacheable prefix would silently collapse to zero blocks after every resume.
+  const restored = [
+    { role: 'system', content: ensureSafetySystemMessages([])[0].content },
+    { role: 'system', content: 'identity block', __gugoPromptStability: 'stable' },
+    { role: 'user', content: 'continue' },
+  ]
+  const convo = ensureSafetySystemMessages(restored)
+  assert.equal(convo[0].__gugoPromptStability, 'stable')
+  assert.equal(convo.length, 3)
+  assert.equal(describeRuntimePrompt({ messages: convo, tools: TOOLS }).diagnostics.stableBlockCount, 2)
+  // The input array is not mutated in place.
+  assert.equal(restored[0].__gugoPromptStability, undefined)
+})
+
+test('the safety marker is stripped from every outbound body', () => {
+  const convo = ensureSafetySystemMessages([{ role: 'system', content: 'identity', __gugoPromptStability: 'stable' }])
+  for (const [config, profile] of [
+    [CONFIG, PROFILE],
+    [CONFIG, { kind: 'anthropic', supportsTools: true }],
+    [{ baseUrl: 'https://generativelanguage.googleapis.com/v1beta', modelName: 'gemini-test' }, { kind: 'gemini', supportsTools: true }],
+  ]) {
+    const request = buildModelProviderRequest({ config, profile, messages: convo })
+    assert.equal(request.init.body.includes('__gugoPromptStability'), false)
+  }
 })

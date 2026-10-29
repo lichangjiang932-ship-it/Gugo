@@ -1,5 +1,6 @@
 import { CONNECTOR_TOOL_NAMES } from './connectorTools.js'
 import { getDynamicToolSpecRegistrationId } from './toolRegistry.js'
+import { resolveTurnToolPolicy } from './turnToolSpecs.js'
 import {
   isToolFreeResponseRequest,
   hasMutationExecutionIntent,
@@ -53,6 +54,15 @@ const CODE_EXECUTION_INTENT = new RegExp(
 // small and stable: inspect, change, and verify. Upstream permission/config
 // filtering still wins, so this selector never recreates an explicitly
 // disabled tool.
+//
+// Inspection is not a tier, it is ambient. Putting `read_file` behind intent
+// detection meant a plain read request ("show me the package.json", "summarize
+// the README") mounted no read primitive at all: the file-reference detector
+// requires an explicit path (C:/, ./, /), so a bare filename fell through to a
+// cap tool set with nothing to read with. The model then reported that it had no
+// file access — a false capability denial the anti-denial guard cannot catch,
+// because it only inspects tools already selected. Read-only inspection costs
+// three small schemas and removes the most common dead end in the product.
 const BASE_DISCOVERY_TOOL_NAMES = new Set([
   'load_skill',
   'request_clarification',
@@ -62,6 +72,11 @@ const BASE_DISCOVERY_TOOL_NAMES = new Set([
   // discover before answering "what is the latest…". `fetch_url` still joins
   // explicitly on lookup intent; the search tool is what finds the URL.
   'web_search',
+  // Ambient inspection: reading and listing are read-only, always authorized by
+  // the same directory grants, and the most common thing a request needs.
+  'read_file',
+  'list_directory',
+  'grep_code',
 ])
 const LOCAL_READ_CORE_TOOL_NAMES = new Set([
   ...BASE_DISCOVERY_TOOL_NAMES,
@@ -256,7 +271,13 @@ export function resolveRequiredChatToolNames({
     && !LOCAL_CONTEXT_REFERENCE.test(source)
     && !LOCAL_FILE_TARGET_REFERENCE.test(source)) return null
 
-  const required = new Set(LOCAL_MUTATION_REQUIRED_TOOL_NAMES)
+  // An artifact-only request needs inspection and the generator, never the
+  // writer or the shell: `create_pptx`/`create_docx` write the file themselves.
+  // Handing back the mutating tier here was what put ~12.9 KB of unused schema
+  // on every deck or document turn.
+  const required = new Set(
+    isArtifactOnlyRequest(userPrompt) ? LOCAL_READ_CORE_TOOL_NAMES : LOCAL_MUTATION_REQUIRED_TOOL_NAMES,
+  )
   if (GIT_MUTATION_INTENT.test(source)) {
     for (const name of ['git_write', 'git_commit', 'git_push', 'git_rollback']) required.add(name)
   }
@@ -409,6 +430,35 @@ function compactSelectedToolNames({
 }
 
 /**
+ * Whether this request only asks for a generated artifact.
+ *
+ * `resolveTurnToolPolicy().artifactKinds` is the prompt-level artifact intent
+ * table (presentation/document/spreadsheet/pdf/html/image/media/archive), so this
+ * reads the same table the rest of the runtime uses instead of carrying a second
+ * copy of the vocabulary. It is a Set, so `size` is the test.
+ */
+// Only the office generators write their own file end-to-end. A webpage request
+// is routinely "iterate on this workspace file", which needs the filesystem
+// tools, so the optimization is not applied to it.
+const SELF_WRITING_ARTIFACT_KINDS = new Set(['presentation', 'document', 'spreadsheet', 'pdf'])
+
+export function isArtifactOnlyRequest(text) {
+  if (!text) return false
+  const kinds = resolveTurnToolPolicy({ prompt: text }).artifactKinds
+  if (!(kinds?.size > 0)) return false
+  if ([...kinds].some((kind) => !SELF_WRITING_ARTIFACT_KINDS.has(kind))) return false
+  // `hasMutationExecutionIntent` is deliberately not used here: it answers "does
+  // this request want the agent to do work", which is true for every artifact
+  // request. The mixed signal has to be narrower.
+  if (CODE_EXECUTION_INTENT.test(text)) return false
+  // Naming a concrete file means the request points at something that already
+  // exists — "E:\x\gallery.html … 现在还有几个需求" is a change order even when it
+  // never says 修改. Editing that file needs the writer, so the tier stays.
+  if (LOCAL_FILE_TARGET_REFERENCE.test(text)) return false
+  return true
+}
+
+/**
  * Classify the turn for completion-policy diagnostics. This result never
  * changes the model-visible tool catalog; execution gates remain authoritative.
  */
@@ -421,6 +471,13 @@ export function resolveChatCapabilityMode({
 } = {}) {
   if (isToolFreeResponseRequest(userPrompt)) return 'answer'
   if (isReadOnlyRequest(userPrompt)) return 'answer'
+  // Generating an artifact is a creative request, not a request for the shell or
+  // the file writers: `create_pptx` writes the deck itself. Without this the
+  // intent classifier reads "Create a PowerPoint…" as execute and mounts the
+  // whole writer/shell tier — measured 41,163 B of schema (~10.3k tokens) on a
+  // turn that uses 24,174 of it. The tier is kept whenever the request also asks
+  // for real work ("…then patch README.md", "…with a python script").
+  if (isArtifactOnlyRequest(userPrompt)) return 'answer'
   const normalized = normalizeTurnIntentMode(intentMode)
   if (normalized === 'answer') return 'answer'
   if (normalized === 'execute') return 'execute'

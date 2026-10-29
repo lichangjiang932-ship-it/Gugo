@@ -24,6 +24,7 @@ import {
 } from '../../../adapters/fsShellTools.js'
 import {
   selectChatToolSpecs,
+  isArtifactOnlyRequest,
 } from '../../chatToolSelection.js'
 import {
   persistGeneratedArtifact,
@@ -116,7 +117,12 @@ export function selectJobToolSpecs({
       previousUserPrompt,
       specs: artifactFiltered,
       intentMode,
-      executionRequired: allowed.size > 0,
+      // Authorizing an artifact tool is not the same as asking for execution.
+      // Passing it as `executionRequired` put every deck/document turn into
+      // execute mode, which mounted the writer and shell tier on top of the
+      // generator (~12.9 KB of unused schema). Real work in the same request is
+      // still detected by the classifier itself.
+      executionRequired: allowed.size > 0 && !isArtifactOnlyRequest(userPrompt),
       userId,
       ...(metadataResolver ? { metadataResolver } : {}),
       onDecision: (decision) => { chatDecision = decision },

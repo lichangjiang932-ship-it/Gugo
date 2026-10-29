@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  DEFAULT_TOOL_OUTPUT_CHARS,
   buildAssistantToolCallsMessage,
   buildToolResultMessageBundle,
   buildToolResultMessages,
@@ -408,6 +409,76 @@ test('serializeToolResult retains bounded file metadata when clipping large bodi
   })
   assert.equal('content' in parsed._gugoResultMetadata, false)
   assert.ok(clipped.length <= 800)
+})
+
+test('serializeToolResult keeps the tail of an oversized failing test run', () => {
+  const stdout = Array.from({ length: 4_000 }, (_, index) => `PASS test ${index + 1}`).join('\n')
+  const failing = { ok: false, command: 'npm test', exitCode: 1, stdout, stderr: 'TypeError: boom' }
+  const clipped = serializeToolResult(failing)
+  const parsed = JSON.parse(clipped)
+
+  assert.ok(clipped.length <= DEFAULT_TOOL_OUTPUT_CHARS, 'the clipped result stays inside the result budget')
+  assert.equal(parsed.truncated, true)
+  // Both ends must reach the model: the exit status at the head and the error
+  // at the tail, not 24k characters of passing output with the cause missing.
+  assert.match(parsed.preview, /"exitCode":1/u)
+  assert.match(parsed.preview, /TypeError: boom/u)
+  assert.match(parsed.preview, /PASS test 1\\n/u)
+  assert.match(parsed.preview, /result middle omitted/u)
+  assert.deepEqual(
+    {
+      ok: parsed._gugoResultMetadata.ok,
+      exitCode: parsed._gugoResultMetadata.exitCode,
+      command: parsed._gugoResultMetadata.command,
+      stderrTail: parsed._gugoResultMetadata.stderrTail,
+    },
+    { ok: false, exitCode: 1, command: 'npm test', stderrTail: 'TypeError: boom' },
+  )
+  assert.equal(parsed._gugoResultMetadata.stdoutTail.endsWith('PASS test 4000'), true)
+  assert.notEqual(parsed._gugoResultMetadata.stdoutTail, parsed._gugoResultMetadata.stderrTail)
+})
+
+test('serializeToolResult leaves a result inside the limit byte-for-byte unchanged', () => {
+  const small = { ok: true, command: 'npm test', exitCode: 0, stdout: 'PASS test 1', stderr: '' }
+  const serialized = serializeToolResult(small)
+  assert.equal(serialized, JSON.stringify(small))
+  assert.equal('preview' in JSON.parse(serialized), false)
+  assert.equal('_gugoResultMetadata' in JSON.parse(serialized), false)
+})
+
+test('serializeToolResult keeps command diagnostics inside the metadata budget', () => {
+  const stdout = Array.from({ length: 400 }, (_, index) => `PASS test ${index + 1}`).join('\n')
+  const failing = {
+    ok: false,
+    command: 'npm test -- --runInBand',
+    exitCode: 1,
+    stdout,
+    stderr: 'TypeError: boom\n    at suite (test/a.test.js:1:1)',
+    changedPaths: Array.from({ length: 64 }, (_, index) => `src/generated/file-${index}.js`),
+  }
+  for (const maxChars of [500, 800, 2_000]) {
+    const clipped = serializeToolResult(failing, { maxChars })
+    const parsed = JSON.parse(clipped)
+    const metadataChars = JSON.stringify(parsed._gugoResultMetadata).length
+    const metadataBudget = Math.max(180, Math.min(8_000, Math.floor(maxChars * 0.45)))
+    assert.ok(clipped.length <= maxChars, `${maxChars}: output stays within the limit`)
+    assert.ok(metadataChars <= metadataBudget, `${maxChars}: receipt stays within the metadata budget`)
+    assert.equal(parsed._gugoResultMetadata.ok, false)
+    assert.equal(parsed._gugoResultMetadata.exitCode, 1)
+    assert.equal(parsed._gugoResultMetadata.stderrTail.includes('TypeError: boom'), true)
+  }
+
+  // An identical stdout/stderr tail is one fact, not two receipt fields.
+  const identical = serializeToolResult({
+    ok: false,
+    exitCode: 1,
+    stdout: 'boom',
+    stderr: 'boom',
+    padding: 'x'.repeat(2_000),
+  }, { maxChars: 500 })
+  const metadata = JSON.parse(identical)._gugoResultMetadata
+  assert.equal(metadata.stderrTail, 'boom')
+  assert.equal('stdoutTail' in metadata, false)
 })
 
 test('createToolLoopGuard 熔断重复调用和连续失败', () => {

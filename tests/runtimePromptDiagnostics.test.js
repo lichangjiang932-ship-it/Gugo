@@ -48,8 +48,14 @@ test('the real loop emits safe pre-compaction context observations and checkpoin
   assert.ok(observations.length >= 2)
   assert.equal(observations[0].contextDiagnostics.stage, 'pre_compaction')
   assert.equal(observations[0].contextDiagnostics.stablePrefixChanged, null)
-  assert.equal(observations[1].contextDiagnostics.prefixComparable, false)
-  assert.equal(observations[1].contextDiagnostics.stablePrefixChanged, null)
+  // The second iteration can be compared against the first because the safety
+  // contract now anchors the cacheable prefix. Before that, the stable-block
+  // scan stopped at block 0, so every iteration reported an incomparable prefix
+  // and the stable-head diagnostic could never fire.
+  assert.equal(observations[1].contextDiagnostics.prefixComparable, true)
+  // Nothing in the stable head changed between iterations, so the fingerprint
+  // must match: this is the signal that a provider would read its cache.
+  assert.equal(observations[1].contextDiagnostics.stablePrefixChanged, false)
   assert.ok(checkpoints.some((checkpoint) => checkpoint.runtimePromptFingerprint?.version === 2
     && checkpoint.runtimePromptFingerprint?.comparisonScope === 'within_turn'))
   assert.ok(!JSON.stringify(observations).includes('PRIVATE_TOOL_DESCRIPTION'))

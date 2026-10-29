@@ -62,11 +62,20 @@ export function buildSafetyBlock() {
   }
 }
 
+// The safety contract opens every turn and never changes: without the stable
+// marker the prefix scan stops at block 0, so the whole stable head is
+// uncacheable and every turn is billed a prefix write instead of a cache read.
 export function ensureSafetySystemMessages(messages = []) {
   const list = Array.isArray(messages) ? messages : []
   const safety = buildSafetyBlock()
-  if (list.some((message) => message?.role === 'system' && message?.content === safety.text)) return list
-  return [{ role: 'system', content: safety.text }, ...list]
+  const index = list.findIndex((m) => m?.role === 'system' && m?.content === safety.text)
+  if (index === -1) return [{ role: 'system', content: safety.text, __gugoPromptStability: 'stable' }, ...list]
+  if (list[index].__gugoPromptStability === 'stable') return list
+  // A restored conversation keeps the text but not the marker (stripped from
+  // every outbound body); re-attach it so a resumed turn keeps its anchor.
+  const next = list.slice()
+  next[index] = { ...next[index], __gugoPromptStability: 'stable' }
+  return next
 }
 
 export function buildIdentityBlock({ agent } = {}) {
