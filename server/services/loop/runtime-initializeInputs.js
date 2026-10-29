@@ -66,8 +66,8 @@ function bindRuntimeInputs(s) {
 // turn asked for, and that narrowing is a delivery guard rather than a size
 // optimisation: the visible list is the execution allow-list, so a generator
 // carried over from an earlier turn would become runnable again.
-function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFileArtifactTool }) {
-  if (!scope.userId || !scope.sessionId) return selectedToolSpecs
+function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFileArtifactTool, readOnly, getToolMetadata }) {
+  if (!scope.userId || !scope.sessionId || selectedToolSpecs.length === 0) return selectedToolSpecs
   const nameOf = (spec) => String(spec?.function?.name || '').trim()
   const unionEligible = (name) => Boolean(name) && !isFileArtifactTool(name)
   const merged = unionDisclosedToolNames({
@@ -79,7 +79,11 @@ function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFile
   for (const spec of selectedToolSpecs) byName.set(nameOf(spec), spec)
   for (const spec of toolCatalog) {
     const name = nameOf(spec)
-    if (name && wanted.has(name) && !byName.has(name)) byName.set(name, spec)
+    if (!name || !wanted.has(name) || byName.has(name)) continue
+    if (readOnly) {
+      try { if (getToolMetadata(name, { userId: scope.userId }).isReadOnly !== true) continue } catch { continue }
+    }
+    byName.set(name, spec)
   }
   writeSessionToolDisclosures({ ...scope, names: merged })
   return [...byName.values()].filter((spec) => nameOf(spec))
@@ -202,6 +206,8 @@ export async function initializeInputs(s) {
     toolCatalog,
     scope: { userId: s.job?.userId || null, sessionId: s.job?.sessionId || null },
     isFileArtifactTool,
+    readOnly: s.intentMode === 'answer' || s.approvalMode === 'plan' || s.chatToolSelectionDecision?.capabilityMode === 'answer',
+    getToolMetadata: s.d.getToolMetadata,
   })
   s.restored = typeof s.loadCheckpoint === 'function' ? await s.loadCheckpoint() : null
   return { kind: 'next' }

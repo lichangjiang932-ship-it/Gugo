@@ -1,3 +1,4 @@
+import { recordDisclosedDynamicTools } from './toolDisclosures.js'
 import { normalizeOptionalUsageNumber } from '../../../shared/modelUsage.js'
 import { emitContextPreparation } from './runtimeContextDiagnostics.js'
 import { modelRequestAttribution } from './modelRequestAttribution.js'
@@ -57,6 +58,7 @@ async function prepareModelRequestIteration(s) {
     }
   })
   i.dynamicToolRegistrations = snapshotDynamicToolSpecRegistrations(s.activeToolSpecs)
+  recordDisclosedDynamicTools(s)
   return { hasCurrentAnswerReview, modelMayRequestMutation }
 }
 

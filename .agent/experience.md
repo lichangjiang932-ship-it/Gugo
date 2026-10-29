@@ -1,5 +1,16 @@
 # 工程经验
 
+## 工具披露复核及对话控件
+
+- 用户要求改前 Git，先检查空 index、只提交 deepseek 的 12 个代码/测试文件为 34433f5；不把用户根 PNG、.playwright-mcp 或真实配置带入，不推送。基线提交不是未经验证的发布。
+- FK 真实测试用户与完整 catalog+意图收敛是正确夹具，但不能只验证 happy path。新增 FK 写后读回、拒绝早退披露、只读缓存 writer、plan/配置移除工具边界；读回失败不能用请求列表冒充落库。
+- 披露是性能提示，不是授权。当前模式/目录优先，schema 真正准备提供的共同路径记录；只放 finalize 会漏早退。生成器仍本轮限定，空选择不能被历史填满。
+- 可选缓存存储异常要安全可观测且不拥有控制流；固定操作类别限频日志，不泄露异常正文/SQL/凭据。
+- 增加一行披露记录触及 executeModelRequestRound 151 行复杂度门槛，移到职责匹配的请求准备函数，而不抬阈值或压行。
+- 暂停态与发送态必须分开样式但共用行为规则。只改变暂停表面，不把 Pause 变 Stop；原生按钮与键盘路径保留。三个核心新建对话入口共享 glyph，尺寸和目标不改。
+- 浏览器不能继承 Node 隔离用的假 Known Folder 环境导致 Edge 路径初始化失败；OS 路径 allowlist 加独立 profile，前端 Host 仍独立 home/envDir:false/无后端。临时 fixture 跨 CDP 生命周期消失后在同一会话重建复验，不误判产品故障。
+- 终局：1203 文件从头串行 PASS / 2817.170 秒，4274 个源码/配置/资源文件前后哈希一致；定向 15 文件/170 项、离线 71 项及门禁通过。基线 34433f5 已本地提交，新修复未提交、未推送、未打包。
+
 ## 2026-10-17：流式搜索、Provider 草稿与上下文降频
 
 - 搜索计时器被流式 `sessions` 引用变化重置：父组件的 `getLocalResults` 每个 token 换新引用，hook 的 effect 依赖它就会反复 `clearTimeout`。把 getter/fallback 放进 ref，effect 只看 open/规范化 query/t；用 `settledQuery` 派生 loading，避免防抖窗口显示旧结果或“没有匹配”。组件测试必须模拟 getter 身份变化，不能只测稳定 getter。

@@ -1,0 +1,149 @@
+{
+  "metrics": [
+    {
+      "theme": "light",
+      "width": 1440,
+      "pauseBackground": "rgb(240, 238, 230)",
+      "pauseInk": "rgb(87, 83, 78)",
+      "sendBackground": "rgb(87, 83, 78)",
+      "hit": {
+        "width": 32,
+        "height": 32
+      },
+      "glyphWidths": [
+        18,
+        15,
+        15
+      ],
+      "overflow": false
+    },
+    {
+      "theme": "light",
+      "width": 390,
+      "pauseBackground": "rgb(240, 238, 230)",
+      "pauseInk": "rgb(87, 83, 78)",
+      "sendBackground": "rgb(87, 83, 78)",
+      "hit": {
+        "width": 32,
+        "height": 32
+      },
+      "glyphWidths": [
+        18,
+        15,
+        15
+      ],
+      "overflow": false
+    },
+    {
+      "theme": "dark",
+      "width": 1440,
+      "pauseBackground": "rgb(39, 39, 42)",
+      "pauseInk": "rgb(212, 212, 216)",
+      "sendBackground": "rgb(212, 212, 216)",
+      "hit": {
+        "width": 32,
+        "height": 32
+      },
+      "glyphWidths": [
+        18,
+        15,
+        15
+      ],
+      "overflow": false
+    },
+    {
+      "theme": "dark",
+      "width": 390,
+      "pauseBackground": "rgb(39, 39, 42)",
+      "pauseInk": "rgb(212, 212, 216)",
+      "sendBackground": "rgb(212, 212, 216)",
+      "hit": {
+        "width": 32,
+        "height": 32
+      },
+      "glyphWidths": [
+        18,
+        15,
+        15
+      ],
+      "overflow": false
+    },
+    {
+      "theme": "white",
+      "width": 1440,
+      "pauseBackground": "rgb(245, 246, 248)",
+      "pauseInk": "rgb(75, 85, 99)",
+      "sendBackground": "rgb(75, 85, 99)",
+      "hit": {
+        "width": 32,
+        "height": 32
+      },
+      "glyphWidths": [
+        18,
+        15,
+        15
+      ],
+      "overflow": false
+    },
+    {
+      "theme": "white",
+      "width": 390,
+      "pauseBackground": "rgb(245, 246, 248)",
+      "pauseInk": "rgb(75, 85, 99)",
+      "sendBackground": "rgb(75, 85, 99)",
+      "hit": {
+        "width": 32,
+        "height": 32
+      },
+      "glyphWidths": [
+        18,
+        15,
+        15
+      ],
+      "overflow": false
+    }
+  ],
+  "hover": "rgba(23, 23, 23, 0.043)",
+  "buttons": [
+    {
+      "label": "新对话",
+      "viewBox": "0 0 24 24",
+      "circle": false
+    },
+    {
+      "label": "在“{project}”中新建对话",
+      "viewBox": "0 0 24 24",
+      "circle": false
+    },
+    {
+      "label": "新对话",
+      "viewBox": "0 0 24 24",
+      "circle": false
+    }
+  ],
+  "actions": {
+    "pause": 2,
+    "send": 0,
+    "abort": 0,
+    "project": [
+      {
+        "key": "d:\\fixture\\project",
+        "path": "D:/fixture/project",
+        "name": "project",
+        "sessions": [
+          {
+            "id": "p",
+            "title": "项目会话",
+            "workspacePath": "D:/fixture/project",
+            "createdAt": 1
+          }
+        ],
+        "usedAt": 1
+      }
+    ],
+    "recent": 1
+  },
+  "mainAppGlyph": "message-plus",
+  "frontendOnly": true,
+  "realModel": false
+}

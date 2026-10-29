@@ -1,0 +1,104 @@
+{
+  "kind": "tool-disclosure-and-chat-controls",
+  "baseline": {
+    "commit": "34433f5d354c44aca5cf1187f9683945a44c2410",
+    "files": 12,
+    "purpose": "user-requested pre-edit local checkpoint; not a release",
+    "pushed": false,
+    "excluded": "user root PNG and .playwright-mcp artifacts"
+  },
+  "full": {
+    "testFiles": 1203,
+    "exitCode": 0,
+    "seconds": 2817.17,
+    "hashesUnchanged": true,
+    "frozenFiles": 4274,
+    "testConcurrency": 1,
+    "isolatedConcurrency": 1,
+    "manifest": "frozen-source.json",
+    "scope": "tracked source/config/resources plus task source additions; docs/agent/launch/private runtime paths and unrelated untracked screenshots excluded"
+  },
+  "targeted": {
+    "files": 15,
+    "tests": 170
+  },
+  "offline": {
+    "tests": 71,
+    "realProvider": false
+  },
+  "disclosure": {
+    "realTestUsersAndReadback": true,
+    "failedWritesObservable": true,
+    "safeRateLimitedWarnings": true,
+    "readonlyAndPlanOverrideHistory": true,
+    "removedToolsNotRecreated": true,
+    "generatorsRemainTurnScoped": true,
+    "offeredDynamicSchemaRecordedOnRequestPreparation": true,
+    "approvalRefusalDoesNotExecuteWrite": true,
+    "noAuthorizationFromCache": true,
+    "noProviderCacheHitOrBillingClaim": true
+  },
+  "ui": {
+    "pauseSurfaceByTheme": {
+      "light": "rgb(240, 238, 230)",
+      "dark": "rgb(39, 39, 42)",
+      "white": "rgb(245, 246, 248)"
+    },
+    "sendUnchanged": true,
+    "newChatGlyph": "message-plus",
+    "glyphPixels": [
+      18,
+      15,
+      15
+    ],
+    "newChatScopes": [
+      "main/collapsed rail",
+      "project",
+      "recent"
+    ],
+    "nativePauseCallbacks": 2,
+    "nativeAbortCallbacks": 0,
+    "nativeSendCallbacks": 0,
+    "desktopHit": [
+      32,
+      32
+    ],
+    "touchHit": [
+      44,
+      44
+    ],
+    "themeWidthCases": 6,
+    "widths": [
+      1440,
+      390
+    ],
+    "overflow": false,
+    "frontendOnly": true,
+    "isolatedBrowserProfile": true
+  },
+  "gates": [
+    "lint",
+    "typecheck; all 18 invalid fixtures rejected",
+    "debt",
+    "function complexity",
+    "i18n shape/keys",
+    "dependencies",
+    "production package licenses",
+    "dotenv-disabled isolated Web build",
+    "git diff --check",
+    "documentation checks"
+  ],
+  "limits": [
+    "UI fixture is not actual Electron task pause/resume acceptance",
+    "no real Slack or model requests",
+    "no upstream cache hit rate/billing/latency validation",
+    "installed 0.11.75 binaries do not load local source edits automatically"
+  ],
+  "protectedLayoutUnchanged": true,
+  "ownedServicesStopped": true,
+  "gitAfterBaseline": {
+    "fixesCommitted": false,
+    "pushed": false,
+    "packaged": false
+  }
+}

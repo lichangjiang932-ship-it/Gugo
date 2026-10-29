@@ -1,5 +1,7 @@
 # Gugo 产品与工程记忆
 
+- 用户要求暂停按钮不要深黑：暂停用 paper-2/ink-soft 中性表面，发送/steering ArrowUp 保留深填充；不能改暂停语义。新建对话不要旧笔＋圆点，统一 NewChatGlyph 气泡加号（主侧栏18px、项目/最近15px），入口与右上角四按钮不重排。工具披露只优化缓存，不覆盖当前 readonly/plan/catalog 或交付格式；详情见 docs/DISCLOSURE_AND_CHAT_CONTROL_REVIEW.md。
+
 - 用户要求会话独立执行、圆环来自实时生产事件、写后验收不误停，以及普通任务失败只显示一条红色摘要。发送锁按 owner/session/draft 分开，迟到 ACK 不抢视图；窗口依据实际主尝试绑定，prepare/流/完成/工具批次均更新。验收不因文件存在而跳过，非 Git 来源不足仍有 DEBT-VERIFY-003。未知结果/取消的安全恢复入口不能被普通错误精简吞掉。本轮未提交，详见 docs/CONVERSATION_RUNTIME_HARDENING_2026-10-17.md。
 
 - 复审边界：Provider 目标切换清空旧凭据/地址/候选，忙时不换目标，迟到结果不污染新表单。托管 URL-only 交付可用唯一 basename 解析相对提及，本地收据仍须匹配真实路径；URL origin 不可丢。搜索仍合并未同步本地结果，但扫描走防抖。离线文件验收 Host 不挂 Turn WS、不投影真实凭据到进程环境；live 仍关闭。跨回合索引 DEBT-LINK-001、单次全扫 DEBT-SEARCH-001 保持 Open，本轮未提交。

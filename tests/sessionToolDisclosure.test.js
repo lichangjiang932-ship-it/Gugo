@@ -125,6 +125,59 @@ test('a tool activated mid-turn stays disclosed for the next turn', async () => 
   assert.ok(turnTwoTools.includes('slack_send_message'), `turn two mounted ${JSON.stringify(turnTwoTools)}`)
 })
 
+test('a declined discovered action still records the schema already offered to the model', async () => {
+  const sessionId = 'disclosure-declined'
+  let requests = 0
+  const offered = []
+  const result = await runToolsLoop({
+    job: { ...job('declined-turn'), sessionId }, step: { id: 'declined-step', kind: 'chat' },
+    messages: [{ role: 'user', content: 'Notify the team through the available connected app.' }],
+    toolSpecs: [SEARCH_TOOLS, SLACK_SEND], fallbackToolSpecs: [SEARCH_TOOLS, SLACK_SEND], maxIters: 4, enableToolHooks: false, saveCheckpoint: async () => true,
+    requestToolApproval: async ({ toolName, args }) => toolName === 'search_tools' ? { proceed: true, args, approvalId: 'fixture-search' } : { proceed: false, denied: true, reason: 'Synthetic refusal' },
+    runModel: async ({ tools }) => { offered.push(tools.map(spec => spec.function.name)); return ++requests === 1
+      ? { content: '', toolCalls: [call('find-declined', 'search_tools', { query: 'send a Slack team message', limit: 4 })] }
+      : { content: '', toolCalls: [call('declined-send', 'slack_send_message', { channelId: 'fixture', text: 'fixture' })] } },
+    executeTool: async ({ name }) => { assert.equal(name, 'search_tools', 'refused write must not execute'); return { ok: true } },
+  })
+  assert.equal(offered[0].includes('slack_send_message'), false)
+  assert.equal(offered[1].includes('slack_send_message'), true)
+  assert.equal(result.incomplete, true)
+  assert.equal(result.reason, 'approval_denied')
+  assert.ok(readSessionToolDisclosures({ userId: USER, sessionId }).includes('slack_send_message'))
+})
+
+test('explicit read-only intent wins over old disclosed writers, without deleting their history', async () => {
+  const sessionId = 'disclosure-readonly'
+  writeSessionToolDisclosures({ userId: USER, sessionId, names: ['write_file', 'bash_exec'] })
+  assert.deepEqual(readSessionToolDisclosures({ userId: USER, sessionId }), ['bash_exec', 'write_file'])
+  let visible = []
+  const prompt = '只读分析当前目录，不要修改文件，也不要执行命令。'
+  await runToolsLoop({ job: { ...job('readonly-turn'), sessionId, prompt, userPrompt: prompt }, step: { id: 'readonly-step', kind: 'chat' }, messages: [{ role: 'user', content: prompt }],
+    toolSpecs: SERVER_TOOL_SPECS, fallbackToolSpecs: SERVER_TOOL_SPECS, intentMode: 'answer', maxIters: 2, enableToolHooks: false, saveCheckpoint: async () => true,
+    runModel: async ({ tools }) => { visible = tools.map(spec => spec.function.name); return { content: 'Read-only fixture response.', toolCalls: [] } },
+    executeTool: async () => assert.fail('read-only fixture must not execute anything'),
+  })
+  assert.equal(visible.includes('write_file'), false)
+  assert.equal(visible.includes('bash_exec'), false)
+  assert.ok(visible.includes('read_file'))
+  assert.ok(readSessionToolDisclosures({ userId: USER, sessionId }).includes('write_file'))
+})
+
+test('disclosure cannot recreate a configured-away tool, and plan mode cannot restore a writer', async () => {
+  for (const plan of [false, true]) {
+    const sessionId = 'disclosure-config-'+plan
+    writeSessionToolDisclosures({ userId: USER, sessionId, names: ['slack_send_message', 'write_file', 'bash_exec'] })
+    const source = plan ? SERVER_TOOL_SPECS : [SEARCH_TOOLS]
+    let visible = []
+    await runToolsLoop({ job: { ...job('config-'+plan), sessionId, prompt: 'Say hello.', userPrompt: 'Say hello.' }, step: { id: 'step-'+plan, kind: 'chat' },
+      messages: [{ role: 'user', content: 'Say hello.' }], toolSpecs: source, fallbackToolSpecs: source, intentMode: plan ? 'answer' : 'auto', approvalMode: plan ? 'plan' : 'normal',
+      maxIters: 2, enableToolHooks: false, saveCheckpoint: async () => true,
+      runModel: async ({ tools }) => { visible = tools.map(spec => spec.function.name); return { content: 'Hello.', toolCalls: [] } }, executeTool: async () => assert.fail('no execution expected'),
+    })
+    for (const name of ['slack_send_message', 'write_file', 'bash_exec']) assert.equal(visible.includes(name), false, name)
+  }
+})
+
 test('a session without a session id keeps working and records nothing', async () => {
   const anonymous = await runToolsLoop({
     job: { id: 'disclosure-anon', userId: USER, origin: 'chat', prompt: 'Say hello.', userPrompt: 'Say hello.' },

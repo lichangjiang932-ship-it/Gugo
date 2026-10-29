@@ -1,4 +1,5 @@
 import { getDb } from '../db.js'
+import { logWarn } from '../utils/logger.js'
 
 /**
  * Which tools a conversation has already been shown.
@@ -12,6 +13,16 @@ const MAX_DISCLOSED_TOOLS = 512
 
 /** A conversation untouched for this long is not coming back. */
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
+const warnedAt = new Map()
+function warnStorage(operation, error) {
+  const now = Date.now()
+  if (now - (warnedAt.get(operation) ?? -Infinity) < 30_000) return
+  warnedAt.set(operation, now)
+  const code = /^[A-Z0-9_]{1,80}$/u.test(String(error?.code || '')) ? error.code : 'STORAGE_FAILURE'
+  try {
+    logWarn(`session_tool_disclosures.${operation}`, 'Optional tool disclosure storage is unavailable.', { operation, code })
+  } catch { /* Optional storage diagnostics must not own task execution. */ }
+}
 
 function normalizeNames(names) {
   return [...new Set(
@@ -29,7 +40,8 @@ export function readSessionToolDisclosures({ userId, sessionId } = {}) {
     ).get(String(userId), String(sessionId))
     if (!row?.tool_names) return []
     return normalizeNames(JSON.parse(row.tool_names))
-  } catch {
+  } catch (error) {
+    warnStorage('read', error)
     return []
   }
 }
@@ -53,9 +65,10 @@ export function writeSessionToolDisclosures({ userId, sessionId, names, now = Da
     // bounds the table without depending on a signal that does not exist.
     db.prepare('DELETE FROM session_tool_disclosures WHERE user_id = ? AND updated_at < ?')
       .run(String(userId), stamp - RETENTION_MS)
-  } catch {
-    // A disclosure record is an optimization: losing it costs a cache miss.
-    return normalized
+  } catch (error) {
+    // Best-effort must not pretend that the requested names were persisted.
+    warnStorage('write', error)
+    return []
   }
   return normalized
 }
@@ -68,7 +81,8 @@ export function clearSessionToolDisclosures({ userId, sessionId } = {}) {
       ? getDb().prepare('DELETE FROM session_tool_disclosures WHERE user_id = ? AND session_id = ?')
       : getDb().prepare('DELETE FROM session_tool_disclosures WHERE session_id = ?')
     return statement.run(...(userId ? [String(userId), String(sessionId)] : [String(sessionId)])).changes
-  } catch {
+  } catch (error) {
+    warnStorage('clear', error)
     return 0
   }
 }

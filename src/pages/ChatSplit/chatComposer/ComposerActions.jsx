@@ -205,11 +205,12 @@ export default function ComposerActions({
         <button
           type="button"
           data-testid="composer-primary-action"
+          data-primary-action={primaryActionPausesTurn ? 'pause' : 'send'}
           onClick={primaryActionPausesTurn ? requestPause : onSend}
           disabled={primaryDisabled}
           title={primaryTitle}
           aria-label={primaryTitle}
-          className="chat-composer-primary-action flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-ink-soft/20 bg-ink-soft text-paper shadow-[0_1px_2px_rgb(var(--color-ink-rgb)/0.14)] transition-[background-color,color,box-shadow,opacity] hover:bg-ink disabled:cursor-not-allowed disabled:border-ink/10 disabled:bg-ink/10 disabled:text-ink-fade disabled:opacity-100 disabled:shadow-none"
+          className={`chat-composer-primary-action flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-[background-color,color,box-shadow,opacity] ${primaryActionPausesTurn ? 'border-ink/15 bg-paper-2 text-ink-soft hover:bg-ink/[0.045]' : 'border-ink-soft/20 bg-ink-soft text-paper shadow-[0_1px_2px_rgb(var(--color-ink-rgb)/0.14)] hover:bg-ink'} disabled:cursor-not-allowed disabled:border-ink/10 disabled:bg-ink/10 disabled:text-ink-fade disabled:opacity-100 disabled:shadow-none`}
         >
           {primaryActionPausesTurn
             ? <Pause className="h-3.5 w-3.5" />

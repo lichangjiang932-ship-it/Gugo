@@ -1,0 +1,18 @@
+{
+  "entries": [
+    {
+      "entry": "project",
+      "x": 304,
+      "y": 153.890625
+    },
+    {
+      "entry": "recent",
+      "x": 302,
+      "y": 248.890625
+    }
+  ],
+  "touch": {
+    "width": 44,
+    "height": 44
+  }
+}
