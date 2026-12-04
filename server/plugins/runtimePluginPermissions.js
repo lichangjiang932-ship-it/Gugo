@@ -6,6 +6,12 @@ const PERMISSION_RE = /^[a-z0-9][a-z0-9._:-]{0,127}$/
 export const RUNTIME_PLUGIN_PERMISSION_CONTRACT_VERSION = 1
 export const RUNTIME_TRANSFORMER_TOOL_PERMISSION = 'runtime:tool'
 
+export function runtimeBasePermissionForPlugin(plugin) {
+  const type = String(plugin?.type || '').trim()
+  if (!type || type === 'transformer') return RUNTIME_TRANSFORMER_TOOL_PERMISSION
+  return `runtime:resource:${type}`
+}
+
 function boundedString(value, field, maxLength) {
   const text = String(value || '').trim()
   if (!text || text.length > maxLength) {
@@ -18,7 +24,7 @@ export function listRuntimeTransformerPermissions(plugin) {
   const declared = Array.isArray(plugin?.permissions) ? plugin.permissions : []
   const capabilities = Array.isArray(plugin?.capabilities) ? plugin.capabilities : []
   const permissions = [
-    RUNTIME_TRANSFORMER_TOOL_PERMISSION,
+    runtimeBasePermissionForPlugin(plugin),
     ...declared,
     ...capabilities.map((capability) => `sandbox:${String(capability || '').trim()}`),
   ].map((permission) => String(permission || '').trim())
@@ -28,6 +34,8 @@ export function listRuntimeTransformerPermissions(plugin) {
   }
   return Object.freeze([...new Set(permissions)].sort())
 }
+
+export const listRuntimePluginPermissions = listRuntimeTransformerPermissions
 
 function approvalPayload({ pluginId, pluginVersion, sourceDigest, permissions }) {
   return JSON.stringify({

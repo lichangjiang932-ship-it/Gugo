@@ -534,6 +534,15 @@ export function _resetForTests() {
   PROTECTED_PLUGIN_IDENTITY_COMPLETE = true
 }
 
-export function _resetRuntimePluginsForTests() {
+const RUNTIME_RESET_HOOKS = new Set()
+
+export function registerRuntimePluginResetHook(fn) {
+  if (typeof fn === 'function') RUNTIME_RESET_HOOKS.add(fn)
+}
+
+export async function _resetRuntimePluginsForTests() {
+  for (const hook of RUNTIME_RESET_HOOKS) {
+    try { hook() } catch { /* test reset hook */ }
+  }
   return RUNTIME.shutdown()
 }

@@ -19,12 +19,13 @@ import {
 import {
   assertReleaseDependenciesAvailable,
   assertStoredReleaseHealthy,
+  hasActiveResourceSlot,
   hydrateStoredRelease,
   installTransformerRelease,
   permissionRequestForRelease,
   prepareTransformerRelease,
   removeFailedInitialActivation,
-  requireTransformerPluginDefinition,
+  requireControllablePluginDefinition,
   safeErrorDetails,
   safeErrorSummary,
   serviceError,
@@ -65,18 +66,19 @@ async function loadHealthyStoredRelease(
 ) {
   const release = hydrateStoredRelease(getRuntimePluginRelease(pluginId, releaseId))
   if (!release) throw serviceError('PLUGIN_RELEASE_NOT_FOUND', '插件 Release 不存在', 500)
-  assertReleaseDistributionMatchesDefinition(definition, release.plugin)
-  await assertStoredReleaseHealthy(release, {
+  assertReleaseDistributionMatchesDefinition(definition, release.plugin, { allowResource: true })
+  const validatedResource = await assertStoredReleaseHealthy(release, {
     beforeHealth: () => {
       assertDependencies(release.plugin)
       assertReleaseDependenciesAvailable(release.plugin)
     },
   })
-  return release
+  return { release, validatedResource }
 }
 
 async function installAndPersistRelease({
   release,
+  validatedResource = null,
   ownerUserId = null,
   previousReleaseId = null,
   expectedState,
@@ -84,7 +86,10 @@ async function installAndPersistRelease({
   persistPermissionGrant = false,
   rollbackReceipt = null,
 }) {
-  const installation = await installTransformerRelease(release, { ownerUserId })
+  const installation = await installTransformerRelease(release, {
+    ownerUserId,
+    validatedResource,
+  })
   try {
     return expectedState.activeReleaseId === release.releaseId
       ? confirmRuntimePluginRelease({
@@ -122,6 +127,7 @@ async function restoreOneRuntimePlugin(definition, state, assertDependencies, ow
     })
     await installAndPersistRelease({
       release: prepared.release,
+      validatedResource: prepared.validatedResource,
       ownerUserId,
       previousReleaseId: state.previousReleaseId || null,
       expectedState: state,
@@ -135,7 +141,7 @@ async function restoreOneRuntimePlugin(definition, state, assertDependencies, ow
   }
 
   try {
-    const active = await loadHealthyStoredRelease(
+    const { release: active, validatedResource } = await loadHealthyStoredRelease(
       plugin.id,
       state.activeReleaseId,
       definition,
@@ -143,6 +149,7 @@ async function restoreOneRuntimePlugin(definition, state, assertDependencies, ow
     )
     await installAndPersistRelease({
       release: active,
+      validatedResource,
       ownerUserId,
       previousReleaseId: state.previousReleaseId || null,
       expectedState: state,
@@ -154,7 +161,7 @@ async function restoreOneRuntimePlugin(definition, state, assertDependencies, ow
   } catch (activeError) {
     if (!isRollbackEligibleRestoreError(activeError)) throw activeError
     if (!state.previousReleaseId || state.previousReleaseId === state.activeReleaseId) throw activeError
-    const previous = await loadHealthyStoredRelease(
+    const { release: previous, validatedResource } = await loadHealthyStoredRelease(
       plugin.id,
       state.previousReleaseId,
       definition,
@@ -162,6 +169,7 @@ async function restoreOneRuntimePlugin(definition, state, assertDependencies, ow
     )
     await installAndPersistRelease({
       release: previous,
+      validatedResource,
       ownerUserId,
       previousReleaseId: null,
       expectedState: state,
@@ -247,7 +255,7 @@ function assertCandidateDependencies({ plugin, consumerId, statesById, outcomesB
         )
       }
     }
-    if (getRuntimePlugin(dependencyId)?.state !== 'active') {
+    if (getRuntimePlugin(dependencyId)?.state !== 'active' && !hasActiveResourceSlot(dependencyId)) {
       throw restoreDependencyError(
         'PLUGIN_DEPENDENCY_UNAVAILABLE',
         `插件依赖不可用：${consumerId} requires ${dependencyId}`,
@@ -280,7 +288,7 @@ export async function restoreEnabledRuntimePlugins({ env = process.env } = {}) {
       const restored = await serializePluginOperation(entry.pluginId, async () => {
         const currentState = getRuntimePluginState(entry.pluginId)
         if (!currentState?.enabled) return null
-        const definition = requireTransformerPluginDefinition(entry.pluginId)
+        const definition = requireControllablePluginDefinition(entry.pluginId)
         return restoreOneRuntimePlugin(definition, currentState, (candidate) => {
           assertCandidateDependencies({
             plugin: candidate,

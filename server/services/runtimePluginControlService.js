@@ -8,6 +8,7 @@ import {
 } from '../plugins/pluginRegistry.js'
 import {
   distributedPluginFromDefinition,
+  resourceRuntimeManifestFromPluginDefinition,
   runtimeManifestFromPluginDefinition,
 } from '../plugins/pluginDefinition.js'
 import { listRuntimeTransformerPermissions } from '../plugins/runtimePluginPermissions.js'
@@ -37,17 +38,22 @@ import {
 import {
   assertReleaseDependenciesAvailable,
   authorizePermissionRequest,
+  deactivateDeclarativeResourceSlot,
   getActiveTransformerSlot,
+  hasActiveResourceSlot,
   hasActiveTransformerSlot,
   installTransformerRelease,
+  isDeclarativeResourcePluginType,
   permissionRequestForRelease,
   prepareTransformerRelease,
   removeFailedInitialActivation,
-  requireTransformerPluginDefinition,
+  requireControllablePluginDefinition,
+  restoreDeclarativeResourceSlot,
   runRuntimePluginSandbox,
   runtimeTransformerToolName,
   safeErrorSummary,
   serviceError,
+  swapDeclarativeResourceSlot,
 } from './runtimePluginReleaseSupport.js'
 
 export { runRuntimePluginSandbox, runtimeTransformerToolName }
@@ -75,10 +81,12 @@ function runtimeManifestView({ plugin, runtime }) {
       contributes: [...runtime.contributes],
     }
   }
-  if (plugin?.type !== 'transformer') return null
+  if (!plugin) return null
   const definition = getPluginDefinition(plugin.id)
   if (!definition) return null
-  const manifest = runtimeManifestFromPluginDefinition(definition)
+  const manifest = isDeclarativeResourcePluginType(plugin.type)
+    ? resourceRuntimeManifestFromPluginDefinition(definition)
+    : runtimeManifestFromPluginDefinition(definition)
   return {
     id: manifest.id,
     name: manifest.name,
@@ -112,14 +120,16 @@ function inventoryEntry(plugin, state, runtimeValue = null) {
   const runtime = runtimeValue || getRuntimePlugin(id)
   const ownedSlot = getActiveTransformerSlot(id)
   const slotRelease = ownedSlot?.release || null
-  const ownsTransformerRuntime = ownedSlot !== null
-  const hostRuntime = Boolean(runtime && !ownsTransformerRuntime)
-  const currentTransformer = plugin?.type === 'transformer' ? plugin : null
-  const transformer = ownsTransformerRuntime
+  const ownsControlledRuntime = ownedSlot !== null
+  const hostRuntime = Boolean(runtime && !ownsControlledRuntime)
+  const controlledPlugin = ownsControlledRuntime
     ? slotRelease.plugin
-    : hostRuntime ? null : currentTransformer
-  const isTransformer = Boolean(transformer)
-  const distribution = transformer?.distribution || null
+    : hostRuntime ? null : (plugin || null)
+  const isControlled = Boolean(controlledPlugin)
+  const isTransformer = controlledPlugin?.type === 'transformer'
+  const isResourceActive = hasActiveResourceSlot(id)
+  const active = isResourceActive || runtime?.state === 'active'
+  const distribution = controlledPlugin?.distribution || null
   const activeRelease = hostRuntime
     ? null
     : slotRelease || storedRelease(id, state?.activeReleaseId)
@@ -128,8 +138,12 @@ function inventoryEntry(plugin, state, runtimeValue = null) {
     : storedRelease(id, state?.previousReleaseId)
   const latestRelease = hostRuntime
     ? null
-    : transformer || state ? getLatestRuntimePluginRelease(id) : null
-  const permissionRelease = activeRelease || latestRelease
+    : controlledPlugin || state ? getLatestRuntimePluginRelease(id) : null
+  const matchingLatestRelease = latestRelease
+    && (!controlledPlugin || latestRelease.plugin?.type === controlledPlugin.type)
+    ? latestRelease
+    : null
+  const permissionRelease = activeRelease || matchingLatestRelease
   const permissionRequest = permissionRelease
     ? permissionRequestForRelease(permissionRelease)
     : null
@@ -137,25 +151,34 @@ function inventoryEntry(plugin, state, runtimeValue = null) {
   const permissionGrantPresent = hasRuntimePluginPermissionGrant(id)
   const requestedPermissions = permissionRequest?.permissions
     || storedPermissionGrant?.permissions
-    || (isTransformer ? listRuntimeTransformerPermissions(transformer) : Object.freeze([]))
-  const exposePermissionGrant = isTransformer || Boolean(storedPermissionGrant && !hostRuntime)
+    || (isControlled ? listRuntimeTransformerPermissions(controlledPlugin) : Object.freeze([]))
+  const exposePermissionGrant = isControlled || Boolean(storedPermissionGrant && !hostRuntime)
   return {
     id,
-    name: runtime?.name || transformer?.name || state?.pluginId || id,
-    version: runtime?.version || transformer?.version || null,
-    type: isTransformer ? 'transformer' : (runtime ? 'runtime' : null),
-    source: isTransformer
+    name: runtime?.name || controlledPlugin?.name || state?.pluginId || id,
+    version: runtime?.version || controlledPlugin?.version || null,
+    type: isControlled ? controlledPlugin.type : (runtime ? 'runtime' : null),
+    source: isControlled
       ? distribution?.sourceKind || 'unknown-plugin-source'
       : hostRuntime ? 'host-runtime' : 'persisted-state',
-    available: Boolean(transformer || runtime),
-    controllable: isTransformer,
+    available: Boolean(controlledPlugin || runtime),
+    controllable: isControlled,
     canRevokePermissions: permissionGrantPresent,
     enabled: hostRuntime ? runtime?.state === 'active' : state?.enabled === true,
-    active: runtime?.state === 'active',
-    runtimeState: runtime?.state || 'inactive',
-    installedAt: runtime?.installedAt || null,
-    manifest: runtimeManifestView({ plugin: transformer, runtime }),
+    active,
+    runtimeState: active ? 'active' : 'inactive',
+    installedAt: runtime?.installedAt || ownedSlot?.resource?.activatedAt || null,
+    manifest: runtimeManifestView({ plugin: controlledPlugin, runtime }),
     toolName: isTransformer ? runtimeTransformerToolName(id) : null,
+    ...(ownedSlot?.resource
+      ? {
+          resourceContribution: {
+            type: ownedSlot.resource.type,
+            contributionKey: ownedSlot.resource.contributionKey,
+            format: ownedSlot.resource.format,
+          },
+        }
+      : {}),
     lastError: hostRuntime ? null : state?.lastError || null,
     updatedAt: hostRuntime ? null : state?.updatedAt || null,
     activeRelease: releaseIdentity(activeRelease),
@@ -193,7 +216,7 @@ function inventoryEntry(plugin, state, runtimeValue = null) {
 export function listRuntimePluginInventory() {
   const states = new Map(listRuntimePluginStates().map((state) => [state.pluginId, state]))
   const runtimes = new Map(listRuntimePlugins().map((runtime) => [runtime.id, runtime]))
-  const plugins = listDistributedPlugins({ type: 'transformer' })
+  const plugins = listDistributedPlugins()
   const inventory = plugins.map((plugin) => {
     const state = states.get(plugin.id) || null
     const runtime = runtimes.get(plugin.id) || null
@@ -217,14 +240,16 @@ export function enableRuntimePlugin(pluginId, {
 } = {}) {
   const id = String(pluginId || '').trim()
   return serializePluginOperation(id, async () => {
-    const definition = requireTransformerPluginDefinition(id)
+    const definition = requireControllablePluginDefinition(id)
     const plugin = distributedPluginFromDefinition(definition)
     const expectedState = getRuntimePluginState(id)
       || setRuntimePluginState({ pluginId: id, enabled: false })
     try {
       const existing = getRuntimePlugin(id)
       const existingRelease = getActiveTransformerSlot(id)?.release
-      if (existing?.state === 'active' && existingRelease) {
+      const alreadyActive = (existing?.state === 'active' || hasActiveResourceSlot(id))
+        && Boolean(existingRelease)
+      if (alreadyActive) {
         if (expectedState.activeReleaseId
           && expectedState.activeReleaseId !== existingRelease.releaseId) {
           throw releaseStateConflict()
@@ -262,10 +287,11 @@ export function enableRuntimePlugin(pluginId, {
         validationErrorCode: 'PLUGIN_ACTIVATION_VALIDATION_FAILED',
         permissionApproval,
       })
-      const { release, permissionRequest, persistPermissionGrant } = prepared
+      const { release, validatedResource, permissionRequest, persistPermissionGrant } = prepared
       const installation = await installTransformerRelease(release, {
         ownerUserId,
         resetDurableAgentEventSubscriptions,
+        validatedResource,
       })
       try {
         const state = activateRuntimePluginRelease({
@@ -298,11 +324,12 @@ export function enableRuntimePlugin(pluginId, {
 export function reloadRuntimePlugin(pluginId, { permissionApproval = null } = {}) {
   const id = String(pluginId || '').trim()
   return serializePluginOperation(id, async () => {
-    const definition = requireTransformerPluginDefinition(id)
+    const definition = requireControllablePluginDefinition(id)
     const plugin = distributedPluginFromDefinition(definition)
     const runtime = getRuntimePlugin(id)
     const slot = getActiveTransformerSlot(id)
-    if (runtime?.state !== 'active' || !slot?.release) {
+    const isResource = isDeclarativeResourcePluginType(plugin.type)
+    if ((!isResource && runtime?.state !== 'active') || !slot?.release) {
       throw serviceError('PLUGIN_RUNTIME_NOT_ACTIVE', '插件尚未激活，无法重新加载', 409)
     }
 
@@ -322,9 +349,12 @@ export function reloadRuntimePlugin(pluginId, { permissionApproval = null } = {}
       recordRuntimePluginError({ pluginId: id, error: safeErrorSummary(error) })
       throw error
     }
-    const { release: candidate, permissionRequest, persistPermissionGrant } = prepared
+    const { release: candidate, validatedResource, permissionRequest, persistPermissionGrant } = prepared
 
-    slot.release = candidate
+    const previousResourceSlot = isResource
+      ? swapDeclarativeResourceSlot({ pluginId: id, release: candidate, validated: validatedResource })
+      : null
+    if (!isResource) slot.release = candidate
     try {
       const state = activateRuntimePluginRelease({
         pluginId: id,
@@ -338,7 +368,8 @@ export function reloadRuntimePlugin(pluginId, { permissionApproval = null } = {}
       })
       return inventoryEntry(plugin, state, runtime)
     } catch (activationError) {
-      slot.release = previous
+      if (isResource) restoreDeclarativeResourceSlot({ pluginId: id, previous: previousResourceSlot })
+      else slot.release = previous
       const activationSummary = safeErrorSummary(activationError)
       try {
         recordRuntimePluginRollback({
@@ -368,17 +399,14 @@ async function disableRuntimePluginOperation(id, { revokePermissions = false } =
   const plugin = getPlugin(id)
   const currentState = getRuntimePluginState(id)
   const runtime = getRuntimePlugin(id)
-  const ownsTransformerRuntime = hasActiveTransformerSlot(id)
+  const ownsControlledRuntime = hasActiveTransformerSlot(id)
   const permissionGrantPresent = revokePermissions
     ? hasRuntimePluginPermissionGrant(id)
     : false
   if (revokePermissions && !permissionGrantPresent) {
     throw serviceError('PLUGIN_PERMISSION_GRANT_NOT_FOUND', '插件没有可撤销的运行时授权', 404)
   }
-  if (!revokePermissions && !ownsTransformerRuntime && plugin && plugin.type !== 'transformer') {
-    throw serviceError('PLUGIN_RUNTIME_TYPE_UNSUPPORTED', '仅 transformer 插件支持运行时启停', 400)
-  }
-  if (!revokePermissions && runtime && !ownsTransformerRuntime) {
+  if (!revokePermissions && runtime && !ownsControlledRuntime) {
     throw serviceError('PLUGIN_RUNTIME_TYPE_UNSUPPORTED', '宿主 runtime 插件不可通过该端点停用', 400)
   }
   if (!plugin && !currentState && !runtime) {
@@ -391,7 +419,8 @@ async function disableRuntimePluginOperation(id, { revokePermissions = false } =
     : expectedState
   if (revokePermissions) revokeRuntimePluginPermissionGrant(id)
   try {
-    if (runtime && ownsTransformerRuntime) await unregisterPlugin(id)
+    if (runtime && ownsControlledRuntime) await unregisterPlugin(id)
+    if (hasActiveResourceSlot(id)) deactivateDeclarativeResourceSlot(id)
     const state = deactivateRuntimePluginRelease({
       pluginId: id,
       expectedActiveReleaseId: expectedState.activeReleaseId,
@@ -402,7 +431,7 @@ async function disableRuntimePluginOperation(id, { revokePermissions = false } =
     const summary = safeErrorSummary(error)
     const ownedRuntimeStillActive = currentState?.enabled === true
       && hasActiveTransformerSlot(id)
-      && getRuntimePlugin(id)?.state === 'active'
+      && (getRuntimePlugin(id)?.state === 'active' || hasActiveResourceSlot(id))
     const compensated = ownedRuntimeStillActive
       ? compensateRuntimePluginDisableFailure({
           pluginId: id,

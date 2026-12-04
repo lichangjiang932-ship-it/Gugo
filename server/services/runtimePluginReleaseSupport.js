@@ -9,8 +9,21 @@ import {
   getPluginDefinition,
   getRuntimePlugin,
   registerPluginDefinition,
+  registerRuntimePluginResetHook,
   unregisterPlugin,
 } from '../plugins/pluginRegistry.js'
+import { PLUGIN_TYPES } from '../plugins/pluginManifest.js'
+import {
+  _resetActiveResourceSlotsForTests,
+  activateDeclarativeResourceSlot,
+  deactivateDeclarativeResourceSlot,
+  getActiveResourceSlot,
+  hasActiveResourceSlot,
+  isDeclarativeResourcePluginType,
+  restoreDeclarativeResourceSlot,
+  swapDeclarativeResourceSlot,
+  validateDeclarativeResourceEntry,
+} from './runtimePluginResourceActivation.js'
 import {
   createDistributedPluginDefinition,
   distributedPluginFromDefinition,
@@ -43,6 +56,12 @@ const MAX_TRANSFORMER_SOURCE_BYTES = 512 * 1024
 const MAX_TRANSFORMER_INPUT_BYTES = 64 * 1024
 const TRANSFORMER_HEALTH_INPUT = null
 const activeTransformerSlots = new Map()
+const CONTROLLABLE_PLUGIN_TYPES = new Set(PLUGIN_TYPES)
+
+registerRuntimePluginResetHook(() => {
+  activeTransformerSlots.clear()
+  _resetActiveResourceSlotsForTests()
+})
 
 export function serviceError(code, message, statusCode) {
   const error = new Error(message)
@@ -191,7 +210,7 @@ function newReleaseCandidate(definition, source) {
     pluginId: plugin.id,
     sourceDigest: releaseDigest(source),
     source,
-    plugin: releasePluginSnapshotFromDefinition(definition),
+    plugin: releasePluginSnapshotFromDefinition(definition, { allowResource: true }),
     createdAt,
   }
 }
@@ -201,7 +220,7 @@ export function hydrateStoredRelease(row) {
   const verified = verifyRuntimePluginReleaseContentIdentity(row)
   const plugin = verified.plugin
   if (!plugin || typeof plugin !== 'object' || Array.isArray(plugin)
-    || plugin.id !== verified.pluginId || plugin.type !== 'transformer') {
+    || plugin.id !== verified.pluginId || !CONTROLLABLE_PLUGIN_TYPES.has(plugin.type)) {
     throw serviceError('PLUGIN_RELEASE_CORRUPT', '插件 Release 身份不匹配', 500)
   }
   return trustVerifiedRuntimePluginRelease(deepFreeze({
@@ -245,6 +264,20 @@ async function transformerHealthResult({ source, plugin }) {
   }
 }
 
+async function validateReleaseCandidate({ plugin, source }) {
+  if (isDeclarativeResourcePluginType(plugin.type)) {
+    return validateDeclarativeResourceEntry({ plugin, source })
+  }
+  try {
+    return await validateTransformer({
+      plugin: { source },
+      capabilities: plugin.capabilities || [],
+    })
+  } catch (error) {
+    return { ok: false, error: safeErrorSummary(error) }
+  }
+}
+
 export async function prepareTransformerRelease(definition, {
   validationErrorCode,
   permissionApproval = null,
@@ -257,15 +290,7 @@ export async function prepareTransformerRelease(definition, {
     permissionRequest,
     permissionApproval,
   )
-  let validation
-  try {
-    validation = await validateTransformer({
-      plugin: { source },
-      capabilities: plugin.capabilities || [],
-    })
-  } catch (error) {
-    validation = { ok: false, error: safeErrorSummary(error) }
-  }
+  const validation = await validateReleaseCandidate({ plugin, source })
   if (!validation.ok) {
     const error = serviceError(
       validationErrorCode,
@@ -280,7 +305,9 @@ export async function prepareTransformerRelease(definition, {
     throw error
   }
 
-  const health = await transformerHealthResult({ source, plugin })
+  const health = isDeclarativeResourcePluginType(plugin.type)
+    ? { ok: true }
+    : await transformerHealthResult({ source, plugin })
   if (!health.ok) {
     const error = serviceError(
       'PLUGIN_RELEASE_HEALTH_CHECK_FAILED',
@@ -300,6 +327,7 @@ export async function prepareTransformerRelease(definition, {
   })
   return Object.freeze({
     release,
+    validatedResource: isDeclarativeResourcePluginType(plugin.type) ? validation : null,
     permissionRequest,
     persistPermissionGrant: shouldPersistPermissionGrant,
   })
@@ -310,9 +338,9 @@ export async function assertStoredReleaseHealthy(release, { beforeHealth = null 
     throw serviceError('PLUGIN_RELEASE_NOT_HEALTHY', '插件 Release 未通过发布门禁', 500)
   }
   assertStoredPermissionGrant(release)
-  const validation = await validateTransformer({
-    plugin: { source: release.source },
-    capabilities: release.plugin.capabilities || [],
+  const validation = await validateReleaseCandidate({
+    plugin: release.plugin,
+    source: release.source,
   })
   if (!validation.ok) {
     throw serviceError(
@@ -322,6 +350,7 @@ export async function assertStoredReleaseHealthy(release, { beforeHealth = null 
     )
   }
   if (beforeHealth) beforeHealth()
+  if (isDeclarativeResourcePluginType(release.plugin.type)) return validation
   const health = await transformerHealthResult({ source: release.source, plugin: release.plugin })
   if (!health.ok) {
     throw serviceError(
@@ -330,6 +359,7 @@ export async function assertStoredReleaseHealthy(release, { beforeHealth = null 
       500,
     )
   }
+  return null
 }
 
 export function assertReleaseDependenciesAvailable(plugin) {
@@ -338,9 +368,20 @@ export function assertReleaseDependenciesAvailable(plugin) {
     apiVersion: PLUGIN_API_VERSION,
     resolveDependencyVersion: (dependencyId) => {
       const dependency = getRuntimePlugin(dependencyId)
-      return dependency?.state === 'active' ? dependency.version : null
+      if (dependency?.state === 'active') return dependency.version
+      return getActiveResourceSlot(dependencyId)?.release?.plugin?.version || null
     },
   })
+}
+
+export function requireControllablePluginDefinition(pluginId) {
+  const definition = getPluginDefinition(pluginId)
+  if (!definition) throw serviceError('PLUGIN_NOT_FOUND', '插件不存在', 404)
+  const plugin = distributedPluginFromDefinition(definition)
+  if (!CONTROLLABLE_PLUGIN_TYPES.has(plugin.type)) {
+    throw serviceError('PLUGIN_RUNTIME_TYPE_UNSUPPORTED', `不支持的插件类型：${plugin.type}`, 400)
+  }
+  return definition
 }
 
 export function requireTransformerPluginDefinition(pluginId) {
@@ -348,7 +389,7 @@ export function requireTransformerPluginDefinition(pluginId) {
   if (!definition) throw serviceError('PLUGIN_NOT_FOUND', '插件不存在', 404)
   const plugin = distributedPluginFromDefinition(definition)
   if (plugin.type !== 'transformer') {
-    throw serviceError('PLUGIN_RUNTIME_TYPE_UNSUPPORTED', '仅 transformer 插件支持运行时启停', 400)
+    throw serviceError('PLUGIN_RUNTIME_TYPE_UNSUPPORTED', '仅 transformer 插件支持沙箱执行', 400)
   }
   return definition
 }
@@ -360,8 +401,27 @@ function runtimeStateConflict() {
 export async function installTransformerRelease(release, {
   ownerUserId = null,
   resetDurableAgentEventSubscriptions = false,
+  validatedResource = null,
 } = {}) {
   const plugin = release.plugin
+  if (isDeclarativeResourcePluginType(plugin.type)) {
+    const existing = getRuntimePlugin(plugin.id)
+    if (existing) throw runtimeStateConflict()
+    const ownedSlot = getActiveResourceSlot(plugin.id)
+    if (ownedSlot?.release?.releaseId === release.releaseId) {
+      return Object.freeze({ runtime: null, slot: ownedSlot, installed: false, resource: true })
+    }
+    if (ownedSlot) throw runtimeStateConflict()
+    const validated = validatedResource || validateDeclarativeResourceEntry({
+      plugin,
+      source: release.source,
+    })
+    if (!validated.ok) {
+      throw serviceError('PLUGIN_ACTIVATION_VALIDATION_FAILED', validated.error || 'resource invalid', 400)
+    }
+    const slot = activateDeclarativeResourceSlot({ release, validated })
+    return Object.freeze({ runtime: null, slot, installed: true, resource: true })
+  }
   const durableIdentity = createRuntimePluginDurableIdentity(release)
   const existing = getRuntimePlugin(plugin.id)
   const ownedSlot = activeTransformerSlots.get(plugin.id)
@@ -410,17 +470,24 @@ export async function installTransformerRelease(release, {
 }
 
 export function getActiveTransformerSlot(pluginId) {
-  return activeTransformerSlots.get(pluginId) || null
+  return activeTransformerSlots.get(pluginId) || getActiveResourceSlot(pluginId) || null
 }
 
 export function hasActiveTransformerSlot(pluginId) {
-  return activeTransformerSlots.has(pluginId)
+  return activeTransformerSlots.has(pluginId) || hasActiveResourceSlot(pluginId)
 }
 
 export async function removeFailedInitialActivation(installation) {
   if (!installation?.installed) return
   const pluginId = installation.slot?.release?.pluginId
-  if (!pluginId || activeTransformerSlots.get(pluginId) !== installation.slot) return
+  if (!pluginId) return
+  if (installation.resource) {
+    if (getActiveResourceSlot(pluginId) === installation.slot) {
+      deactivateDeclarativeResourceSlot(pluginId)
+    }
+    return
+  }
+  if (activeTransformerSlots.get(pluginId) !== installation.slot) return
   try {
     if (getRuntimePlugin(pluginId)) await unregisterPlugin(pluginId)
   } catch {
@@ -429,4 +496,11 @@ export async function removeFailedInitialActivation(installation) {
   }
 }
 
-export { runtimeTransformerToolName }
+export {
+  deactivateDeclarativeResourceSlot,
+  hasActiveResourceSlot,
+  isDeclarativeResourcePluginType,
+  restoreDeclarativeResourceSlot,
+  runtimeTransformerToolName,
+  swapDeclarativeResourceSlot,
+}

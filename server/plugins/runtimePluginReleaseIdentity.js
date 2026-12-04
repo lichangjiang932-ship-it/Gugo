@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 
 import { normalizePluginManifest } from '../../shared/pluginManifest.js'
-import { PLUGIN_CAPABILITIES } from './pluginManifest.js'
+import { PLUGIN_CAPABILITIES, PLUGIN_TYPES } from './pluginManifest.js'
 
 export const RUNTIME_PLUGIN_RELEASE_DIGEST_VERSION = 1
 
@@ -13,6 +13,7 @@ const MAX_PLUGIN_SNAPSHOT_BYTES = 256 * 1024
 const MAX_SNAPSHOT_DEPTH = 32
 const MAX_SNAPSHOT_NODES = 4_096
 const allowedCapabilities = new Set(PLUGIN_CAPABILITIES)
+const allowedPluginTypes = new Set(PLUGIN_TYPES)
 
 function corruptRelease(reason) {
   const error = new Error(`插件 Release 内容身份校验失败：${reason}`)
@@ -96,7 +97,7 @@ function normalizedManifest(snapshot, pluginId) {
     if (error?.code === 'PLUGIN_RELEASE_CORRUPT') throw error
     throw corruptRelease(`清单规范化失败：${error?.message || String(error)}`)
   }
-  if (envelope.id !== pluginId || snapshot.type !== 'transformer') {
+  if (envelope.id !== pluginId || !allowedPluginTypes.has(snapshot.type)) {
     throw corruptRelease('插件身份或类型不匹配')
   }
   const capabilities = normalizeCapabilities(snapshot.capabilities)
@@ -109,11 +110,11 @@ function normalizedManifest(snapshot, pluginId) {
     || entry.startsWith('/')
     || /^[A-Za-z]:[\\/]/.test(entry)
     || entry.split(/[\\/]/).includes('..')
-    || !entry.endsWith('.js')
+    || (snapshot.type === 'transformer' && !entry.endsWith('.js'))
   )) throw corruptRelease('entry 无效')
   return Object.freeze({
     ...envelope,
-    type: 'transformer',
+    type: snapshot.type,
     ...(entry === undefined ? {} : { entry }),
     description,
     author,

@@ -67,6 +67,7 @@ const { createHttpCapabilityRegistry } = await import('../server/core/httpCapabi
 const { handlePluginRequest } = await import('../server/routes/pluginRoutes.js')
 const {
   restoreEnabledRuntimePlugins,
+  runRuntimePluginSandbox,
   runtimeTransformerToolName,
 } = await import('../server/services/runtimePluginControlService.js')
 const {
@@ -342,7 +343,11 @@ test('local installation owner can list runtime transformer inventory', async ()
   assert.equal(response.headers['cache-control'], 'private, no-store')
   assert.deepEqual(response.body.httpCapabilities, [])
   assert.deepEqual(response.body.httpCapabilityAudit, [])
-  assert.deepEqual(response.body.plugins.map((plugin) => plugin.id), ['integrity-transformer', 'test-transformer'])
+  assert.deepEqual(response.body.plugins.map((plugin) => plugin.id), [
+    'integrity-transformer',
+    'test-prompt',
+    'test-transformer',
+  ])
   const transformer = response.body.plugins.find((plugin) => plugin.id === 'test-transformer')
   const toolName = runtimeTransformerToolName('test-transformer')
   assert.equal(transformer.active, false)
@@ -1098,9 +1103,12 @@ for (const drift of [
       const inventory = await requestRuntime({ token: owner.token })
       assert.equal(inventory.status, 200)
       const stale = inventory.body.plugins.find((entry) => entry.id === pluginId)
-      assert.equal(stale.controllable, false)
+      assert.equal(stale.controllable, drift.kind === 'changed-type')
       assert.equal(stale.canRevokePermissions, true)
       assert.ok(stale.permissionGrant.grantedAt)
+      if (drift.kind === 'changed-type') {
+        assert.equal(stale.permissionGrant.granted, false)
+      }
 
       const revoked = await requestRuntime({
         url: `/api/plugins/runtime/${pluginId}/revoke-permissions`,
@@ -1108,7 +1116,7 @@ for (const drift of [
         method: 'POST',
       })
       assert.equal(revoked.status, 200)
-      assert.equal(revoked.body.plugin.controllable, false)
+      assert.equal(revoked.body.plugin.controllable, drift.kind === 'changed-type')
       assert.equal(revoked.body.plugin.canRevokePermissions, false)
       assert.equal(getRuntimePluginPermissionGrant(pluginId), null)
       assert.equal(getRuntimePlugin(pluginId), null)
@@ -2537,13 +2545,30 @@ test('restore isolates missing plugins, records the error, and continues', async
   assert.ok(getDynamicTool(runtimeTransformerToolName('test-transformer')))
 })
 
-test('runtime enable rejects non-transformer plugins', async () => {
+test('runtime enable supports declarative prompt-template plugins while run-sandbox stays transformer-only', async () => {
   const owner = localOwner()
-  const response = await requestRuntime({
+  const enabled = await requestRuntime({
     url: '/api/plugins/runtime/test-prompt/enable',
     token: owner.token,
     method: 'POST',
   })
-  assert.equal(response.status, 400)
-  assert.equal(response.body.error.code, 'PLUGIN_RUNTIME_TYPE_UNSUPPORTED')
+  assert.equal(enabled.status, 200)
+  assert.equal(enabled.body.plugin.type, 'prompt-template')
+  assert.equal(enabled.body.plugin.active, true)
+  assert.equal(enabled.body.plugin.enabled, true)
+  assert.equal(enabled.body.plugin.toolName, null)
+  assert.deepEqual(enabled.body.plugin.permissionGrant.permissions, ['runtime:resource:prompt-template'])
+
+  await assert.rejects(
+    () => runRuntimePluginSandbox('test-prompt', 'hello'),
+    (error) => error?.code === 'PLUGIN_RUNTIME_TYPE_UNSUPPORTED' && error?.statusCode === 400,
+  )
+
+  const disabled = await requestRuntime({
+    url: '/api/plugins/runtime/test-prompt/disable',
+    token: owner.token,
+    method: 'POST',
+  })
+  assert.equal(disabled.status, 200)
+  assert.equal(disabled.body.plugin.active, false)
 })

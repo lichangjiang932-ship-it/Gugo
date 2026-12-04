@@ -56,6 +56,10 @@ import {
   handleLocalPackageRequest,
   isLocalPluginPackageRoute,
 } from './localPluginPackageRoutes.js'
+import {
+  handleRemotePluginRegistryRequest,
+  isRemotePluginRegistryRoute,
+} from './remotePluginRegistryRoutes.js'
 import { authorizeRuntimeControl } from './pluginRouteAuthorization.js'
 import { assertOnlyFields, isPlainObject } from './pluginRouteValidation.js'
 
@@ -439,6 +443,14 @@ export async function handlePluginRequest(req, res, {
       url,
       env,
       service: localPluginPackageService,
+    })
+  }
+
+  if (isRemotePluginRegistryRoute(url)) {
+    return handleRemotePluginRegistryRequest(req, res, {
+      url,
+      env,
+      localPluginPackageService,
     })
   }
 

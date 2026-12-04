@@ -174,7 +174,11 @@ export function distributedPluginFromDefinition(definition) {
  * distribution source or trust class. Legacy snapshots without distribution
  * provenance remain loadable until a replacement Release records it.
  */
-export function assertReleaseDistributionMatchesDefinition(definition, releasePlugin) {
+export function assertReleaseDistributionMatchesDefinition(
+  definition,
+  releasePlugin,
+  { allowResource = false } = {},
+) {
   const verified = assertPluginDefinition(definition)
   const currentPlugin = distributedPluginFromDefinition(verified)
   const releaseSnapshot = snapshotPluginData(releasePlugin, {
@@ -186,9 +190,11 @@ export function assertReleaseDistributionMatchesDefinition(definition, releasePl
     rejectProxies: true,
   })
   const releasedPlugin = canonicalDistributedPlugin(releaseSnapshot)
+  const activationAllowed = verified.activation.kind === PLUGIN_ACTIVATION_KINDS.SANDBOX_TRANSFORMER
+    || (allowResource && verified.activation.kind === PLUGIN_ACTIVATION_KINDS.RESOURCE)
   if (releasedPlugin.id !== currentPlugin.id
     || releasedPlugin.type !== currentPlugin.type
-    || verified.activation.kind !== PLUGIN_ACTIVATION_KINDS.SANDBOX_TRANSFORMER) {
+    || !activationAllowed) {
     throw definitionError(
       'PLUGIN_RELEASE_DEFINITION_CONFLICT',
       'runtime plugin release does not match the authoritative plugin definition',
@@ -223,10 +229,25 @@ export function runtimeManifestFromPluginDefinition(definition) {
   })
 }
 
-export function releasePluginSnapshotFromDefinition(definition) {
+export function resourceRuntimeManifestFromPluginDefinition(definition) {
   const verified = assertPluginDefinition(definition)
   const plugin = distributedPluginFromDefinition(verified)
-  if (verified.activation.kind !== PLUGIN_ACTIVATION_KINDS.SANDBOX_TRANSFORMER) {
+  if (verified.activation.kind !== PLUGIN_ACTIVATION_KINDS.RESOURCE) {
+    return runtimeManifestFromPluginDefinition(verified)
+  }
+  const contribution = `${plugin.type}:${plugin.id}`
+  return normalizePluginManifest({
+    ...verified.manifest,
+    contributes: [...new Set([...verified.activation.effectiveContributes, contribution])],
+  })
+}
+
+export function releasePluginSnapshotFromDefinition(definition, { allowResource = false } = {}) {
+  const verified = assertPluginDefinition(definition)
+  const plugin = distributedPluginFromDefinition(verified)
+  const allowed = verified.activation.kind === PLUGIN_ACTIVATION_KINDS.SANDBOX_TRANSFORMER
+    || (allowResource && verified.activation.kind === PLUGIN_ACTIVATION_KINDS.RESOURCE)
+  if (!allowed) {
     throw definitionError(
       'PLUGIN_DEFINITION_NOT_EXECUTABLE',
       `plugin ${verified.manifest.id} does not produce a sandbox transformer release`,
