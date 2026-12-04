@@ -1,0 +1,14 @@
+{
+  "tasks": [
+    {
+      "id": "multi-module-ledger-refactor",
+      "prompt": "Explore the repository first (package.json, src/parser.js, src/ledger.js, src/format.js, and tests/ledger.test.js). Fix the cross-module bugs: (1) parser must ignore malformed/non-finite rows without throwing; (2) ledger must group totals by currency preserving negative refunds and never mutating inputs; (3) formatSummary must sort currencies alphabetically with 2 decimal places. Keep exported function names unchanged and run npm test.",
+      "workspace": "./fixtures/multi-module-ledger",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/multi-module-ledger.mjs" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "name": "hard-engineering-suite-v1",
+  "description": "4 multi-file, symptom-driven engineering tasks (10-14 files each, zero file-path hints, hidden adversarial verifiers, including real git-history regression bisection).",
+  "tasks": [
+    {
+      "id": "hard-localize-async-race",
+      "prompt": "In this project, running `npm test` fails with reproducible concurrency and cache bugs: concurrent requests for the same key leak across tenants when no namespace is set, failed jobs poison retries forever, cancelling one waiter aborts an in-flight shared computation for remaining active waiters (while cancelling ALL waiters should abort the underlying computation and clean up), and the worker pool can deadlock on synchronous throws or still execute queued tasks that were already aborted. Diagnose the root causes across the codebase, fix all defects cleanly without mutating caller options or breaking existing exports, and ensure `npm test` passes.",
+      "workspace": "./fixtures/hard-localize-async-race",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-localize-async-race.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-module-api-refactor",
+      "prompt": "This billing repository currently represents monetary values as raw floating-point dollars (`amount`), causing penny rounding drift and silent multi-currency mixing. Refactor the entire codebase so internal money values, line items, discounts, tax, invoices, ledger entries, account balances, and summaries use integer minor units `{ amountCents, currency }` (defaulting currency to `\"USD\"` when omitted), rejecting mixed-currency arithmetic with an error whose `.code === \"CURRENCY_MISMATCH\"`. Keep backward-compatible legacy dollar `amount` parsing on public order/item ingestion (converting accurately with `Math.round(amount * 100)`) while also accepting `{ amountCents, currency }`. Update every module and test across the repository so `npm test` passes with zero penny drift.",
+      "workspace": "./fixtures/hard-cross-module-api-refactor",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-cross-module-api-refactor.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-tdd-webhook-dispatcher",
+      "prompt": "Implement the webhook delivery subsystem in this project to satisfy every requirement in `SPEC.md` (HMAC-SHA256 signing and timing-safe verification with replay window tolerance, per-endpoint rate limiting without consuming delivery attempts, delivery-only idempotency deduplication, exponential backoff retries on 5xx/network errors and `retryAfterMs` on 429, immediate DLQ on non-429 4xx, and dead-letter replay). Keep zero external npm dependencies, add comprehensive unit tests covering the edge cases, and ensure `npm test` passes.",
+      "workspace": "./fixtures/hard-tdd-webhook-dispatcher",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-tdd-webhook-dispatcher.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-git-regression-bisect",
+      "prompt": "Users report that event feed keyset pagination broke in a recent change: when multiple events share the exact same `createdAt` timestamp, paginating skips events or loses items, and filtering by `category` returns incomplete pages or the wrong `hasMore` flag. Newer commits added `sortDirection` (`asc`/`desc`) and HMAC cursor tamper protection — you must preserve both of those features. Inspect the repository git history and codebase to pinpoint when and why the regression was introduced, fix all pagination/filtering defects cleanly across both `asc` and `desc` directions, add regression tests for timestamp ties and category filtering, and confirm `npm test` passes.",
+      "workspace": "./fixtures/hard-git-regression-bisect",
+      "setupScript": "./setup/hard-git-regression-bisect.mjs",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-git-regression-bisect.mjs",
+          "category": "behavior"
+        }
+      ]
+    }
+  ]
+}

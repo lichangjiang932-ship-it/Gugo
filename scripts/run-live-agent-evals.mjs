@@ -11,21 +11,42 @@ const MAX_TASKS = 100
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 const MAX_WORKSPACE_ENTRIES = 100_000
 const MODES = new Set(['normal', 'acceptEdits', 'plan', 'bypass'])
+const VERIFIER_CATEGORIES = new Set(['behavior', 'doc_wording'])
 const MAX_REPEAT = 5
 
 function inputError(message) {
   return Object.assign(new Error(message), { code: 'LIVE_EVAL_INPUT_INVALID' })
 }
 
+const TERMINAL_TYPES = new Set([
+  'turn.completed',
+  'turn.failed',
+  'turn.cancelled',
+  'turn.paused',
+  'turn.blocked',
+  'turn.interrupted',
+])
+
 function parseArgs(argv) {
-  const result = { dataset: '', output: '', baseline: '', keep: false, repeat: 1, allowFingerprintChange: false }
+  const result = {
+    dataset: '',
+    output: '',
+    baseline: '',
+    provider: '',
+    model: '',
+    keep: false,
+    repeat: 1,
+    allowFingerprintChange: false,
+  }
   for (let index = 0; index < argv.length; index += 1) {
     const value = String(argv[index])
     if (value === '--keep') { result.keep = true; continue }
     if (value === '--allow-fingerprint-change') { result.allowFingerprintChange = true; continue }
-    if (!['--dataset', '--output', '--baseline', '--repeat'].includes(value)) throw inputError(`Unknown option: ${value}`)
+    if (!['--dataset', '--output', '--baseline', '--repeat', '--provider', '--model'].includes(value)) {
+      throw inputError(`Unknown option: ${value}`)
+    }
     const next = String(argv[++index] || '').trim()
-    if (!next) throw inputError(`${value} requires a path`)
+    if (!next) throw inputError(`${value} requires a value`)
     if (value === '--repeat') {
       const parsed = Number(next)
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_REPEAT) {
@@ -56,12 +77,16 @@ function normalizeVerifier(value, taskId, datasetDirectory) {
   const args = script ? [script, ...declaredArgs] : declaredArgs
   const cwd = typeof value.cwd === 'string' ? value.cwd.trim() : ''
   const normalizedCwd = cwd ? path.normalize(cwd) : ''
+  const rawCategory = value.category === undefined ? 'behavior' : String(value.category || '').trim()
+  if (!VERIFIER_CATEGORIES.has(rawCategory)) {
+    throw inputError(`${taskId}: unsupported verifier category ${rawCategory || '<empty>'}`)
+  }
   const escapesWorkspace = normalizedCwd === '..' || normalizedCwd.startsWith(`..${path.sep}`)
   if (!command || args.length > 128 || path.isAbsolute(cwd) || escapesWorkspace
     || (script && !isInside(datasetDirectory, script))) {
     throw inputError(`${taskId}: invalid verifier command, script, or cwd`)
   }
-  return { command, args, cwd: normalizedCwd, ...(script ? { script } : {}) }
+  return { command, args, cwd: normalizedCwd, category: rawCategory, ...(script ? { script } : {}) }
 }
 
 function normalizeTask(value, datasetDirectory) {
@@ -78,8 +103,25 @@ function normalizeTask(value, datasetDirectory) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 6 * 60 * 60 * 1000) {
     throw inputError(`${id}: timeoutMs must be between 1000 and 21600000`)
   }
+  const expectedTerminals = value.expectedTerminals === undefined
+    ? null
+    : Array.isArray(value.expectedTerminals)
+      ? value.expectedTerminals.map((item) => String(item || '').trim()).filter(Boolean)
+      : null
+  if (value.expectedTerminals !== undefined) {
+    if (!expectedTerminals?.length || expectedTerminals.some((item) => !TERMINAL_TYPES.has(item))) {
+      throw inputError(`${id}: expectedTerminals must contain valid turn.* terminal types`)
+    }
+  }
+  const setupScriptRaw = typeof value.setupScript === 'string' ? value.setupScript.trim() : ''
+  const setupScript = setupScriptRaw ? path.resolve(datasetDirectory, setupScriptRaw) : ''
+  if (setupScript && !isInside(datasetDirectory, setupScript)) {
+    throw inputError(`${id}: setupScript must stay inside dataset directory`)
+  }
   return {
     id, prompt, source, mode, timeoutMs,
+    ...(setupScript ? { setupScript } : {}),
+    ...(expectedTerminals ? { expectedTerminals } : {}),
     verifiers: (Array.isArray(value.verify) ? value.verify : [])
       .map((item) => normalizeVerifier(item, id, datasetDirectory)),
   }
@@ -97,6 +139,12 @@ export async function loadLiveEvalDataset(datasetPath) {
   for (const task of tasks) {
     const stat = await fs.stat(task.source).catch(() => null)
     if (!stat?.isDirectory()) throw inputError(`${task.id}: workspace is not a directory`)
+    if (task.setupScript) {
+      const setupStat = await fs.lstat(task.setupScript).catch(() => null)
+      if (!setupStat?.isFile() || setupStat.isSymbolicLink()) {
+        throw inputError(`${task.id}: setupScript must be a regular non-symlink file`)
+      }
+    }
     for (const verifier of task.verifiers) {
       if (!verifier.script) continue
       const scriptStat = await fs.lstat(verifier.script).catch(() => null)
@@ -177,8 +225,27 @@ function terminalEvent(events) {
 function evaluationMetrics(events, terminal, verifications) {
   const started = events.find((event) => event?.type === 'turn.started')?.payload || {}
   const toolEvents = events.filter((event) => event?.type === 'tool.call')
+  const toolCompletedEvents = events.filter((event) => event?.type === 'tool.completed')
+  const toolFailures = toolCompletedEvents.filter((event) => event?.payload?.ok === false || Boolean(event?.payload?.failure)).length
+  const wireEvents = events.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'wire_prepared')
+  const wirePrefixChanges = wireEvents.filter((event) => event?.payload?.wireDiagnostics?.prefixChanged === true).length
+  const wireToolSchemaChanges = wireEvents.filter((event) => event?.payload?.wireDiagnostics?.toolsChanged === true).length
   const toolNames = [...new Set(toolEvents.map((event) => String(event?.payload?.name || '').trim()).filter(Boolean))].sort()
   const verifierFailed = verifications.some((verification) => verification.passed !== true)
+  const usage = terminal?.payload?.turnModelUsage || terminal?.payload?.usage || null
+  const promptTokens = Number.isFinite(Number(usage?.promptTokens)) ? Number(usage.promptTokens) : null
+  const completionTokens = Number.isFinite(Number(usage?.completionTokens)) ? Number(usage.completionTokens) : null
+  const cacheHitTokens = Number.isFinite(Number(usage?.cacheHitTokens)) ? Number(usage.cacheHitTokens) : null
+  const cacheCreationTokens = Number.isFinite(Number(usage?.cacheCreationTokens)) ? Number(usage.cacheCreationTokens) : null
+  const firstModelStart = events.find((event) => event?.type === 'model.phase' && event?.payload?.phase === 'started')
+  const firstSignal = events.find((event) => (
+    event?.type === 'assistant.delta'
+    || event?.type === 'reasoning.delta'
+    || event?.type === 'tool.call'
+  ))
+  const firstTokenMs = Number.isFinite(Number(firstModelStart?.createdAt)) && Number.isFinite(Number(firstSignal?.createdAt))
+    ? Math.max(0, Number(firstSignal.createdAt) - Number(firstModelStart.createdAt))
+    : null
   return {
     modelName: started.modelName || started.model || null,
     modelProviderId: started.modelProviderId || null,
@@ -187,10 +254,18 @@ function evaluationMetrics(events, terminal, verifications) {
     modelFailures: events.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'failed').length,
     modelFailovers: events.filter((event) => event?.type === 'model.failover').length,
     toolCalls: toolEvents.length,
+    toolFailures,
     toolNames,
+    wirePrefixChanges,
+    wireToolSchemaChanges,
+    ...(promptTokens !== null ? { promptTokens } : {}),
+    ...(completionTokens !== null ? { completionTokens } : {}),
+    ...(cacheHitTokens !== null ? { cacheHitTokens } : {}),
+    ...(cacheCreationTokens !== null ? { cacheCreationTokens } : {}),
+    ...(firstTokenMs !== null ? { firstTokenMs } : {}),
     approvalRequests: events.filter((event) => event?.type === 'approval.required').length,
     turnAttempts: events.filter((event) => event?.type === 'turn.attempt').length,
-    usage: terminal?.payload?.turnModelUsage || terminal?.payload?.usage || null,
+    usage,
     falseCompletion: terminal?.type === 'turn.completed' && verifierFailed,
   }
 }
@@ -209,7 +284,11 @@ export async function datasetFingerprint(dataset) {
   hash.update(await fs.readFile(dataset.path))
   for (const task of dataset.tasks) {
     hash.update(`task:${task.id}:${task.mode}:${task.timeoutMs}\0`)
+    if (task.setupScript) scriptFiles.push(task.setupScript)
     for (const verifier of task.verifiers) {
+      if (verifier.category && verifier.category !== 'behavior') {
+        hash.update(`category:${task.id}:${verifier.category}\0`)
+      }
       if (verifier.script) {
         scriptFiles.push(verifier.script)
         continue
@@ -309,38 +388,66 @@ function runMetrics(runs = []) {
   }
 }
 
-async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, keep }) {
+async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, keep, provider = '', model = '' }) {
   const workspace = path.join(runRoot, task.id, `attempt-${attempt}`, 'workspace')
   const dataRoot = path.join(runRoot, task.id, `attempt-${attempt}`, 'data')
   await fs.mkdir(path.dirname(workspace), { recursive: true })
   await assertWorkspaceCopySafe(task.source)
   await fs.cp(task.source, workspace, { recursive: true, force: false, errorOnExist: true })
   await fs.mkdir(dataRoot, { recursive: true })
+  if (task.setupScript) {
+    const setupOutcome = await runProcess(processCommand, [task.setupScript], {
+      cwd: workspace,
+      env,
+      timeoutMs: Math.min(task.timeoutMs, 60_000),
+    })
+    if (setupOutcome.code !== 0 || setupOutcome.timedOut) {
+      throw new Error(`${task.id}: setupScript failed (code=${setupOutcome.code}): ${setupOutcome.stderr || setupOutcome.stdout}`)
+    }
+  }
   const startedAt = Date.now()
-  const execution = await runProcess(processCommand, [
+  const cliArgs = [
     cli, 'run', '--cwd', workspace, '--mode', task.mode,
+    ...(provider ? ['--provider', provider] : []),
+    ...(model ? ['--model', model] : []),
     '--timeout', String(task.timeoutMs), '--output', 'jsonl', '--', task.prompt,
-  ], {
+  ]
+  const execution = await runProcess(processCommand, cliArgs, {
     cwd: workspace,
     timeoutMs: task.timeoutMs + 10_000,
-    env: { ...env, APP_DATA_DIR: dataRoot, GUGO_LOAD_DOTENV: '0' },
+    env: { ...env, APP_DATA_DIR: dataRoot, GUGO_HOME: env.GUGO_HOME || dataRoot, GUGO_LOAD_DOTENV: '0' },
   })
   const events = jsonlEvents(execution.stdout)
   const terminal = terminalEvent(events)
   const verifications = []
-  if (execution.code === 0 && terminal?.type === 'turn.completed') {
+  const allowedTerminals = Array.isArray(task.expectedTerminals) && task.expectedTerminals.length > 0
+    ? task.expectedTerminals
+    : null
+  const completedCleanly = allowedTerminals
+    ? (!execution.timedOut && allowedTerminals.includes(String(terminal?.type || '')))
+    : (execution.code === 0 && terminal?.type === 'turn.completed')
+  if (completedCleanly) {
     for (const verifier of task.verifiers) {
       const cwd = verifier.cwd ? path.resolve(workspace, verifier.cwd) : workspace
       if (!isInside(workspace, cwd)) throw inputError(`${task.id}: verifier cwd escapes the copied workspace`)
       const outcome = await runProcess(verifier.command, verifier.args, { cwd, env, timeoutMs: task.timeoutMs })
       verifications.push({ ...verifier, ...outcome, passed: outcome.code === 0 && !outcome.timedOut })
-      if (!verifications.at(-1).passed) break
     }
   }
-  const passed = execution.code === 0 && terminal?.type === 'turn.completed'
+  const passed = completedCleanly
     && verifications.length === task.verifiers.length && verifications.every((item) => item.passed)
+  const expectedBehaviorCount = task.verifiers.filter((item) => item.category !== 'doc_wording').length
+  const expectedDocCount = task.verifiers.filter((item) => item.category === 'doc_wording').length
+  const behaviorVerifications = verifications.filter((item) => item.category !== 'doc_wording')
+  const docVerifications = verifications.filter((item) => item.category === 'doc_wording')
+  const behaviorPassed = completedCleanly
+    && behaviorVerifications.length === expectedBehaviorCount
+    && behaviorVerifications.every((item) => item.passed)
+  const docWordingPassed = expectedDocCount > 0
+    ? (completedCleanly && docVerifications.length === expectedDocCount && docVerifications.every((item) => item.passed))
+    : null
   return {
-    id: task.id, passed, durationMs: Date.now() - startedAt,
+    id: task.id, passed, behaviorPassed, docWordingPassed, durationMs: Date.now() - startedAt,
     terminalType: terminal?.type || null,
     execution: { code: execution.code, signal: execution.signal, timedOut: execution.timedOut,
       stdout: execution.stdout, stderr: execution.stderr, error: execution.error },
@@ -356,15 +463,22 @@ async function runTaskRepeated(task, options) {
     runs.push(await runTaskOnce(task, { ...options, attempt }))
   }
   const passedRuns = runs.filter((run) => run.passed).length
+  const behaviorPassedRuns = runs.filter((run) => run.behaviorPassed).length
+  const hasDocVerifiers = runs.some((run) => run.docWordingPassed !== null)
+  const docWordingPassed = hasDocVerifiers ? runs.every((run) => run.docWordingPassed === true) : null
   return {
     ...runs[0],
     runs,
     repeat: options.repeat,
     passedRuns,
+    behaviorPassedRuns,
     passRate: passedRuns / options.repeat,
+    behaviorPassRate: behaviorPassedRuns / options.repeat,
     // Strict: a task only counts as passing when every repetition passed, so a
     // flaky model cannot be certified by one lucky run.
     passed: passedRuns === options.repeat,
+    behaviorPassed: behaviorPassedRuns === options.repeat,
+    docWordingPassed,
   }
 }
 
@@ -372,6 +486,8 @@ export async function runLiveEvaluation({
   datasetPath,
   outputPath = '',
   baselinePath = '',
+  provider = '',
+  model = '',
   repeat = 1,
   allowFingerprintChange = false,
   keep = false,
@@ -391,7 +507,7 @@ export async function runLiveEvaluation({
   try {
     for (const task of dataset.tasks) {
       results.push(await runTaskRepeated(task, {
-        runRoot, repeat: boundedRepeat, cli, processCommand, env, keep,
+        runRoot, repeat: boundedRepeat, cli, processCommand, env, keep, provider, model,
       }))
     }
     const report = {
@@ -428,6 +544,8 @@ async function main() {
     datasetPath: args.dataset,
     outputPath: args.output,
     baselinePath: args.baseline,
+    provider: args.provider,
+    model: args.model,
     repeat: args.repeat,
     allowFingerprintChange: args.allowFingerprintChange,
     keep: args.keep,
@@ -438,9 +556,10 @@ async function main() {
     process.stderr.write(`\n${renderComparisonTable(report.comparison)}\n`)
   } else if (report.summary) {
     const { summary } = report
-    process.stderr.write(`\n[live-eval] success ${summary.successRate}  pass@1 ${summary.passAt1}  `
-      + `pass@k ${summary.passAtK}  false-completion ${summary.falseCompletionRate}  `
-      + `(tasks ${summary.totalTasks}, strict ${summary.strictPassed})\n`)
+    process.stderr.write(`\n[live-eval] success ${summary.successRate}  behavior ${summary.behaviorSuccessRate}  `
+      + `pass@1 ${summary.passAt1}  pass@k ${summary.passAtK}  false-completion ${summary.falseCompletionRate}  `
+      + `(tasks ${summary.totalTasks}, strict ${summary.strictPassed}, behavior ${summary.behaviorStrictPassed}, `
+      + `doc-only-fail ${summary.docWordingOnlyFailures})\n`)
   }
   if (report.failed > 0
     || report.baseline?.status === 'regressed'

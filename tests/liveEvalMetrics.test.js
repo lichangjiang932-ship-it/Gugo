@@ -138,3 +138,98 @@ test('renderComparisonTable prints rates as percentages and a verdict line', () 
   assert.match(text, /100\.0%/)
   assert.match(text, /status: ok/)
 })
+
+test('aggregateLiveEval computes cacheHitRate, toolFailureRate, wire churn, and token/TTFT means', () => {
+  const report = {
+    results: [
+      result('A', [
+        run({
+          durationMs: 1200,
+          metrics: {
+            toolCalls: 4,
+            toolFailures: 1,
+            modelRequests: 2,
+            approvalRequests: 0,
+            wirePrefixChanges: 1,
+            wireToolSchemaChanges: 0,
+            promptTokens: 1000,
+            completionTokens: 200,
+            cacheHitTokens: 800,
+            firstTokenMs: 320,
+            falseCompletion: false,
+          },
+        }),
+        run({
+          durationMs: 800,
+          metrics: {
+            toolCalls: 6,
+            toolFailures: 0,
+            modelRequests: 2,
+            approvalRequests: 0,
+            wirePrefixChanges: 0,
+            wireToolSchemaChanges: 1,
+            promptTokens: 3000,
+            completionTokens: 400,
+            cacheHitTokens: 2400,
+            firstTokenMs: 280,
+            falseCompletion: false,
+          },
+        }),
+      ]),
+    ],
+  }
+  const aggregate = aggregateLiveEval(report)
+  assert.equal(aggregate.toolFailureRate, 0.1)
+  assert.equal(aggregate.cacheMeasuredRuns, 2)
+  assert.equal(aggregate.cacheHitRate, 0.8)
+  assert.equal(aggregate.totalWirePrefixChanges, 1)
+  assert.equal(aggregate.totalWireToolSchemaChanges, 1)
+  assert.equal(aggregate.meanPromptTokens, 2000)
+  assert.equal(aggregate.meanCompletionTokens, 300)
+  assert.equal(aggregate.meanFirstTokenMs, 300)
+
+  const comparison = liveEvalComparison(report, { results: [result('A', [run()])] })
+  const cacheRow = comparison.rows.find((row) => row.metric === 'cache_hit_rate')
+  const toolFailRow = comparison.rows.find((row) => row.metric === 'tool_failure_rate')
+  const prefixRow = comparison.rows.find((row) => row.metric === 'wire_prefix_changes')
+  assert.equal(cacheRow.after, 0.8)
+  assert.equal(toolFailRow.after, 0.1)
+  assert.equal(prefixRow.after, 1)
+})
+
+test('aggregateLiveEval separates behavior success from doc-wording-only failures', () => {
+  const report = {
+    results: [
+      result('code-and-doc-pass', [run({ passed: true, behaviorPassed: true, docWordingPassed: true })], {
+        behaviorPassed: true,
+        docWordingPassed: true,
+      }),
+      result('doc-wording-only-fail', [run({ passed: false, behaviorPassed: true, docWordingPassed: false })], {
+        passed: false,
+        behaviorPassed: true,
+        docWordingPassed: false,
+      }),
+      result('behavior-fail', [run({ passed: false, behaviorPassed: false, docWordingPassed: true })], {
+        passed: false,
+        behaviorPassed: false,
+        docWordingPassed: true,
+      }),
+    ],
+  }
+  const aggregate = aggregateLiveEval(report)
+  assert.equal(aggregate.strictPassed, 1)
+  assert.equal(aggregate.behaviorStrictPassed, 2)
+  assert.equal(aggregate.docWordingOnlyFailures, 1)
+  assert.equal(aggregate.successRate, 1 / 3)
+  assert.equal(aggregate.behaviorSuccessRate, 2 / 3)
+  assert.equal(aggregate.behaviorPassAt1, 2 / 3)
+  assert.equal(aggregate.behaviorPassAtK, 2 / 3)
+
+  const comparison = liveEvalComparison(report, { results: [result('legacy', [run()])] })
+  const behaviorRow = comparison.rows.find((row) => row.metric === 'behavior_success_rate')
+  const docOnlyRow = comparison.rows.find((row) => row.metric === 'doc_wording_only_failures')
+  assert.equal(behaviorRow.before, 1)
+  assert.equal(behaviorRow.after, Number((2 / 3).toFixed(4)))
+  assert.equal(docOnlyRow.before, 0)
+  assert.equal(docOnlyRow.after, 1)
+})

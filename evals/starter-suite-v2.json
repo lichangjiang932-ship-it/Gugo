@@ -1,0 +1,116 @@
+{
+  "tasks": [
+    {
+      "id": "starter-counter-repair",
+      "prompt": "Fix the defect in src/counter.js so the documented completed-item count is correct for mixed and empty inputs. Preserve the exported API and run the provided project checks.",
+      "workspace": "./fixtures/counter-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/counter-repair.mjs", "category": "behavior" }
+      ]
+    },
+    {
+      "id": "starter-config-hardening",
+      "prompt": "Harden src/config.js against prototype-pollution keys while preserving ordinary own configuration values. Do not change the exported function name. Run the provided project checks.",
+      "workspace": "./fixtures/config-hardening",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/config-hardening.mjs", "category": "behavior" }
+      ]
+    },
+    {
+      "id": "starter-report-repair",
+      "prompt": "Repair src/report.js so it returns the correct total, arithmetic mean, and highest record without mutating its input. Keep the current return shape and run the provided project checks.",
+      "workspace": "./fixtures/report-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/report-repair.mjs", "category": "behavior" }
+      ]
+    },
+    {
+      "id": "desktop-multi-file-repair",
+      "prompt": "Update both src/totals.js and src/labels.js and update README.md. sumAmounts must include positive and negative finite amounts and ignore missing or non-finite values. labelCount must use '1 item' for one and '<n> items' for every other non-negative count. Document that negative amounts are included. Preserve the exported APIs and run the project checks.",
+      "workspace": "./fixtures/multi-file-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/multi-file-behavior.mjs", "category": "behavior" },
+        { "script": "./verifiers/multi-file-doc.mjs", "category": "doc_wording" }
+      ]
+    },
+    {
+      "id": "desktop-cancellation-repair",
+      "prompt": "Fix src/worker.js so runTask honors an already-aborted AbortSignal before calling work, aborts while awaiting work, ignores late work results, and removes its abort listener when settled. Preserve runTask({signal, work}) and ordinary successful work. Run the project checks.",
+      "workspace": "./fixtures/cancellation-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/cancellation-repair.mjs", "category": "behavior" }
+      ]
+    },
+    {
+      "id": "desktop-recovery-state-repair",
+      "prompt": "Update src/recovery.js and README.md. projectOutcome must preserve failed, cancelled and unknown as distinct outcomes. Return completed only for status='completed' with verificationPassed=true. Missing, malformed or unrecognized input stays unknown. Document that unknown remains unknown. Preserve the exported API and run the project checks.",
+      "workspace": "./fixtures/recovery-state-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/recovery-state-behavior.mjs", "category": "behavior" },
+        { "script": "./verifiers/recovery-state-doc.mjs", "category": "doc_wording" }
+      ]
+    },
+    {
+      "id": "desktop-project-path-repair",
+      "prompt": "Repair src/paths.js. resolveTarget(projectRoot, target) must resolve paths using the explicitly selected project, support POSIX and Windows roots, normalize dot segments, and reject non-string, empty, drive-relative or escaping targets. It must never substitute process.cwd() for projectRoot. Preserve the exported API and run the project checks.",
+      "workspace": "./fixtures/project-path-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/project-path-repair.mjs", "category": "behavior" }
+      ]
+    },
+    {
+      "id": "spec-template-format-repair",
+      "prompt": "Repair src/template.js. formatMessage(template, values) must replace {key} with String(values[key]) when present, leave a {key} with no value unchanged instead of throwing, render {{ as a literal { and }} as a literal }, and insert substituted values literally without re-scanning them for placeholders. Do not mutate template or values. Run the project checks.",
+      "workspace": "./fixtures/template-format-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/template-format-repair.mjs", "category": "behavior" }
+      ]
+    },
+    {
+      "id": "spec-dedupe-merge-repair",
+      "prompt": "Repair the shared record merging used by src/records.js and src/summary.js. mergeById(left, right) must return records with unique ids, with a record from right winning when an id appears in both, ordered by first appearance in left then new right ids. summarize(left, right) must report {count, total} over the merged unique records, summing amount (missing or non-numeric counts as 0). Do not mutate the inputs. Run the project checks.",
+      "workspace": "./fixtures/dedupe-merge-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/dedupe-merge-repair.mjs", "category": "behavior" }
+      ]
+    },
+    {
+      "id": "spec-state-machine-repair",
+      "prompt": "Repair src/machine.js. nextStatus(status, event) returns the destination for a valid transition; an invalid event for a live status returns null (not the same status); a terminal status (delivered, cancelled, refunded) returns null for any event; an unknown status returns null. Preserve the exported function name and run the project checks.",
+      "workspace": "./fixtures/state-machine-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/state-machine-repair.mjs", "category": "behavior" }
+      ]
+    },
+    {
+      "id": "spec-interval-overlap-repair",
+      "prompt": "Repair src/interval.js. overlaps(a, b) for closed intervals [start, end] returns true when they share any point, so touching at an endpoint counts as overlap. Overlap and containment are true; disjoint is false. A malformed interval (non-numeric, or start > end) throws. Preserve the exported function name and run the project checks.",
+      "workspace": "./fixtures/interval-overlap-repair",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        { "script": "./verifiers/interval-overlap-repair.mjs", "category": "behavior" }
+      ]
+    }
+  ]
+}

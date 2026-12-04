@@ -14,17 +14,32 @@ const EMPTY_AGGREGATE = Object.freeze({
   totalTasks: 0,
   strictPassed: 0,
   anyPassed: 0,
+  behaviorStrictPassed: 0,
+  behaviorAnyPassed: 0,
   totalRuns: 0,
   passedRuns: 0,
+  behaviorPassedRuns: 0,
+  docWordingOnlyFailures: 0,
   falseCompletionRuns: 0,
   successRate: 0,
+  behaviorSuccessRate: 0,
   passAt1: 0,
+  behaviorPassAt1: 0,
   passAtK: 0,
+  behaviorPassAtK: 0,
   falseCompletionRate: 0,
+  toolFailureRate: 0,
+  cacheHitRate: 0,
+  cacheMeasuredRuns: 0,
+  totalWirePrefixChanges: 0,
+  totalWireToolSchemaChanges: 0,
   meanDurationMs: 0,
+  meanFirstTokenMs: 0,
   meanToolCalls: 0,
   meanModelRequests: 0,
   meanApprovalRequests: 0,
+  meanPromptTokens: 0,
+  meanCompletionTokens: 0,
   byTerminalType: Object.freeze({}),
 })
 
@@ -53,29 +68,74 @@ export function aggregateLiveEval(report) {
 
   let strictPassed = 0
   let anyPassed = 0
+  let behaviorStrictPassed = 0
+  let behaviorAnyPassed = 0
   let totalRuns = 0
   let passedRuns = 0
+  let behaviorPassedRuns = 0
+  let docWordingOnlyFailures = 0
   let falseCompletionRuns = 0
+  let totalToolCalls = 0
+  let totalToolFailures = 0
+  let totalWirePrefixChanges = 0
+  let totalWireToolSchemaChanges = 0
+  let totalCacheHitTokens = 0
+  let totalCacheMeasuredPromptTokens = 0
+  let cacheMeasuredRuns = 0
   const durations = []
+  const firstTokenMs = []
   const toolCalls = []
   const modelRequests = []
   const approvalRequests = []
+  const promptTokens = []
+  const completionTokens = []
   const byTerminalType = {}
 
   for (const result of results) {
     const runs = Array.isArray(result?.runs) && result.runs.length > 0 ? result.runs : [result]
     const runPassed = runs.filter((run) => run?.passed === true).length
+    const runBehaviorPassedCount = runs.filter((run) => (
+      run?.behaviorPassed === undefined ? run?.passed === true : run.behaviorPassed === true
+    )).length
+    const resultBehaviorPassed = result?.behaviorPassed === undefined
+      ? result?.passed === true
+      : result.behaviorPassed === true
     totalRuns += runs.length
     passedRuns += runPassed
+    behaviorPassedRuns += runBehaviorPassedCount
     if (result?.passed === true) strictPassed += 1
     if (runPassed > 0) anyPassed += 1
+    if (resultBehaviorPassed) behaviorStrictPassed += 1
+    if (runBehaviorPassedCount > 0) behaviorAnyPassed += 1
     for (const run of runs) {
+      const runBehaviorPassed = run?.behaviorPassed === undefined ? run?.passed === true : run.behaviorPassed === true
+      if (runBehaviorPassed && run?.passed !== true) docWordingOnlyFailures += 1
       if (run?.metrics?.falseCompletion === true) falseCompletionRuns += 1
       if (Number.isFinite(Number(run?.durationMs))) durations.push(Number(run.durationMs))
       const metrics = run?.metrics || {}
-      toolCalls.push(Number(metrics.toolCalls) || 0)
+      const calls = Number(metrics.toolCalls) || 0
+      toolCalls.push(calls)
+      totalToolCalls += calls
+      totalToolFailures += Number(metrics.toolFailures) || 0
+      totalWirePrefixChanges += Number(metrics.wirePrefixChanges) || 0
+      totalWireToolSchemaChanges += Number(metrics.wireToolSchemaChanges) || 0
       modelRequests.push(Number(metrics.modelRequests) || 0)
       approvalRequests.push(Number(metrics.approvalRequests) || 0)
+      if (Number.isFinite(Number(metrics.firstTokenMs))) firstTokenMs.push(Number(metrics.firstTokenMs))
+      const usagePrompt = metrics.promptTokens ?? metrics.usage?.promptTokens
+      const usageCompletion = metrics.completionTokens ?? metrics.usage?.completionTokens
+      const usageCacheHit = metrics.cacheHitTokens ?? metrics.usage?.cacheHitTokens
+      if (usagePrompt !== null && usagePrompt !== undefined && Number.isFinite(Number(usagePrompt))) {
+        promptTokens.push(Number(usagePrompt))
+        if (usageCacheHit !== null && usageCacheHit !== undefined && Number.isFinite(Number(usageCacheHit))) {
+          cacheMeasuredRuns += 1
+          totalCacheMeasuredPromptTokens += Number(usagePrompt)
+          totalCacheHitTokens += Number(usageCacheHit)
+        }
+      }
+      if (usageCompletion !== null && usageCompletion !== undefined && Number.isFinite(Number(usageCompletion))) {
+        completionTokens.push(Number(usageCompletion))
+      }
       const terminal = String(result?.terminalType || 'unknown')
       byTerminalType[terminal] = (byTerminalType[terminal] || 0) + 1
     }
@@ -85,17 +145,32 @@ export function aggregateLiveEval(report) {
     totalTasks: results.length,
     strictPassed,
     anyPassed,
+    behaviorStrictPassed,
+    behaviorAnyPassed,
     totalRuns,
     passedRuns,
+    behaviorPassedRuns,
+    docWordingOnlyFailures,
     falseCompletionRuns,
     successRate: safeRate(strictPassed, results.length),
+    behaviorSuccessRate: safeRate(behaviorStrictPassed, results.length),
     passAt1: safeRate(passedRuns, totalRuns),
+    behaviorPassAt1: safeRate(behaviorPassedRuns, totalRuns),
     passAtK: safeRate(anyPassed, results.length),
+    behaviorPassAtK: safeRate(behaviorAnyPassed, results.length),
     falseCompletionRate: safeRate(falseCompletionRuns, totalRuns),
+    toolFailureRate: safeRate(totalToolFailures, totalToolCalls),
+    cacheHitRate: safeRate(totalCacheHitTokens, totalCacheMeasuredPromptTokens),
+    cacheMeasuredRuns,
+    totalWirePrefixChanges,
+    totalWireToolSchemaChanges,
     meanDurationMs: Math.round(mean(durations)),
+    meanFirstTokenMs: Math.round(mean(firstTokenMs)),
     meanToolCalls: Number(mean(toolCalls).toFixed(2)),
     meanModelRequests: Number(mean(modelRequests).toFixed(2)),
     meanApprovalRequests: Number(mean(approvalRequests).toFixed(2)),
+    meanPromptTokens: Math.round(mean(promptTokens)),
+    meanCompletionTokens: Math.round(mean(completionTokens)),
     byTerminalType,
   }
 }
@@ -133,11 +208,17 @@ export function liveEvalComparison(current, baseline, compareResult = null) {
   const before = aggregateLiveEval(baseline)
   const rows = [
     rateRow('success_rate (strict)', before.successRate, after.successRate),
+    rateRow('behavior_success_rate', before.behaviorSuccessRate, after.behaviorSuccessRate),
     rateRow('pass@1', before.passAt1, after.passAt1),
     rateRow('pass@k (≥1)', before.passAtK, after.passAtK),
     rateRow('false_completion_rate', before.falseCompletionRate, after.falseCompletionRate),
+    numberRow('doc_wording_only_failures', before.docWordingOnlyFailures, after.docWordingOnlyFailures),
+    rateRow('tool_failure_rate', before.toolFailureRate, after.toolFailureRate),
+    rateRow('cache_hit_rate', before.cacheHitRate, after.cacheHitRate),
     numberRow('tasks', before.totalTasks, after.totalTasks),
     numberRow('mean_tool_calls', before.meanToolCalls, after.meanToolCalls),
+    numberRow('wire_prefix_changes', before.totalWirePrefixChanges, after.totalWirePrefixChanges),
+    numberRow('mean_prompt_tokens', before.meanPromptTokens, after.meanPromptTokens),
     numberRow('mean_duration_ms', before.meanDurationMs, after.meanDurationMs),
   ]
   return {

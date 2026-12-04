@@ -1,0 +1,8 @@
+{
+  "name": "hard-tdd-webhook-dispatcher",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/dispatcher.test.js"
+  }
+}

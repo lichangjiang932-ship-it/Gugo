@@ -98,7 +98,12 @@ test('live eval runs in an isolated workspace and requires deterministic verifie
       modelFailures: 0,
       modelFailovers: 0,
       toolCalls: 1,
+      toolFailures: 0,
       toolNames: ['write_file'],
+      wirePrefixChanges: 0,
+      wireToolSchemaChanges: 0,
+      promptTokens: 10,
+      completionTokens: 5,
       approvalRequests: 0,
       turnAttempts: 0,
       usage: { promptTokens: 10, completionTokens: 5 },
@@ -236,5 +241,108 @@ test('a recorded baseline is attached to the report and flags drift', async () =
     assert.equal(regressed.baseline.regressions[0].id, 'fixture-task')
   } finally {
     await fs.rm(value.root, { recursive: true, force: true })
+  }
+})
+
+test('live eval runs behavior and doc_wording verifiers independently and reports separate rates', async () => {
+  const value = await fixture()
+  try {
+    const docVerifier = path.join(value.root, 'verify-doc.mjs')
+    await fs.writeFile(docVerifier, 'process.exitCode = 1\n')
+    await fs.writeFile(value.dataset, JSON.stringify({ tasks: [{
+      id: 'split-task',
+      prompt: 'Create result.txt and update docs.',
+      workspace: './fixture',
+      mode: 'bypass',
+      timeoutMs: 10_000,
+      verify: [
+        { command: process.execPath, args: [value.verifier], category: 'behavior' },
+        { command: process.execPath, args: [docVerifier], category: 'doc_wording' },
+      ],
+    }] }))
+    const report = await runLiveEvaluation({
+      datasetPath: value.dataset,
+      cliPath: value.cli,
+      env: { ...process.env, GUGO_LIVE_EVAL: '1' },
+    })
+    assert.equal(report.passed, 0)
+    assert.equal(report.results[0].passed, false)
+    assert.equal(report.results[0].behaviorPassed, true)
+    assert.equal(report.results[0].docWordingPassed, false)
+    assert.equal(report.results[0].verifications.length, 2)
+    assert.equal(report.results[0].verifications[0].category, 'behavior')
+    assert.equal(report.results[0].verifications[0].passed, true)
+    assert.equal(report.results[0].verifications[1].category, 'doc_wording')
+    assert.equal(report.results[0].verifications[1].passed, false)
+    assert.equal(report.summary.successRate, 0)
+    assert.equal(report.summary.behaviorSuccessRate, 1)
+    assert.equal(report.summary.docWordingOnlyFailures, 1)
+
+    await fs.writeFile(value.dataset, JSON.stringify({ tasks: [{
+      id: 'bad-category',
+      prompt: 'Invalid verifier category.',
+      workspace: './fixture',
+      verify: [{ command: process.execPath, args: [value.verifier], category: 'style' }],
+    }] }))
+    await assert.rejects(loadLiveEvalDataset(value.dataset), { code: 'LIVE_EVAL_INPUT_INVALID' })
+  } finally {
+    await fs.rm(value.root, { recursive: true, force: true })
+  }
+})
+
+test('starter-suite-v2 splits behavior and semantic doc verifiers while preserving v1 structure', async () => {
+  const v1 = await loadLiveEvalDataset(path.resolve('evals/starter-suite.json'))
+  const v1Fingerprint = await datasetFingerprint(v1)
+  assert.match(v1Fingerprint, /^[a-f0-9]{64}$/u)
+  assert.equal(await datasetFingerprint(v1), v1Fingerprint)
+  assert.equal(v1.tasks.length, 11)
+  assert.equal(v1.tasks.every((task) => task.verifiers.every((item) => item.category === 'behavior')), true)
+
+  const v2 = await loadLiveEvalDataset(path.resolve('evals/starter-suite-v2.json'))
+  const v2Fingerprint = await datasetFingerprint(v2)
+  assert.match(v2Fingerprint, /^[a-f0-9]{64}$/u)
+  assert.notEqual(v2Fingerprint, v1Fingerprint)
+  assert.equal(v2.tasks.length, 11)
+  const recovery = v2.tasks.find((task) => task.id === 'desktop-recovery-state-repair')
+  const multiFile = v2.tasks.find((task) => task.id === 'desktop-multi-file-repair')
+  assert.deepEqual(recovery.verifiers.map((item) => item.category), ['behavior', 'doc_wording'])
+  assert.deepEqual(multiFile.verifiers.map((item) => item.category), ['behavior', 'doc_wording'])
+
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-doc-verifier-'))
+  try {
+    const { execFileSync } = await import('node:child_process')
+    const runDoc = (scriptRel, readmeText) => {
+      const dir = path.join(tempDir, `case-${Math.random().toString(36).slice(2)}`)
+      return fs.mkdir(dir, { recursive: true })
+        .then(() => fs.writeFile(path.join(dir, 'README.md'), readmeText))
+        .then(() => {
+          try {
+            execFileSync(process.execPath, [path.resolve(scriptRel)], { cwd: dir, stdio: 'pipe' })
+            return true
+          } catch {
+            return false
+          }
+        })
+    }
+
+    const buggyRecoveryReadme = await fs.readFile(path.resolve('evals/fixtures/recovery-state-repair/README.md'), 'utf8')
+    assert.equal(await runDoc('evals/verifiers/recovery-state-doc.mjs', buggyRecoveryReadme), false)
+    assert.equal(
+      await runDoc('evals/verifiers/recovery-state-doc.mjs', 'An "unknown" input stays "unknown".\n'),
+      true,
+    )
+    assert.equal(
+      await runDoc('evals/verifiers/recovery-state-doc.mjs', 'Missing or malformed inputs stay unknown; unknown remains unknown.\n'),
+      true,
+    )
+
+    const buggyMultiReadme = await fs.readFile(path.resolve('evals/fixtures/multi-file-repair/README.md'), 'utf8')
+    assert.equal(await runDoc('evals/verifiers/multi-file-doc.mjs', buggyMultiReadme), false)
+    assert.equal(
+      await runDoc('evals/verifiers/multi-file-doc.mjs', 'sumAmounts includes both positive and negative finite amounts.\n'),
+      true,
+    )
+  } finally {
+    await fs.rm(tempDir, { recursive: true, force: true })
   }
 })

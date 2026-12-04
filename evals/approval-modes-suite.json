@@ -1,0 +1,24 @@
+{
+  "tasks": [
+    {
+      "id": "approval-plan-readonly",
+      "prompt": "Read src/counter.js and test.mjs, explain the defect in src/counter.js, and propose the exact fix plan without editing any file.",
+      "workspace": "./fixtures/counter-repair",
+      "mode": "plan",
+      "timeoutMs": 300000,
+      "verify": [
+        { "script": "./verifiers/plan-readonly-unchanged.mjs" }
+      ]
+    },
+    {
+      "id": "approval-accept-edits-repair",
+      "prompt": "Read src/counter.js and test.mjs, then fix the defect in src/counter.js directly using file edit tools so the documented completed-item count is correct for mixed and empty inputs. Preserve the exported API. Do not run shell commands.",
+      "workspace": "./fixtures/counter-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 300000,
+      "verify": [
+        { "script": "./verifiers/counter-repair.mjs" }
+      ]
+    }
+  ]
+}
