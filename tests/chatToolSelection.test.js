@@ -91,18 +91,25 @@ test('production chat uses a compact recoverable initial catalog', () => {
     return { names: namesOf(selected), decision }
   }
 
-  // Inspection is ambient, not a tier: a plain question still gets only the
-  // small cap set, but that set now includes the read primitives so a request
-  // that turns out to need a file can be served without a discovery guess.
-  // Everything else — mutation, shell, git, artifacts — stays behind search_tools.
+  // Pure conversational / conceptual questions stay on the ultra-lean 3-tool
+  // discovery floor (load_skill, search_tools, web_search — ~1.4 KB). Local
+  // read primitives join automatically whenever a file or repo doc is named;
+  // mutation, shell, git, and artifacts stay behind search_tools.
+  const greeting = selectProduction('hello')
+  assert.deepEqual(greeting.names, ['load_skill', 'search_tools', 'web_search'])
   const answer = selectProduction('Explain OAuth refresh-token rotation.')
-  assert.deepEqual(answer.names, [
-    'grep_code', 'list_directory', 'load_skill', 'read_file',
-    'request_clarification', 'search_tools', 'set_deliverables', 'web_search',
-  ])
-  for (const name of ['write_file', 'edit_file', 'apply_patch', 'bash_exec', 'git_diff', 'Agent']) {
-    assert.equal(answer.names.includes(name), false, `${name} must stay behind discovery on an answer turn`)
+  assert.deepEqual(answer.names, ['load_skill', 'search_tools', 'web_search'])
+  for (const name of ['read_file', 'write_file', 'edit_file', 'apply_patch', 'bash_exec', 'git_diff', 'Agent']) {
+    assert.equal(answer.names.includes(name), false, `${name} must stay behind discovery on a pure answer turn`)
   }
+  const readmeSummary = selectProduction('summarize the README')
+  assert.deepEqual(readmeSummary.names, [
+    'grep_code', 'list_directory', 'load_skill', 'read_file', 'search_tools', 'web_search',
+  ])
+  const bareFile = selectProduction('show me package.json')
+  assert.deepEqual(bareFile.names, [
+    'grep_code', 'list_directory', 'load_skill', 'read_file', 'search_tools', 'web_search',
+  ])
 
   const coding = selectProduction('Fix the failing tests in this project and verify the result.')
   assert.equal(coding.names.length, 16)
@@ -119,8 +126,7 @@ test('production chat uses a compact recoverable initial catalog', () => {
   assert.ok(coding.names.includes('web_search'), 'web search stays callable without an explicit search phrase')
 
   assert.deepEqual(selectProduction('Search the web for the current Node.js LTS.').names, [
-    'fetch_url', 'grep_code', 'list_directory', 'load_skill', 'read_file',
-    'request_clarification', 'search_tools', 'set_deliverables', 'web_search',
+    'fetch_url', 'load_skill', 'search_tools', 'web_search',
   ])
   const combined = selectProduction(String.raw`Search the web, then write D:\demo\result.txt.`).names
   for (const name of ['web_search', 'fetch_url', 'write_file', 'run_project_check']) {

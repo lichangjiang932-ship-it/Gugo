@@ -51,42 +51,28 @@ const CODE_EXECUTION_INTENT = new RegExp(
   'i',
 )
 
-// A local mutation is one capability contract, not a collection of unrelated
-// switches for the model to discover by chance. Keep the group deliberately
-// small and stable: inspect, change, and verify. Upstream permission/config
-// filtering still wins, so this selector never recreates an explicitly
-// disabled tool.
-//
-// Inspection is not a tier, it is ambient. Putting `read_file` behind intent
-// detection meant a plain read request ("show me the package.json", "summarize
-// the README") mounted no read primitive at all: the file-reference detector
-// requires an explicit path (C:/, ./, /), so a bare filename fell through to a
-// cap tool set with nothing to read with. The model then reported that it had no
-// file access — a false capability denial the anti-denial guard cannot catch,
-// because it only inspects tools already selected. Read-only inspection costs
-// three small schemas and removes the most common dead end in the product.
+// Keep the conversational discovery floor minimal (3 small schemas: search_tools,
+// load_skill, web_search — ~1.4 KB total). File/codebase inspection tools join
+// automatically whenever the turn references local files, repo docs (README,
+// package.json, etc.), workspace context, read-only boundaries, or mutations;
+// every other authorized tool stays discoverable on demand via `search_tools`.
 const BASE_DISCOVERY_TOOL_NAMES = new Set([
   'load_skill',
-  'request_clarification',
   'search_tools',
-  'set_deliverables',
-  // Research is a safe read-only capability the model should not have to
-  // discover before answering "what is the latest…". `fetch_url` still joins
-  // explicitly on lookup intent; the search tool is what finds the URL.
   'web_search',
-  // Ambient inspection: reading and listing are read-only, always authorized by
-  // the same directory grants, and the most common thing a request needs.
+])
+const LOCAL_READ_AMBIENT_TOOL_NAMES = new Set([
+  ...BASE_DISCOVERY_TOOL_NAMES,
   'read_file',
   'list_directory',
   'grep_code',
 ])
 const LOCAL_READ_CORE_TOOL_NAMES = new Set([
-  ...BASE_DISCOVERY_TOOL_NAMES,
+  ...LOCAL_READ_AMBIENT_TOOL_NAMES,
   'request_directory',
-  'list_directory',
-  'read_file',
-  'grep_code',
   'git_diff',
+  'request_clarification',
+  'set_deliverables',
 ])
 const LOCAL_MUTATION_REQUIRED_TOOL_NAMES = new Set([
   ...LOCAL_READ_CORE_TOOL_NAMES,
@@ -96,7 +82,6 @@ const LOCAL_MUTATION_REQUIRED_TOOL_NAMES = new Set([
   'bash_exec',
   'run_command',
   'run_project_check',
-  'set_deliverables',
 ])
 // Stable, orthogonal core toolset for frontier models in `light` loop policy
 // mode: keeps the provider-visible tool prefix constant across turns for
@@ -121,7 +106,8 @@ const GENERATOR_TOOL_NAMES = new Set([
   'create_docx', 'create_html_app', 'create_pdf', 'create_pptx', 'create_xlsx',
   'generate_image', 'render_pdf_pages',
 ])
-const LOCAL_CONTEXT_REFERENCE = /(?:网页|网站|页面|幻灯片|演示文稿|文档|表格|工作簿|图片|图像|视频|音频|压缩包|文件|目录|文件夹|项目|代码|源码)|\b(?:website|webpage|html|css|javascript|typescript|react|vue|frontend|pptx?|powerpoint|slides?|docx?|xlsx?|spreadsheet|pdf|image|video|audio|archive|zip|file|folder|directory|project|repository|repo|workspace|codebase|source code)\b/i
+const LOCAL_CONTEXT_REFERENCE = /(?:网页|网站|页面|幻灯片|演示文稿|文档|表格|工作簿|图片|图像|视频|音频|压缩包|文件|目录|文件夹|项目|代码|源码)|\b(?:website|webpage|html|css|javascript|typescript|react|vue|frontend|pptx?|powerpoint|slides?|docx?|xlsx?|spreadsheet|pdf|image|video|audio|archive|zip|file|folder|directory|project|repository|repo|workspace|codebase|source code|readme|changelog|license|contributing|makefile|dockerfile)\b/i
+const SKILL_RESOURCE_INTENT = /\b(?:skill|template|preset|asset)s?\b|技能|模板|素材/i
 // Scripts the intent vocabulary does not read: kana, Hangul, Cyrillic, Greek,
 // Arabic, Hebrew, Thai, Devanagari, and Latin with diacritics (es/fr/de/pt…).
 // Escaped ranges: a literal Thai or Devanagari mark in a class reads as a
@@ -299,7 +285,9 @@ export function resolveRequiredChatToolNames({
   // on every deck or document turn.
   const artifactOnly = isArtifactOnlyRequest(userPrompt)
   const required = new Set(
-    artifactOnly ? LOCAL_READ_CORE_TOOL_NAMES : LOCAL_MUTATION_REQUIRED_TOOL_NAMES,
+    artifactOnly
+      ? [...LOCAL_READ_AMBIENT_TOOL_NAMES, 'request_clarification', 'set_deliverables']
+      : LOCAL_MUTATION_REQUIRED_TOOL_NAMES,
   )
   if (artifactOnly || /\.(?:pptx?|docx?|pdf|html?)\b/i.test(source)) {
     required.add('inspect_visual_artifact')
@@ -418,6 +406,8 @@ function compactSelectedToolNames({
   const webIntent = WEB_LOOKUP_INTENT.test(sourceText)
   const remoteIntent = REMOTE_MUTATION_INTENT.test(sourceText) || connectorProviders.size > 0
   const localContext = LOCAL_CONTEXT_REFERENCE.test(sourceText)
+    || (!webIntent && ANY_FILE_TARGET.test(sourceText))
+    || LOCAL_FILE_TARGET_REFERENCE.test(sourceText)
   const priorNonGeneratorTools = [...new Set(
     (Array.isArray(historicalToolNames) ? historicalToolNames : [...(historicalToolNames || [])])
       .map((name) => String(name || '').trim())
@@ -443,8 +433,11 @@ function compactSelectedToolNames({
     }
   } else if (localExecution) {
     for (const name of requiredNames || LOCAL_MUTATION_REQUIRED_TOOL_NAMES) selected.add(name)
-  } else if (localContext || explicitReadOnly || browserIntent) {
+  } else if (explicitReadOnly || browserIntent) {
     for (const name of LOCAL_READ_CORE_TOOL_NAMES) selected.add(name)
+  } else if (localContext) {
+    for (const name of LOCAL_READ_AMBIENT_TOOL_NAMES) selected.add(name)
+    if (LOCAL_FILE_TARGET_REFERENCE.test(sourceText)) selected.add('set_deliverables')
   }
   if (loopPolicyMode === 'light' && !explicitReadOnly && hasPriorSessionTools) {
     const eligibleSet = new Set(stableSpecs.map(toolName))
@@ -474,9 +467,16 @@ function compactSelectedToolNames({
       && connectorProviders.has(connectorProviderForTool(name))
   ))
   const artifactRequested = stableSpecs.some((spec) => GENERATOR_TOOL_NAMES.has(toolName(spec)))
+  const skillResourceNeeded = artifactRequested
+    || priorNonGeneratorTools.includes('load_skill')
+    || SKILL_RESOURCE_INTENT.test(sourceText)
+  if (artifactRequested) {
+    selected.add('set_deliverables')
+    selected.add('request_clarification')
+  }
   addMatchingNames(selected, stableSpecs, (name) => (
     GENERATOR_TOOL_NAMES.has(name)
-      || name === 'read_skill_resource'
+      || (skillResourceNeeded && name === 'read_skill_resource')
       || (artifactRequested && ['image_info', 'image_transform', 'read_artifact_source'].includes(name))
   ))
   for (const name of specializedControlNames(sourceText)) selected.add(name)
