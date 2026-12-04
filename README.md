@@ -11,7 +11,7 @@ Gugo 是开源 BYOK（Bring Your Own Key）项目：不内置支付、充值、�
 
 <p align="center">
   <img src="https://img.shields.io/badge/React-19-6366f1?logo=react" alt="React 19" />
-  <img src="https://img.shields.io/badge/Node.js-20-10b981?logo=node.js" alt="Node 20" />
+  <img src="https://img.shields.io/badge/Node.js-22_LTS-10b981?logo=node.js" alt="Node 22 LTS" />
   <img src="https://img.shields.io/badge/SQLite-WAL-2e8fa3" alt="SQLite WAL" />
   <img src="https://img.shields.io/badge/Vite-8-ec4899?logo=vite" alt="Vite 8" />
   <a href="https://github.com/lichangjiang932-ship-it/Gugo/actions/workflows/ci.yml"><img src="https://github.com/lichangjiang932-ship-it/Gugo/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
@@ -37,39 +37,43 @@ Windows 安装包与自动更新元数据见 [GitHub Releases](https://github.co
 | 本地优先 | 本地数据与明确目录身份；应用控制的出网经过统一政策 |
 | 界面 | 让用户看见进度、结果、阻碍和下一步，不用内部成功文案冒充验证 |
 
-实际能力、已确认缺陷及仍未达到的目标见 [通用 Agent 审计与验收记录](docs/GENERAL_AGENT_AUDIT_2026-09-07.md)。本地优先不等于任意脚本已经具备 OS 级网络隔离；也不保证所有模型都能无监督完成任意任务。
+最新全仓冻证、3 厂商真实模型评测基线见 [当前工程状态](docs/CURRENT_STATE.md)，开放债务见 [DEBT.md](docs/DEBT.md)，早期审计背景见 [通用 Agent 审计与验收记录](docs/GENERAL_AGENT_AUDIT_2026-09-07.md)。本地优先不等于任意脚本已经具备 OS 级网络隔离；也不保证所有模型都能无监督完成任意任务。
 
 ---
 
 ## 核心能力
 
-### Agent 工作台
-- 多模型流式 SSE 输出 · 工具调用循环 · `[[choice:...]]` 结构化选项交互
-- 12 + N 种内置技能（PPT 大师 / 网页生成 / 调研 / 翻译 / 代码审查 / 项目规划 …）
-- 子代理（explore / plan / general）在独立上下文中运行，拥有独立工具循环和上下文压缩
+### Agent 工作台与执行内核
+- 多模型流式 SSE 输出 · 工具调用循环 · `[[choice:...]]` 结构化选项与内联澄清交互 · `@mention` 文件/符号引用
+- 写后真实核验闭环：先读后改守卫（`FILE_READ_REQUIRED`）、`light` 模式落盘 SHA-256 / Git / 有界文件系统变更核验、本地读证据门禁与终局断言对账
+- 稳定性与传输硬化：流式退化思考循环早停、线缆 Schema 预算投影（保留 `additionalProperties` / `pattern`，按需展开修复分支）与出站 HTTP DNS 钉扎（兼容环境代理纵深防御）
+- 上下文微压缩与结构化状态延续：自动折叠过期文件读与重复命令、`0.75` 水位无损优先压缩，摘要显式区分修改/已读文件并保留失败诊断、`manage_todos` 清单与未闭环验证债
+- 12 + N 种内置技能（PPT 大师 / 网页生成 / 调研 / 翻译 / 代码审查 / 项目规划 …），支持受信任项目的 `.claude/CLAUDE.md` 与 `.claude/.gugo/rules/*.md` 规则发现及缓存友好的 Turn-0 `# Project Snapshot`
+- 子代理（`explore` / `plan` / `general`）：在独立上下文中运行；`explore`/`plan` 具备只读 Git 审查能力（严禁写工具）；批量执行自动串行化同工作区写任务，并支持 `max_turns` 与 `isolation: 'worktree'` 独立 detached Git worktree 隔离、diff 采集与自动清理
 - `/goals <目标>` 创建可恢复的后台 Goal：先生成可编辑计划并等待显式批准，再按计划执行、验证并记录检查点；即使全局审批设为全部放行，Goal 的首次计划仍不会跳过批准
 
 ### Artifact 渲染（差异化亮点）
 - PPT：layout 控制（cover / section / kpi / chart / statement / split / process / quote / bullets / end）
 - Word / Excel：直接生成可下载文件
-- React 沙箱 + HTML Deck 实时预览
+- React 沙箱 + HTML Deck 实时预览、预览批注条与文件快照 Diff 查看
 - 主题：noir / paper / ocean / forest
 
-### 记忆系统
-- Memory 中心（type / title / slug / pinned / source）
+### 记忆与检索系统
+- Memory 中心（type / title / slug / pinned / source）：支持中英文停用词相关性检索、标题新鲜度警告标注与按工作区隔离 `project` 记忆
 - 知识图谱：entity ↔ relation ↔ observation 三要素，跨会话持久
-- Reasonix 集成：钉记忆 / TODO / effort 滑块 / session meter 仪表盘
+- 本地会话 bigram 索引检索：分片可取消异步搜索，10 万条消息最坏无命中 `<1ms`
+- Reasonix 集成：钉记忆 / TODO / effort 滑块 / session meter 仪表盘 / 会话 Trace 与统计视图
 
 ### 工具与集成
-- 工作区文件系统（read / write / edit / apply_patch · 原子多文件）
-- Shell 执行（危险命令拦截）
-- Git workbench（status / diff / commit）
-- 代码理解：grep_code / find_symbol / list_imports
+- 工作区文件系统：`read_file` / `write_file` / `edit_file`（缩进空白容错与原子 `edits[]` 多段编辑）/ `apply_patch`（4 级容错匹配、`@@` 锚点定位、`*** Move to:` 重命名回滚）/ `rewind_files` 快照回滚；写入后内置 `<5ms` AST / JSON / YAML 即时语法诊断
+- Shell 执行：只读 `bash_exec` 支持并行执行（`run_command` 严格保持独占审批），危险命令拦截，去 ANSI 独立 `stdout`/`stderr` 20% 头部 / 80% 尾部截断，完整日志落盘 `tool-logs/` 支持范围化只读回读
+- Git workbench：`git_status` / `git_diff` / `git_log` / `git_blame`（只读免审批）/ `commit`
+- 代码理解：`grep_code` / `find_symbol` / `list_imports` / `lsp`
 - 图片：`image_info` 检查格式、尺寸和方向等元数据；`image_transform` 支持格式转换、缩放、裁剪、旋转、翻转、灰度、模糊、锐化与归一化
 - 音视频：`media_probe` 检查流、编码和时长；`media_transform` 支持剪辑、转码、提取音频、抽帧、变速、生成 GIF、烧录字幕、兼容性诊断/重编码拼接、音量调整与 `denoise_audio` FFT 降噪
 - PDF：`pdf_info` 检查页数、元数据和表单，`pdf_text` 按页提取文本及可直接用于覆盖的坐标；`pdf_transform` 支持合并、拆分、旋转、中文水印、中文表单填写与坐标式文字遮盖重绘
 - 批量文件：`archive_list` 不落地预览 ZIP 与 RAR4/RAR5，`archive_create` 流式创建 ZIP，`archive_extract` 安全解压 ZIP 与 RAR4/RAR5，`batch_rename` 分阶段批量重命名文件或整个目录，`file_hash_manifest` 流式生成 SHA-256 清单和精确重复组（不会自动删除文件）
-- 反思工具：manage_todos / reflect / request_clarification
+- 反思工具：`manage_todos` / `reflect` / `request_clarification` / `goal_plan_propose`
 
 图片、音视频、PDF 和归档工具按已授权路径处理二进制文件，不经过普通 `read_file` 的 5 MB UTF-8 通道；成功生成的图片、媒体、PDF 和 ZIP 会异步复制到受管 Artifact 目录并返回下载链接。普通文本读取的 5 MB 上限仍然保留。
 
@@ -131,9 +135,9 @@ Windows 安装包与自动更新元数据见 [GitHub Releases](https://github.co
         └── effort_settings / session_meters
 ```
 
-技术栈：React 19 · Vite 8 · Tailwind CSS 3 · Framer Motion · Node.js 20 · better-sqlite3 · JSDOM · JSZip · Zod · PPTXGenJS · @e965/xlsx
+技术栈：React 19 · Vite 8 · Tailwind CSS 3 · Framer Motion · Node.js 22 LTS（`.nvmrc = 22`，兼容 20.19+ / 24.x）· better-sqlite3 · JSDOM · JSZip · Zod · PPTXGenJS · @e965/xlsx
 
-规模：持续增长的自动化测试套件 · Windows/Linux CI · 零后端框架依赖
+验证规模：1,222 个自动化测试文件（10,236 用例）· 71 项离线契约评测 · 12 项文档工作流评测 · 多厂商 v2 与困难多文件实测套件（详见 [CURRENT_STATE.md](docs/CURRENT_STATE.md)）· Windows/Linux CI · 零后端框架依赖
 
 ---
 
@@ -182,7 +186,9 @@ Compose 默认只把端口绑定到宿主机 `127.0.0.1`。若要从局域网或
 
 ### 自定义模型与外部 MCP 应用
 
-默认本地模式下可直接在「设置 → 模型」新增模型 Provider。模型配置会自动用于聊天、诊断、后台任务和子代理；留空 API Key 可保留原密钥。启用 `AUTH_MODE=multi_user` 后，各用户登录后分别配置自己的 Provider。
+默认本地模式下可直接在「设置 → 模型」新增模型 Provider，也可通过 `~/.gugo/settings.yaml`（按文件修改时间热加载）或一等 [Magpie 插件](magpie-plugin/README.md) 统一管理模型目录。模型配置会自动用于聊天、诊断、后台任务和子代理；留空 API Key 可保留原密钥。启用 `AUTH_MODE=multi_user` 后，各用户登录后分别配置自己的 Provider。
+
+可选的 Windows 桌面控制预设（Windows Desktop MCP）需显式安装确认、默认关闭遥测与 `autoApprove`，与工具执行审批分离，且不构成 OS 沙箱；详见 [EXTERNAL_EXECUTION_AND_DESKTOP_MCP.md](docs/EXTERNAL_EXECUTION_AND_DESKTOP_MCP.md)。
 
 Browser 工具需要受支持的 Node.js 版本（`^20.19.0`、`^22.13.0` 或 `>=24.0.0`）以及已安装的 Edge/Chrome。默认自动探测浏览器，也可在 `.env` 设置 `BROWSER_EXECUTABLE_PATH`；仅受限 CI/沙箱环境才使用 `BROWSER_NO_SANDBOX=1`。普通 snapshot 会有界遍历 open Shadow DOM 与同源 iframe；跨源 iframe 必须先调用 `browser_frames`，再用返回的 `frameId` 调用 `browser_switch_frame`。宿主会在创建独立 CDP isolated world 前重新验证 frame URL 与当前用户的 connected-app 所有权；frame 导航后旧 context 立即失效，必须重新列举和切换。
 
@@ -271,15 +277,21 @@ Cherry Studio 选择 `Streamable HTTP`，URL 填上述 `/mcp` 地址，并添加
 ## 命令速查
 
 ```bash
-npm run dev      # Vite HMR
-npm run build    # 生产构建
-npm run serve    # 仅启动后端（需先 build）
-npm run local    # build + 启动
-npm run lint     # ESLint
-npm test         # 全量自动化测试
-npm run eval:offline  # 确定性运行时契约评测
+npm run dev                  # Vite HMR（默认 :5175）
+npm run build                # 生产构建
+npm run serve                # 仅启动后端（需先 build；未设 SERVER_PORT 时默认 :5173）
+npm run local                # build + 启动
+npm run lint                 # ESLint（--max-warnings 0）
+npm run typecheck            # 协议类型检查与负向夹具校验
+npm run audit:functions -- --check  # 函数长度与复杂度门禁
+npm run debt:check           # 架构尺寸、设计 token 与债务门禁
+npm test                     # 全量自动化测试（推荐 Node 22 LTS）
+npm run eval:offline         # 确定性 71 项运行时契约评测
+npm run eval:docs            # 12 项离线文档/产物工作流评测
+npm run benchmark:search     # 10 万消息本地 bigram 检索性能基准
 # 显式授权后运行真实模型任务集；格式与隔离边界见 docs/LIVE_AGENT_EVALS.md
-GUGO_LIVE_EVAL=1 npm run eval:live -- --dataset ./evals/tasks.json
+GUGO_LIVE_EVAL=1 npm run eval:live -- --dataset ./evals/starter-suite-v2.json
+GUGO_LIVE_EVAL=1 npm run eval:live -- --dataset ./evals/hard-engineering-suite.json
 ```
 
 ---
@@ -292,26 +304,32 @@ Gugo/
 │   ├── appServer.js       # HTTP 入口
 │   ├── db.js              # SQLite bootstrap 与 v2-v30 兼容迁移
 │   ├── middleware.js      # 安全头 / CORS / CSP
-│   ├── adapters/          # 模型、鉴权、浏览器与工具适配器
+│   ├── adapters/          # 模型、鉴权、浏览器、线缆投影与工具适配器
 │   ├── routes/            # HTTP API 路由
-│   ├── services/          # Job、子代理、记忆、调度与集成服务
+│   ├── services/          # Loop、验证、微压缩、子代理 worktree、记忆与集成服务
 │   ├── migrations/        # v31+ 独立迁移与版本注册表
-│   ├── utils/             # 路径、网络与安全通用工具
+│   ├── utils/             # 路径、写后诊断、apply_patch、网络与安全通用工具
 │   └── mcp/               # MCP 客户端与服务端
+├── desktop/               # Windows Electron 桌面宿主
 ├── shared/                # 前后端共享的事件契约
 ├── sdk/                   # 无内部 service 依赖的 JavaScript / Python HTTP SDK
+├── magpie-plugin/         # Gugo 一等 Magpie 本地网关插件
 ├── src/
 │   ├── pages/             # 页面与工作区视图
 │   ├── components/        # 可复用组件
-│   ├── lib/               # 客户端 / 工具 / 解析器
+│   ├── lib/               # 客户端 / 本地 bigram 索引 / 工具 / 解析器
 │   └── store/             # 状态 + 持久化
+├── evals/                 # v1/v2 双口径、审批模式与困难多文件工程评测套件
 ├── skill-packs/           # 可分发的 skill 包
 ├── seed/                  # 系统 skill 静态种子
 ├── tests/                 # 自动化测试
 ├── docs/
+│   ├── CURRENT_STATE.md   # 唯一现状入口与最新冻证索引
+│   ├── DEBT.md            # 开放债务与关闭标准
 │   ├── CONFIGURATION.md   # 配置参考
 │   ├── KERNEL_BOUNDARY.md # 极简内核边界与完成标准
 │   ├── OPERATION_GUIDE.md # 部署与运维
+│   ├── LIVE_AGENT_EVALS.md # 真实模型评测说明
 │   ├── SDK.md             # 外部宿主 HTTP SDK v1
 │   └── SCHEDULING.md      # Cron / 调度说明
 └── .github/workflows/

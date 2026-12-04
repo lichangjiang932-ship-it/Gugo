@@ -18,22 +18,37 @@ your own model endpoint and API key in Settings after startup.
 The architectural references are Pi's small kernel, Codex's execution loop,
 OpenWorker's local state ownership, and DeepSeek Harness's plugin boundaries.
 WorkBuddy is a skill/plugin reference only, not the task-completion controller.
-See the [general-agent audit and acceptance record](docs/GENERAL_AGENT_AUDIT_2026-09-07.md)
-for evidence and remaining gaps. Application-level offline restrictions are not
-an OS network sandbox for arbitrary scripts or trusted third-party processes.
+See [docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) for current frozen verification
+and multi-vendor live evaluation baselines, [docs/DEBT.md](docs/DEBT.md) for open
+engineering debt, and the [historical general-agent audit](docs/GENERAL_AGENT_AUDIT_2026-09-07.md)
+for background. Application-level offline restrictions are not an OS network
+sandbox for arbitrary scripts or trusted third-party processes.
 
 ## Highlights
 
 - Server-owned chat turns with streaming, tool calls, approval gates,
-  cancellation, checkpoints, and recovery
-- OpenAI-compatible, Anthropic, Gemini, and local model endpoints
-- Persistent agents, skills, memory, knowledge graph, todos, and session history
-- Background jobs and subagent runs with independent contexts and configurable budgets
-- Filesystem, patch, shell, Git, browser, search, and artifact tools
-- PowerPoint, Word, spreadsheet, React, and HTML artifact previews
-- MCP client and authenticated Streamable HTTP MCP server
+  cancellation, checkpoints, recovery, and post-write disk/Git verification
+- OpenAI-compatible, Anthropic, Gemini, and local model endpoints via Settings,
+  hot-reloaded `~/.gugo/settings.yaml`, or the first-party [`magpie-plugin/`](magpie-plugin/README.md)
+- Resilient coding tools: indentation-tolerant `edit_file` + atomic `edits[]`,
+  4-tier `apply_patch` with `@@` anchors and `*** Move to:` rollback, `rewind_files`
+  snapshots, `<5ms` post-write AST/JSON/YAML diagnostics, parallel read-only `bash_exec`,
+  and ANSI-stripped head/tail stream previews with `tool-logs/` readback
+- Semantic context micro-compaction, lossless-first pruning (`0.75` watermark),
+  structured compaction summaries, streaming reasoning-loop early-stop, and
+  budgeted wire schema projection
+- Persistent agents, skills, workspace-scoped memory with freshness labels,
+  trusted `.claude/.gugo/rules/*.md` discovery, Turn-0 `# Project Snapshot`,
+  knowledge graph, todos, and sub-millisecond local bigram session search
+- Background jobs and subagent runs (`explore` / `plan` / `general`) with
+  read-only Git inspection, automatic shared-workspace write serialization, and
+  `max_turns` + detached Git worktree isolation (`isolation: 'worktree'`)
+- PowerPoint, Word, spreadsheet, React, and HTML artifact previews with file diff view
+- MCP client, optional Windows Desktop MCP preset (explicit install confirmation,
+  telemetry off, non-sandbox), and authenticated Streamable HTTP MCP server
 - Native Notion, GitHub, Slack, and Google Drive connectors, plus browser shortcuts
-- SQLite WAL storage, optional multi-user ownership checks, and encrypted connector secrets
+- SQLite WAL storage, optional multi-user ownership checks, encrypted connector
+  secrets, and DNS-pinned outbound HTTP guard
 - Windows installer and automatic updates through [GitHub Releases](https://github.com/lichangjiang932-ship-it/Gugo/releases)
 - No built-in payment, recharge, credit, or usage-billing system
 
@@ -42,7 +57,7 @@ explicitly documented as native integrations expose structured API tools.
 
 ## Requirements
 
-- Node.js `^20.19.0`, `^22.13.0`, or `>=24.0.0`
+- **Node.js 22 LTS recommended** (`.nvmrc = 22`, CI primary lane; compatible with `^20.19.0`, `^22.13.0`, or `>=24.0.0`)
 - npm
 - A model endpoint and API key, or a compatible local model server
 - Edge or Chrome and Node.js 22+ for browser automation
@@ -127,24 +142,34 @@ See [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
 ```bash
 npm run lint
+npm run typecheck
+npm run audit:functions -- --check
+npm run debt:check
+npm run eval:offline
+npm run eval:docs
+npm run benchmark:search
 npm test
 npm run test:coverage
 npm run build
 docker compose config --quiet
 ```
 
-The CI matrix covers supported Node.js versions and Windows/Linux behavior. It
-also performs dependency auditing, secret scanning, coverage checks, Docker
-Compose validation, and an image build.
+The CI matrix covers Node.js 22 LTS (primary) plus 20.19.x / 24.x compatibility
+and Windows/Linux behavior. It also performs dependency auditing, secret
+scanning, coverage checks, Docker Compose validation, and an image build.
 
 ## Project structure
 
 ```text
-src/                 React application
-server/              HTTP routes, services, stores, adapters, and tools
+src/                 React application and local bigram session search
+server/              HTTP routes, loop/verification/compaction/subagent services, adapters, and tools
+desktop/             Windows Electron desktop host
 shared/              Shared turn-event contracts
-tests/               Node test suite
-docs/                Configuration and operations documentation
+sdk/                 Zero-internal-dependency JavaScript / Python HTTP SDK
+magpie-plugin/       First-party Magpie local gateway agent plugin
+evals/               v1/v2 dual-metric, approval-mode, and hard multi-file engineering suites
+tests/               Node test suite (1,222 files / 10,236 tests)
+docs/                Current state, open debt, configuration, operations, and frozen evidence
 skill-packs/         Distributable skills
 seed/                Built-in skill assets
 ```
