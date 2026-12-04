@@ -136,12 +136,39 @@ export default function NewConversationWelcome({
             </span>
             <span className="min-w-0 flex-1">
               <span className="block truncate text-ui font-medium text-ink">{t(`welcome.${key}Title`)}</span>
-              <span className="mt-0.5 block truncate text-xs text-ink-fade">{t(`welcome.${key}Desc`)}</span>
+              <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-ink-fade">{t(`welcome.${key}Desc`)}</span>
             </span>
           </button>
         ))}
       </div>
+
+      <ShortcutLegend t={t} />
     </section>
+  )
+}
+
+function ShortcutLegend({ t }) {
+  const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '')
+  const items = [
+    { keys: '/', label: t('welcome.shortcutCommands') },
+    { keys: isMac ? '⌘K' : 'Ctrl+K', label: t('welcome.shortcutSearch') },
+    { keys: 'Alt+N', label: t('welcome.shortcutNewChat') },
+    { keys: 'Alt+,', label: t('welcome.shortcutSettings') },
+  ]
+  return (
+    <div
+      data-testid="welcome-shortcuts"
+      className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs text-ink-fade"
+    >
+      {items.map(({ keys, label }) => (
+        <span key={keys} className="inline-flex items-center gap-1.5">
+          <kbd className="rounded border border-ink/10 bg-paper-2/60 px-1.5 py-0.5 font-mono text-xs text-ink-soft">
+            {keys}
+          </kbd>
+          <span>{label}</span>
+        </span>
+      ))}
+    </div>
   )
 }
 

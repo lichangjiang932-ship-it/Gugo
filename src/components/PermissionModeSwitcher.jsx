@@ -70,7 +70,7 @@ export default function PermissionModeSwitcher({ mode = 'normal', onChange, disa
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         title={t(`approvals.mode.${current.id}Hint`)}
-        className={`h-7 px-2 rounded-md border border-ink-fade/50 hover:border-ink-fade transition-colors flex items-center gap-1.5 text-xs disabled:opacity-50 ${current.tone}`}
+        className={`h-7 px-2 rounded-control border border-transparent bg-ink/[0.04] hover:bg-ink/[0.075] transition-colors flex items-center gap-1.5 text-xs disabled:opacity-50 ${current.tone}`}
       >
         <Icon className="w-3.5 h-3.5" />
         <span>{t(`approvals.mode.${current.id}`)}</span>
@@ -78,8 +78,8 @@ export default function PermissionModeSwitcher({ mode = 'normal', onChange, disa
       </button>
 
       {open && (
-        <PopoverPortal anchorRef={triggerRef} ref={panelRef} width={288} onDismiss={() => setOpen(false)}>
-        <div data-testid="permission-mode-popover" style={{ maxHeight: 'inherit' }} className="w-full overflow-y-auto rounded-control border border-ink/20 bg-paper shadow-lg">
+        <PopoverPortal anchorRef={triggerRef} ref={panelRef} align="start" width={288} onDismiss={() => setOpen(false)}>
+        <div data-testid="permission-mode-popover" style={{ maxHeight: 'inherit' }} className="w-full overflow-y-auto rounded-card border border-ink/10 bg-paper shadow-[0_12px_32px_rgb(var(--color-shadow-rgb)/0.14)]">
           {MODES.map((m) => {
             const MIcon = m.icon
             const active = m.id === mode

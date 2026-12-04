@@ -3,6 +3,17 @@ import { removeVerifiedLocalFilesFromRetained } from '../../lib/localFileReferen
 import { TOOL_CALL_STATUS } from '../taskStatus.js'
 import { preserveModelActivityTiming } from '../modelActivityTiming.js'
 
+function appendClientReasoningTrace(prevTrace, { delta, iteration, toolCountBefore }) {
+  const iter = Number.isInteger(iteration) && iteration >= 0 ? iteration : 0
+  const count = Number.isInteger(toolCountBefore) && toolCountBefore >= 0 ? toolCountBefore : 0
+  const list = Array.isArray(prevTrace) ? prevTrace : []
+  const last = list.at(-1)
+  if (last && last.iteration === iter && last.toolCountBefore === count) {
+    return [...list.slice(0, -1), { ...last, text: `${last.text || ''}${delta}` }]
+  }
+  return [...list, { iteration: iter, text: delta, toolCountBefore: count }]
+}
+
 function applyStreamCursor(message, action) {
   const meta = message.meta || {}
   if (action.transientTurnActivity) {
@@ -26,6 +37,18 @@ function applyStreamCursor(message, action) {
       serverLastSequence: action.serverSequence,
     },
   }
+}
+
+function clearRecoveredRetryFallback(currentMeta, patch = {}, { forceOnProgress = false } = {}) {
+  if (Object.hasOwn(patch, 'modelFallback')) return patch
+  if (currentMeta?.modelFallback?.kind !== 'retry') return patch
+  if (forceOnProgress) return { ...patch, modelFallback: null }
+  if (!Object.hasOwn(patch, 'modelActivity')) return patch
+  const activity = patch.modelActivity
+  const recovered = activity === null
+    || ['streaming', 'tool_arguments', 'tool_call_ready'].includes(activity?.phase)
+    || ['reasoning', 'responding', 'tool_arguments', 'tool_call_ready'].includes(activity?.kind)
+  return recovered ? { ...patch, modelFallback: null } : patch
 }
 
 function finalizeRunningToolCalls(meta, finalizer) {
@@ -182,6 +205,9 @@ export function reduceMessageState(state, action) {
               ...cursor.meta,
               ...(action.meta || {}),
               reasoning: String(action.payload?.reasoning || ''),
+              reasoningTrace: String(action.payload?.reasoning || '').trim()
+                ? [{ iteration: 0, text: String(action.payload?.reasoning || ''), toolCountBefore: 0 }]
+                : [],
             },
           }
           return { ...session, messages, updatedAt: Date.now() }
@@ -205,12 +231,19 @@ export function reduceMessageState(state, action) {
           if (last.role !== 'assistant') return s
           const cursor = applyStreamCursor(last, action)
           if (cursor.ignored) return s
+          const prevTrace = Array.isArray(cursor.meta.reasoningTrace) ? cursor.meta.reasoningTrace : []
+          const nextTrace = delta ? appendClientReasoningTrace(prevTrace, {
+            delta,
+            iteration: action.meta?.modelActivity?.iteration,
+            toolCountBefore: Array.isArray(cursor.meta.toolCalls) ? cursor.meta.toolCalls.length : 0,
+          }) : prevTrace
           msgs[messageIndex] = {
             ...last,
             meta: {
               ...cursor.meta,
-              ...preserveModelActivityTiming(cursor.meta, action.meta || {}),
+              ...clearRecoveredRetryFallback(cursor.meta, preserveModelActivityTiming(cursor.meta, action.meta || {}), { forceOnProgress: true }),
               reasoning: (cursor.meta.reasoning || '') + delta,
+              reasoningTrace: nextTrace,
             },
           }
           return { ...s, messages: msgs, updatedAt: Date.now() }
@@ -238,7 +271,10 @@ export function reduceMessageState(state, action) {
           msgs[messageIndex] = {
             ...last,
             content: (last.content || '') + delta,
-            meta: { ...cursor.meta, ...preserveModelActivityTiming(cursor.meta, action.meta || {}) },
+            meta: {
+              ...cursor.meta,
+              ...clearRecoveredRetryFallback(cursor.meta, preserveModelActivityTiming(cursor.meta, action.meta || {}), { forceOnProgress: true }),
+            },
           }
           return { ...s, messages: msgs, updatedAt: Date.now() }
         }),
@@ -260,7 +296,8 @@ export function reduceMessageState(state, action) {
           if (last.role !== 'assistant') return s
           const cursor = applyStreamCursor(last, action)
           if (cursor.ignored) return s
-          const finalizedMeta = finalizeRunningToolCalls({ ...cursor.meta, ...preserveModelActivityTiming(cursor.meta, meta) }, finalizer)
+          const timedMeta = clearRecoveredRetryFallback(cursor.meta, preserveModelActivityTiming(cursor.meta, meta))
+          const finalizedMeta = finalizeRunningToolCalls({ ...cursor.meta, ...timedMeta }, finalizer)
           const nextMeta = Object.hasOwn(finalizedMeta, 'retainedLocalFiles')
             ? {
                 ...finalizedMeta,
@@ -309,7 +346,11 @@ export function reduceMessageState(state, action) {
           }
           msgs[messageIndex] = {
             ...last,
-            meta: { ...existingMeta, ...(action.meta || {}), toolCalls: nextCalls },
+            meta: {
+              ...existingMeta,
+              ...clearRecoveredRetryFallback(existingMeta, action.meta || {}, { forceOnProgress: true }),
+              toolCalls: nextCalls,
+            },
           }
           return { ...s, messages: msgs, updatedAt: Date.now() }
         }),

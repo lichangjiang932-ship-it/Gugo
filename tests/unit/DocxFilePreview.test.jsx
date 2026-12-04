@@ -73,12 +73,26 @@ test('DOCX layout preserves tables, merged cells, borders, embedded images, styl
 test('the DOCX desk follows the app theme on the parent document', async () => {
   const bytes = await createDocxPreviewFixture()
   await withDocxPreview(async ({ dom, root, element }) => {
-    globalThis.fetch = async () => new Response(bytes)
+    let fetchCount = 0
+    globalThis.fetch = async () => {
+      fetchCount += 1
+      return new Response(bytes)
+    }
     dom.window.document.documentElement.dataset.theme = 'dark'
     await act(async () => root.render(<DirectFilePreview file={{ filename: 'layout-fixture.docx' }} url="/api/artifacts/layout-fixture.docx" t={(key) => key} />))
     await settlePreview(element)
     const srcdoc = element.querySelector('[data-testid="docx-layout-frame"]')?.getAttribute('srcdoc') || ''
     assert.match(srcdoc, /html\{background:#26282c\}/u, 'dark app theme, dark desk')
     assert.doesNotMatch(srcdoc, /prefers-color-scheme/u)
+    assert.equal(fetchCount, 1, 'DOCX preview must reuse fetched bytes instead of downloading the file twice')
+
+    // Toggling data-theme after mount must live-sync the sandboxed iframe desk.
+    await act(async () => {
+      dom.window.document.documentElement.dataset.theme = 'light'
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+    const lightSrcdoc = element.querySelector('[data-testid="docx-layout-frame"]')?.getAttribute('srcdoc') || ''
+    assert.doesNotMatch(lightSrcdoc, /html\{background:#26282c\}/u, 'switching back to light theme updates the DOCX desk')
+    assert.equal(fetchCount, 1, 'theme change must not trigger a new HTTP download')
   })
 })

@@ -243,11 +243,14 @@ export function buildIncompleteTaskPresentation(msg, t, {
     && !reasonKey
     && reasonCode !== 'turn_incomplete'
   )
-  const localizedFailureReason = incompleteReasonCode
-    ? ''
-    : getVisibleModelErrorMessage(failure, t)
+  const localizedFailureReason = (!incompleteReasonCode || reasonCode === 'recovery_blocked')
+    && failure.code !== 'TURN_CANCELLED'
+    && failure.code !== 'TURN_RECOVERY_BLOCKED'
+    ? getVisibleModelErrorMessage(failure, t)
+    : ''
   const specificFailureReason = reasonCode !== 'turn_incomplete' && localizedFailureReason
     && localizedFailureReason !== translated(t, 'errors.chatFailure')
+    && localizedFailureReason !== translated(t, 'errors.turnRecoveryBlocked')
       ? localizedFailureReason
       : ''
   // The generic bucket several causes land in. The failure copy is what knows
@@ -259,7 +262,9 @@ export function buildIncompleteTaskPresentation(msg, t, {
     : null
   const providerStop = modelProviderStopDiagnostic(failure)
   const reason = cancelled ? translated(t, 'chatMessages.incompleteReasonCancelled')
-    : providerStop || (outcomeUnknownCopy ? outcomeUnknownCopy.reason : reasonKey
+    : providerStop || (outcomeUnknownCopy ? outcomeUnknownCopy.reason
+    : (reasonCode === 'recovery_blocked' && specificFailureReason) ? specificFailureReason
+    : reasonKey
     ? translated(t, reasonKey, { attempts: Number(failure.attempts) || 0 })
     : specificFailureReason || translated(t, recordedUnknownReason
       ? 'chatMessages.incompleteReasonRecordedCode'
@@ -306,11 +311,26 @@ export function buildIncompleteTaskPresentation(msg, t, {
   // abandoned request arrives as MODEL_REQUEST_OUTCOME_UNKNOWN on a blocked turn.
   // The test is on the code rather than on `cancelled` because a concrete
   // incomplete reason has to read the same whether or not the turn was cancelled.
+  const verificationChecks = verificationCheckPresentations(failure, t)
   const connectionLost = !cancelled
     && failure.code !== 'TURN_CANCELLED'
     && reasonCode === 'model_request_outcome_unknown'
     && outcomeUnknownCopy?.specific !== true
     && !providerStop
+  const conciseModelStop = !cancelled
+    && failure.code !== 'TURN_CANCELLED'
+    && verifiedCount === 0
+    && retainedCount === 0
+    && verificationChecks.length === 0
+    && [
+      'model_request_outcome_unknown',
+      'model_call_interrupted',
+      'model_output_truncated',
+      'empty_model_response',
+      'reasoning_runaway',
+      'recovery_blocked',
+      'recovery_attempts_exhausted',
+    ].includes(reasonCode)
   return {
     titleKey: cancelled
       ? 'chatMessages.toolStopped'
@@ -324,11 +344,11 @@ export function buildIncompleteTaskPresentation(msg, t, {
         ? 'chatMessages.incompleteNextManualRecovery'
         : 'chatMessages.incompleteNextAdjust')),
     reason: connectionLost ? t('chatMessages.connectionLostBody') : reason,
-    concise: connectionLost,
+    concise: (connectionLost && verifiedCount === 0 && retainedCount === 0) || conciseModelStop,
     retainedCount,
     retryable,
     manualRetryable,
-    verificationChecks: verificationCheckPresentations(failure, t),
+    verificationChecks,
     verifiedCount,
   }
 }

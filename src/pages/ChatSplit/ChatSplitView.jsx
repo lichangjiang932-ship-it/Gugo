@@ -1,10 +1,11 @@
+import { useState } from 'react'
 import AppLayout from '../../components/AppLayout.jsx'
 import DirectoryApprovalModal from '../../components/DirectoryApprovalModal.jsx'
 import ToolApprovalCard from '../../components/ToolApprovalCard.jsx'
 import ApprovalDecisionNotice from '../../components/ApprovalDecisionNotice.jsx'
 import PermissionRequestCard from './chatMessages/PermissionRequestCard.jsx'
 import ChatComposer from './ChatComposer'
-import ChatMessages from './ChatMessages'
+import ChatPrimaryView from './chatSplitView/ChatPrimaryView.jsx'
 import ChatDesktopPetHost from './chatSplitView/ChatDesktopPetHost.jsx'
 import PlanCard from './chatSplitView/PlanCard.jsx'
 import ChatRightPanels from './chatSplitView/ChatRightPanels.jsx'
@@ -13,6 +14,7 @@ import ChatSessionHeaderBar from './chatSplitView/ChatSessionHeaderBar.jsx'
 import SlashInlinePanelHost from './SlashInlinePanelHost.jsx'
 import ChatNoticeDocks from './chatSplitView/ChatNoticeDocks.jsx'
 import useChatContextUsage from './useChatContextUsage.js'
+import useTurnCompletionAlert from './useTurnCompletionAlert.js'
 
 export { ChatRightPanels }
 export default function ChatSplitView({
@@ -20,6 +22,7 @@ export default function ChatSplitView({
   activeSessionId,
   recoveryOwnerScope,
   onSideEffectResolved,
+  onModelRequestResumed,
   approvalMode,
   attachments,
   contextSystemPrompt,
@@ -41,6 +44,7 @@ export default function ChatSplitView({
   onApprovalModeChange,
   onClearWorkspace, onAuthorizeDirectoryRequest,
   onRejectDirectoryRequest,
+  onAnswerClarification,
   onAuthorizeDirectory,
   onCloseDesktopPet, onCloseInlinePanel,
   onCloseModelPicker,
@@ -110,9 +114,14 @@ export default function ChatSplitView({
     contextWindowEstimated, contextWindowKnown, contextWindowSource,
     recoveryOwnerScope, activeSessionId, input, attachments, selectedModel, selectedModelProviderId, selectedConfigRevision,
   })
+  const [viewTabState, setViewTabState] = useState({ sessionKey: '', tab: 'chat' })
+  const sessionTabKey = `${recoveryOwnerScope || ''}:${activeSessionId || '__draft__'}`
+  const viewTab = viewTabState.sessionKey === sessionTabKey ? viewTabState.tab : 'chat'
+  const setViewTab = (nextTab) => setViewTabState({ sessionKey: sessionTabKey, tab: nextTab })
   const toggleContextPanel = () => setShowContextPanel((current) => !current)
   const hasWorkspace = Boolean(selectedWorkspacePath || activeSession?.workspacePath)
   const todos = Array.isArray(sessionTodos) ? sessionTodos : (activeSession?.todos || [])
+  useTurnCompletionAlert({ isGenerating, sessionTitle: activeSession?.title || '' })
 
   return (
     <AppLayout className="flex h-screen min-w-0 overflow-hidden bg-paper" mainAs="main" mainClassName="relative flex min-w-0 flex-1 overflow-hidden" mainProps={{ 'data-chat-main-area': true }}>
@@ -122,26 +131,21 @@ export default function ChatSplitView({
           onClosePlan={onClosePlan} onOpenPlan={onOpenPlan}
           onOpenPreview={onOpenPreview} onWorkbenchToggle={onWorkbenchToggle}
           planVisible={planVisible} previewOpen={previewOpen}
-          sessionChangesReview={sessionChangesReview} t={t} todos={todos} workbenchOpen={workbenchOpen}
+          sessionChangesReview={sessionChangesReview} t={t} todos={todos}
+          viewTab={viewTab} onViewTabChange={setViewTab}
+          workbenchOpen={workbenchOpen}
         />
-        <ChatMessages key={JSON.stringify([recoveryOwnerScope, activeSessionId || '__draft__'])}
-          sessionId={activeSessionId} recoveryOwnerScope={recoveryOwnerScope} todos={todos}
-          workspacePath={selectedWorkspacePath || activeSession?.workspacePath || ''}
-          onSideEffectResolved={onSideEffectResolved}
-          messages={messages} routeHash={messageRouteHash}
-          workbenchMessage={workbenchMessage} isGenerating={isGenerating}
-          onForkMessage={onForkMessage}
-          forkingMessageId={forkingMessageId}
-          onAuthorizeDirectoryRequest={onAuthorizeDirectoryRequest}
-          onRejectDirectoryRequest={onRejectDirectoryRequest}
-          onManageModels={onManageModels}
-          onRetryModelFailure={onRetryModelFailure}
-          onPromptSelect={setInput}
-          modelReadinessKind={modelReadiness?.kind || ''}
-          onConfigureModel={onOpenModelPicker}
-          onOpenArtifact={onOpenArtifact}
-          onOpenInPreview={onOpenInPreview}
-          onExpandCompaction={onExpandCompaction}
+        <ChatPrimaryView
+          activeSession={activeSession} activeSessionId={activeSessionId} forkingMessageId={forkingMessageId}
+          isGenerating={isGenerating} messageRouteHash={messageRouteHash} messages={messages}
+          modelReadinessKind={modelReadiness?.kind || ''} onAnswerClarification={onAnswerClarification}
+          onAuthorizeDirectoryRequest={onAuthorizeDirectoryRequest} onExpandCompaction={onExpandCompaction}
+          onForkMessage={onForkMessage} onManageModels={onManageModels} onModelRequestResumed={onModelRequestResumed}
+          onOpenArtifact={onOpenArtifact} onOpenInPreview={onOpenInPreview} onConfigureModel={onOpenModelPicker}
+          onRejectDirectoryRequest={onRejectDirectoryRequest} onRetryModelFailure={onRetryModelFailure}
+          onSideEffectResolved={onSideEffectResolved} recoveryOwnerScope={recoveryOwnerScope}
+          selectedWorkspacePath={selectedWorkspacePath} onPromptSelect={setInput} t={t} todos={todos}
+          viewTab={viewTab} workbenchMessage={workbenchMessage}
         />
         <SlashInlinePanelHost
           panel={slashInlinePanel}
@@ -168,33 +172,15 @@ export default function ChatSplitView({
         {directoryApproval.open && (
           <DirectoryApprovalModal
             key={directoryApproval.requestId || directoryApproval.request?.suggestGrantPath || directoryApproval.request?.path || 'request'}
-            open={directoryApproval.open}
-            request={directoryApproval.request}
-            busy={directoryApproval.busy}
-            error={directoryApproval.error}
-            onAuthorize={onAuthorizeDirectory}
-            onReject={onDirectoryReject}
+            open={directoryApproval.open} request={directoryApproval.request} busy={directoryApproval.busy}
+            error={directoryApproval.error} onAuthorize={onAuthorizeDirectory} onReject={onDirectoryReject}
           />
         )}
         {(state.permRequest || toolApproval.open || approvalNotice) && (
-          <div
-            className="chat-notice-dock mx-auto flex w-full min-w-0 max-w-[780px] flex-col gap-2 px-4 pb-2 sm:px-6"
-            data-testid="chat-approval-dock"
-          >
+          <div className="chat-notice-dock mx-auto flex w-full min-w-0 max-w-[780px] flex-col gap-2 px-4 pb-2 sm:px-6" data-testid="chat-approval-dock">
             <ApprovalDecisionNotice notice={approvalNotice} onDismiss={onDismissApprovalNotice} />
-            <PermissionRequestCard
-              request={state.permRequest}
-              onAllow={onPermAllow}
-              onDeny={onPermDeny}
-              onNavigate={onNavigatePermissions}
-              t={t}
-            />
-            <ToolApprovalCard
-              open={toolApproval.open}
-              request={toolApproval.request}
-              busy={toolApproval.busy}
-              onDecide={onToolApproval}
-            />
+            <PermissionRequestCard request={state.permRequest} onAllow={onPermAllow} onDeny={onPermDeny} onNavigate={onNavigatePermissions} t={t} />
+            <ToolApprovalCard open={toolApproval.open} request={toolApproval.request} busy={toolApproval.busy} onDecide={onToolApproval} />
           </div>
         )}
         <ChatNoticeDocks
@@ -244,6 +230,9 @@ export default function ChatSplitView({
           showWorkspacePicker={messages.length === 0}
           workspaceBusy={workspaceBusy}
           workspaceError={workspaceError}
+          sessions={state?.sessions || []}
+          activeSessionId={activeSessionId}
+          messages={messages}
         />
 
         {/* The task list floats at the top-right of the conversation, inside this

@@ -96,6 +96,15 @@ const translations = {
         "done": "已归档当前会话。",
         "empty": "没有当前会话可归档。"
       },
+      "compress": {
+        "description": "压缩当前会话中较早的上下文"
+      },
+      "settings": {
+        "description": "打开设置"
+      },
+      "history": {
+        "description": "打开历史会话"
+      },
       "help": {
         "description": "列出所有可用斜杠命令"
       }
@@ -197,6 +206,15 @@ const translations = {
         "description": "Archive the current session",
         "done": "Current session archived.",
         "empty": "No current session to archive."
+      },
+      "compress": {
+        "description": "Compress earlier context in the current session"
+      },
+      "settings": {
+        "description": "Open settings"
+      },
+      "history": {
+        "description": "Open conversation history"
       },
       "help": {
         "description": "List all available slash commands"

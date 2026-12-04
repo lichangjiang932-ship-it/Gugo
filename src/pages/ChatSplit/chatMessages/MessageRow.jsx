@@ -1,4 +1,4 @@
-import { memo, useRef } from 'react'
+import { memo, useCallback, useMemo, useRef } from 'react'
 import { useRecordBrowserOutput } from '../../../lib/browserOutputTiming.js'
 import CompactionPill from '../../../components/CompactionPill.jsx'
 import { shouldCollapseArtifactPreview } from '../../../lib/artifactPreview.js'
@@ -9,10 +9,15 @@ import {
   resolveDeliveryArtifacts,
 } from '../../../lib/artifactReferences.js'
 import {
+  buildReferencedLocalFileReferences,
   buildRetainedLocalFileReferences,
   buildVerifiedLocalFileReferences,
   mergeArtifactReferences,
 } from '../../../lib/localFileReferences.js'
+import {
+  EMPTY_SESSION_ARTIFACT_REFERENCES,
+  mergeInlineArtifactReferences,
+} from '../../../lib/sessionArtifactReferences.js'
 import { splitUserSkillCommand } from './messageContent.js'
 import { buildAttachmentPreviewArtifact } from '../../../lib/attachmentPreview.js'
 import {
@@ -33,57 +38,16 @@ import IncompleteTaskNotice from './messageRow/IncompleteTaskNotice.jsx'
 import { normalizeIncompleteReasonCode } from './messageRow/incompleteTaskPresentation.js'
 import { AssistantMeta, UserMeta } from './messageRow/MetaActions.jsx'
 import { InlineDirectoryRequestCard, UserBubble } from './messageRow/UserBubble.jsx'
-import { isPausedDirectoryMessage } from '../chatDirectoryDecisions.js'
+import InlineClarificationCard from './messageRow/InlineClarificationCard.jsx'
+import { isPausedClarificationMessage, isPausedDirectoryMessage } from '../chatDirectoryDecisions.js'
 
-function MessageRow({
+function deriveMessageReferences({
   msg,
-  sessionId,
-  workspacePath = '',
-  recoveryOwnerScope,
-  onSideEffectResolved,
-  rowKey,
-  turnIndex,
-  generatingMessageId,
-  isForkingMessage = false,
-  lang,
-  onExpandCompaction,
-  onAuthorizeDirectoryRequest,
-  onRejectDirectoryRequest,
-  onOpenArtifact,
-  onOpenInPreview,
-  onManageModels,
-  onForkMessage,
-  onRetryModelFailure,
-  t,
+  priorArtifactReferences,
+  canPresentManagedDeliverables,
+  canPresentLocalFiles,
 }) {
-  const serverClarification = msg.meta?.serverClarification
-  const isDirectoryRequest = isPausedDirectoryMessage(msg)
-  const directoryRequestKey = [
-    msg.meta?.serverTurnId || '',
-    msg.meta?.serverLastSequence ?? '',
-    serverClarification?.timestamp ?? '',
-    serverClarification?.suggested_path || serverClarification?.suggestedPath || '',
-    serverClarification?.access_mode || serverClarification?.accessMode || '',
-  ].join(':')
   const resolvedDeliveryArtifacts = resolveDeliveryArtifacts(msg.meta)
-  const hasTerminalOutcome = msg.meta?.failed === true
-    || msg.meta?.cancelled === true
-    || msg.meta?.interrupted === true
-    || msg.meta?.paused === true
-    || msg.meta?.serverConnectionState === 'blocked'
-  const isCurrentStreamingMessage = msg.meta?.streaming === true
-    || (msg.meta?.streaming == null && msg.id === generatingMessageId)
-  const outputRef = useRef(null)
-  useRecordBrowserOutput(outputRef, msg, isCurrentStreamingMessage, recoveryOwnerScope, sessionId)
-  const isMessageComplete = !isCurrentStreamingMessage
-  const isSuspendedTurn = msg.meta?.interrupted === true || msg.meta?.paused === true
-  const canPresentManagedDeliverables = isMessageComplete
-    && msg.meta?.failed !== true
-    && !isSuspendedTurn
-  const canPresentLocalFiles = isMessageComplete
-    || isSuspendedTurn
-    || msg.meta?.failed === true
-  const canPresentDeliverables = canPresentManagedDeliverables || canPresentLocalFiles
   const deliveryArtifacts = canPresentManagedDeliverables ? resolvedDeliveryArtifacts : []
   const artifactPreview = deliveryArtifacts.length > 0 ? buildMessageArtifactPreview(msg) : null
   const showArtifactPreview = !!artifactPreview && canPresentManagedDeliverables
@@ -111,17 +75,106 @@ function MessageRow({
         turnId: msg.meta?.serverTurnId,
       })
     : []
-  const expectsFileReceipt = Boolean(
-    String(msg.meta?.artifactType || '').trim() || artifactTypeForSkill(msg.meta?.skillId),
-  )
+  const referencedLocalFileReferences = canPresentLocalFiles
+    ? buildReferencedLocalFileReferences({
+        referencedLocalFiles: msg.meta?.referencedLocalFiles,
+        messageId: msg.id,
+        turnId: msg.meta?.serverTurnId,
+      })
+    : []
   const artifactReferences = mergeArtifactReferences({
     serverReferences: serverArtifactReferences,
     verifiedLocalFileReferences,
     retainedLocalFileReferences,
   })
-  const hasInlineArtifactReference = artifactReferences.some((reference) => (
+  const inlineArtifactReferences = mergeInlineArtifactReferences({
+    currentReferences: artifactReferences,
+    priorReferences: priorArtifactReferences,
+    referencedLocalFileReferences,
+  })
+  return {
+    deliveryArtifacts,
+    artifactPreview,
+    showArtifactPreview,
+    verifiedLocalFileReferences,
+    retainedLocalFileReferences,
+    artifactReferences,
+    inlineArtifactReferences,
+  }
+}
+
+function MessageRow({
+  msg,
+  priorArtifactReferences = EMPTY_SESSION_ARTIFACT_REFERENCES,
+  sessionId,
+  workspacePath = '',
+  recoveryOwnerScope,
+  onSideEffectResolved,
+  onModelRequestResumed,
+  rowKey,
+  turnIndex,
+  generatingMessageId,
+  isForkingMessage = false,
+  lang,
+  onExpandCompaction,
+  onAuthorizeDirectoryRequest,
+  onRejectDirectoryRequest,
+  onAnswerClarification,
+  onOpenArtifact,
+  onOpenInPreview,
+  onManageModels,
+  onForkMessage,
+  onRetryModelFailure,
+  t,
+}) {
+  const serverClarification = msg.meta?.serverClarification
+  const isDirectoryRequest = isPausedDirectoryMessage(msg)
+  const isClarificationRequest = isPausedClarificationMessage(msg)
+  const directoryRequestKey = [
+    msg.meta?.serverTurnId || '',
+    msg.meta?.serverLastSequence ?? '',
+    serverClarification?.timestamp ?? '',
+    serverClarification?.suggested_path || serverClarification?.suggestedPath || '',
+    serverClarification?.access_mode || serverClarification?.accessMode || '',
+  ].join(':')
+  const hasTerminalOutcome = msg.meta?.failed === true
+    || msg.meta?.cancelled === true
+    || msg.meta?.interrupted === true
+    || msg.meta?.paused === true
+    || msg.meta?.serverConnectionState === 'blocked'
+  const isCurrentStreamingMessage = msg.meta?.streaming === true
+    || (msg.meta?.streaming == null && msg.id === generatingMessageId)
+  const outputRef = useRef(null)
+  useRecordBrowserOutput(outputRef, msg, isCurrentStreamingMessage, recoveryOwnerScope, sessionId)
+  const isMessageComplete = !isCurrentStreamingMessage
+  const isSuspendedTurn = msg.meta?.interrupted === true || msg.meta?.paused === true
+  const canPresentManagedDeliverables = isMessageComplete
+    && msg.meta?.failed !== true
+    && !isSuspendedTurn
+  const canPresentLocalFiles = isMessageComplete
+    || isSuspendedTurn
+    || msg.meta?.failed === true
+  const canPresentDeliverables = canPresentManagedDeliverables || canPresentLocalFiles
+  const {
+    deliveryArtifacts,
+    artifactPreview,
+    showArtifactPreview,
+    verifiedLocalFileReferences,
+    retainedLocalFileReferences,
+    artifactReferences,
+    inlineArtifactReferences,
+  } = useMemo(() => deriveMessageReferences({
+    msg,
+    priorArtifactReferences,
+    canPresentManagedDeliverables,
+    canPresentLocalFiles,
+  }), [msg, priorArtifactReferences, canPresentManagedDeliverables, canPresentLocalFiles])
+  const expectsFileReceipt = Boolean(
+    String(msg.meta?.artifactType || '').trim() || artifactTypeForSkill(msg.meta?.skillId),
+  )
+  const hasInlineArtifactReference = useMemo(() => artifactReferences.some((reference) => (
     artifactHasInlineReference(msg.content, reference, artifactReferences)
-  ))
+  )), [artifactReferences, msg.content])
   const collapseArtifact = isMessageComplete
     && showArtifactPreview
     && !hasInlineArtifactReference
@@ -130,9 +183,10 @@ function MessageRow({
       artifactSource: msg.meta?.artifactSource,
     })
   const userSkillCommand = msg.role === 'user' ? splitUserSkillCommand(msg.content) : null
-  const openArtifact = onOpenArtifact || ((artifact) => {
+  const openArtifactFallback = useCallback((artifact) => {
     if (artifact?.preview) onOpenInPreview?.(msg, artifact.preview)
-  })
+  }, [msg, onOpenInPreview])
+  const openArtifact = onOpenArtifact || openArtifactFallback
   const showSideEffectRecoveryCard = msg.role === 'assistant'
     && msg.meta?.serverRecoveryBlocked === true
     && isSideEffectOutcomeUnknownRecoveryKind(msg.meta?.serverRecoveryKind)
@@ -153,9 +207,15 @@ function MessageRow({
       && serverFailure.missingRequirements.length > 0)
     || (Array.isArray(serverFailure?.taskVerification?.checks)
       && serverFailure.taskVerification.checks.length > 0)
+  const genericBlockedWithoutPartialText = msg.meta?.serverRecoveryBlocked === true
+    && msg.meta?.serverConnectionState === 'blocked'
+    && !showSideEffectRecoveryCard
+    && !showModelRequestRecoveryCard
+    && !String(msg.meta?.serverPartialText || '').trim()
   const showIncompleteTaskNotice = msg.role === 'assistant'
     && !showSideEffectRecoveryCard
     && (!showModelRequestRecoveryCard || hasFileOrVerificationEvidence)
+    && (!genericBlockedWithoutPartialText || hasFileOrVerificationEvidence)
     && hasTerminalOutcome
     && (msg.meta?.serverConnectionState === 'blocked' || hasIncompleteEvidence)
     && msg.meta?.serverConnectionState !== 'reconnecting'
@@ -166,6 +226,26 @@ function MessageRow({
     && msg.meta?.cancelled !== true && msg.meta?.paused !== true && msg.meta?.interrupted !== true
     && msg.meta?.serverConnectionState !== 'blocked'
     && !['model_request_outcome_unknown', 'side_effect_outcome_unknown'].includes(normalizeIncompleteReasonCode(serverFailure?.incompleteReason))
+
+  const explicitProviderFailureSummary = (() => {
+    const code = String(serverFailure?.code || '').trim().toUpperCase()
+    const status = Number(serverFailure?.status)
+    if (code === 'MODEL_INSUFFICIENT_BALANCE' || status === 402) return t('errors.modelInsufficientBalance')
+    if (code === 'MODEL_RATE_LIMITED' || status === 429) return t('errors.modelRateLimited')
+    if (code === 'MODEL_AUTH_FAILED' || status === 401 || status === 403) return t('errors.modelAuthenticationFailed')
+    if (code === 'MODEL_ENDPOINT_NOT_FOUND' || status === 404) return t('errors.modelEndpointNotFound')
+    if (code === 'MODEL_CONTEXT_LIMIT') return t('errors.modelContextLimit')
+    if (code === 'MODEL_NOT_LOADED') return t('errors.modelNotLoaded')
+    if (code === 'MODEL_ENDPOINT_TIMEOUT' || code === 'MODEL_FIRST_TOKEN_TIMEOUT' || status === 408) return t('errors.modelEndpointTimeout')
+    if (code === 'MODEL_ENDPOINT_UNREACHABLE') return t('errors.modelEndpointUnavailable')
+    if (code === 'MODEL_REQUEST_REJECTED' || status === 400 || status === 422) return t('errors.modelRequestRejected')
+    if (code === 'MODEL_UPSTREAM_ERROR' || (Number.isInteger(status) && status >= 500 && status <= 599)) {
+      return Number.isInteger(status) && status >= 500
+        ? t('errors.modelUpstreamHttpError', { status })
+        : t('errors.modelUpstreamError')
+    }
+    return ''
+  })()
 
   return (
     <div
@@ -196,9 +276,10 @@ function MessageRow({
             />
           ) : (
             <AssistantAnswer
-              completionSummary={compactIncomplete ? t('chatMessages.replyPartiallyCompleted') : ''}
+              completionSummary={explicitProviderFailureSummary || (compactIncomplete ? t('chatMessages.replyPartiallyCompleted') : '')}
               artifactPreview={artifactPreview}
               artifactReferences={artifactReferences}
+              inlineArtifactReferences={inlineArtifactReferences}
               canPresentDeliverables={canPresentDeliverables}
               deliveryArtifacts={deliveryArtifacts}
               isCurrentStreamingMessage={isCurrentStreamingMessage}
@@ -228,7 +309,15 @@ function MessageRow({
         {showSideEffectRecoveryCard ? (
           <InlineSideEffectRecoveryCard sessionId={sessionId} msg={msg} ownerScope={recoveryOwnerScope}
             onResolved={onSideEffectResolved} t={t} />
-        ) : showModelRequestRecoveryCard ? <SideEffectRecoveryCard modelRequest msg={msg} t={t} /> : null}
+        ) : showModelRequestRecoveryCard ? (
+          <SideEffectRecoveryCard
+            modelRequest
+            msg={msg}
+            sessionId={sessionId}
+            onModelRequestResumed={onModelRequestResumed}
+            t={t}
+          />
+        ) : null}
         {msg.role === 'assistant' && isDirectoryRequest && (
           <InlineDirectoryRequestCard
             key={directoryRequestKey}
@@ -237,6 +326,14 @@ function MessageRow({
             sessionId={sessionId}
             ownerScope={recoveryOwnerScope}
             onReject={onRejectDirectoryRequest}
+            t={t}
+          />
+        )}
+        {msg.role === 'assistant' && isClarificationRequest && (
+          <InlineClarificationCard
+            msg={msg}
+            sessionId={sessionId}
+            onAnswer={onAnswerClarification}
             t={t}
           />
         )}
@@ -257,6 +354,7 @@ function MessageRow({
             msg={msg}
             onForkMessage={onForkMessage}
             onRetryModelFailure={isModelPreExecutionFailure(msg) ? onRetryModelFailure : null}
+            sessionId={sessionId}
             showArtifactPreview={showArtifactPreview}
             t={t}
           />

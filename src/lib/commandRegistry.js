@@ -3,10 +3,12 @@ const BUILTIN_COMMANDS = [
     id: 'clear',
     name: 'clear',
     description: 'Clear the current conversation after confirmation',
+    descriptionKey: 'slash.commands.clear.description',
     kind: 'builtin',
     args: [],
-    handler: ({ dispatch }) => {
-      const ok = typeof window === 'undefined' || window.confirm?.('Clear the current conversation? This cannot be undone.')
+    handler: ({ dispatch, t }) => {
+      const prompt = t?.('slash.confirmClear') || 'Clear the current conversation? This cannot be undone.'
+      const ok = typeof window === 'undefined' || window.confirm?.(prompt)
       if (ok) dispatch({ type: 'CLEAR_CURRENT_SESSION' })
     },
   },
@@ -14,10 +16,11 @@ const BUILTIN_COMMANDS = [
     id: 'new',
     name: 'new',
     description: 'Start a new conversation',
+    descriptionKey: 'slash.commands.new.description',
     kind: 'builtin',
     args: [],
     handler: ({ dispatch, navigate }) => {
-      dispatch({ type: 'NEW_SESSION' })
+      dispatch({ type: 'START_NEW_DRAFT' })
       navigate?.('/chat')
     },
   },
@@ -25,6 +28,7 @@ const BUILTIN_COMMANDS = [
     id: 'compress',
     name: 'compress',
     description: 'Compress the earlier context in the current session',
+    descriptionKey: 'slash.commands.compress.description',
     kind: 'builtin',
     args: [],
     handler: ({ dispatch }) => dispatch({ type: 'COMPRESS_CURRENT_SESSION' }),
@@ -33,6 +37,7 @@ const BUILTIN_COMMANDS = [
     id: 'permissions',
     name: 'permissions',
     description: 'Open permissions center',
+    descriptionKey: 'slash.commands.permissions.description',
     kind: 'builtin',
     args: [],
     handler: ({ navigate }) => navigate?.('/permissions'),
@@ -41,6 +46,7 @@ const BUILTIN_COMMANDS = [
     id: 'settings',
     name: 'settings',
     description: 'Open settings',
+    descriptionKey: 'slash.commands.settings.description',
     kind: 'builtin',
     args: [],
     handler: ({ navigate }) => navigate?.('/settings'),
@@ -49,6 +55,7 @@ const BUILTIN_COMMANDS = [
     id: 'history',
     name: 'history',
     description: 'Open conversation history',
+    descriptionKey: 'slash.commands.history.description',
     kind: 'builtin',
     args: [],
     handler: ({ navigate }) => navigate?.('/history'),
@@ -57,9 +64,10 @@ const BUILTIN_COMMANDS = [
     id: 'help',
     name: 'help',
     description: 'Insert a short help prompt into the composer',
+    descriptionKey: 'slash.commands.help.description',
     kind: 'builtin',
     args: [],
-    handler: () => 'Show me available shortcuts and slash commands.',
+    handler: () => '/help',
   },
 ]
 

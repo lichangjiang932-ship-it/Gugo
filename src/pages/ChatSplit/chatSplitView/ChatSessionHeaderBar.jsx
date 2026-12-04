@@ -51,6 +51,8 @@ export default function ChatSessionHeaderBar({
   sessionChangesReview = null,
   t,
   todos = null,
+  viewTab = 'chat',
+  onViewTabChange = null,
   workbenchOpen = false,
 }) {
   const previewLabel = t('workbench.preview')
@@ -65,8 +67,42 @@ export default function ChatSessionHeaderBar({
     ? `${t('workbench.planCardTitle')} · ${t('workbench.planProgress', { done: todosDone, total: todoList.length })}`
     : t('workbench.planCardTitle')
   return (
-    <header className="chat-session-header flex h-12 shrink-0 items-center gap-1.5 px-4 backdrop-blur-sm" data-chat-context={hasWorkspace ? 'project' : 'conversation'}>
+    <header className="chat-session-header flex h-12 shrink-0 items-center gap-2 px-4 backdrop-blur-sm" data-chat-context={hasWorkspace ? 'project' : 'conversation'}>
       <ChatSessionHeading hasWorkspace={hasWorkspace} workspacePath={workspacePath} title={activeSession?.title || t('nav.newChat')} data-testid="chat-session-title" />
+      {typeof onViewTabChange === 'function' && (
+        <nav className="chat-view-tabs" role="tablist" aria-label={t('chatMessages.tabConversation')}>
+          <button
+            type="button"
+            role="tab"
+            data-testid="chat-tab-conversation"
+            aria-selected={viewTab === 'chat'}
+            className={`chat-view-tab ${viewTab === 'chat' ? 'is-active' : ''}`}
+            onClick={() => onViewTabChange('chat')}
+          >
+            {t('chatMessages.tabConversation')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="chat-tab-trace"
+            aria-selected={viewTab === 'trace'}
+            className={`chat-view-tab ${viewTab === 'trace' ? 'is-active' : ''}`}
+            onClick={() => onViewTabChange('trace')}
+          >
+            {t('chatMessages.tabTrace')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            data-testid="chat-tab-stats"
+            aria-selected={viewTab === 'stats'}
+            className={`chat-view-tab ${viewTab === 'stats' ? 'is-active' : ''}`}
+            onClick={() => onViewTabChange('stats')}
+          >
+            {t('chatMessages.tabStats')}
+          </button>
+        </nav>
+      )}
       <div className="ml-auto flex shrink-0 items-center gap-0.5">
         <button type="button" data-testid="header-plan-toggle" data-has-progress={todoProgress ? true : undefined} aria-pressed={planVisible || undefined} onClick={() => (planVisible ? onClosePlan?.() : onOpenPlan?.())} onKeyDown={(event) => { if (event.key === 'Escape' && planVisible) { event.preventDefault(); onClosePlan?.() } }} title={planTitle} aria-label={planTitle} className={`chat-chrome-button inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-control px-1.5 text-xs text-ink hover:bg-ink/[0.05] ${todoProgress ? 'chat-plan-chip' : ''}`}>
           {todoProgress

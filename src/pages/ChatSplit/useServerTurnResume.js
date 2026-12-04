@@ -29,6 +29,7 @@ import {
   mergeFailureDiagnostics,
   reduceResumedAssistantText,
   releaseServerTurnResume,
+  resolveResumeRequestFlags,
   serverResumeAfterSequence,
   shouldKeepResumePending,
   terminalResumeText,
@@ -167,12 +168,18 @@ export default function useServerTurnResume({
       payload: { id: taskId, name: t('chat.serverTurn.resumeTask'), detail: t('chat.serverTurn.resumeDetail'), status: TASK_STATUS.RUNNING, step: 1, stepLabel: t('chat.serverTurn.resuming'), perms: [] },
     })
 
+    const resumeFlags = resolveResumeRequestFlags({
+      manualRecovery,
+      failedRetry,
+      failedTurnRetry,
+      message,
+    })
     runServerTurn({
       sessionId: session.id,
       turnId,
       resume: true,
-      retryFailed: failedRetry,
-      retryRecovery: manualRecovery,
+      retryFailed: resumeFlags.retryFailed,
+      retryRecovery: resumeFlags.retryRecovery,
       resumeResolution,
       afterSequence: serverResumeAfterSequence(message),
       signal: controller.signal,
@@ -230,6 +237,9 @@ export default function useServerTurnResume({
         throw error
       }
       if (terminal.type === 'turn.blocked') {
+        const blockedFailure = createTurnFailureError(terminal.payload, {
+          fallbackCode: String(terminal.payload?.code || 'TURN_RECOVERY_BLOCKED'),
+        }).serverFailure
         dispatchMessage('UPDATE_LAST_MESSAGE_META', {
           turnStartedAt,
           turnCompletedAt: null,
@@ -240,6 +250,7 @@ export default function useServerTurnResume({
           paused: false,
           failed: false,
           serverArtifacts,
+          serverFailure: blockedFailure,
           serverConnectionState: 'blocked',
           serverRecoveryBlocked: true,
           serverRecoveryKind: null,
@@ -336,7 +347,7 @@ export default function useServerTurnResume({
       turnActivityDispatcher.flush()
       const stopped = isUserStopped(error)
       const recoveryDeadLetter = error?.recovery?.status === 'dead_letter'
-      const permanentFailedRetryRejection = failedRetry
+      const permanentFailedRetryRejection = resumeFlags.retryFailed
         && isPermanentFailedRetryRejectionFailure(error)
       const recoveryFailure = recoveryDeadLetter
         ? {

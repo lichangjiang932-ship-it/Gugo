@@ -32,7 +32,7 @@ test('HashRouter message anchors reveal and center a target outside the mounted 
     { id: `assistant-${turn}`, role: 'assistant', content: `Answer ${turn + 1}` },
   ])).flat()
 
-  await act(async () => {
+  act(() => {
     root.render(
       <HashRouter>
         <RoutedChatMessages messages={messages} workbenchMessage="" />
@@ -41,7 +41,7 @@ test('HashRouter message anchors reveal and center a target outside the mounted 
   })
 
   try {
-    assert.equal(rootElement.querySelector('#message-user-2'), null)
+    assert.equal(Boolean(rootElement.querySelector('#message-user-2')), false)
     await act(async () => new Promise((resolve) => dom.window.setTimeout(resolve, 0)))
     assert.ok(rootElement.querySelector('#message-user-2'))
     assert.ok(rootElement.querySelectorAll('[data-chat-message-index]').length <= 80)

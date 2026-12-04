@@ -96,7 +96,7 @@ export default function ChatSplit() {
   const {
     handleAbort, handlePause, handleAuthorizeDirectoryRequest, handleDismissResume, handleResume,
     handleRejectDirectoryRequest,
-    handleSideEffectResolved, recoveryOwnerScope,
+    handleSideEffectResolved, handleModelRequestResumed, recoveryOwnerScope,
     handleTurnResult, handleTurnStart, manualRetryAvailable, resumeAvailable, showPendingDirectoryGuidance, continueSameTaskAvailable, handleContinueSameTask,
   } = useChatTurnRecovery({
     abortCtrlRef, activeSessionId, approvals, dispatch, isGenerating, messages,
@@ -198,7 +198,12 @@ export default function ChatSplit() {
     toast,
     triggerSendFlow,
   })
-  const { handleRetryModelFailure } = useChatReplayActions({
+  const {
+    handleRetryModelFailure, handleResumeOrReplay, handleAnswerClarification,
+  } = useChatReplayActions({
+    dispatch,
+    handleDismissResume,
+    handleResume,
     isGenerating,
     lang,
     modelReadiness,
@@ -240,20 +245,17 @@ export default function ChatSplit() {
       activeSession={activeSession} activeSessionId={activeSessionId} approvalMode={approvals.approvalSettings?.mode || 'normal'}
       attachments={attachments} contextSystemPrompt={contextSystemPrompts[state.activeSessionId || '__draft__'] || ''}
       contextToolSpecs={contextToolSpecs} contextWindow={selectedContextWindow} desktopPetVisible={desktopPetVisible}
-      contextWindowAuthoritative={selectedContextWindowAuthoritative}
-      contextWindowEstimated={selectedContextWindowEstimated}
-      contextWindowKnown={selectedContextWindowKnown}
-      contextWindowSource={selectedContextWindowSource}
+      contextWindowAuthoritative={selectedContextWindowAuthoritative} contextWindowEstimated={selectedContextWindowEstimated}
+      contextWindowKnown={selectedContextWindowKnown} contextWindowSource={selectedContextWindowSource}
       selectedConfigRevision={selectedConfigRevision}
       directoryApproval={directory.directoryApproval} input={input} isGenerating={isGenerating} messages={messages} messageRouteHash={location.hash}
       sessionChangesReview={sessionChangesReview} planVisible={planCardVisible} onOpenPlan={() => { sessionChangesReview.close(); onOpenPlan() }}
-      sessionTodos={sessionTodos}
-      onClosePlan={onClosePlan}
+      sessionTodos={sessionTodos} onClosePlan={onClosePlan}
       modelOptions={modelOptions} modelReadiness={modelReadiness} onAbort={handleAbort} onPause={handlePause} onApprovalModeChange={approvals.changeApprovalMode}
       onClearWorkspace={handleWorkspaceClear} onSelectWorkspace={handleWorkspaceSelect}
-      onAuthorizeDirectoryRequest={handleAuthorizeDirectoryRequest}
-      onRejectDirectoryRequest={handleRejectDirectoryRequest}
-      onSideEffectResolved={handleSideEffectResolved} recoveryOwnerScope={recoveryOwnerScope}
+      onAuthorizeDirectoryRequest={handleAuthorizeDirectoryRequest} onRejectDirectoryRequest={handleRejectDirectoryRequest}
+      onAnswerClarification={handleAnswerClarification} onSideEffectResolved={handleSideEffectResolved}
+      onModelRequestResumed={handleModelRequestResumed} recoveryOwnerScope={recoveryOwnerScope}
       onAuthorizeDirectory={directory.authorizeDirectory} onCloseDesktopPet={() => setDesktopPetVisible(false)}
       onCloseInlinePanel={() => setSlashInlinePanel(null)} onCloseModelPicker={() => setShowModelPicker(false)}
       onActivatePreviewTab={(tabId) => dispatch({ type: 'ACTIVATE_PREVIEW_TAB', payload: tabId })}
@@ -273,7 +275,7 @@ export default function ChatSplit() {
       onOpenModelPicker={() => setShowModelPicker(true)} onOpenSessionBranch={handleOpenSessionBranch} onPermAllow={handlePermAllow}
       onPermDeny={handlePermDeny}
       onPreviewMessage={setWorkbenchMessage}
-      onResume={handleResume}
+      onResume={handleResumeOrReplay}
       onSend={handleSend} onSlashCommandSelect={executeSlashEntry}
       onSubmitFeedback={(value) => recordChatFeedback(value, stateRef.current.activeSessionId)}
       onToolApproval={createRefusalWithFeedback({ resolveToolApproval: approvals.resolveToolApproval, steerActiveTurn })} onVoiceClick={handleVoice} onWorkbenchSend={handleWorkbenchSend}

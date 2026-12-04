@@ -31,7 +31,7 @@ test('improving source links never makes unverified artifact routes or local pat
   assert.doesNotMatch(render('`http://localhost/api/artifacts/not-delivered`'), /<a\s/)
   assert.doesNotMatch(render('`D:\\private\\not-delivered.pptx`'), /<a\s/)
   assert.match(render('`https://example.com`'), /<a\s/)
-  for (const kind of ['verified', 'retained']) {
+  for (const kind of ['verified', 'retained', 'referenced']) {
     const url = `http://localhost:3123/api/local-files/${kind}/not-delivered?turnId=fake`
     assert.doesNotMatch(render(`\`${url}\``), /<a\s/)
     assert.doesNotMatch(render(`[claimed file](${url})`), /<a\s/)

@@ -36,9 +36,14 @@ test('MCP catalog card distinguishes installable and ready states', () => {
   assert.doesNotMatch(installable, /Ready to call/)
 
   const ready = renderToStaticMarkup(
-    <AccessMcpConnectorCard connector={connector} server={{ id: 'one', enabled: true }} runtime={{ tools: [{ name: 'inspect' }] }} busy={false} badge={<span>MCP Server</span>} onInstall={() => {}} onRemove={() => {}} t={t} />,
+    <AccessMcpConnectorCard connector={connector} server={{ id: 'one', enabled: true }} runtime={{ connected: true, tools: [{ name: 'inspect' }] }} busy={false} badge={<span>MCP Server</span>} onInstall={() => {}} onRemove={() => {}} t={t} />,
   )
   assert.match(ready, /Ready to call/)
   assert.match(ready, /1 tools discovered/)
   assert.match(ready, /href="#\/mcp"/)
+  const disconnected = renderToStaticMarkup(
+    <AccessMcpConnectorCard connector={connector} server={{ id: 'one', enabled: true }} runtime={{ connected: false }} busy={false} onInstall={() => {}} onRemove={() => {}} t={t} />,
+  )
+  assert.doesNotMatch(disconnected, /Ready to call/)
+  assert.match(disconnected, /Needs retry/)
 })

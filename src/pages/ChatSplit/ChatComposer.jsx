@@ -1,10 +1,13 @@
 import { useRef, useEffect, useState } from 'react'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import SlashCommandMenu from './SlashCommandMenu.jsx'
+import MentionMenu from './MentionMenu.jsx'
+import useMentionMenu from './useMentionMenu.js'
 import ComposerActions from './chatComposer/ComposerActions.jsx'
 import ComposerAttachments from './chatComposer/ComposerAttachments.jsx'
 import ComposerContextHeader from './chatComposer/ComposerContextHeader.jsx'
 import {
+  AlertCircle,
   Paperclip,
 } from 'lucide-react'
 import { getClipboardFiles } from '../../lib/chatAttachmentFiles.js'
@@ -54,6 +57,9 @@ export default function ChatComposer({
   workspaceBusy = false,
   workspaceError = '',
   directoryApprovalOpen = false,
+  sessions = [],
+  activeSessionId = null,
+  messages = [],
 }) {
   const { t } = useT()
   const textareaRef = useRef(null)
@@ -66,6 +72,18 @@ export default function ChatComposer({
   const slashMatch = String(input || '').match(/^\/([^\s/]*)$/i)
   const slashMenuOpen = !!slashMatch && !slashMenuDismissed
   const safeSlashIndex = Math.min(slashSelectedIndex, Math.max(0, slashCommands.length - 1))
+  const mention = useMentionMenu({
+    input,
+    setInput,
+    textareaRef,
+    composerSurfaceRef,
+    slashMenuOpen,
+    selectedWorkspacePath,
+    sessions,
+    activeSessionId,
+    messages,
+    conversationPrefix: t('chatMessages.mentionConversationPrefix'),
+  })
   const attachmentState = attachmentSendState(attachments)
   const draftText = String(input || '').trim()
   const hasAttachments = (attachments?.length || 0) > 0
@@ -81,6 +99,12 @@ export default function ChatComposer({
           : !hasSendableContent
             ? t('chatComposer.emptySend')
             : ''
+  const activeSendBlocker = directoryApprovalOpen
+    || attachmentState.uploading
+    || attachmentState.failed
+    || (isGenerating && !draftText && hasAttachments)
+    ? sendBlockedReason
+    : ''
   const sendDisabled = Boolean(sendBlockedReason)
     || attachmentState.uploading
     || attachmentState.failed
@@ -204,6 +228,18 @@ export default function ChatComposer({
             }}
           />
         )}
+        {!slashMenuOpen && mention.mentionMenuOpen && (
+          <MentionMenu
+            items={mention.items}
+            selectedIndex={mention.safeSelectedIndex}
+            loading={mention.loading}
+            listRef={mention.mentionListRef}
+            anchorRef={composerSurfaceRef}
+            onDismiss={mention.dismiss}
+            onHighlight={mention.setSelectedIndex}
+            onSelect={mention.selectItem}
+          />
+        )}
         <ComposerContextHeader
           onClearWorkspace={onClearWorkspace}
           onSelectWorkspace={onSelectWorkspace}
@@ -247,12 +283,18 @@ export default function ChatComposer({
               onChange={(e) => {
                 setSlashMenuDismissed(false)
                 setSlashSelectedIndex(0)
+                const prefixOffset = skillCommand.command ? skillCommand.command.length + 1 : 0
+                mention.onTextChanged((e.target.selectionStart ?? e.target.value.length) + prefixOffset)
                 setInput(skillCommand.command ? `${skillCommand.command} ${e.target.value}` : e.target.value)
 
                 // ★ #21: 自动撑高 textarea (1 ~ 8 行)
                 const ta = e.target
                 ta.style.height = 'auto'
                 ta.style.height = Math.min(ta.scrollHeight, 24 * 8) + 'px'
+              }}
+              onClick={(e) => {
+                const prefixOffset = skillCommand.command ? skillCommand.command.length + 1 : 0
+                mention.syncCaret((e.target.selectionStart ?? e.target.value.length) + prefixOffset)
               }}
               onKeyDown={(e) => {
                 // Composition confirms a candidate, it does not choose a slash
@@ -270,6 +312,7 @@ export default function ChatComposer({
                     return
                   }
                 }
+                if (mention.handleMentionKeyDown(e)) return
                 if (skillCommand.command && !skillCommand.body && e.key === 'Backspace' && !e.nativeEvent?.isComposing) {
                   e.preventDefault()
                   setInput('')
@@ -326,6 +369,16 @@ export default function ChatComposer({
             t={t}
           />
         </div>
+        {activeSendBlocker && (
+          <p
+            role="status"
+            data-testid="composer-blocked-hint"
+            className={`mt-1.5 flex items-center gap-1.5 px-2 text-xs ${attachmentState.failed ? 'text-danger' : 'text-ink-soft'}`}
+          >
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{activeSendBlocker}</span>
+          </p>
+        )}
       </div>
     </div>
   )

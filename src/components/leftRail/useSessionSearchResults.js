@@ -35,10 +35,13 @@ export default function useSessionSearchResults({ open, query, localResults, get
       let fallback = []
       try {
         // Local history can be large. Scan only once the same debounce that owns
-        // the remote request has elapsed; preserve unsynced local fallbacks.
-        fallback = getLocalResultsRef.current
-          ? (getLocalResultsRef.current(trimmedQuery) || [])
+        // the remote request has elapsed; preserve unsynced local fallbacks and
+        // allow chunked/indexed getters to cancel mid-scan when the query changes.
+        const rawFallback = getLocalResultsRef.current
+          ? await getLocalResultsRef.current(trimmedQuery, { isCancelled: () => cancelled })
           : (localResultsRef.current || [])
+        if (cancelled) return
+        fallback = Array.isArray(rawFallback) ? rawFallback : []
         if (!getAuthToken()) {
           if (cancelled) return
           setResults(fallback)

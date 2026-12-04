@@ -33,7 +33,7 @@ export default function ContextUsagePanel({
 
   return (
     <div
-      className="w-full rounded-xl border border-ink/10 bg-paper px-3 py-2.5 text-ink-soft shadow-[0_10px_30px_rgb(var(--color-ink-rgb)/0.13)]"
+      className="w-full rounded-xl border border-ink/10 bg-paper px-3 py-2.5 text-ink-soft shadow-[0_10px_30px_rgb(var(--color-shadow-rgb)/0.14)]"
       data-density="compact"
       data-testid="context-usage-panel"
       data-window-state={!windowKnown ? 'unknown' : meter.contextWindowEstimated ? 'estimated' : 'exact'}

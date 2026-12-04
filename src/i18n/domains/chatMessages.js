@@ -1,3 +1,5 @@
+import chatWorkbenchDetails from './chatWorkbenchDetails.js'
+
 const translations = {
   "zh": {
     "toolStopped": "已停止",
@@ -46,6 +48,11 @@ const translations = {
     "reasoningActive": "思考中…",
     "toolCallReady": "正在准备运行 {name}…",
     "modelRetrying": "正在重试模型",
+    "modelRetryReasonReasoning": "思考超限",
+    "modelRetryReasonTimeout": "响应超时",
+    "modelRetryReasonTruncated": "输出截断",
+    "modelRetryReasonEmpty": "返回为空",
+    "modelRetryReasonInterrupted": "连接中断",
     "modelFailover": "已切换模型提供方",
     "characters": "{count} 字",
     "clickExpand": "点击展开",
@@ -253,6 +260,11 @@ const translations = {
     "subagentGeneral": "通用",
     "subagentPrompt": "任务说明",
     "subagentResult": "结果",
+    "subagentParallelProgress": "并行子代理 · {completed}/{total}",
+    "subagentStepCount": "{count} 步",
+    "subagentThinking": "思考中…",
+    "subagentPending": "等待中",
+    "subagentActiveTool": "正在执行 {tool}",
     "toolCallLabel": "工具调用",
     "toolCalls": "{count} 个工具调用",
     "expandToolDetails": "展开工具详情",
@@ -274,30 +286,7 @@ const translations = {
     "activityReceivingOutput": "正在接收模型输出…",
     "activityWorkingPhase": "正在处理：{phase}…",
     "activityProcessing": "正在处理 {completed}/{total}…",
-    "executionToolCount": "{count} 个工具",
-    "executionChangedFile": "已改 {count} 个文件",
-    "executionChangedFiles": "已改 {count} 个文件",
-    "executionFailedTools": "{count} 个工具失败",
-    "executionDiagnostics": "请求诊断",
-    "diagnosticRequest": "请求 {id} · 物理尝试 {attempt}",
-    "diagnosticContext": "压缩前上下文：{messages} 条消息 · {tools} 个工具",
-    "diagnosticFingerprint": "请求前缀指纹：{fingerprint}（仅用于比较，不是缓存命中证据）",
-    "diagnosticCacheUnknown": "实际 KV／缓存复用：未知，供应商未报告缓存读取。",
-    "diagnosticCacheReported": "供应商报告的缓存输入：{count} tokens",
-    "diagnosticMemory": "记忆：使用 {count} 条 · 语义召回 {semantic} · 词法召回 {lexical}",
-    "diagnosticPolicy": "完成策略 {id}：已尝试 {attempts}/{limit} 次",
-    "sideEffectUnknownTitle": "操作结果不确定，已停止自动重试",
-    "sideEffectUnknownBody": "该操作可能已经写入、发送，或已由外部服务产生费用。请前往“设置 → 操作恢复”核验真实结果；在你确认前，系统不会自动再次执行。",
-    "openSideEffectRecovery": "前往设置 → 操作恢复",
-    // A dropped connection or a closed app is a thing the reader already knows
-    // happened. The full diagnosis told them the outcome was unverifiable, what
-    // was retained, and why nothing was retried — four lines to say "the line
-    // went down, carry on". This says that instead.
-    "connectionLostTitle": "连接断开",
-    "connectionLostBody": "连接断开，发送「继续」即可从断开处接着做。",
-    "modelRequestUnknownTitle": "模型请求结果尚未确认",
-    "modelRequestUnknownBody": "这次没有取得可确认的完整模型结果。已保留检查点，未直接重发，以避免重复请求和上游模型供应商重复计费。",
-    "openModelRequestRecovery": "打开模型请求恢复"
+    ...chatWorkbenchDetails.zh
   },
   "en": {
     "toolStopped": "Stopped",
@@ -346,6 +335,11 @@ const translations = {
     "reasoningActive": "Thinking…",
     "toolCallReady": "Preparing to run {name}…",
     "modelRetrying": "Retrying model",
+    "modelRetryReasonReasoning": "reasoning limit",
+    "modelRetryReasonTimeout": "timed out",
+    "modelRetryReasonTruncated": "truncated",
+    "modelRetryReasonEmpty": "empty reply",
+    "modelRetryReasonInterrupted": "interrupted",
     "modelFailover": "Switched model provider",
     "characters": "{count} characters",
     "clickExpand": "Click to expand",
@@ -553,6 +547,11 @@ const translations = {
     "subagentGeneral": "general",
     "subagentPrompt": "Prompt",
     "subagentResult": "Result",
+    "subagentParallelProgress": "Parallel agents · {completed}/{total}",
+    "subagentStepCount": "{count} steps",
+    "subagentThinking": "Thinking…",
+    "subagentPending": "Pending",
+    "subagentActiveTool": "Running {tool}",
     "toolCallLabel": "Tool call",
     "toolCalls": "{count} tool calls",
     "expandToolDetails": "Expand tool details",
@@ -574,26 +573,7 @@ const translations = {
     "activityReceivingOutput": "Receiving model output…",
     "activityWorkingPhase": "Working: {phase}…",
     "activityProcessing": "Processing {completed}/{total}…",
-    "executionToolCount": "{count} tools",
-    "executionChangedFile": "{count} file changed",
-    "executionChangedFiles": "{count} files changed",
-    "executionFailedTools": "Failed tools: {count}",
-    "executionDiagnostics": "Request diagnostics",
-    "diagnosticRequest": "Request {id} · physical attempt {attempt}",
-    "diagnosticContext": "Context before compaction: {messages} messages · {tools} tools",
-    "diagnosticFingerprint": "Wire prefix fingerprint: {fingerprint} (comparison only, not cache-hit evidence)",
-    "diagnosticCacheUnknown": "Actual KV/cache reuse: unknown; the provider has not reported cache reads.",
-    "diagnosticCacheReported": "Provider-reported cached input: {count} tokens",
-    "diagnosticMemory": "Memory: {count} used · semantic recall {semantic} · lexical recall {lexical}",
-    "diagnosticPolicy": "Completion policy {id}: {attempts}/{limit} attempts",
-    "sideEffectUnknownTitle": "Operation outcome unknown; automatic retry stopped",
-    "sideEffectUnknownBody": "The operation may already have written data, sent a message, or incurred a charge from an external service. Verify the real outcome in Settings → Operation recovery. It will not run again until you confirm.",
-    "openSideEffectRecovery": "Open Settings → Operation recovery",
-    "connectionLostTitle": "Connection lost",
-    "connectionLostBody": "Connection lost — send “continue” to pick up where it stopped.",
-    "modelRequestUnknownTitle": "Model request outcome is unknown",
-    "modelRequestUnknownBody": "No verifiable complete model result was received. The checkpoint is retained; the request was not repeated to avoid duplicate execution or another charge from the upstream model provider.",
-    "openModelRequestRecovery": "Open model request recovery"
+    ...chatWorkbenchDetails.en
   }
 }
 

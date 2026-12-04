@@ -12,7 +12,7 @@ export default function AccessMcpConnectorCard({
   onRemove,
   t,
 }) {
-  const ready = server?.enabled === true
+  const ready = server?.enabled === true && runtime?.connected === true
   const toolCount = runtime?.tools?.length || 0
 
   return (
@@ -27,6 +27,7 @@ export default function AccessMcpConnectorCard({
             {ready && <span className="inline-flex items-center gap-1 rounded-full border border-success/20 bg-success/5 px-2 py-0.5 text-xs text-success"><CheckCircle2 className="h-3 w-3" />{t('access.mcpReady')}</span>}
           </div>
           <p className="mt-1 text-xs leading-5 text-ink-soft">{t(connector.descriptionKey)}</p>
+          {connector.requiresDesktopConsent && <p className="mt-2 text-xs leading-5 text-warning">{t(connector.hintKey)}</p>}
           <p className="mt-1 text-xs text-ink-fade">{t('access.publishedBy').replace('{publisher}', connector.publisher)}</p>
           {ready && toolCount > 0 && <p className="mt-2 text-xs text-success">{t('access.mcpToolCount').replace('{count}', String(toolCount))}</p>}
           {server && !ready && <p className="mt-2 text-xs text-warning">{t('access.mcpNeedsRetry')}</p>}

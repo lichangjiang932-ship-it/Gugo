@@ -164,7 +164,7 @@ export function SettingsPetPanel({ compact = false, t }) {
           step="0.1"
           value={preferences.scale}
           onChange={(event) => update({ scale: Number(event.target.value) })}
-          className="w-36 accent-blue-600"
+          className="w-36 accent-accent"
         />
         <button
           type="button"

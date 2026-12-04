@@ -44,11 +44,11 @@ function firstStableValue(...values) {
 }
 
 function isLocalReceiptDirectFile(file) {
-  if (file?.verifiedLocalFile === true || file?.retainedLocalFile === true) return true
+  if (file?.verifiedLocalFile === true || file?.retainedLocalFile === true || file?.referencedLocalFile === true) return true
   const url = String(firstStableValue(file?.url, file?.downloadUrl, file?.uri) || '').trim()
   if (!url) return false
   try {
-    return /^\/api\/local-files\/(?:verified|retained)\//.test(
+    return /^\/api\/local-files\/(?:verified|retained|referenced)\//.test(
       new URL(url, 'http://local.invalid').pathname,
     )
   } catch {

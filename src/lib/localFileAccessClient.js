@@ -144,6 +144,14 @@ export async function browseLocalDirectoriesApi(path = '', options = {}) {
   }, options))
 }
 
+export async function listMentionCandidatesApi(path = '', options = {}) {
+  return parse(await fetchWithTimeout('/api/local-files/mention-candidates', {
+    method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify({ path }),
+  }, options))
+}
+
 export async function selectLocalDirectoryApi(defaultPath = '', options = {}) {
   return parse(await fetchWithTimeout('/api/local-files/select-directory', {
     method: 'POST',

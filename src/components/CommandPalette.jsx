@@ -4,6 +4,7 @@ import { Search, ChevronRight, Sparkles, Wand2, Plug, BookOpen } from 'lucide-re
 import { useAppContext } from '../store/AppContext'
 import { listCommands, fuzzySearch } from '../lib/commandRegistry.js'
 import { getRecentCommands, recordCommandUse } from '../lib/commandHistory.js'
+import { isCompositionEvent } from '../lib/compositionEvent.js'
 import { useT } from '../i18n/I18nProvider.jsx'
 import Modal from './Modal.jsx'
 
@@ -34,8 +35,9 @@ export default function CommandPalette() {
 
   useEffect(() => {
     const onKey = (e) => {
+      if (isCompositionEvent(e)) return
       const mod = e.metaKey || e.ctrlKey
-      if (mod && e.key.toLowerCase() === 'k') {
+      if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         if (open) setOpen(false)
         else openPalette()
@@ -87,7 +89,7 @@ export default function CommandPalette() {
     }
     if (typeof cmd.handler === 'function') {
       try {
-        const ret = cmd.handler({ args: {}, dispatch, navigate, state, notify: setMessage })
+        const ret = cmd.handler({ args: {}, dispatch, navigate, state, notify: setMessage, t })
         if (typeof ret === 'string') {
           window.dispatchEvent(new CustomEvent('command-palette:prefill', { detail: ret }))
         }
@@ -98,6 +100,7 @@ export default function CommandPalette() {
   }
 
   const handleKeyDown = (e) => {
+    if (isCompositionEvent(e)) return
     if (e.key === 'ArrowDown') {
       e.preventDefault()
       setSelectedIdx((i) => Math.min(i + 1, filtered.length - 1))
@@ -111,6 +114,12 @@ export default function CommandPalette() {
     }
   }
 
+  const kindLabel = (kind) => {
+    if (kind === 'skill') return t('slash.sourceSkill')
+    if (kind === 'mcp') return t('slash.sourcePlugin')
+    return t('slash.sourceCore')
+  }
+
   if (!open) return message ? <div className="sr-only" aria-live="polite">{message}</div> : null
 
   return (
@@ -118,7 +127,7 @@ export default function CommandPalette() {
       onClose={() => setOpen(false)}
       initialFocusRef={inputRef}
       ariaLabel={t('slash.menuLabel')}
-      overlayClassName="items-start pt-[15vh] bg-black/40"
+      overlayClassName="items-start pt-[15vh]"
       className="max-w-[600px] mx-4 overflow-hidden"
     >
         <div className="flex items-center gap-2 px-4 py-3 border-b border-ink/10">
@@ -160,9 +169,13 @@ export default function CommandPalette() {
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-meta text-accent-ink">/{cmd.id}</span>
-                    <span className="text-[0.625rem] uppercase tracking-wider text-ink-fade">{cmd.kind}</span>
+                    <span className="text-[0.625rem] uppercase tracking-wider text-ink-fade">{kindLabel(cmd.kind)}</span>
                   </div>
-                  {cmd.description && <div className="text-xs text-ink-fade truncate mt-0.5">{cmd.description}</div>}
+                  {(cmd.descriptionKey || cmd.description) && (
+                    <div className="text-xs text-ink-fade truncate mt-0.5">
+                      {cmd.descriptionKey ? t(cmd.descriptionKey) : cmd.description}
+                    </div>
+                  )}
                 </div>
                 <ChevronRight className="w-3.5 h-3.5 text-ink-fade shrink-0" />
               </button>

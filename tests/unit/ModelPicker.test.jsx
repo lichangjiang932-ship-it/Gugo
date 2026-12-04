@@ -83,9 +83,11 @@ test('model picker opens a current-model row before the complete provider catalo
     assert.equal(document.activeElement, modelRow)
     assert.equal(document.querySelector('[role="listbox"]'), null)
     assert.equal(document.querySelector('[data-testid="model-picker-option"]'), null)
+    assert.equal(document.querySelector('[data-testid="model-picker-manage"]'), null)
 
     await act(async () => modelRow.click())
     await flushFocus()
+    const catalog = document.querySelector('[data-testid="model-picker-catalog"]')
     const listbox = document.querySelector('[role="listbox"]')
     const groups = [...document.querySelectorAll('[data-testid="model-picker-group"]')]
     const options = [...document.querySelectorAll('[data-testid="model-picker-option"]')]
@@ -99,7 +101,12 @@ test('model picker opens a current-model row before the complete provider catalo
     for (const testId of ['model-picker-search', 'model-picker-agent-only', 'model-picker-more', 'model-picker-readiness']) {
       assert.equal(document.querySelector(`[data-testid="${testId}"]`), null)
     }
-    assert.equal(document.querySelector('[data-testid=model-picker-manage]')?.textContent.trim(), '添加模型')
+    const manageButton = catalog.querySelector('[data-testid="model-picker-manage"]')
+    assert.equal(manageButton?.textContent.trim(), '添加模型')
+    assert.ok(
+      Boolean(options.at(-1).compareDocumentPosition(manageButton) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING),
+      'Add model button should appear below the last model option',
+    )
     assert.doesNotMatch(listbox.textContent, /1M|Agent 可用|未测试|更多模型/)
 
     await act(async () => {

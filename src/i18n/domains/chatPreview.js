@@ -96,7 +96,23 @@ const translations = {
     "rendererCrashed": "预览出错：此文件的预览渲染失败，其他内容不受影响。",
     "openOriginal": "打开原文件",
     "localHtmlServiceUnavailable": "本地预览服务尚未就绪。请稍后重试；正式文件不会被复制或更改。",
-    "previewRetryHint": "预览连接未能建立，请重试。正式文件仍保留在原位置。"
+    "previewRetryHint": "预览连接未能建立，请重试。正式文件仍保留在原位置。",
+    "annotateToggle": "批注返修",
+    "annotateTitle": "针对当前预览文件批注返修",
+    "annotateLocationLabel": "位置 / 页码",
+    "annotateLocationPlaceholder": "如：第 3 页 / 第二段 / 表格（可选）",
+    "annotateChipPage1": "第1页",
+    "annotateChipPage2": "第2页",
+    "annotateChipTable": "表格/图表",
+    "annotateChipLayout": "全文排版",
+    "annotateNotePlaceholder": "写下要修改的具体要求（Ctrl+Enter 立即发给 Agent 修改）…",
+    "annotateInsert": "填入输入框",
+    "annotateSend": "立即返修",
+    "annotatePromptIntro": "请针对文件 {fileRef} 进行修改：",
+    "annotatePromptLocation": "目标位置：{location}",
+    "annotatePromptNote": "修改意见：{note}",
+    "annotatePromptFooter": "请在保留其他无关内容不变的前提下完成修改，保存后确认内容正确。",
+    "annotatePromptVisualFooter": "请在保留其他无关内容不变的前提下完成修改，保存后调用 inspect_visual_artifact 渲染检查修改后的页面排版与视觉效果。"
   },
   "en": {
     "htmlTitle": "HTML preview",
@@ -195,7 +211,23 @@ const translations = {
     "rendererCrashed": "This preview failed: the file could not be rendered. The rest of the app is unaffected.",
     "openOriginal": "Open original",
     "localHtmlServiceUnavailable": "The local preview service is not ready yet. Retry shortly; the original file will not be copied or changed.",
-    "previewRetryHint": "The preview connection could not be established. Retry to keep using the original file."
+    "previewRetryHint": "The preview connection could not be established. Retry to keep using the original file.",
+    "annotateToggle": "Annotate",
+    "annotateTitle": "Send revision feedback for this previewed file",
+    "annotateLocationLabel": "Page / section",
+    "annotateLocationPlaceholder": "e.g. Page 3 / Section 2 / Table (optional)",
+    "annotateChipPage1": "Page 1",
+    "annotateChipPage2": "Page 2",
+    "annotateChipTable": "Tables/Charts",
+    "annotateChipLayout": "Full layout",
+    "annotateNotePlaceholder": "Describe the exact change needed (Ctrl+Enter to send immediately)…",
+    "annotateInsert": "Insert to composer",
+    "annotateSend": "Revise now",
+    "annotatePromptIntro": "Please revise the file {fileRef}:",
+    "annotatePromptLocation": "Target section/page: {location}",
+    "annotatePromptNote": "Revision note: {note}",
+    "annotatePromptFooter": "Keep unrelated content intact, save the update, and verify the result.",
+    "annotatePromptVisualFooter": "Keep unrelated content intact, save the update, and call inspect_visual_artifact to visually verify the revised layout."
   }
 }
 

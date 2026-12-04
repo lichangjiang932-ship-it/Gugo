@@ -21,7 +21,7 @@ export function isLocalReceiptFileUrl(url) {
       || 'http://localhost'
     const parsed = new URL(raw, baseOrigin)
     return parsed.origin === baseOrigin
-      && /^\/api\/local-files\/(?:verified|retained)\/[^/]+$/.test(parsed.pathname)
+      && /^\/api\/local-files\/(?:verified|retained|referenced)\/[^/]+$/.test(parsed.pathname)
   } catch {
     return false
   }

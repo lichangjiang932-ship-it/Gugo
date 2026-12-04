@@ -1,6 +1,7 @@
 export const SESSION_CATALOG_REFRESH_DEBOUNCE_MS = 200
 export const SESSION_CATALOG_REFRESH_COOLDOWN_MS = 5_000
 export const SESSION_CATALOG_REFRESH_INTERVAL_MS = 30_000
+export const SESSION_CATALOG_REFRESH_IDLE_MS = 120_000
 
 export function isSessionCatalogRefreshVisible(documentTarget = globalThis.document) {
   return !documentTarget || documentTarget.visibilityState !== 'hidden'
@@ -84,18 +85,33 @@ export function attachSessionCatalogRefreshLifecycle({
   windowTarget = globalThis.window,
   documentTarget = globalThis.document,
   intervalMs = SESSION_CATALOG_REFRESH_INTERVAL_MS,
+  idleMs = SESSION_CATALOG_REFRESH_IDLE_MS,
+  now = Date.now,
   setIntervalFn = setInterval,
   clearIntervalFn = clearInterval,
 }) {
+  let lastActiveAt = now()
+  const markActive = () => { lastActiveAt = now() }
   const scheduleWhenVisible = () => {
-    if (isSessionCatalogRefreshVisible(documentTarget)) scheduler.schedule()
+    if (!isSessionCatalogRefreshVisible(documentTarget)) return
+    lastActiveAt = now()
+    scheduler.schedule()
+  }
+  const scheduleOnInterval = () => {
+    if (!isSessionCatalogRefreshVisible(documentTarget)) return
+    if (Number.isFinite(idleMs) && idleMs > 0 && (now() - lastActiveAt) >= idleMs) return
+    scheduler.schedule()
   }
   windowTarget?.addEventListener?.('focus', scheduleWhenVisible)
+  windowTarget?.addEventListener?.('pointerdown', markActive, { passive: true })
+  windowTarget?.addEventListener?.('keydown', markActive, { passive: true })
   documentTarget?.addEventListener?.('visibilitychange', scheduleWhenVisible)
-  const interval = setIntervalFn(scheduleWhenVisible, intervalMs)
+  const interval = setIntervalFn(scheduleOnInterval, intervalMs)
 
   return () => {
     windowTarget?.removeEventListener?.('focus', scheduleWhenVisible)
+    windowTarget?.removeEventListener?.('pointerdown', markActive)
+    windowTarget?.removeEventListener?.('keydown', markActive)
     documentTarget?.removeEventListener?.('visibilitychange', scheduleWhenVisible)
     clearIntervalFn(interval)
     scheduler.stop()

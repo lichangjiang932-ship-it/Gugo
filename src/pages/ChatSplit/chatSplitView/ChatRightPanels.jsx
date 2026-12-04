@@ -130,6 +130,9 @@ export default function ChatRightPanels({
           onCloseTab={onClosePreviewTab}
           onClose={onClosePreview}
           onMessage={onPreviewMessage}
+          onSendRevision={onWorkbenchSend}
+          onInsertRevision={onInsertText}
+          isGenerating={isGenerating}
           residentToolbar={{
             activeTab: workbenchTab,
             // This bar sits inside the preview, so its ✕ closes the preview. It

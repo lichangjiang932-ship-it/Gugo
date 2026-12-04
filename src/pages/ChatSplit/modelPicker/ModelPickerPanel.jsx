@@ -89,49 +89,52 @@ export default function ModelPickerPanel({
         </button>
       ) : (
         <div
-          ref={listboxRef}
-          id={listboxId}
-          role="listbox"
-          aria-label={t('chat.modelPicker.title')}
-          onKeyDown={handleListboxKeyDown}
           className="min-h-0 flex-1 overflow-y-auto py-1"
           data-testid="model-picker-catalog"
         >
-          {displayGroups.map((group, groupIndex) => {
-          const groupLabel = group.label || t('chat.modelPicker.defaultGroup')
-          const groupLabelId = `${listboxId}-group-${groupIndex}`
-          return (
-            <div key={group.key} role="group" aria-labelledby={groupLabelId} data-testid="model-picker-group">
-              <div
-                id={groupLabelId}
-                data-model-provider={group.provider || ''}
-                className="sticky top-0 z-10 bg-paper/95 px-3 pb-1 pt-2 text-xs font-medium text-ink-fade backdrop-blur"
-              >
-                {groupLabel}
+          <div
+            ref={listboxRef}
+            id={listboxId}
+            role="listbox"
+            aria-label={t('chat.modelPicker.title')}
+            onKeyDown={handleListboxKeyDown}
+          >
+            {displayGroups.map((group, groupIndex) => {
+            const groupLabel = group.label || t('chat.modelPicker.defaultGroup')
+            const groupLabelId = `${listboxId}-group-${groupIndex}`
+            return (
+              <div key={group.key} role="group" aria-labelledby={groupLabelId} data-testid="model-picker-group">
+                <div
+                  id={groupLabelId}
+                  data-model-provider={group.provider || ''}
+                  className="sticky top-0 z-10 bg-paper/95 px-3 pb-1 pt-2 text-xs font-medium text-ink-fade backdrop-blur"
+                >
+                  {groupLabel}
+                </div>
+                <div data-testid="model-picker-group-options">
+                  {group.models.map((model) => (
+                    <ModelPickerOption
+                      key={`${group.key}:${model.provider || ''}:${model.name}`}
+                      model={model}
+                      onSelect={onSelect}
+                      selected={model.name === selectedModel
+                        && (!selectedModelProviderId || model.provider === selectedModelProviderId)}
+                      tabStopIdentity={tabStopIdentity}
+                    />
+                  ))}
+                </div>
               </div>
-              <div data-testid="model-picker-group-options">
-                {group.models.map((model) => (
-                  <ModelPickerOption
-                    key={`${group.key}:${model.provider || ''}:${model.name}`}
-                    model={model}
-                    onSelect={onSelect}
-                    selected={model.name === selectedModel
-                      && (!selectedModelProviderId || model.provider === selectedModelProviderId)}
-                    tabStopIdentity={tabStopIdentity}
-                  />
-                ))}
-              </div>
-            </div>
-          )
-        })}
+            )
+          })}
+          </div>
+          <div className="mt-1 border-t border-ink/10 p-1.5">
+            <button type="button" data-testid="model-picker-manage" onClick={manageModels}
+              className="flex min-h-9 w-full items-center gap-2 rounded-control px-2.5 text-left text-xs text-ink-soft hover:bg-ink/[0.04]">
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />{t('settingsModels.addModel')}
+            </button>
+          </div>
         </div>
       )}
-      {!catalogUnavailable && <div className="shrink-0 border-t border-ink/10 p-1.5">
-        <button type="button" data-testid="model-picker-manage" onClick={manageModels}
-          className="flex min-h-9 w-full items-center gap-2 rounded-control px-2.5 text-left text-xs text-ink-soft hover:bg-ink/[0.04]">
-          <Plus className="h-3.5 w-3.5" aria-hidden="true" />{t('settingsModels.addModel')}
-        </button>
-      </div>}
     </div>
   )
 }

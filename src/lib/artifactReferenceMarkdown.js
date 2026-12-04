@@ -7,6 +7,7 @@ import {
   findArtifactReferenceByLocalPath,
   findArtifactReferenceByRelativePath,
   normalizeArtifactRelativePath,
+  normalizeArtifactSingleFileHref,
   localFileHrefMatchesReference,
   normalizeArtifactLocalPath,
   sameArtifactReference,
@@ -77,8 +78,8 @@ function markdownWithoutNonLinkableContent(content = '', preserveLinks = false) 
   }
   if (preserveLinks) return visibleLines.join('\n')
   return visibleLines.join('\n')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/!\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/g, '')
+    .replace(/\[[^\]]*\]\((?:[^()]|\([^()]*\))*\)/g, '')
     .replace(/<(?:(?:https?:\/\/|\/)[^>]+|[^>]+)>/g, '')
 }
 
@@ -137,11 +138,17 @@ export function artifactHasInlineReference(content = '', artifact = {}, referenc
   return false
 }
 
+function bareFilenameReferences(references = []) {
+  return references.filter((reference) => reference?.referencedLocalFile !== true)
+}
+
 function linkTextNode(value, references) {
+  const filenameReferences = bareFilenameReferences(references)
+  if (filenameReferences.length === 0) return [{ type: 'text', value }]
   const nodes = []
   let cursor = 0
   while (cursor < value.length) {
-    const match = findFilenameMatch(value, references, cursor)
+    const match = findFilenameMatch(value, filenameReferences, cursor)
     if (!match) break
     if (match.index > cursor) nodes.push({ type: 'text', value: value.slice(cursor, match.index) })
     const label = value.slice(match.index, match.index + match.filename.length)
@@ -288,25 +295,34 @@ function persistedReferenceForBareAutolink(node, references, markdownSource) {
   // GFM turns filename-like text such as `deck.pptx` into an http link. Only
   // rewrite a source-level bare label; explicit Markdown links stay untouched.
   if (!label || originalSource !== label) return null
-  return findArtifactReferenceByFilename(references, label)
+  return findArtifactReferenceByFilename(bareFilenameReferences(references), label)
 }
 
 function persistedReferenceForLocalFileLink(node, references) {
   if (node?.type !== 'link') return null
-  const label = markdownNodeText(node).trim().toLowerCase()
+  const rawLabel = markdownNodeText(node).trim()
+  const label = rawLabel.toLowerCase()
   if (!label) return null
-  const normalizedLabel = label.normalize('NFC')
+  const visibleLocalPath = normalizeArtifactLocalPath(rawLabel)
+  const hrefLocalPath = normalizeArtifactLocalPath(node.url)
   const absoluteReference = findArtifactReferenceByLocalPath(references, node.url)
-  if (absoluteReference && artifactFilenameAliases(absoluteReference).some((alias) => alias.normalized === normalizedLabel)) {
+  if (absoluteReference && (!visibleLocalPath || visibleLocalPath === hrefLocalPath)) {
     return absoluteReference
   }
-  const relativeHref = normalizeArtifactRelativePath(node.url)
-  const relativeLabel = normalizeArtifactRelativePath(label)
-  if (relativeHref && relativeLabel && relativeHref.toLowerCase() === relativeLabel.toLowerCase()) {
-    const relativeReference = findArtifactReferenceByRelativePath(references, relativeHref)
-    if (relativeReference) return relativeReference
+  if (hrefLocalPath) return null
+  if (!visibleLocalPath) {
+    const relativeHref = normalizeArtifactRelativePath(node.url)
+    if (relativeHref) {
+      const relativeReference = findArtifactReferenceByRelativePath(references, relativeHref)
+      if (relativeReference) return relativeReference
+    }
+    const singleFileHref = normalizeArtifactSingleFileHref(node.url)
+    if (singleFileHref) {
+      const filenameReference = findArtifactReferenceByFilename(references, singleFileHref)
+      if (filenameReference) return filenameReference
+    }
   }
-  if (normalizeArtifactLocalPath(node.url)) return null
+  const normalizedLabel = label.normalize('NFC')
   return uniqueArtifactReference(references.filter((reference) => (
     reference?.url
       && artifactFilenameAliases(reference).some((alias) => alias.normalized === normalizedLabel)
@@ -318,7 +334,7 @@ function inlineArtifactReference(value, references) {
   const trimmed = String(value || '').trim()
   if (normalizeArtifactLocalPath(trimmed)) return findArtifactReferenceByLocalPath(references, trimmed)
   if (normalizeArtifactRelativePath(trimmed)) return findArtifactReferenceByRelativePath(references, trimmed)
-  return findArtifactReferenceByFilename(references, trimmed)
+  return findArtifactReferenceByFilename(bareFilenameReferences(references), trimmed)
 }
 
 function linkArtifactNodes(parent, references, markdownSource) {
@@ -355,7 +371,7 @@ export function remarkArtifactReferences({ references = [] } = {}) {
 
 // ── Bare absolute paths become clickable links ───────────────────────────
 
-const BARE_ABSOLUTE_PATH_RE = /(^|[\s(（[：:])([a-zA-Z]:[\\/][^\]\s<>\x22|?*，。；：、（）()[…]+)/g
+const BARE_ABSOLUTE_PATH_RE = /(^|[\s(（[：:])([a-zA-Z]:[\\/](?:[^\]\s<>\x22|?*，。；：、（）()[…]|\([^\]\s<>\x22|?*，。；：、（）()[…]+\))+)/g
 
 function trimPathTrailingPunctuation(value) {
   let raw = String(value || '')

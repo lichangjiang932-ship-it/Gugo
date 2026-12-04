@@ -46,7 +46,24 @@ const translations = {
     "directoryBrowserEmpty": "当前目录没有子目录",
     "directoryBrowserLoading": "正在读取目录…",
     "directoryBrowserLoadFailed": "无法读取目录",
-    "directoryBrowserSelectCurrent": "选择当前目录"
+    "directoryBrowserSelectCurrent": "选择当前目录",
+    "directoryBrowserThisPc": "此电脑",
+    "directoryBrowserQuickAccess": "快速访问",
+    "directoryBrowserLocalDisk": "本地磁盘",
+    "directoryBrowserDesktop": "桌面",
+    "directoryBrowserDocuments": "文档",
+    "directoryBrowserDownloads": "下载",
+    "directoryBrowserHome": "主目录",
+    "directoryBrowserColName": "名称",
+    "directoryBrowserColModified": "修改日期",
+    "directoryBrowserColType": "类型",
+    "directoryBrowserFolderType": "文件夹",
+    "directoryBrowserDriveType": "本地磁盘",
+    "directoryBrowserItemCount": "{count} 个项目",
+    "clarificationOptionsHint": "点击选项立即继续，或输入补充说明：",
+    "clarificationPlaceholder": "输入你的选择或补充要求…",
+    "clarificationSubmit": "回复并继续",
+    "clarificationSending": "正在继续…"
   },
   "en": {
     "placeholder": "Add a requirement or redirect the running job…",
@@ -95,7 +112,24 @@ const translations = {
     "directoryBrowserEmpty": "No subdirectories here",
     "directoryBrowserLoading": "Loading directories…",
     "directoryBrowserLoadFailed": "Could not load directories",
-    "directoryBrowserSelectCurrent": "Select current directory"
+    "directoryBrowserSelectCurrent": "Select current directory",
+    "directoryBrowserThisPc": "This PC",
+    "directoryBrowserQuickAccess": "Quick access",
+    "directoryBrowserLocalDisk": "Local Disk",
+    "directoryBrowserDesktop": "Desktop",
+    "directoryBrowserDocuments": "Documents",
+    "directoryBrowserDownloads": "Downloads",
+    "directoryBrowserHome": "Home",
+    "directoryBrowserColName": "Name",
+    "directoryBrowserColModified": "Date modified",
+    "directoryBrowserColType": "Type",
+    "directoryBrowserFolderType": "Folder",
+    "directoryBrowserDriveType": "Local Disk",
+    "directoryBrowserItemCount": "{count} items",
+    "clarificationOptionsHint": "Pick an option to continue, or enter your own reply:",
+    "clarificationPlaceholder": "Enter your choice or extra details…",
+    "clarificationSubmit": "Reply & continue",
+    "clarificationSending": "Continuing…"
   }
 }
 

@@ -1,13 +1,42 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy, GitFork, RotateCcw } from 'lucide-react'
+import { Check, Copy, GitFork, RotateCcw, Undo2 } from 'lucide-react'
 import { copyTextToClipboard } from '../../../../lib/clipboard.js'
+import { rewindTurnSnapshotsApi } from '../../../../lib/fileSnapshotClient.js'
 import { formatMessageDateTime, formatMessageTime } from '../../../../lib/messageTime.js'
 import { copyableMessageText } from '../messageContent.js'
+
+const MUTATING_FILE_TOOLS = new Set([
+  'write_file',
+  'edit_file',
+  'apply_patch',
+  'patch_file',
+  'multi_edit',
+  'batch_rename',
+  'image_transform',
+  'pdf_transform',
+  'archive_extract',
+  'file_download',
+])
+
+function hasTurnFileMutations(msg) {
+  const toolCalls = Array.isArray(msg?.meta?.toolCalls) ? msg.meta.toolCalls : []
+  if (toolCalls.some((call) => MUTATING_FILE_TOOLS.has(call?.name) && call?.status !== 'error')) {
+    return true
+  }
+  return (Array.isArray(msg?.meta?.verifiedLocalFiles) && msg.meta.verifiedLocalFiles.length > 0)
+    || (Array.isArray(msg?.meta?.retainedLocalFiles) && msg.meta.retainedLocalFiles.length > 0)
+}
 
 function finiteOptionalNumber(value) {
   if (value === undefined || value === null || value === '') return null
   const numeric = Number(value)
   return Number.isFinite(numeric) ? numeric : null
+}
+
+function formatCompactTokenCount(value) {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`
+  return String(Math.round(value))
 }
 
 export function UserMeta({ forking = false, lang, msg, onForkMessage, t }) {
@@ -36,18 +65,37 @@ export function UserMeta({ forking = false, lang, msg, onForkMessage, t }) {
   )
 }
 
-export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang, msg, onForkMessage, onRetryModelFailure, showArtifactPreview, t }) {
+export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang, msg, onForkMessage, onRetryModelFailure, sessionId = '', showArtifactPreview, t }) {
   const latency = finiteOptionalNumber(msg.meta?.latency)
+  const effectiveUsage = msg.meta?.turnModelUsage || msg.meta?.modelUsage
+  const promptTokens = finiteOptionalNumber(effectiveUsage?.promptTokens)
+    ?? finiteOptionalNumber(msg.meta?.modelContextUsage?.inputTokens)
+  const cacheHitTokens = finiteOptionalNumber(effectiveUsage?.cacheHitTokens)
+  const cacheHitPercent = promptTokens !== null && promptTokens > 0
+    && cacheHitTokens !== null && cacheHitTokens >= 0 && cacheHitTokens <= promptTokens
+    ? Math.round((cacheHitTokens / promptTokens) * 100)
+    : null
+  const turnId = String(msg.meta?.serverTurnId || '').trim()
+  const showTurnRewind = Boolean(!isCurrentStreamingMessage && sessionId && turnId && hasTurnFileMutations(msg))
   return (
     <div className={`${showArtifactPreview ? 'mt-2 px-2' : 'mt-1'} flex flex-wrap items-center gap-2 text-xs text-ink-fade/85 tabular-nums`}>
       <div data-testid="assistant-message-meta" className="chat-message-meta pointer-events-none flex items-center gap-2 opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
         <span title={formatMessageDateTime(msg.timestamp, lang)}>{formatMessageTime(msg.timestamp, lang)}</span>
         {msg.meta?.type === 'model_reply' && <span>{t('chatMessages.model', { name: msg.meta.modelName })}</span>}
         {msg.meta?.type === 'model_reply' && latency !== null && <span>{t('chatMessages.latency', { value: latency })}</span>}
+        {msg.meta?.type === 'model_reply' && promptTokens !== null && promptTokens > 0 && (
+          <span data-testid="assistant-message-tokens">{t('chatMessages.inputTokensCompact', { value: formatCompactTokenCount(promptTokens) })}</span>
+        )}
+        {msg.meta?.type === 'model_reply' && cacheHitPercent !== null && (
+          <span data-testid="assistant-message-cache-hit">{t('chatMessages.cacheHitCompact', { percent: cacheHitPercent })}</span>
+        )}
       </div>
       <div className="flex-1" />
       {!isCurrentStreamingMessage && (
         <div data-testid="assistant-message-actions" className="chat-message-actions ml-auto flex items-center gap-2 opacity-0 pointer-events-none transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
+          {showTurnRewind && (
+            <RewindTurnButton sessionId={sessionId} turnId={turnId} t={t} />
+          )}
           {typeof onForkMessage === 'function' && (
             <button
               type="button"
@@ -112,6 +160,81 @@ function CopyButton({ content, t }) {
       aria-live="polite"
     >
       {copyState === 'copied' ? <Check className="h-3 w-3 text-success" /> : <Copy className="h-3 w-3" />}{label}
+    </button>
+  )
+}
+
+function RewindTurnButton({ sessionId, turnId, t }) {
+  const [status, setStatus] = useState('idle')
+  const [detail, setDetail] = useState('')
+
+  const executeRewind = async () => {
+    setStatus('rewinding')
+    setDetail('')
+    try {
+      const result = await rewindTurnSnapshotsApi({ sessionId, turnId })
+      const count = Number(result?.count) || 0
+      if (count > 0) {
+        setStatus('done')
+        setDetail(t('chatMessages.rewindSuccess', { count }))
+      } else {
+        setStatus('none')
+        setDetail(t('chatMessages.rewindNone'))
+      }
+    } catch (error) {
+      setStatus('error')
+      setDetail(error?.message || t('chatMessages.rewindFailed'))
+    }
+  }
+
+  if (status === 'confirm') {
+    return (
+      <span className="inline-flex items-center gap-1.5" data-testid="rewind-turn-confirm">
+        <button
+          type="button"
+          onClick={executeRewind}
+          data-testid="rewind-turn-confirm-yes"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-danger hover:bg-danger/10"
+        >
+          <Undo2 className="h-3 w-3" aria-hidden="true" />
+          {t('chatMessages.rewindConfirm')}
+        </button>
+        <button
+          type="button"
+          onClick={() => setStatus('idle')}
+          data-testid="rewind-turn-confirm-cancel"
+          className="text-ink-fade hover:text-ink"
+        >
+          {t('chatMessages.rewindCancel')}
+        </button>
+      </span>
+    )
+  }
+
+  if (status === 'done' || status === 'none' || status === 'error') {
+    return (
+      <span
+        data-testid="rewind-turn-status"
+        className={`inline-flex items-center gap-1 ${status === 'error' ? 'text-danger' : status === 'done' ? 'text-success' : 'text-ink-fade'}`}
+        aria-live="polite"
+      >
+        {status === 'done' && <Check className="h-3 w-3" aria-hidden="true" />}
+        {detail}
+      </span>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => setStatus('confirm')}
+      disabled={status === 'rewinding'}
+      data-testid="rewind-turn-files"
+      className="chat-message-action inline-flex items-center gap-1 text-ink-fade hover:text-ink disabled:cursor-wait disabled:opacity-60"
+      title={t('chatMessages.rewindTurnFiles')}
+    >
+      <Undo2 className="h-3 w-3" aria-hidden="true" />
+      {status === 'rewinding' ? t('chatMessages.rewindingFiles') : t('chatMessages.rewindTurnFiles')}
     </button>
   )
 }

@@ -160,3 +160,38 @@ test('stopping catalog refresh cancels pending work', () => {
   assert.equal(calls, 0)
   assert.equal(clock.pending(), 0)
 })
+
+test('catalog lifecycle pauses background interval polling when idle and resumes on user activity', () => {
+  let currentTime = 0
+  const windowTarget = createEventTarget()
+  const documentTarget = { ...createEventTarget(), visibilityState: 'visible' }
+  let intervalCallback
+  let schedules = 0
+  const detach = attachSessionCatalogRefreshLifecycle({
+    scheduler: {
+      schedule() { schedules += 1 },
+      stop() {},
+    },
+    windowTarget,
+    documentTarget,
+    idleMs: 120_000,
+    now: () => currentTime,
+    setIntervalFn(callback) { intervalCallback = callback; return 99 },
+    clearIntervalFn() {},
+  })
+
+  currentTime = 30_000
+  intervalCallback()
+  assert.equal(schedules, 1)
+
+  currentTime = 150_000
+  intervalCallback()
+  assert.equal(schedules, 1, 'idle tab should skip background polling')
+
+  windowTarget.emit('pointerdown')
+  currentTime = 180_000
+  intervalCallback()
+  assert.equal(schedules, 2, 'pointer activity should resume background polling')
+
+  detach()
+})

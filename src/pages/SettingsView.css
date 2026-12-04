@@ -364,7 +364,7 @@
 }
 
 .evolution-autopilot {
-  box-shadow: 0 10px 30px rgb(var(--color-ink-rgb) / 0.035);
+  box-shadow: 0 10px 30px rgb(var(--color-shadow-rgb) / 0.08);
 }
 
 .evolution-model-plan {
@@ -372,7 +372,7 @@
   max-width: 270px;
   gap: 3px;
   color: var(--color-ink-fade);
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.625rem;
   line-height: 1.45;
   text-align: right;
@@ -389,15 +389,15 @@
 
 .evolution-run-state-promoted,
 .evolution-run-state-validated {
-  background: rgb(34 197 94 / 0.1);
-  color: rgb(21 128 61);
+  background: rgb(var(--color-success-rgb) / 0.12);
+  color: rgb(var(--color-success-rgb));
 }
 
 .evolution-run-state-failed,
 .evolution-run-state-rolled_back,
 .evolution-run-state-rejected {
-  background: rgb(220 38 38 / 0.08);
-  color: rgb(185 28 28);
+  background: rgb(var(--color-danger-rgb) / 0.1);
+  color: rgb(var(--color-danger-rgb));
 }
 
 .evolution-autopilot-alert {

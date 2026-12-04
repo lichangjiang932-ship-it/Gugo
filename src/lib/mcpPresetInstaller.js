@@ -3,7 +3,7 @@ import {
   testMcpServerApi,
   upsertMcpServerApi,
 } from './mcpClient.js'
-import { createMcpServerFromPreset } from './mcpPresets.js'
+import { createMcpServerFromPreset, getMcpServerPreset } from './mcpPresets.js'
 
 const DEFAULT_API = Object.freeze({
   connect: connectMcpServerApi,
@@ -11,7 +11,10 @@ const DEFAULT_API = Object.freeze({
   upsert: upsertMcpServerApi,
 })
 
-export async function installMcpPreset({ presetId, existingServer, api = DEFAULT_API }) {
+export async function installMcpPreset({ presetId, existingServer, api = DEFAULT_API, desktopAccessConfirmed = false }) {
+  if (getMcpServerPreset(presetId)?.requiresDesktopConsent && desktopAccessConfirmed !== true) {
+    throw Object.assign(new Error('DESKTOP_ACCESS_CONFIRMATION_REQUIRED'), { code: 'DESKTOP_ACCESS_CONFIRMATION_REQUIRED' })
+  }
   const preset = createMcpServerFromPreset(presetId)
   if (!preset) throw new Error('MCP_PRESET_MISSING')
   delete preset.headersText
@@ -27,6 +30,9 @@ export async function installMcpPreset({ presetId, existingServer, api = DEFAULT
     const tested = await api.test(stagedServer.id)
     const enabled = await api.upsert({ ...stagedServer, enabled: true })
     const connected = await api.connect(stagedServer.id)
+    if (connected.connected !== true) {
+      throw Object.assign(new Error('MCP_CONNECTION_NOT_ESTABLISHED'), { code: 'MCP_CONNECTION_NOT_ESTABLISHED' })
+    }
     return {
       server: enabled.server,
       runtime: {

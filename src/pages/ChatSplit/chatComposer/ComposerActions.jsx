@@ -163,7 +163,7 @@ export default function ComposerActions({
           onManage={onManageModels}
           onRetry={onModelRetry}
         />
-        <div ref={contextPopoverRef} className="relative shrink-0"
+        <div ref={contextPopoverRef} className="relative shrink-0 flex items-center gap-0.5"
           onBlurCapture={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget) && !contextPanelRef.current?.contains(event.relatedTarget)) closeContext() }}
           onKeyDown={(event) => {
             if (event.key === 'Escape' && !isCompositionEvent(event)) { event.preventDefault(); event.stopPropagation(); closeContext(true) }
@@ -174,6 +174,15 @@ export default function ComposerActions({
               <ContextUsagePanel id={contextPanelId} contextUsage={usage} contextWindow={usage.contextWindow} t={t} />
             </div>
             </PopoverPortal>
+          )}
+          {windowKnown && percent >= 60 && (
+            <span
+              data-testid="context-pressure-percent"
+              aria-hidden="true"
+              className={`pointer-events-none select-none font-mono text-[0.6875rem] tabular-nums ${percent >= 80 ? 'text-danger' : 'text-warning'}`}
+            >
+              {Math.round(percent)}%
+            </span>
           )}
           <button
             type="button"
@@ -210,7 +219,7 @@ export default function ComposerActions({
           disabled={primaryDisabled}
           title={primaryTitle}
           aria-label={primaryTitle}
-          className={`chat-composer-primary-action flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-[background-color,color,box-shadow,opacity] ${primaryActionPausesTurn ? 'border-ink/15 bg-paper-2 text-ink-soft hover:bg-ink/[0.045]' : 'border-ink-soft/20 bg-ink-soft text-paper shadow-[0_1px_2px_rgb(var(--color-ink-rgb)/0.14)] hover:bg-ink'} disabled:cursor-not-allowed disabled:border-ink/10 disabled:bg-ink/10 disabled:text-ink-fade disabled:opacity-100 disabled:shadow-none`}
+          className={`chat-composer-primary-action flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-[background-color,color,box-shadow,opacity] ${primaryActionPausesTurn ? 'border-ink/15 bg-paper-2 text-ink-soft hover:bg-ink/[0.045]' : 'border-ink-soft/20 bg-ink-soft text-paper shadow-[0_1px_2px_rgb(var(--color-shadow-rgb)/0.16)] hover:bg-ink'} disabled:cursor-not-allowed disabled:border-ink/10 disabled:bg-ink/10 disabled:text-ink-fade disabled:opacity-100 disabled:shadow-none`}
         >
           {primaryActionPausesTurn
             ? <Pause className="h-3.5 w-3.5" />

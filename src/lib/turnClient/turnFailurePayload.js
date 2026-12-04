@@ -108,6 +108,10 @@ export function optionalRetainedLocalFiles(payload) {
   )
 }
 
+export function optionalReferencedLocalFiles(payload) {
+  return optionalLocalFileReceipts(payload, 'referencedLocalFiles', 'referencedAt')
+}
+
 export function normalizeTurnFailurePayload(payload = {}, {
   fallbackCode = 'TURN_FAILED',
 } = {}) {

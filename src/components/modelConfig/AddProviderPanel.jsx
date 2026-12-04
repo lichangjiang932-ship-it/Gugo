@@ -164,7 +164,7 @@ function ProviderDraft({ catalog, editing, initialCatalogEntryId = '', onCancel,
               </button>
             ))}
           </div>
-          <Field label={t('settingsModels.apiKey')}>
+          <Field label={t('settingsModels.apiKey')} hint={editing?.credential?.descriptor || undefined}>
             <input className={INPUT} data-testid="provider-api-key" disabled={busy} type="password" autoComplete="off"
               value={form.apiKey} onChange={(event) => patch({ apiKey: event.target.value })}
               placeholder={t('settingsModels.apiKeyPlaceholder')} />
@@ -203,7 +203,7 @@ function ProviderDraft({ catalog, editing, initialCatalogEntryId = '', onCancel,
               ))}
             </select>
           </Field>
-          <Field label={t('settingsModels.apiKey')}>
+          <Field label={t('settingsModels.apiKey')} hint={editing?.credential?.descriptor || undefined}>
             <input className={INPUT} data-testid="custom-api-key" disabled={busy} type="password" autoComplete="off" value={form.apiKey}
               onChange={(event) => patch({ apiKey: event.target.value })} placeholder={t('settingsModels.apiKeyPlaceholderCustom')} />
           </Field>

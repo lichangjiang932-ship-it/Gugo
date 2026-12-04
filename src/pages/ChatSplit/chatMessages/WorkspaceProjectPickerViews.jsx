@@ -164,7 +164,7 @@ export function WorkspaceProjectCreateModal({
       initialFocusRef={sourceButtonRef}
       restoreFocusSelector="[data-testid='workspace-project-trigger']"
       ariaLabelledby="workspace-create-project-title"
-      className="max-h-[calc(100vh-2rem)] max-w-[640px] overflow-y-auto"
+      className={`max-h-[calc(100vh-2rem)] overflow-y-auto transition-[max-width] ${directoryOpen ? 'max-w-[760px]' : 'max-w-[640px]'}`}
       testId="workspace-create-project-overlay"
     >
       <div className="flex items-start gap-4 px-6 pb-3 pt-6">

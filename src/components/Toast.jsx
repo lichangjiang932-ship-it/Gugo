@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react'
+import { useT } from '../i18n/I18nProvider.jsx'
 
 const ToastContext = createContext(null)
 const DEFAULT_DURATION = 3500
@@ -58,7 +59,7 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="toast-layer fixed top-20 right-4 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2 pointer-events-none" aria-live="polite" aria-relevant="additions">
+      <div className="toast-layer fixed top-14 right-4 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2 pointer-events-none" aria-live="polite" aria-relevant="additions">
         {toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} onClose={() => removeToast(toast.id)} />
         ))}
@@ -68,6 +69,7 @@ export function ToastProvider({ children }) {
 }
 
 function ToastItem({ toast, onClose }) {
+  const { t } = useT()
   const Icon = ICONS[toast.type] || Info
   const tone =
     toast.type === 'success'
@@ -88,7 +90,7 @@ function ToastItem({ toast, onClose }) {
         type="button"
         onClick={onClose}
         className="w-6 h-6 shrink-0 inline-flex items-center justify-center rounded text-ink-fade hover:bg-ink/10 hover:text-ink"
-        aria-label="Close toast"
+        aria-label={t('common.close')}
       >
         <X className="w-3.5 h-3.5" />
       </button>

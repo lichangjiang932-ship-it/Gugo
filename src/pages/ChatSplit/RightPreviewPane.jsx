@@ -9,6 +9,7 @@ import PreviewBody from './preview/PreviewBody.jsx'
 import DirectFilePreview from './preview/DirectFilePreview.jsx'
 import { PreviewStatus, RetryPreviewButton } from './preview/PreviewPrimitives.jsx'
 import { DirectFileToolbar, PreviewHeader, PreviewToolbar } from './preview/PreviewChrome.jsx'
+import PreviewAnnotationBar from './preview/PreviewAnnotationBar.jsx'
 import WorkbenchToolbar from './rightWorkbench/WorkbenchToolbar.jsx'
 import useArtifactExports from './preview/useArtifactExports.js'
 import { PreviewZoomProvider, usePreviewZoomState } from './preview/previewZoomState.js'
@@ -27,6 +28,9 @@ export default function RightPreviewPane({
   onCloseTab,
   onClose,
   onMessage,
+  onSendRevision = null,
+  onInsertRevision = null,
+  isGenerating = false,
   residentToolbar = null,
 }) {
   const { t } = useT()
@@ -166,9 +170,27 @@ export default function RightPreviewPane({
         t={t}
       />
       {activeArtifact.directFile ? (
-        <DirectFileContent key={activeTab.id} file={activeArtifact.directFile} pane={pane} t={t} />
+        <DirectFileContent
+          key={activeTab.id}
+          file={activeArtifact.directFile}
+          pane={pane}
+          isGenerating={isGenerating}
+          onSendRevision={onSendRevision}
+          onInsertRevision={onInsertRevision}
+          t={t}
+        />
       ) : activeArtifact.preview ? (
-        <PreviewContent tabId={activeTab.id} preview={activeArtifact.preview} content={activeArtifact.content} pane={pane} onMessage={onMessage} t={t} />
+        <PreviewContent
+          tabId={activeTab.id}
+          preview={activeArtifact.preview}
+          content={activeArtifact.content}
+          pane={pane}
+          onMessage={onMessage}
+          isGenerating={isGenerating}
+          onSendRevision={onSendRevision}
+          onInsertRevision={onInsertRevision}
+          t={t}
+        />
       ) : (
         <UnsupportedPreview t={t} />
       )}
@@ -176,9 +198,12 @@ export default function RightPreviewPane({
   )
 }
 
-function DirectFileContent({ file, pane, t }) {
+function DirectFileContent({ file, pane, isGenerating, onSendRevision, onInsertRevision, t }) {
   const zoom = usePreviewZoomState()
+  const [annotateOpen, setAnnotateOpen] = useState(false)
+  const canAnnotate = typeof onSendRevision === 'function' || typeof onInsertRevision === 'function'
   const filename = String(file?.filename || file?.title || 'artifact')
+  const filePath = String(file?.path || file?.localPath || '').trim()
   const extension = String(filename.split('.').pop() || '').toLowerCase()
   const rawType = String(file?.type || extension || 'file').toLowerCase()
   const type = rawType.includes('/') ? (extension || rawType.split('/').pop()) : rawType
@@ -186,7 +211,29 @@ function DirectFileContent({ file, pane, t }) {
   const previewUrl = withArtifactPreviewMode(downloadUrl)
   return (
     <PreviewZoomProvider value={zoom}>
-      <DirectFileToolbar filename={filename} type={type} file={file} url={downloadUrl} view={pane.view} setView={pane.setView} zoom={zoom} t={t} />
+      <DirectFileToolbar
+        filename={filename}
+        type={type}
+        file={file}
+        url={downloadUrl}
+        view={pane.view}
+        setView={pane.setView}
+        zoom={zoom}
+        annotateOpen={annotateOpen}
+        onToggleAnnotate={canAnnotate ? () => setAnnotateOpen((open) => !open) : null}
+        t={t}
+      />
+      {annotateOpen && canAnnotate && (
+        <PreviewAnnotationBar
+          filePath={filePath}
+          filename={filename}
+          isGenerating={isGenerating}
+          onClose={() => setAnnotateOpen(false)}
+          onInsertRevision={onInsertRevision}
+          onSendRevision={onSendRevision}
+          t={t}
+        />
+      )}
       <div className="chat-direct-file-content min-h-0 flex-1 overflow-hidden" data-testid="direct-file-content">
         {previewUrl ? (
           <PreviewRendererBoundary key={previewUrl} filename={filename} t={t}>
@@ -203,11 +250,35 @@ function DirectFileContent({ file, pane, t }) {
   )
 }
 
-function PreviewContent({ tabId, preview, content, pane, onMessage, t }) {
+function PreviewContent({ tabId, preview, content, pane, onMessage, isGenerating, onSendRevision, onInsertRevision, t }) {
   const exports = useArtifactExports({ preview, content, onMessage, t })
+  const [annotateOpen, setAnnotateOpen] = useState(false)
+  const canAnnotate = typeof onSendRevision === 'function' || typeof onInsertRevision === 'function'
+  const filename = String(preview?.filename || preview?.title || '')
+  const filePath = String(preview?.path || preview?.localPath || '').trim()
   return (
     <>
-      <PreviewToolbar preview={preview} content={content} view={pane.view} setView={pane.setView} exports={exports} t={t} />
+      <PreviewToolbar
+        preview={preview}
+        content={content}
+        view={pane.view}
+        setView={pane.setView}
+        exports={exports}
+        annotateOpen={annotateOpen}
+        onToggleAnnotate={canAnnotate ? () => setAnnotateOpen((open) => !open) : null}
+        t={t}
+      />
+      {annotateOpen && canAnnotate && (
+        <PreviewAnnotationBar
+          filePath={filePath}
+          filename={filename}
+          isGenerating={isGenerating}
+          onClose={() => setAnnotateOpen(false)}
+          onInsertRevision={onInsertRevision}
+          onSendRevision={onSendRevision}
+          t={t}
+        />
+      )}
       <div data-testid="preview-scroll-region" className="chat-preview-scroll-region min-h-0 flex-1 overflow-hidden overscroll-contain">
         <PreviewRendererBoundary key={tabId} filename={preview?.filename || preview?.title || ''} t={t}>
           <PreviewBody preview={preview} content={content} view={pane.view} t={t} />

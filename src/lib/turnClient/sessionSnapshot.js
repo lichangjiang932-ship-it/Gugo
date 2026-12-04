@@ -123,6 +123,10 @@ function optionalContextRetainedLocalFiles(context) {
   return optionalContextLocalFileReceipts(context, 'retainedLocalFiles', 'retainedAt')
 }
 
+function optionalContextReferencedLocalFiles(context) {
+  return optionalContextLocalFileReceipts(context, 'referencedLocalFiles', 'referencedAt')
+}
+
 function modelAuthoredEvidenceText(message, failure, state) {
   // Older servers persisted their localized fallback error as assistant
   // content when no model text existed. Keep that durable row intact, but do
@@ -419,6 +423,9 @@ export function normalizeServerSessionSnapshot(snapshot) {
             verifiedLocalFiles,
           )
         : undefined
+      const referencedLocalFiles = message.role === 'assistant'
+        ? optionalContextReferencedLocalFiles(message?.modelContext)
+        : undefined
       const modelUsage = message.role === 'assistant'
         ? normalizeModelUsage(message?.modelContext?.usage)
         : null
@@ -500,6 +507,7 @@ export function normalizeServerSessionSnapshot(snapshot) {
             ...(serverDeliveryArtifactIds !== undefined ? { serverDeliveryArtifactIds } : {}),
             ...(verifiedLocalFiles !== undefined ? { verifiedLocalFiles } : {}),
             ...(retainedLocalFiles !== undefined ? { retainedLocalFiles } : {}),
+            ...(referencedLocalFiles !== undefined ? { referencedLocalFiles } : {}),
             ...(modelUsage ? {
               modelUsage,
               actualPromptTokens: modelUsage.promptTokens,

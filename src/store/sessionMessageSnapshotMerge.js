@@ -235,7 +235,7 @@ export function mergeServerSessionMessages(localMessages, serverMessages) {
           // IDs can revive a draft that the current turn already invalidated.
           merged.meta.serverDeliveryArtifactIds = []
         }
-        for (const key of ['verifiedLocalFiles', 'retainedLocalFiles']) {
+        for (const key of ['verifiedLocalFiles', 'retainedLocalFiles', 'referencedLocalFiles']) {
           if (localHasNewerTurnState) {
             if (Object.hasOwn(localMeta, key)) merged.meta[key] = localMeta[key]
             else delete merged.meta[key]

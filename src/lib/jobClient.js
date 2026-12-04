@@ -387,7 +387,7 @@ export async function createLocalHtmlPreviewSession(url, {
   const raw = String(url || '').trim()
   const baseOrigin = globalThis.location?.origin || 'http://localhost'
   const parsed = new URL(raw, baseOrigin)
-  const match = parsed.pathname.match(/^\/api\/local-files\/(?:verified|retained)\/([^/]+)\/?$/)
+  const match = parsed.pathname.match(/^\/api\/local-files\/(?:verified|retained|referenced)\/([^/]+)\/?$/)
   if (parsed.origin !== baseOrigin || !match) {
     throw new Error('local receipt HTML preview URL must be same-origin')
   }

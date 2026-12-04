@@ -157,6 +157,13 @@ function retainedFileHref({ id, turnId }) {
   return `/api/local-files/retained/${encodeURIComponent(safeId)}?turnId=${encodeURIComponent(safeTurnId)}`
 }
 
+function referencedFileHref({ id, turnId }) {
+  const safeId = String(id || '').trim()
+  const safeTurnId = String(turnId || '').trim()
+  if (!safeId || !safeTurnId) return ''
+  return `/api/local-files/referenced/${encodeURIComponent(safeId)}?turnId=${encodeURIComponent(safeTurnId)}`
+}
+
 function basename(path) {
   return String(path || '').split(/[\\/]/u).filter(Boolean).at(-1) || 'file'
 }
@@ -239,6 +246,7 @@ function referencesFromReceipts(receipts, {
   const references = []
   const seen = new Set()
   const retained = kind === 'retained'
+  const referenced = kind === 'referenced'
   for (const receipt of Array.isArray(receipts) ? receipts : []) {
     const id = String(receipt?.id || '').trim()
     const path = String(receipt?.path || '').trim()
@@ -246,7 +254,9 @@ function referencesFromReceipts(receipts, {
     const key = normalizeVerifiedLocalFilePath(path)
     const url = retained
       ? retainedFileHref({ id, turnId })
-      : verifiedFileHref({ id, turnId })
+      : referenced
+        ? referencedFileHref({ id, turnId })
+        : verifiedFileHref({ id, turnId })
     if (!id || !key || !filename || !url || seen.has(id)) continue
     seen.add(id)
     const type = normalizeArtifactReferenceType({ filename })
@@ -260,6 +270,11 @@ function referencesFromReceipts(receipts, {
       ...(Array.isArray(mutation?.relatedArtifactIds) ? mutation.relatedArtifactIds : []),
       ...(Array.isArray(receipt?.relatedArtifactIds) ? receipt.relatedArtifactIds : []),
     ].map((value) => String(value || '').trim()).filter(Boolean))]
+    const kindFlags = retained
+      ? { retainedLocalFile: true, verificationPending: true }
+      : referenced
+        ? { referencedLocalFile: true }
+        : { verifiedLocalFile: true }
     references.push({
       id: `local-file:${id}`,
       identity,
@@ -269,9 +284,7 @@ function referencesFromReceipts(receipts, {
       path,
       fullPath: path,
       url,
-      ...(retained
-        ? { retainedLocalFile: true, verificationPending: true }
-        : { verifiedLocalFile: true }),
+      ...kindFlags,
       ...(mutation?.toolCallId ? { toolCallId: mutation.toolCallId } : {}),
       ...(relatedArtifactIds.length > 0 ? { relatedArtifactIds } : {}),
       ...(stats ? { changeStats: { ...stats } } : {}),
@@ -281,6 +294,7 @@ function referencesFromReceipts(receipts, {
         content: '',
         preview: null,
         ...(retained ? { retainedLocalFile: true, verificationPending: true } : {}),
+        ...(referenced ? { referencedLocalFile: true } : {}),
         directFile: {
           id,
           filename,
@@ -289,6 +303,7 @@ function referencesFromReceipts(receipts, {
           url,
           path,
           ...(retained ? { retainedLocalFile: true, verificationPending: true } : {}),
+          ...(referenced ? { referencedLocalFile: true } : {}),
           ...(Number.isFinite(Number(receipt?.size))
             ? { size: Math.max(0, Number(receipt.size)), summary: `${Math.max(0, Number(receipt.size))} bytes` }
             : {}),
@@ -404,6 +419,25 @@ export function buildRetainedLocalFileReferences({
 }
 
 /**
+ * Build clickable inline-link references for authorized local files that a turn
+ * inspected or discovered via read-only tools without mutating them. These
+ * receipts are used strictly for inline hyperlinks — never as delivery cards or
+ * mutation-verification evidence.
+ */
+export function buildReferencedLocalFileReferences({
+  referencedLocalFiles,
+  messageId = '',
+  turnId = '',
+} = {}) {
+  if (!Array.isArray(referencedLocalFiles)) return []
+  return referencesFromReceipts(referencedLocalFiles, {
+    kind: 'referenced',
+    messageId,
+    turnId,
+  })
+}
+
+/**
  * A local mutation can also publish a managed artifact snapshot. When the
  * successful tool result explicitly associates both with the same path, keep
  * the verified local file: it reflects later in-place edits while the snapshot
@@ -443,8 +477,14 @@ export function retainedLocalFileOpenPayload(reference) {
     : null
 }
 
+export function referencedLocalFileOpenPayload(reference) {
+  return reference?.referencedLocalFile === true ? reference.previewArtifact || null : null
+}
+
 export function localFileOpenPayload(reference) {
-  return verifiedLocalFileOpenPayload(reference) || retainedLocalFileOpenPayload(reference)
+  return verifiedLocalFileOpenPayload(reference)
+    || retainedLocalFileOpenPayload(reference)
+    || referencedLocalFileOpenPayload(reference)
 }
 
 /** The path as a reader thinks of it: relative to the project they are in. */

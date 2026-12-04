@@ -16,6 +16,7 @@
 export const GOAL_PLAN_TOOL_NAMES = Object.freeze([
   'goal_plan_status',
   'goal_step_update',
+  'goal_plan_propose',
   'goal_plan_rewrite',
   'manage_todos',
   'set_deliverables',

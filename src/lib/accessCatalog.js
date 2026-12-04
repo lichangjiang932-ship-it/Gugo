@@ -57,6 +57,7 @@ export const MCP_ACCESS = Object.freeze(MCP_SERVER_PRESETS
   searchTerms: `${preset.searchTerms} ${preset.publisher}`,
   descriptionKey: preset.descriptionKey,
   hintKey: preset.hintKey,
+  requiresDesktopConsent: preset.requiresDesktopConsent === true,
   kind: 'mcp',
   capabilityLevel: ACCESS_CAPABILITY_LEVELS.MCP_SERVER,
   presetId: preset.id,

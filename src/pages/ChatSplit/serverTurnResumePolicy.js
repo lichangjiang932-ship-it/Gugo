@@ -114,6 +114,22 @@ export function mergeFailureDiagnostics(currentFailure, previousFailure) {
   const previous = previousFailure && typeof previousFailure === 'object' ? previousFailure : null
   if (!current) return previous
   if (!previous) return current
+  const currentCode = String(current.code || '').trim().toUpperCase()
+  const previousCode = String(previous.code || '').trim().toUpperCase()
+  const distinctConcreteFailure = Boolean(
+    currentCode
+    && currentCode !== 'TURN_REQUEST_FAILED'
+    && previousCode
+    && currentCode !== previousCode,
+  )
+  if (distinctConcreteFailure) {
+    return {
+      ...current,
+      ...(nonEmptyTaskVerification(current.taskVerification)
+        ? { taskVerification: nonEmptyTaskVerification(current.taskVerification) }
+        : {}),
+    }
+  }
   const currentMissing = Array.isArray(current.missingRequirements)
     ? current.missingRequirements.filter(Boolean)
     : []
@@ -183,7 +199,7 @@ export function matchesFailedTurnRetryResume(session, message, retry) {
     && retry.code === failure?.code
   return sameNonEmptyId(retry?.sessionId, session?.id)
     && sameNonEmptyId(retry?.turnId, message?.meta?.serverTurnId)
-    && message?.meta?.failed === true
+    && (message?.meta?.failed === true || (retry.retryRecovery === true && message?.meta?.serverConnectionState === 'blocked'))
     && sameFailureCode
     && (
       (retry.code === 'TURN_INCOMPLETE' && failure.retryable === true)
@@ -221,4 +237,29 @@ export function shouldKeepResumePending({ resumeResolution, resumeAccepted, stop
 export function serverResumeAfterSequence(message) {
   const sequence = message?.meta?.serverLastSequence
   return Number.isInteger(sequence) && sequence >= -1 ? sequence : -1
+}
+
+/**
+ * The server rejects combining `retryFailed` (for `turn.failed` retries) with
+ * `retryRecovery` (for `turn.blocked` / dead-letter recovery). Keep the two
+ * mutually exclusive and keep hand-paused continues on the plain resume path.
+ */
+export function resolveResumeRequestFlags({
+  manualRecovery = false,
+  failedRetry = false,
+  failedTurnRetry = null,
+  message = null,
+} = {}) {
+  const retryRecovery = Boolean(
+    manualRecovery
+    || failedTurnRetry?.retryRecovery === true
+    || (failedRetry && (
+      failedTurnRetry?.code === 'MODEL_REQUEST_OUTCOME_UNKNOWN'
+      || message?.meta?.serverConnectionState === 'blocked'
+      || message?.meta?.serverRecoveryBlocked === true
+    )),
+  )
+  const isUserPausedResume = failedRetry && failedTurnRetry?.code === USER_PAUSED_TURN_CODE
+  const retryFailed = Boolean(failedRetry && !retryRecovery && !isUserPausedResume)
+  return { retryFailed, retryRecovery }
 }

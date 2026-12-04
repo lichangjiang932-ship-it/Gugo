@@ -15,7 +15,7 @@ import ChatStatusCard from './ChatStatusCard.jsx'
 
 function PanelShell({ testId, icon: Icon, title, closeLabel, onClose, children }) {
   return (
-    <section data-testid={testId} className="rounded-card border border-ink/[0.12] bg-paper px-4 py-3.5 shadow-[0_12px_34px_rgb(var(--color-ink-rgb)/0.11)]">
+    <section data-testid={testId} className="rounded-card border border-ink/[0.12] bg-paper px-4 py-3.5 shadow-[0_12px_34px_rgb(var(--color-shadow-rgb)/0.12)]">
       <div className="flex items-center gap-2.5">
         <Icon className="h-[18px] w-[18px] text-ink-soft" strokeWidth={1.8} />
         <h2 className="flex-1 text-sm font-medium text-ink">{title}</h2>
@@ -197,7 +197,7 @@ function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
             <span className="text-xs text-ink-fade">{copy.revision} {plan.revision}</span>
             <span
               data-testid="slash-goals-plan-status"
-              className={`rounded-pill px-2 py-0.5 text-xs ${plan.status === 'awaiting_approval' ? 'bg-warn/15 text-warn' : 'bg-ink/[0.055] text-ink-soft'}`}
+              className={`rounded-pill px-2 py-0.5 text-xs ${plan.status === 'awaiting_approval' ? 'bg-warning/15 text-warning' : 'bg-ink/[0.055] text-ink-soft'}`}
             >
               {plan.status === 'awaiting_approval' ? copy.awaitingApproval : copy[plan.status] || plan.status}
             </span>
@@ -252,5 +252,5 @@ export default function SlashInlinePanelHost({ panel, onClose, statusProps, todo
   if (panel === 'mcp') content = <McpStatusPanel copy={copy.mcpPanel} onClose={onClose} onManage={onManageMcp} />
   if (panel === 'feedback') content = <FeedbackPanel copy={copy.feedbackPanel} onClose={onClose} onSubmit={onSubmitFeedback} />
   if (panel === 'goals') content = <GoalsPanel copy={copy.goalsPanel} todos={todos} sessionId={sessionId} onClose={onClose} onChange={onGoalsChange} />
-  return content ? <div className="mx-auto w-full max-w-[872px] px-4 pb-2">{content}</div> : null
+  return content ? <div className="mx-auto w-full max-w-[780px] px-4 pb-2 sm:px-6">{content}</div> : null
 }

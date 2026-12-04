@@ -17,20 +17,20 @@ function render(meta, language = 'en') {
   }
 }
 
-test('large PPT argument generation shows exact progress, not fake tool execution', () => {
+test('large PPT argument generation shows concise preparation status without noisy character counters', () => {
   const meta = {
     streaming: true, reasoning: 'never reveal this reasoning',
     modelActivity: { kind: 'tool_arguments', phase: 'tool_arguments', toolName: 'create_pptx', toolArgumentsChars: 12345 },
   }
   const markup = render(meta)
   assert.match(markup, /Preparing arguments for Create PowerPoint/)
-  assert.match(markup, /12,345 characters received/)
-  assert.match(markup, /the tool has not run yet/)
+  assert.doesNotMatch(markup, /12,345|characters received|the tool has not run yet/)
   assert.doesNotMatch(markup, /never reveal this reasoning|tool-call-step|still running/)
   assert.match(render(meta, 'zh'), /正在为「生成 PPT」生成参数/)
+  assert.doesNotMatch(render(meta, 'zh'), /12,345|个字符/)
 })
 
-test('an idle stream reports last observed counters and quiet duration without claiming new work', () => {
+test('an idle stream reports quiet duration without noisy character counters or claiming new work', () => {
   const markup = render({
     streaming: true,
     modelActivity: { kind: 'model', phase: 'idle', toolName: 'create_pptx', toolArgumentsChars: 9000, idleMs: 37000 },
@@ -38,7 +38,7 @@ test('an idle stream reports last observed counters and quiet duration without c
   // It names the call it is partway through, and still claims no new work.
   assert.match(markup, /Partway through the arguments for Create PowerPoint; the model has paused/)
   assert.doesNotMatch(markup, /Preparing arguments/)
-  assert.match(markup, /9,000 characters received/)
+  assert.doesNotMatch(markup, /9,000|characters received/)
   assert.match(markup, /No new content for 37 seconds/)
   assert.doesNotMatch(markup, /still running|Completed/)
 })

@@ -22,6 +22,7 @@ import {
   normalizeTurnFailurePayload,
   optionalArtifactIds,
   optionalInteger,
+  optionalReferencedLocalFiles,
   optionalRetainedLocalFiles,
   optionalVerifiedLocalFiles,
   resultText,
@@ -294,6 +295,7 @@ export async function dispatchTurnEvent(sourceEvent, {
           to: payload.to || null,
           modelName: payload.modelName || null,
           attempt: Number.isInteger(payload.attempt) ? payload.attempt : null,
+          ...(payload.reason ? { reason: String(payload.reason) } : {}),
         },
       },
       ...streamCursor,
@@ -351,6 +353,7 @@ export async function dispatchTurnEvent(sourceEvent, {
         name: payload.name,
         ...(payload.args ? { arguments: JSON.stringify(payload.args) } : {}),
         status: failed ? TOOL_CALL_STATUS.ERROR : TOOL_CALL_STATUS.SUCCESS,
+        ...(Number.isFinite(event.createdAt) ? { completedAt: event.createdAt } : {}),
         result: resultText(payload.result),
         error: failed ? failure?.message || 'Tool call failed' : undefined,
         errorCode: failed ? failure?.code : undefined,
@@ -443,6 +446,7 @@ export async function dispatchTurnEvent(sourceEvent, {
     const deliveryArtifactIds = optionalArtifactIds(payload, 'deliveryArtifactIds')
     const verifiedLocalFiles = optionalVerifiedLocalFiles(payload)
     const retainedLocalFiles = optionalRetainedLocalFiles(payload)
+    const referencedLocalFiles = optionalReferencedLocalFiles(payload)
     const modelUsage = normalizeModelUsage(payload.usage)
     const turnModelUsage = normalizeModelUsage(payload.turnModelUsage)
     const estimatedPromptTokens = optionalInteger(payload.estimatedPromptTokens, 0)
@@ -465,6 +469,7 @@ export async function dispatchTurnEvent(sourceEvent, {
         ...(deliveryArtifactIds !== undefined ? { serverDeliveryArtifactIds: deliveryArtifactIds } : {}),
         ...(verifiedLocalFiles !== undefined ? { verifiedLocalFiles } : {}),
         ...(retainedLocalFiles !== undefined ? { retainedLocalFiles } : {}),
+        ...(referencedLocalFiles !== undefined ? { referencedLocalFiles } : {}),
         ...(modelUsage ? {
           modelUsage,
           actualPromptTokens: modelUsage.promptTokens,
@@ -547,22 +552,15 @@ export async function dispatchTurnEvent(sourceEvent, {
         ...(failure.deliveryArtifactIds?.length > 0
           ? { serverDeliveryArtifactIds: failure.deliveryArtifactIds }
           : {}),
-        ...(failure.verifiedLocalFiles !== undefined
-          ? { verifiedLocalFiles: failure.verifiedLocalFiles }
-          : {}),
-        ...(failure.retainedLocalFiles !== undefined
-          ? { retainedLocalFiles: failure.retainedLocalFiles }
-          : {}),
+        ...(failure.verifiedLocalFiles !== undefined ? { verifiedLocalFiles: failure.verifiedLocalFiles } : {}),
+        ...(failure.retainedLocalFiles !== undefined ? { retainedLocalFiles: failure.retainedLocalFiles } : {}),
         ...(failure.iterations !== undefined ? { serverIterations: failure.iterations } : {}),
         finalizeRunningToolCalls: terminalToolFinalizer,
-        ...(failure.modelUsage ? {
-          modelUsage: failure.modelUsage,
-          actualPromptTokens: failure.modelUsage.promptTokens,
-        } : {}),
-        ...(failure.turnModelUsage ? { turnModelUsage: failure.turnModelUsage } : {}),
-        ...(failure.estimatedPromptTokens !== undefined
-          ? { serverEstimatedPromptTokens: failure.estimatedPromptTokens }
+        ...(failure.modelUsage
+          ? { modelUsage: failure.modelUsage, actualPromptTokens: failure.modelUsage.promptTokens }
           : {}),
+        ...(failure.turnModelUsage ? { turnModelUsage: failure.turnModelUsage } : {}),
+        ...(failure.estimatedPromptTokens !== undefined ? { serverEstimatedPromptTokens: failure.estimatedPromptTokens } : {}),
         interrupted: event.type === 'turn.interrupted',
         ...(event.type === 'turn.interrupted'
           ? { failed: false, paused: false, serverConnectionState: 'interrupted' }
@@ -580,9 +578,7 @@ export async function dispatchTurnEvent(sourceEvent, {
                 } : {}),
                 ...(modelRequestUnknown ? {
                   serverRecoveryKind: MODEL_REQUEST_OUTCOME_UNKNOWN_RECOVERY_KIND,
-                  serverRecoveryModelRequestId: typeof payload.modelRequestId === 'string'
-                    ? payload.modelRequestId
-                    : null,
+                  serverRecoveryModelRequestId: typeof payload.modelRequestId === 'string' ? payload.modelRequestId : null,
                   serverRecoveryActionPath: payload.recoveryAction?.path === '/settings?tab=recovery'
                     ? payload.recoveryAction.path
                     : '/settings?tab=recovery',

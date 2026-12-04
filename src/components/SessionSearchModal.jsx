@@ -3,54 +3,11 @@ import { useNavigate } from '../lib/router.jsx'
 import { Bot, Search, User, X } from 'lucide-react'
 import { useAppContext } from '../store/AppContext.jsx'
 import { isCompositionEvent } from '../lib/compositionEvent.js'
+import { formatMessageTime } from '../lib/messageTime.js'
 import { useT } from '../i18n/I18nProvider.jsx'
 import Modal from './Modal.jsx'
 import useSessionSearchResults from './leftRail/useSessionSearchResults.js'
-
-function messageText(content) {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content
-    .map((part) => (typeof part === 'string' ? part : part?.text || ''))
-    .filter(Boolean)
-    .join(' ')
-}
-
-function localSnippet(text, query) {
-  const haystack = String(text || '')
-  const needle = String(query || '').trim()
-  if (!haystack || !needle) return ''
-  const lower = haystack.toLowerCase()
-  const idx = lower.indexOf(needle.toLowerCase())
-  if (idx < 0) return haystack.slice(0, 140)
-  const start = Math.max(0, idx - 48)
-  const end = Math.min(haystack.length, idx + needle.length + 72)
-  return `${start > 0 ? '…' : ''}${haystack.slice(start, idx)}<mark>${haystack.slice(idx, idx + needle.length)}</mark>${haystack.slice(idx + needle.length, end)}${end < haystack.length ? '…' : ''}`
-}
-
-function buildLocalResults(sessions, query) {
-  const trimmed = query.trim().toLowerCase()
-  if (!trimmed) return []
-  const results = []
-  for (const session of sessions || []) {
-    for (const message of session.messages || []) {
-      const text = messageText(message.content)
-      if (!text.toLowerCase().includes(trimmed) && !String(session.title || '').toLowerCase().includes(trimmed)) continue
-      results.push({
-        messageId: message.id,
-        sessionId: session.id,
-        sessionTitle: session.title || 'Untitled',
-        role: message.role || 'assistant',
-        snippet: localSnippet(text || session.title, query),
-        createdAt: message.timestamp || session.updatedAt || session.createdAt || Date.now(),
-        rank: results.length,
-      })
-      break
-    }
-    if (results.length >= 50) break
-  }
-  return results
-}
+import { searchLocalSessionsAsync } from '../lib/localSessionSearchIndex.js'
 
 function HighlightedSnippet({ value }) {
   const parts = String(value || '').split(/(<mark>|<\/mark>)/g)
@@ -74,23 +31,30 @@ function HighlightedSnippet({ value }) {
 export default function SessionSearchModal() {
   const { state, dispatch } = useAppContext()
   const navigate = useNavigate()
-  const { t } = useT()
+  const { t, lang } = useT()
   const inputRef = useRef(null)
+  const listRef = useRef(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
-  const getLocalResults = useCallback(value => buildLocalResults(state.sessions, value), [state.sessions])
+  const [selectedIndex, setSelectedIndex] = useState(0)
+  const getLocalResults = useCallback(
+    (value, options) => searchLocalSessionsAsync(state.sessions, value, options).then((res) => res.results),
+    [state.sessions],
+  )
   const { results, loading, error } = useSessionSearchResults({ open, query, getLocalResults, t })
 
   useEffect(() => {
     const openSearch = (event) => {
       const nextQuery = event?.detail?.query
       if (typeof nextQuery === 'string') setQuery(nextQuery)
+      setSelectedIndex(0)
       setOpen(true)
     }
     const onKey = (event) => {
       if (isCompositionEvent(event) || event.defaultPrevented) return
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
         event.preventDefault()
+        setSelectedIndex(0)
         setOpen(true)
       }
       if (event.key === 'Escape' && open) {
@@ -111,9 +75,16 @@ export default function SessionSearchModal() {
     return () => window.clearTimeout(timer)
   }, [open])
 
-  if (!open) return null
-
   const shownResults = query.trim() ? results : []
+  const clampedIndex = shownResults.length > 0 ? Math.min(selectedIndex, shownResults.length - 1) : -1
+
+  useEffect(() => {
+    if (!open || clampedIndex < 0) return
+    const active = listRef.current?.querySelector(`[data-search-index="${clampedIndex}"]`)
+    active?.scrollIntoView?.({ block: 'nearest' })
+  }, [open, clampedIndex])
+
+  if (!open) return null
 
   const openResult = (result) => {
     dispatch({ type: 'SWITCH_SESSION', payload: result.sessionId })
@@ -121,6 +92,28 @@ export default function SessionSearchModal() {
     navigate(`/chat${hash}`)
     setOpen(false)
     setQuery('')
+    setSelectedIndex(0)
+  }
+
+  const handleInputKeyDown = (event) => {
+    if (isCompositionEvent(event) || shownResults.length === 0) return
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setSelectedIndex((current) => (current + 1) % shownResults.length)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setSelectedIndex((current) => (current - 1 + shownResults.length) % shownResults.length)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      setSelectedIndex(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      setSelectedIndex(shownResults.length - 1)
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      const chosen = shownResults[clampedIndex >= 0 ? clampedIndex : 0]
+      if (chosen) openResult(chosen)
+    }
   }
 
   return (
@@ -129,7 +122,7 @@ export default function SessionSearchModal() {
       initialFocusRef={inputRef}
       ariaLabel={t('sessionSearch.placeholder')}
       overlayClassName="items-start px-4 pt-[12vh]"
-      className="max-w-2xl border-ink overflow-hidden"
+      className="max-w-2xl border-ink/10 overflow-hidden"
     >
         <div className="session-search-field h-12 px-4 border-b border-ink-fade/30 flex items-center gap-3">
           <Search className="w-4 h-4 text-ink-fade" />
@@ -137,9 +130,11 @@ export default function SessionSearchModal() {
             ref={inputRef}
             type="search"
             aria-label={t('sessionSearch.placeholder')}
+            aria-activedescendant={clampedIndex >= 0 ? `session-search-option-${clampedIndex}` : undefined}
             autoComplete="off"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => { setQuery(event.target.value); setSelectedIndex(0) }}
+            onKeyDown={handleInputKeyDown}
             placeholder={t('sessionSearch.placeholder')}
             className="session-search-input flex-1 h-full bg-transparent outline-none text-sm text-ink placeholder:text-ink-fade"
           />
@@ -155,7 +150,7 @@ export default function SessionSearchModal() {
           </button>
         </div>
 
-        <div className="max-h-[56vh] overflow-y-auto p-2">
+        <div ref={listRef} className="max-h-[56vh] overflow-y-auto p-2" role="listbox">
           {loading && (
             <div className="px-3 py-6 text-center text-xs text-ink-fade">{t('common.loading')}</div>
           )}
@@ -165,24 +160,31 @@ export default function SessionSearchModal() {
           {!loading && !query.trim() && (
             <div className="px-3 py-8 text-center text-xs text-ink-fade">{t('sessionSearch.hint')}</div>
           )}
-          {!loading && shownResults.map((result) => {
+          {!loading && shownResults.map((result, index) => {
             const Icon = result.role === 'user' ? User : Bot
+            const selected = index === clampedIndex
+            const roleLabel = result.role === 'user' ? t('sessionSearch.roleUser') : t('sessionSearch.roleAssistant')
             return (
               <button
                 key={`${result.sessionId}:${result.messageId}`}
+                id={`session-search-option-${index}`}
+                data-search-index={index}
+                role="option"
+                aria-selected={selected}
                 type="button"
+                onMouseEnter={() => setSelectedIndex(index)}
                 onClick={() => openResult(result)}
-                className="w-full flex items-start gap-3 px-3 py-2.5 rounded-md text-left hover:bg-paper-2 transition-colors"
+                className={`w-full flex items-start gap-3 px-3 py-2.5 rounded-control text-left transition-colors ${selected ? 'bg-ink/[0.06]' : 'hover:bg-paper-2'}`}
               >
-                <div className="w-7 h-7 rounded-md border border-ink-fade/40 flex items-center justify-center text-ink-fade shrink-0">
+                <div className="w-7 h-7 rounded-md border border-ink/12 flex items-center justify-center text-ink-fade shrink-0">
                   <Icon className="w-3.5 h-3.5" />
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="text-sm text-ink truncate">{result.sessionTitle}</span>
-                    <span className="font-mono text-[0.625rem] text-ink-fade shrink-0">{result.role}</span>
-                    <span className="text-xs text-ink-fade shrink-0">
-                      {new Date(result.createdAt).toLocaleString()}
+                    <span className="rounded bg-ink/[0.05] px-1.5 py-0.5 text-[0.625rem] text-ink-fade shrink-0">{roleLabel}</span>
+                    <span className="ml-auto text-xs text-ink-fade shrink-0 tabular-nums">
+                      {formatMessageTime(result.createdAt, lang) || new Date(result.createdAt).toLocaleDateString()}
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-ink-soft line-clamp-2">

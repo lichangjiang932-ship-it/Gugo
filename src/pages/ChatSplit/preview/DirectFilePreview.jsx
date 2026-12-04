@@ -82,35 +82,82 @@ function HtmlPreviewRenderer({ file, t, url }) {
   return <InteractiveHtmlFilePreview key={`html:${url}`} file={file} url={url} t={t} />
 }
 
+function readDocumentTheme() {
+  return typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark'
+    ? 'dark'
+    : 'light'
+}
+
+function useDocumentTheme() {
+  const [theme, setTheme] = useState(readDocumentTheme)
+  useEffect(() => {
+    if (typeof document === 'undefined' || !document.documentElement) return undefined
+    const Observer = typeof MutationObserver === 'function'
+      ? MutationObserver
+      : (typeof window !== 'undefined' ? window.MutationObserver : null)
+    if (typeof Observer !== 'function') return undefined
+    const observer = new Observer(() => {
+      const next = readDocumentTheme()
+      setTheme((current) => (current === next ? current : next))
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    })
+    return () => observer.disconnect()
+  }, [])
+  return theme
+}
+
 function DocxFileRenderer({ preview, file, url, t }) {
   // Keyed like DirectFilePreviewRequest: the loading state is derived from
-  // whether the current url has produced a result yet, so the effect never
-  // writes state synchronously.
+  // whether the current url + byte buffer has produced a result yet, so the
+  // effect never writes state synchronously.
   const requestKey = String(url || '')
-  const [docxState, setDocxState] = useState({ key: '', status: 'ready', body: '', styles: '', pageWidth: 0, error: '' })
-  const current = docxState.key === requestKey ? docxState : null
+  const previewBytes = preview?.bytes instanceof ArrayBuffer || ArrayBuffer.isView(preview?.bytes)
+    ? preview.bytes
+    : null
+  const [docxState, setDocxState] = useState({
+    key: '',
+    source: null,
+    status: 'ready',
+    body: '',
+    styles: '',
+    pageWidth: 0,
+    error: '',
+  })
+  const current = docxState.key === requestKey && docxState.source === previewBytes ? docxState : null
   const [frameRef, frameWidth] = useElementWidth()
   const { zoom, setFitPercent } = usePreviewZoom()
   useEffect(() => {
-    if (!requestKey) return undefined
+    if (!requestKey && !previewBytes) return undefined
     let cancelled = false
+    const controller = new AbortController()
     const render = async () => {
       const body = document.createElement('div')
       const styles = document.createElement('div')
-      const response = await fetch(requestKey)
-      if (!response?.ok) throw new Error(`HTTP ${response?.status || 0}`)
-      // Read bytes, not a Blob: docx-preview hands the package to JSZip, which
-      // prefers an ArrayBuffer/Uint8Array. A Blob would force JSZip through
-      // FileReader, which fails whenever the Blob and the document come from
-      // different realms (browser shell vs. embedded preview host).
-      const bytes = await response.arrayBuffer()
+      let bytes = previewBytes
+      if (!bytes) {
+        const response = await fetch(requestKey, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        if (!response?.ok) throw new Error(`HTTP ${response?.status || 0}`)
+        // Read bytes, not a Blob: docx-preview hands the package to JSZip, which
+        // prefers an ArrayBuffer/Uint8Array. A Blob would force JSZip through
+        // FileReader, which fails whenever the Blob and the document come from
+        // different realms (browser shell vs. embedded preview host).
+        bytes = await response.arrayBuffer()
+      }
       // Imported lazily: the preview panel is not on the startup path, and the
       // renderer is only needed for an actual docx.
       const { renderAsync } = await import('docx-preview')
       await renderAsync(bytes, body, styles, DOCX_PREVIEW_OPTIONS)
-      if (cancelled) return
+      if (cancelled || controller.signal.aborted) return
       setDocxState({
         key: requestKey,
+        source: previewBytes,
         status: 'ready',
         body: body.innerHTML,
         // textContent, not innerHTML: docx-preview fills the style container
@@ -122,12 +169,23 @@ function DocxFileRenderer({ preview, file, url, t }) {
       })
     }
     render().catch((cause) => {
-      if (!cancelled) {
-        setDocxState({ key: requestKey, status: 'error', body: '', styles: '', pageWidth: 0, error: cause?.message || String(cause) })
+      if (!cancelled && !controller.signal.aborted) {
+        setDocxState({
+          key: requestKey,
+          source: previewBytes,
+          status: 'error',
+          body: '',
+          styles: '',
+          pageWidth: 0,
+          error: cause?.message || String(cause),
+        })
       }
     })
-    return () => { cancelled = true }
-  }, [requestKey])
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [previewBytes, requestKey])
 
   // Whole percents: a resize rebuilds the frame only when the page would
   // actually be drawn at a different size.
@@ -136,8 +194,8 @@ function DocxFileRenderer({ preview, file, url, t }) {
     if (zoom === 'fit' && current?.status === 'ready' && frameWidth > 0) setFitPercent(percent)
   }, [current?.status, frameWidth, percent, setFitPercent, zoom])
   // The frame is sandboxed and cannot see html[data-theme], so the desk colour
-  // is passed in, read when the frame is built.
-  const theme = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light'
+  // is passed in and kept synchronized as the parent document theme toggles.
+  const theme = useDocumentTheme()
   const srcdoc = useMemo(() => (current?.status === 'ready' ? buildDocxSrcdoc({
     bodyHtml: current.body,
     styleText: current.styles,
@@ -146,7 +204,7 @@ function DocxFileRenderer({ preview, file, url, t }) {
     theme,
   }) : ''), [current, file?.filename, percent, preview?.title, theme])
 
-  if (!requestKey) {
+  if (!requestKey && !previewBytes) {
     return <PreviewStatus icon={<AlertCircle className="h-6 w-6" />} text={t('chatPreview.previewFailed')} />
   }
   if (!current) {

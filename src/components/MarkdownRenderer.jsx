@@ -179,19 +179,19 @@ function MarkdownRenderer({ artifactReferences = [], children, className = '', o
           ),
           // 表格
           table: ({ children, ...props }) => (
-            <div className="my-2.5 overflow-x-auto rounded-card border border-ink/15">
-              <table className="m-0 w-full border-collapse text-sm" {...props}>{children}</table>
+            <div className="my-3 overflow-x-auto rounded-card border border-ink/12">
+              <table className="m-0 w-full border-collapse text-sm [&_tbody_tr:hover]:bg-paper-2/40 [&_tbody_tr:last-child_td]:border-b-0" {...props}>{children}</table>
             </div>
           ),
           th: ({ children, ...props }) => (
-            <th className="whitespace-nowrap border-b border-r border-ink/10 bg-paper-2 px-3 py-2 text-left font-semibold last:border-r-0" {...props}>
+            <th className="whitespace-nowrap border-b border-ink/12 bg-paper-2/75 px-3 py-2 text-left text-xs font-semibold text-ink-soft" {...props}>
               {children}
             </th>
           ),
           td: ({ children, ...props }) => {
             const text = nodeText(children).trim()
             const compact = text.length <= 12 && !text.includes('\n')
-            return <td className={`border-b border-r border-ink/10 px-3 py-2 align-top last:border-r-0 ${compact ? 'whitespace-nowrap' : ''}`} {...props}>
+            return <td className={`border-b border-ink/[0.08] px-3 py-2 align-top ${compact ? 'whitespace-nowrap' : ''}`} {...props}>
               {children}
             </td>
           },

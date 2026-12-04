@@ -1,5 +1,6 @@
 import { BarChart3, Code2, Download, ExternalLink, FileText, LayoutList } from 'lucide-react'
 import { useT } from '../../../i18n/I18nProvider.jsx'
+import FileTypeGlyph from '../../../components/FileTypeGlyph.jsx'
 import { artifactHasInlineReference, artifactReferenceOpenPayload, buildServerArtifactReferences, resolveDeliveryArtifacts } from '../../../lib/artifactReferences.js'
 import { localFileOpenPayload, mergeArtifactReferences } from '../../../lib/localFileReferences.js'
 import { withDownloadToken } from '../../../lib/jobClient.js'
@@ -66,10 +67,10 @@ export function ArtifactReferenceLinks({
             rel="noopener noreferrer"
             data-testid="artifact-open-card"
             onClick={(event) => openReference(event, reference)}
-            className="inline-flex max-w-full items-center gap-2 rounded-control border border-ink-fade/30 bg-paper px-2.5 py-1.5 text-left text-sm font-medium text-ink transition-colors hover:border-ink-fade/60 hover:bg-ink-ghost"
+            className="inline-flex max-w-full items-center gap-2 rounded-control border border-ink/12 bg-surface px-2.5 py-1.5 text-left text-sm font-medium text-ink transition-colors hover:border-ink/25 hover:bg-paper-2"
             title={reference.filename}
           >
-            <FileText className="h-4 w-4 shrink-0 text-ink-fade" />
+            <FileTypeGlyph type={reference.type} name={reference.filename} size={16} />
             <span className="chat-output-file-name truncate">{reference.filename}</span>
             {changeStats ? (
               <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs" aria-label={t('chatMessages.progressChanges', changeStats)}>
@@ -77,7 +78,6 @@ export function ArtifactReferenceLinks({
                 <span className="text-danger" data-testid="artifact-change-deletions">-{changeStats.deletions}</span>
               </span>
             ) : null}
-            <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" />
           </a>
         )
       })}

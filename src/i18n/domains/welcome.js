@@ -35,7 +35,11 @@ const translations = {
     "dataPrompt": "我会上传一份表格，请帮我清洗数据、找出关键趋势，生成图表，并给出三条结论。",
     "slidesTitle": "做一份演示文稿",
     "slidesDesc": "大纲、配图与 PPT 文件",
-    "slidesPrompt": "帮我做一份 5 页的产品介绍 PPT：先给出大纲让我确认，再生成文件。"
+    "slidesPrompt": "帮我做一份 5 页的产品介绍 PPT：先给出大纲让我确认，再生成文件。",
+    "shortcutCommands": "斜杠命令",
+    "shortcutSearch": "搜索会话",
+    "shortcutNewChat": "新建对话",
+    "shortcutSettings": "设置"
   },
   "en": {
     "greetingMorning": "Good morning",
@@ -70,7 +74,11 @@ const translations = {
     "dataPrompt": "I'll upload a spreadsheet. Clean the data, find the key trends, make charts, and give me three conclusions.",
     "slidesTitle": "Make a slide deck",
     "slidesDesc": "Outline, visuals, a PPTX file",
-    "slidesPrompt": "Make a 5-slide product introduction deck: show me the outline to confirm first, then generate the file."
+    "slidesPrompt": "Make a 5-slide product introduction deck: show me the outline to confirm first, then generate the file.",
+    "shortcutCommands": "Commands",
+    "shortcutSearch": "Search chats",
+    "shortcutNewChat": "New chat",
+    "shortcutSettings": "Settings"
   }
 }
 

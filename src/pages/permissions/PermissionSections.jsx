@@ -3,6 +3,8 @@ import { useState } from 'react'
 import { Bell, CheckCircle2, FolderOpen, Mic, ShieldAlert, Terminal } from 'lucide-react'
 import RiskOverridesPanel from '../../components/RiskOverridesPanel.jsx'
 import InlineDirectoryBrowser from '../../components/InlineDirectoryBrowser.jsx'
+import { Spinner as LoaderCircle } from '../../components/ui/LoadingState.jsx'
+import { pickNativeChatWorkspaceDirectory } from '../../lib/chatWorkspaceSelection.js'
 import { GATEABLE_TOOLS } from '../../lib/toolPermissionClient'
 import { PermSwitch, SectionTitle } from './PermissionSectionPrimitives.jsx'
 import { PERMISSION_ITEMS, STATE_COLOR, STATE_DOT, STATE_KEY, TOOL_ICONS } from './permissionViewConfig.js'
@@ -34,6 +36,28 @@ export function WorkspaceOnboardingSection({ controller, t }) {
   const [confirmed, setConfirmed] = useState(false)
   const [bypassConfirmed, setBypassConfirmed] = useState(false)
   const [browserOpen, setBrowserOpen] = useState(false)
+  const [pickingDirectory, setPickingDirectory] = useState(false)
+
+  const pickDirectory = async () => {
+    if (pickingDirectory) return
+    if (browserOpen) {
+      setBrowserOpen(false)
+      return
+    }
+    setPickingDirectory(true)
+    try {
+      const result = await pickNativeChatWorkspaceDirectory(rootPath)
+      if (result?.supported) {
+        if (!result.canceled && result.path) setRootPath(String(result.path).trim())
+        return
+      }
+      setBrowserOpen(true)
+    } catch {
+      setBrowserOpen(true)
+    } finally {
+      setPickingDirectory(false)
+    }
+  }
 
   const submit = async (event) => {
     event.preventDefault()
@@ -75,8 +99,8 @@ export function WorkspaceOnboardingSection({ controller, t }) {
                 placeholder={t('permissionsDashboard.onboardingDirectoryPlaceholder')}
                 className="h-9 min-w-0 flex-1 rounded-md border border-ink-fade/60 bg-paper px-3 font-mono text-xs text-ink outline-none focus:border-focus"
               />
-              <button type="button" onClick={() => setBrowserOpen((open) => !open)} className="flex h-9 items-center gap-1.5 rounded-md border border-ink-fade/60 px-3 text-xs text-ink-soft disabled:opacity-50">
-                <FolderOpen className="h-3.5 w-3.5" />
+              <button type="button" onClick={() => void pickDirectory()} disabled={pickingDirectory} className="flex h-9 items-center gap-1.5 rounded-md border border-ink-fade/60 px-3 text-xs text-ink-soft disabled:opacity-50">
+                {pickingDirectory ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5" />}
                 {t('permissionsDashboard.onboardingPick')}
               </button>
             </div>

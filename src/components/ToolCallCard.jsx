@@ -1,7 +1,13 @@
-import { memo, useId } from 'react'
-import { ChevronDown, Copy, FileText } from 'lucide-react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
+import { Check, ChevronDown, Copy, FilePenLine, FileText, Globe, Search, Terminal, Wrench } from 'lucide-react'
 import { findToolCallArtifacts } from '../lib/toolCallArtifacts.js'
 import { parseToolArgs, summarizeToolArgs, toolCallLabel } from '../lib/toolCallPresentation.js'
+import {
+  extractEditDiffView,
+  extractReadableFileResult,
+  extractVisualInspectionView,
+  extractWriteContentView,
+} from '../lib/toolDetailFormatter.js'
 import { toolCallChangeStats } from '../lib/localFileReferences.js'
 import { STEP_KIND, stepKindForTool, stepUsesVerbLabel } from '../lib/toolStepKinds.js'
 import { toolFailureFacts, toolFailureSummary } from '../lib/toolFailurePresentation.js'
@@ -67,6 +73,40 @@ function exactSummaryArtifact(name, args, artifacts) {
   return matches.length === 1 ? matches[0] : null
 }
 
+function StepKindIcon({ kind }) {
+  const props = { className: 'chat-tool-kind-icon', 'aria-hidden': true }
+  if (kind === STEP_KIND.COMMAND) return <Terminal {...props} />
+  if (kind === STEP_KIND.READ) return <FileText {...props} />
+  if (kind === STEP_KIND.WRITE) return <FilePenLine {...props} />
+  if (kind === STEP_KIND.SEARCH) return <Search {...props} />
+  if (kind === STEP_KIND.WEB) return <Globe {...props} />
+  return <Wrench {...props} />
+}
+
+function formatCommandOutput(resultValue, fallback) {
+  if (resultValue == null || resultValue === '') return fallback
+  let parsed = null
+  if (typeof resultValue === 'string') {
+    try { parsed = JSON.parse(resultValue) } catch { parsed = null }
+  } else if (typeof resultValue === 'object') {
+    parsed = resultValue
+  }
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const parts = []
+    if (typeof parsed.stdout === 'string' && parsed.stdout.trim()) parts.push(parsed.stdout.trimEnd())
+    if (typeof parsed.stderr === 'string' && parsed.stderr.trim()) parts.push(parsed.stderr.trimEnd())
+    if (typeof parsed.error === 'string' && parsed.error.trim() && !parts.length) parts.push(parsed.error.trim())
+    if (parsed.ok === false && typeof parsed.code === 'string' && parsed.code.trim()) {
+      parts.unshift(`[${parsed.code.trim()}]`)
+    }
+    if (parts.length > 0) return redactSensitiveText(parts.join('\n')).slice(0, 12000)
+    if (parsed.ok === true && Number.isInteger(parsed.exitCode) && parsed.exitCode === 0) {
+      return '(exit 0)'
+    }
+  }
+  return formatDetails(resultValue, fallback)
+}
+
 function formatDetails(value, fallback) {
   if (value == null || value === '') return fallback
   if (typeof value !== 'string') {
@@ -92,17 +132,55 @@ function openArtifactLink(event, onOpenArtifact, artifact, call) {
   onOpenArtifact(artifact, call)
 }
 
-function DetailSection({ kind, label, value, live = false, command = false }) {
+function formatCompletedDuration(startedAt, completedAt) {
+  if (!Number.isFinite(startedAt) || !Number.isFinite(completedAt) || completedAt < startedAt) return ''
+  const ms = completedAt - startedAt
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))}ms`
+  const sec = ms / 1000
+  if (sec < 10) return `${sec.toFixed(1)}s`
+  const whole = Math.floor(sec)
+  if (whole < 60) return `${whole}s`
+  return `${Math.floor(whole / 60)}m ${whole % 60}s`
+}
+
+function workspaceBasename(rawPath) {
+  const parts = String(rawPath || '').trim().replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts[parts.length - 1] || ''
+}
+
+function CopyDetailButton({ kind, label, value, showText = false }) {
   const { t } = useT()
+  const [copied, setCopied] = useState(false)
+  const timerRef = useRef(null)
+  useEffect(() => () => { if (timerRef.current) window.clearTimeout(timerRef.current) }, [])
   const copy = (event) => {
     event.stopPropagation()
-    void copyTextToClipboard(value)
+    void copyTextToClipboard(value).then(() => {
+      setCopied(true)
+      if (timerRef.current) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setCopied(false), 1600)
+    }).catch(() => {})
   }
+  return (
+    <button
+      type="button"
+      data-testid={`tool-detail-copy-${kind}`}
+      aria-label={copied ? t('chatMessages.copied') : t('chatMessages.toolCopyDetail', { label })}
+      className={`chat-tool-copy-btn ${copied ? 'is-copied' : ''}`}
+      onClick={copy}
+    >
+      {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      {showText && <span>{copied ? t('chatMessages.copied') : t('chatMessages.copy')}</span>}
+    </button>
+  )
+}
+
+function DetailSection({ kind, label, value, live = false, command = false }) {
   return (
     <div className="chat-tool-detail-section" data-testid={`tool-detail-${kind}`}>
       <div className="chat-tool-detail-heading">
         <span>{label}</span>
-        <button type="button" data-testid={`tool-detail-copy-${kind}`} aria-label={t('chatMessages.toolCopyDetail', { label })} onClick={copy}><Copy aria-hidden="true" /></button>
+        <CopyDetailButton kind={kind} label={label} value={value} />
       </div>
       <pre
         className={live ? 'chat-tool-live-output' : undefined}
@@ -113,6 +191,145 @@ function DetailSection({ kind, label, value, live = false, command = false }) {
         {value}
       </pre>
     </div>
+  )
+}
+
+function EditDiffDetailSection({ diffView, label }) {
+  return (
+    <div className="chat-tool-detail-section" data-testid="tool-detail-arguments">
+      <div className="chat-tool-detail-heading">
+        <span>{diffView.path ? `${label} · ${diffView.path}` : label}</span>
+        <CopyDetailButton kind="arguments" label={label} value={diffView.raw} />
+      </div>
+      <pre className="chat-tool-diff-pre" tabIndex="0">
+        {diffView.lines.map((line, index) => (
+          <span key={index} className={`chat-tool-diff-line is-${line.type}`}>
+            <span className="chat-tool-diff-sign">
+              {line.type === 'add' ? '+' : line.type === 'del' ? '−' : line.type === 'meta' ? '' : ' '}
+            </span>
+            <span className="chat-tool-diff-text">{line.text}</span>
+          </span>
+        ))}
+      </pre>
+    </div>
+  )
+}
+
+function VisualInspectionResultSection({ label, resultText, visualView }) {
+  return (
+    <div className="chat-tool-detail-section" data-testid="tool-detail-result">
+      <div className="chat-tool-detail-heading">
+        <span>{visualView.badges.length > 0 ? `${label} · ${visualView.badges.join(' · ')}` : label}</span>
+        <CopyDetailButton kind="result" label={label} value={visualView.path || resultText} />
+      </div>
+      {visualView.dataUrl ? (
+        <div className="chat-tool-visual-preview">
+          <img src={visualView.dataUrl} alt={visualView.path || label} loading="lazy" />
+        </div>
+      ) : (
+        <pre tabIndex="0">{visualView.path || resultText}</pre>
+      )}
+    </div>
+  )
+}
+
+function GenericCardContent({
+  args,
+  argumentsText,
+  authorization,
+  call,
+  label,
+  resultText,
+  resultValue,
+  t,
+}) {
+  const editDiff = extractEditDiffView(call.name, args)
+  const writeView = !editDiff ? extractWriteContentView(call.name, args) : null
+  const readableFile = call.status === 'success' ? extractReadableFileResult(call.name, resultValue) : null
+  const visualView = call.status === 'success' ? extractVisualInspectionView(call.name, resultValue) : null
+  const resultLabel = call.status === 'error' ? t('chatMessages.toolError') : t('chatMessages.toolResult')
+  return (
+    <>
+      <div className="chat-tool-generic-head">
+        <span className="chat-tool-terminal-dot" data-status={call.status || 'running'} aria-hidden="true" />
+        <code className="chat-tool-raw-name">{call.name || label}</code>
+        {authorization && <span className="chat-tool-authorization" title={authorization}>{authorization}</span>}
+      </div>
+      {editDiff ? (
+        <EditDiffDetailSection diffView={editDiff} label={t('chatMessages.toolArguments')} />
+      ) : writeView ? (
+        <DetailSection
+          kind="arguments"
+          label={writeView.path ? `${t('chatMessages.toolArguments')} · ${writeView.path} (${writeView.lineCount}L)` : t('chatMessages.toolArguments')}
+          value={writeView.text}
+        />
+      ) : (
+        <DetailSection kind="arguments" label={t('chatMessages.toolArguments')} value={argumentsText} />
+      )}
+      {(call.status === 'success' || call.status === 'error') && (
+        visualView ? (
+          <VisualInspectionResultSection label={resultLabel} resultText={resultText} visualView={visualView} />
+        ) : readableFile ? (
+          <DetailSection
+            kind="result"
+            label={readableFile.meta ? `${resultLabel} · ${readableFile.meta}` : resultLabel}
+            value={readableFile.text}
+          />
+        ) : (
+          <DetailSection kind="result" label={resultLabel} value={resultText} />
+        )
+      )}
+    </>
+  )
+}
+
+function TerminalCardContent({
+  argumentsText,
+  authorization,
+  call,
+  cwdLabel,
+  resultText,
+  t,
+}) {
+  const showResult = call.status === 'success' || call.status === 'error'
+  const showLive = call.status === 'running' && Boolean(call.liveOutput)
+  const resultLabel = call.status === 'error' ? t('chatMessages.toolError') : t('chatMessages.toolResult')
+  return (
+    <>
+      <div className="chat-term-cmd-zone" data-testid="tool-detail-arguments">
+        <span className="sr-only">{t('chatMessages.toolArguments')}</span>
+        <div className="chat-term-cmd-row">
+          <span className="chat-tool-terminal-dot" data-status={call.status || 'running'} aria-hidden="true" />
+          <code className="chat-tool-raw-name sr-only">{call.name}</code>
+          {cwdLabel && <span className="chat-term-cwd" title={cwdLabel}>{cwdLabel}</span>}
+          <pre data-command="true" className="chat-term-cmd-pre" tabIndex="0">{argumentsText}</pre>
+          <CopyDetailButton kind="arguments" label={t('chatMessages.toolArguments')} value={argumentsText} showText />
+        </div>
+        {authorization && <div className="chat-term-auth" title={authorization}>{authorization}</div>}
+      </div>
+      {call.status === 'running' && call.outputReplay === 'live_only' && (
+        <div className="chat-tool-output-replay-note" data-testid="tool-output-replay-note">
+          {t('chatMessages.toolLiveOutputReplayNote')}
+        </div>
+      )}
+      {showResult && (
+        <div className="chat-term-out-zone" data-testid="tool-detail-result">
+          <span className="sr-only">{resultLabel}</span>
+          <div className="chat-term-out-copy">
+            <CopyDetailButton kind="result" label={resultLabel} value={resultText} />
+          </div>
+          <pre className="chat-term-out-pre" tabIndex="0">{resultText}</pre>
+        </div>
+      )}
+      {showLive && (
+        <div className="chat-term-out-zone" data-testid="tool-detail-live">
+          <div className="chat-term-out-copy">
+            <CopyDetailButton kind="live" label={t('chatMessages.toolLiveOutput')} value={call.liveOutput} />
+          </div>
+          <pre className="chat-term-out-pre chat-tool-live-output" data-testid="tool-live-output" tabIndex="0">{call.liveOutput}</pre>
+        </div>
+      )}
+    </>
   )
 }
 
@@ -153,13 +370,16 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
   // line is what the reader came to read.
   const bareCommand = kind === STEP_KIND.COMMAND ? commandLine(args) : ''
   const argumentsText = bareCommand || formatDetails(call.arguments, t('chatMessages.toolNoArguments'))
-  const resultText = formatDetails(resultValue, call.status === 'error' ? t('chatMessages.toolUnknownError') : t('chatMessages.toolEmptyResult'))
+  const resultText = kind === STEP_KIND.COMMAND && call.status !== 'error'
+    ? formatCommandOutput(resultValue, t('chatMessages.toolEmptyResult'))
+    : formatDetails(resultValue, call.status === 'error' ? t('chatMessages.toolUnknownError') : t('chatMessages.toolEmptyResult'))
   const isExpanded = expanded === true
 
   return (
     <article className="chat-tool-step" data-testid="tool-call-step" data-status={call.status || 'running'} data-kind={stepKindForTool(call.name)} role="listitem">
       <div className="chat-tool-step-body">
         <header className="chat-tool-step-header chat-tool-step-header-compact" data-expanded={isExpanded ? 'true' : 'false'} onClick={() => onToggle?.()}>
+          <StepKindIcon kind={kind} />
           <span className="chat-tool-label">{label}</span>
           <span className="chat-tool-action">
             {summaryCanOpen ? (
@@ -174,7 +394,11 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
           )}
           <span className="chat-tool-status" data-status={call.status || 'running'}>
             {call.status === 'success' ? <span className="sr-only">{statusText}</span> : <span>{statusText}</span>}
-            {call.status === 'running' && <LiveElapsed className="chat-tool-elapsed" startedAt={call.startedAt} />}
+            {call.status === 'running'
+              ? <LiveElapsed className="chat-tool-elapsed" startedAt={call.startedAt} />
+              : formatCompletedDuration(call.startedAt, call.completedAt)
+                ? <span className="chat-tool-elapsed tabular-nums" data-testid="tool-step-duration">{formatCompletedDuration(call.startedAt, call.completedAt)}</span>
+                : null}
           </span>
           <button type="button" className="chat-tool-step-toggle" data-testid="tool-step-toggle" aria-expanded={isExpanded} aria-controls={detailsId} aria-label={isExpanded ? t('chatMessages.collapseToolDetails') : t('chatMessages.expandToolDetails')} onClick={(event) => { event.stopPropagation(); onToggle?.() }}><ChevronDown aria-hidden="true" /></button>
         </header>
@@ -194,17 +418,33 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
         )}
 
         {isExpanded && (
-          <section id={detailsId} className="chat-tool-details-card" data-testid="tool-step-details">
-            <code className="chat-tool-raw-name">{call.name || label}</code>
-            {authorization && <div className="chat-tool-authorization" title={authorization}>{authorization}</div>}
-            <DetailSection kind="arguments" label={t('chatMessages.toolArguments')} value={argumentsText} command={kind === 'command'} />
-            {call.status === 'running' && call.outputReplay === 'live_only' && (
-              <div className="chat-tool-output-replay-note" data-testid="tool-output-replay-note">
-                {t('chatMessages.toolLiveOutputReplayNote')}
-              </div>
+          <section
+            id={detailsId}
+            className={`chat-tool-details-card ${kind === STEP_KIND.COMMAND ? 'chat-tool-terminal-card' : 'chat-tool-generic-card'}`}
+            data-testid="tool-step-details"
+            data-status={call.status || 'running'}
+          >
+            {kind === STEP_KIND.COMMAND ? (
+              <TerminalCardContent
+                argumentsText={argumentsText}
+                authorization={authorization}
+                call={call}
+                cwdLabel={workspaceBasename(args?.cwd || workspacePath)}
+                resultText={resultText}
+                t={t}
+              />
+            ) : (
+              <GenericCardContent
+                args={args}
+                argumentsText={argumentsText}
+                authorization={authorization}
+                call={call}
+                label={label}
+                resultText={resultText}
+                resultValue={resultValue}
+                t={t}
+              />
             )}
-            {(call.status === 'success' || call.status === 'error') && <DetailSection kind="result" label={call.status === 'error' ? t('chatMessages.toolError') : t('chatMessages.toolResult')} value={resultText} />}
-            {call.status === 'running' && call.liveOutput && <DetailSection kind="live" label={t('chatMessages.toolLiveOutput')} value={call.liveOutput} live />}
             {call.status === 'error' && (errorFacts.length > 0 || call.errorHint) && (
               <div className="chat-tool-error-context">
                 {errorFacts.length > 0 && <div className="chat-tool-error-facts">{errorFacts.map((fact) => <span key={fact}>{fact}</span>)}</div>}

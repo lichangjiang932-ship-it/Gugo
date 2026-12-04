@@ -143,6 +143,24 @@ export default function useChatTurnRecovery({
     })
     return descriptor ? requestManualRecoveryResume(descriptor) : false
   }, [abortCtrlRef, ownerScope, requestManualRecoveryResume, resumingTurnIdsRef, stateRef])
+  const handleModelRequestResumed = useCallback((input) => {
+    const targetSessionId = String(input?.sessionId || '').trim()
+    const targetTurnId = String(input?.turnId || '').trim()
+    if (!targetSessionId || !targetTurnId) return false
+    if (streamResumeOwnerScope(stateRef.current) !== ownerScope) return false
+    if (stateRef.current.activeSessionId !== targetSessionId) return false
+    if (Boolean(abortCtrlRef.current) || hasTurnRun(targetSessionId)
+      || resumingTurnIdsRef.current.has(`${targetSessionId}\u0000${targetTurnId}`)) return false
+    setResumeStates((current) => updateStreamResumeStates(current, targetSessionId, null))
+    setFailedTurnRetry({
+      sessionId: targetSessionId,
+      turnId: targetTurnId,
+      code: String(input?.code || 'MODEL_REQUEST_OUTCOME_UNKNOWN'),
+      manualRetryable: true,
+      retryRecovery: true,
+    })
+    return true
+  }, [abortCtrlRef, ownerScope, resumingTurnIdsRef, setFailedTurnRetry, setResumeStates, stateRef])
   const onFailedTurnRetryConsumed = useCallback((consumed) => {
     if (streamResumeOwnerScope(stateRef.current) !== ownerScope) return
     setFailedTurnRetry((current) => (
@@ -238,6 +256,7 @@ export default function useChatTurnRecovery({
     handleAuthorizeDirectoryRequest,
     handleRejectDirectoryRequest,
     handleSideEffectResolved,
+    handleModelRequestResumed,
     recoveryOwnerScope: ownerScope,
     handleDismissResume,
     handleResume,

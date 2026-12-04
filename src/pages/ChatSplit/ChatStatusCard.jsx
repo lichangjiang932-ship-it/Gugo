@@ -49,7 +49,7 @@ export default function ChatStatusCard({
       data-testid="slash-status-card"
       role="status"
       aria-label={copy.title}
-      className="rounded-[18px] border border-ink/[0.12] bg-paper px-4 py-3.5 shadow-[0_12px_34px_rgb(var(--color-ink-rgb)/0.11)]"
+      className="rounded-[18px] border border-ink/[0.12] bg-paper px-4 py-3.5 shadow-[0_12px_34px_rgb(var(--color-shadow-rgb)/0.12)]"
     >
       <div className="flex items-center gap-2.5">
         <Gauge className="h-[18px] w-[18px] text-ink-soft" strokeWidth={1.8} />

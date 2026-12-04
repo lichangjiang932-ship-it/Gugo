@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
+import ChatMessages from '../src/pages/ChatSplit/ChatMessages.jsx'
 import { ArtifactReferenceLinks } from '../src/pages/ChatSplit/chatMessages/ArtifactCards.jsx'
 import MessageRow from '../src/pages/ChatSplit/chatMessages/MessageRow.jsx'
 import { mergeServerSessionMessages } from '../src/store/sessionServerSync.js'
@@ -54,10 +55,14 @@ async function renderReportReference(t, { observation, report = '已完成', met
     cancelable: true,
   })))
   const toggle = () => click(element.querySelector('[data-testid="execution-toggle"]'))
-  return { element, opened, click, toggle }
+  const ensureExpanded = async () => {
+    const button = element.querySelector('[data-testid="execution-toggle"]')
+    if (button?.getAttribute('aria-expanded') === 'false') await click(button)
+  }
+  return { element, opened, click, toggle, ensureExpanded }
 }
 
-test('a selected file mentioned only in a folded Observation keeps a visible clickable fallback', async (t) => {
+test('a selected file mentioned only in an Observation keeps a visible clickable fallback even when folded', async (t) => {
   const { element, opened, click, toggle } = await renderReportReference(t, {
     observation: `已生成 ${FINAL_ROUND_LINK}`,
   })
@@ -72,6 +77,8 @@ test('a selected file mentioned only in a folded Observation keeps a visible cli
   assert.equal(opened[0].directFile.url, FINAL_ROUND_ARTIFACT.url)
   await toggle()
   await toggle()
+  assert.equal(element.querySelector('[data-testid="execution-toggle"]').getAttribute('aria-expanded'), 'false')
+  assert.equal(element.querySelector('[data-testid="agent-rounds"]'), null)
   assert.ok(element.querySelector('[data-testid="artifact-open-card"]'), 'folding the steps again keeps the file reachable')
 })
 
@@ -87,8 +94,8 @@ for (const [shape, observation] of [
   ['sentence gist bare filename', '已生成 final.docx。内容已核对'],
 ]) {
   test(`a ${shape} Observation opens its selected artifact from the expanded real MessageRow`, async (t) => {
-    const { element, opened, click, toggle } = await renderReportReference(t, { observation })
-    await toggle()
+    const { element, opened, click, ensureExpanded } = await renderReportReference(t, { observation })
+    await ensureExpanded()
     const round = element.querySelector('[data-round-kind="observation"]')
     const links = round.querySelectorAll('[data-testid="inline-artifact-link"]')
     assert.equal(links.length, 1, 'the complete step reference renders once, not as blocked text or a clipped gist')
@@ -132,11 +139,11 @@ for (const [selection, meta] of [
   }],
 ]) {
   test(`expanded step links cannot expose an unselected managed file (${selection} selection)`, async (t) => {
-    const { element, opened, click, toggle } = await renderReportReference(t, {
+    const { element, opened, click, ensureExpanded } = await renderReportReference(t, {
       observation: `文件结果\n${FINAL_ROUND_LINK}`,
       meta,
     })
-    await toggle()
+    await ensureExpanded()
     const round = element.querySelector('[data-round-kind="observation"]')
     assert.equal(round.querySelector('[data-testid="inline-artifact-link"]'), null)
     assert.equal(round.querySelector('a[href*="final.docx"]'), null)
@@ -150,11 +157,11 @@ for (const [selection, meta] of [
 }
 
 test('expanded step local-file URLs and absolute paths still require a trusted receipt', async (t) => {
-  const { element, opened, click, toggle } = await renderReportReference(t, {
+  const { element, opened, click, ensureExpanded } = await renderReportReference(t, {
     observation: '文件结果\n[final.docx](/api/local-files/verified/missing?turnId=round-turn)\n[本地文件](file:///D:/workspace/final.docx)',
     meta: { serverDeliveryArtifactIds: [] },
   })
-  await toggle()
+  await ensureExpanded()
   const round = element.querySelector('[data-round-kind="observation"]')
   assert.equal(round.querySelectorAll('a').length, 0)
   const blocked = round.querySelector('[data-testid="blocked-artifact-link"]')
@@ -168,7 +175,7 @@ test('expanded step local-file URLs and absolute paths still require a trusted r
 
 test('a first-line local path with a trusted receipt opens the original file from the round', async (t) => {
   const filePath = 'D:\\workspace\\final.docx'
-  const { element, opened, click, toggle } = await renderReportReference(t, {
+  const { element, opened, click, ensureExpanded } = await renderReportReference(t, {
     observation: `已生成 \`${filePath}\`\n内容已核对`,
     meta: {
       serverTurnId: 'round-turn',
@@ -177,7 +184,7 @@ test('a first-line local path with a trusted receipt opens the original file fro
       verifiedLocalFiles: [{ id: 'final-receipt', path: filePath, filename: 'final.docx', size: 128 }],
     },
   })
-  await toggle()
+  await ensureExpanded()
   const links = element.querySelectorAll('[data-round-kind="observation"] [data-testid="inline-artifact-link"]')
   assert.equal(links.length, 1)
   assert.equal(links[0].textContent, filePath)
@@ -510,6 +517,7 @@ test('a collapsed completed artifact keeps a localized summary, folded execution
     assert.equal(rootElement.querySelector('[data-testid="execution-content"]'), null)
     assert.ok(rootElement.querySelector('[data-testid="artifact-open-card"]'))
     await act(async () => executionToggle.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
+    assert.equal(executionToggle?.getAttribute('aria-expanded'), 'true')
     assert.ok(rootElement.querySelector('[data-testid="execution-content"]'))
     assert.ok(rootElement.querySelector('[data-testid="artifact-open-card"]'))
   } finally {
@@ -1887,6 +1895,252 @@ test('legacy snapshots recover a selected successful tool artifact as a clickabl
     assert.equal(opened.length, 1)
     assert.equal(opened[0].directFile.id, 'legacy-final-html')
     assert.equal(opened[0].directFile.url, '/api/artifacts/legacy-final-html')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('follow-up turns resolve inline hyperlinks to earlier verified session files without duplicating cards or weakening security', async () => {
+  const dom = setupDom()
+  globalThis.localStorage = dom.window.localStorage
+  globalThis.requestAnimationFrame = (callback) => setTimeout(callback, 0)
+  globalThis.cancelAnimationFrame = (id) => clearTimeout(id)
+  const rootElement = document.getElementById('root')
+  const root = createRoot(rootElement)
+  const opened = []
+  const pptPath = 'D:\\destok\\your-model-atelier(1)\\Gugo-task-verification-hardening\\信息与计算科学-大三寒假实习推荐方案.pptx'
+  const docxPath = 'D:\\destok\\your-model-atelier(1)\\Gugo-task-verification-hardening\\信息与计算科学-大三寒假实习推荐方案.docx'
+  const messages = [
+    {
+      id: 'turn-docx:assistant',
+      role: 'assistant',
+      content: '文档已完成。',
+      timestamp: 1,
+      meta: {
+        serverTurnId: 'turn-docx',
+        serverArtifacts: [{ id: 'unselected-draft', filename: 'draft.html', type: 'html', url: '/api/artifacts/unselected-draft.html' }],
+        serverDeliveryArtifactIds: [],
+        verifiedLocalFiles: [{ id: 'receipt-docx', path: docxPath, filename: '信息与计算科学-大三寒假实习推荐方案.docx', size: 25518 }],
+      },
+    },
+    {
+      id: 'turn-pptx:assistant',
+      role: 'assistant',
+      content: 'PPT 已完成。',
+      timestamp: 2,
+      meta: {
+        serverTurnId: 'turn-pptx',
+        verifiedLocalFiles: [{ id: 'receipt-pptx', path: pptPath, filename: '信息与计算科学-大三寒假实习推荐方案.pptx', size: 58603 }],
+      },
+    },
+    {
+      id: 'turn-followup:user',
+      role: 'user',
+      content: 'ok，不错，现在你把文件指出来以超链接形式展现',
+      timestamp: 3,
+    },
+    {
+      id: 'turn-followup:assistant',
+      role: 'assistant',
+      content: [
+        '两个文件都在项目工作目录下，点击可直接打开：',
+        '',
+        `[信息与计算科学-大三寒假实习推荐方案.pptx（演示文稿，13 页）](${pptPath})`,
+        '',
+        `[信息与计算科学-大三寒假实习推荐方案.docx（Word 详述版，10 节）](${docxPath})`,
+        '',
+        '相对链接：[打开 PPT](./信息与计算科学-大三寒假实习推荐方案.pptx)',
+        '',
+        '未授权路径：[私密文件](C:\\Windows\\System32\\drivers\\etc\\hosts)',
+        '',
+        '未交付草稿：[draft.html](/api/artifacts/unselected-draft.html)',
+      ].join('\n'),
+      timestamp: 4,
+      meta: {
+        serverTurnId: 'turn-followup',
+        serverArtifacts: [],
+        serverDeliveryArtifactIds: [],
+        verifiedLocalFiles: [],
+        retainedLocalFiles: [],
+      },
+    },
+  ]
+
+  try {
+    await act(async () => root.render(
+      <ChatMessages
+        messages={messages}
+        sessionId="followup-session"
+        onOpenArtifact={(artifact) => opened.push(artifact)}
+      />,
+    ))
+    const followupRow = rootElement.querySelector('#message-turn-followup\\:assistant')
+    assert.ok(followupRow)
+    const links = [...followupRow.querySelectorAll('[data-testid="inline-artifact-link"]')]
+    assert.equal(links.length, 3)
+    assert.equal(links[0].textContent, '信息与计算科学-大三寒假实习推荐方案.pptx（演示文稿，13 页）')
+    assert.equal(links[0].getAttribute('href'), '/api/local-files/verified/receipt-pptx?turnId=turn-pptx')
+    assert.equal(links[1].textContent, '信息与计算科学-大三寒假实习推荐方案.docx（Word 详述版，10 节）')
+    assert.equal(links[1].getAttribute('href'), '/api/local-files/verified/receipt-docx?turnId=turn-docx')
+    assert.equal(links[2].textContent, '打开 PPT')
+    assert.equal(links[2].getAttribute('href'), '/api/local-files/verified/receipt-pptx?turnId=turn-pptx')
+    assert.equal(followupRow.querySelector('[data-testid="artifact-open-card"]'), null, 'follow-up must not duplicate bottom delivery cards')
+    assert.equal(followupRow.querySelector('[data-testid="unverified-local-path"]')?.textContent, '私密文件')
+    assert.equal(followupRow.querySelector('[data-testid="blocked-artifact-link"]')?.textContent, 'draft.html')
+
+    await act(async () => links[0].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })))
+    await act(async () => links[1].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })))
+    assert.equal(opened.length, 2)
+    assert.equal(opened[0].directFile.path, pptPath)
+    assert.equal(opened[1].directFile.path, docxPath)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('Windows paths with balanced parentheses suppress duplicate cards and stay intact when unverified', async () => {
+  const dom = setupDom()
+  const rootElement = document.getElementById('root')
+  const root = createRoot(rootElement)
+  const verifiedPath = 'D:\\destok\\your-model-atelier(1)\\Gugo\\方案.pptx'
+  const unverifiedPath = 'D:\\destok\\your-model-atelier(1)\\Gugo\\missing.pptx'
+
+  try {
+    await act(async () => root.render(
+      <MessageRow
+        msg={{
+          id: 'parens-path-message',
+          role: 'assistant',
+          content: `可打开：[方案.pptx（13 页）](${verifiedPath})；未验证：${unverifiedPath}`,
+          timestamp: Date.now(),
+          meta: {
+            serverTurnId: 'parens-path-turn',
+            verifiedLocalFiles: [{ id: 'parens-ppt', path: verifiedPath, filename: '方案.pptx', size: 1234 }],
+          },
+        }}
+        rowKey="parens-path-message"
+        generatingMessageId=""
+        lang="zh"
+        t={(key) => key}
+      />,
+    ))
+    const link = rootElement.querySelector('[data-testid="inline-artifact-link"]')
+    assert.ok(link)
+    assert.equal(link.textContent, '方案.pptx（13 页）')
+    assert.equal(rootElement.querySelector('[data-testid="artifact-open-card"]'), null)
+    const unverified = rootElement.querySelector('[data-testid="unverified-local-path"]')
+    assert.equal(unverified?.textContent, unverifiedPath)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('read-verified referencedLocalFiles resolve explicit hyperlinks without adding delivery cards or linking casual bare filenames', async () => {
+  const dom = setupDom()
+  const rootElement = document.getElementById('root')
+  const root = createRoot(rootElement)
+  const opened = []
+  const pptPath = 'D:\\destok\\your-model-atelier(1)\\Gugo\\report.pptx'
+  const pkgPath = 'D:\\destok\\your-model-atelier(1)\\Gugo\\package.json'
+
+  try {
+    await act(async () => root.render(
+      <MessageRow
+        msg={{
+          id: 'referenced-files-message',
+          role: 'assistant',
+          content: [
+            `请查看：[演示文稿（13 页）](${pptPath}) 或 [直接打开](./report.pptx)。`,
+            '另外我检查了 package.json 的配置，没有改动。',
+          ].join('\n\n'),
+          timestamp: Date.now(),
+          meta: {
+            serverTurnId: 'referenced-files-turn',
+            verifiedLocalFiles: [],
+            retainedLocalFiles: [],
+            referencedLocalFiles: [
+              { id: 'ref-ppt', path: pptPath, filename: 'report.pptx', size: 4096 },
+              { id: 'ref-pkg', path: pkgPath, filename: 'package.json', size: 512 },
+            ],
+          },
+        }}
+        rowKey="referenced-files-message"
+        generatingMessageId=""
+        lang="zh"
+        onOpenArtifact={(artifact) => opened.push(artifact)}
+        t={(key) => key}
+      />,
+    ))
+    const links = [...rootElement.querySelectorAll('[data-testid="inline-artifact-link"]')]
+    assert.equal(links.length, 2)
+    assert.equal(links[0].textContent, '演示文稿（13 页）')
+    assert.equal(links[0].getAttribute('href'), '/api/local-files/referenced/ref-ppt?turnId=referenced-files-turn')
+    assert.equal(links[1].textContent, '直接打开')
+    assert.equal(links[1].getAttribute('href'), '/api/local-files/referenced/ref-ppt?turnId=referenced-files-turn')
+    assert.equal(rootElement.querySelector('[data-testid="artifact-reference-links"]'), null)
+    assert.equal(rootElement.querySelector('[data-testid="artifact-open-card"]'), null)
+    assert.equal([...rootElement.querySelectorAll('a')].some((node) => node.textContent.includes('package.json')), false)
+
+    await act(async () => links[0].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })))
+    assert.equal(opened.length, 1)
+    assert.equal(opened[0].directFile.path, pptPath)
+    assert.equal(opened[0].directFile.url, '/api/local-files/referenced/ref-ppt?turnId=referenced-files-turn')
+    assert.equal(opened[0].directFile.referencedLocalFile, true)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('paused non-directory clarification renders interactive option buttons and submits selected answer', async () => {
+  const dom = setupDom()
+  const rootElement = document.getElementById('root')
+  const root = createRoot(rootElement)
+  const answers = []
+  const msg = {
+    id: 'clarification-turn:assistant',
+    role: 'assistant',
+    content: '',
+    timestamp: Date.now(),
+    meta: {
+      paused: true,
+      serverTurnId: 'clarification-turn',
+      serverLastSequence: 4,
+      serverClarification: {
+        question: '请选择输出格式？',
+        why: 'PPT 与 Word 的结构侧重不同',
+        options: ['PPT 演示文稿（推荐）', 'Word 详述文档'],
+      },
+    },
+  }
+
+  try {
+    await act(async () => root.render(
+      <MessageRow
+        msg={msg}
+        rowKey={msg.id}
+        sessionId="clarification-session"
+        generatingMessageId=""
+        lang="zh"
+        onAnswerClarification={(payload) => answers.push(payload)}
+        t={(key) => key}
+      />,
+    ))
+    const card = rootElement.querySelector('[data-testid="clarification-request-card"]')
+    assert.ok(card)
+    assert.match(card.textContent, /PPT 与 Word 的结构侧重不同/)
+    const optionButtons = [...card.querySelectorAll('[data-testid="clarification-option"]')]
+    assert.equal(optionButtons.length, 2)
+    await act(async () => {
+      optionButtons[0].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+      await Promise.resolve()
+    })
+    assert.equal(answers.length, 1)
+    assert.equal(answers[0].sessionId, 'clarification-session')
+    assert.equal(answers[0].response, 'PPT 演示文稿（推荐）')
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

@@ -46,6 +46,7 @@ const KIND_BY_TOOL = Object.freeze({
   git_log: STEP_KIND.CONSULT,
   git_blame: STEP_KIND.CONSULT,
   process_list: STEP_KIND.CONSULT,
+  inspect_visual_artifact: STEP_KIND.CONSULT,
   web_search: STEP_KIND.SEARCH,
   fetch_url: STEP_KIND.SEARCH,
   grep_code: STEP_KIND.SEARCH,

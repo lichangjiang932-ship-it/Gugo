@@ -7,6 +7,7 @@ import {
   findArtifactReferenceByLocalPath,
   resolveDeliveryArtifacts,
 } from '../../../../lib/artifactReferences.js'
+import { findArtifactReferenceBySupersededArtifactHref } from '../../../../lib/artifactReferencePath.js'
 import { localFileOpenPayload } from '../../../../lib/localFileReferences.js'
 import {
   getVisibleModelErrorMessage,
@@ -36,6 +37,7 @@ import AgentRoundList from './AgentRoundList.jsx'
 export default function AssistantAnswer({
   artifactPreview,
   artifactReferences,
+  inlineArtifactReferences,
   canPresentDeliverables,
   completionSummary = '',
   deliveryArtifacts,
@@ -50,14 +52,15 @@ export default function AssistantAnswer({
   t,
   verifiedLocalFileReferences,
 }) {
-  const inlineFileReferences = artifactReferences
+  const inlineFileReferences = inlineArtifactReferences || artifactReferences
   const openInlineArtifact = (href) => {
     const reference = findArtifactReferenceByHref(inlineFileReferences, href)
       || findArtifactReferenceByLocalPath(inlineFileReferences, href)
+      || findArtifactReferenceBySupersededArtifactHref(inlineFileReferences, href)
     if (!reference) return false
     onOpenArtifact?.(
       localFileOpenPayload(reference)
-        || artifactReferenceOpenPayload(reference, msg.id),
+        || artifactReferenceOpenPayload(reference, reference.sourceMessageId || msg.id),
     )
     return true
   }
@@ -147,8 +150,10 @@ export default function AssistantAnswer({
       : '')
     || (msg.meta?.cancelled === true
       ? t('chat.serverTurn.cancelled')
-      : (msg.meta?.failed === true || msg.meta?.interrupted === true || genericRecoveryBlocked) && hasStructuredFailure
+      : ((!recoveryBlocked && (msg.meta?.failed === true || msg.meta?.interrupted === true)) || genericRecoveryBlocked)
+        && hasStructuredFailure
         && !incompleteCardExplainsStop(msg.meta.serverFailure)
+        && String(msg.meta.serverFailure?.incompleteReason || '').trim().toLowerCase() !== 'model_request_outcome_unknown'
         ? getVisibleModelErrorMessage(msg, t)
         : '')
   // A completed turn that would otherwise render nothing at all — no answer text

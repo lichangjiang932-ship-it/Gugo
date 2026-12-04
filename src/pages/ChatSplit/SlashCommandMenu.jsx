@@ -125,7 +125,7 @@ export default function SlashCommandMenu({
       role="listbox"
       aria-label={t('slash.menuLabel')}
       style={{ maxHeight: 'inherit' }}
-      className="relative w-full isolate overflow-y-auto overscroll-contain rounded-card border border-ink/10 bg-paper p-1.5 shadow-[0_18px_50px_rgb(var(--color-ink-rgb)/0.14),0_2px_8px_rgb(var(--color-ink-rgb)/0.05)] [scrollbar-width:thin]"
+      className="relative w-full isolate overflow-y-auto overscroll-contain rounded-card border border-ink/10 bg-paper p-1.5 shadow-[0_18px_50px_rgb(var(--color-shadow-rgb)/0.14),0_2px_8px_rgb(var(--color-shadow-rgb)/0.06)] [scrollbar-width:thin]"
       onMouseDown={(event) => event.preventDefault()}
     >
       {items.length === 0 ? (

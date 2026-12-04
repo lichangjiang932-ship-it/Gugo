@@ -47,10 +47,24 @@ export default function AccountArea({ compact = false, accountMenuOpen, accountM
           />)}
     </div>}
     <DesktopUpdateCard compact={compact} />
-    <button ref={triggerRef} type="button" data-settings-focus-return onClick={onToggle} title={compact ? label : undefined} aria-label={label} aria-expanded={accountMenuOpen} className={`flex h-11 w-full items-center rounded-control text-left transition-colors hover:bg-paper-2 ${compact ? 'justify-center px-0' : 'gap-2.5 px-2'}`}>
-      <BrandMark className="h-8 w-8 shrink-0 text-accent-ink" />
-      {!compact && <><span className="min-w-0 flex-1"><span className="block truncate text-ui font-medium text-ink">{label}</span>{sublabel && <span className="block truncate text-xs text-ink-fade">{sublabel}</span>}</span><ChevronUp className={`h-4 w-4 text-ink-fade transition-transform ${accountMenuOpen ? '' : 'rotate-180'}`} /></>}
-    </button>
+    <div className={compact ? '' : 'flex items-center gap-1'}>
+      <button ref={triggerRef} type="button" data-settings-focus-return onClick={onToggle} title={compact ? label : undefined} aria-label={label} aria-expanded={accountMenuOpen} className={`flex h-11 min-w-0 items-center rounded-control text-left transition-colors hover:bg-paper-2 ${compact ? 'w-full justify-center px-0' : 'flex-1 gap-2.5 px-2'}`}>
+        <BrandMark className="h-8 w-8 shrink-0 text-accent-ink" />
+        {!compact && <><span className="min-w-0 flex-1"><span className="block truncate text-ui font-medium text-ink">{label}</span>{sublabel && <span className="block truncate text-xs text-ink-fade">{sublabel}</span>}</span><ChevronUp className={`h-4 w-4 text-ink-fade transition-transform ${accountMenuOpen ? '' : 'rotate-180'}`} /></>}
+      </button>
+      {!compact && (
+        <button
+          type="button"
+          data-testid="left-rail-settings-shortcut"
+          onClick={() => onNavigate({ path: '/settings', requiresLogin: true })}
+          title={`${t('nav.settings')} (Alt+,)`}
+          aria-label={t('nav.settings')}
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-control text-ink-fade transition-colors hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
+        >
+          <Settings className="h-4 w-4" aria-hidden="true" />
+        </button>
+      )}
+    </div>
   </div>
 }
 

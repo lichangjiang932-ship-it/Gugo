@@ -199,7 +199,7 @@ export async function loadDirectFilePreview({ file = {}, url = '', fetchImpl = f
   assertPreviewSize(response, office ? OFFICE_PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT)
   const buffer = await response.arrayBuffer()
   if (buffer.byteLength > (office ? OFFICE_PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT)) throw new Error('File is too large to preview safely')
-  if (kind === 'docx') return { kind, ...(await parseDocxPreview(buffer, file.filename || file.title)) }
+  if (kind === 'docx') return { kind, ...(await parseDocxPreview(buffer, file.filename || file.title)), bytes: buffer }
   if (kind === 'xlsx') return { kind, ...(await parseXlsxPreview(buffer)) }
   if (kind === 'pptx') return { kind, ...(await parsePptxPreview(buffer, file.filename || file.title)) }
   let text = decodeText(buffer)

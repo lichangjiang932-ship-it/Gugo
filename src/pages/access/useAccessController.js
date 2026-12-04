@@ -13,6 +13,7 @@ import {
 } from '../../lib/integrationsClient.js'
 import { deleteMcpServerApi, getMcpCatalogApi, listMcpServersApi } from '../../lib/mcpClient.js'
 import { installMcpPreset } from '../../lib/mcpPresetInstaller.js'
+import { getMcpServerPreset } from '../../lib/mcpPresets.js'
 
 export default function useAccessController(t) {
   const [integrations, setIntegrations] = useState([])
@@ -89,11 +90,16 @@ export default function useAccessController(t) {
   }, [reload, rememberIntegration])
   const installMcp = (connector, existingServer) => runProviderAction(connector.provider, async () => {
     try {
-      const installed = await installMcpPreset({ presetId: connector.presetId, existingServer })
+      const definition = getMcpServerPreset(connector.presetId)
+      const desktopAccessConfirmed = definition?.requiresDesktopConsent
+        ? window.confirm(t(definition.hintKey)) : false
+      if (definition?.requiresDesktopConsent && !desktopAccessConfirmed) return
+      const installed = await installMcpPreset({ presetId: connector.presetId, existingServer, desktopAccessConfirmed })
       setMcpServers((items) => items.some((item) => item.id === installed.server.id) ? items.map((item) => item.id === installed.server.id ? installed.server : item) : [installed.server, ...items])
       setMcpRuntime((items) => [...items.filter((item) => item.serverId !== installed.server.id), installed.runtime])
     } catch (installError) {
       if (installError.disabledServer) setMcpServers((items) => items.some((item) => item.id === installError.disabledServer.id) ? items.map((item) => item.id === installError.disabledServer.id ? installError.disabledServer : item) : [installError.disabledServer, ...items])
+      if (installError.code === 'MCP_CONNECTION_NOT_ESTABLISHED') throw new Error(t('access.mcpConnectionNotEstablished'), { cause: installError })
       if (installError.message === 'MCP_PRESET_MISSING') throw new Error(t('access.mcpPresetMissing'), { cause: installError })
       throw installError
     }

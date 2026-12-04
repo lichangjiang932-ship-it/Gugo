@@ -171,6 +171,20 @@ export function normalizeArtifactRelativePath(value = '') {
   return segments.join('/').replace(/\/+$/, '')
 }
 
+/**
+ * Normalize a workspace-root relative filename link (`./report.pptx` or
+ * `report.pptx`) without granting filesystem access. Only a single filename
+ * with an extension qualifies; schemes, leading slashes, and `..` are rejected.
+ */
+export function normalizeArtifactSingleFileHref(value = '') {
+  let raw = decodedPathText(value).replaceAll('\\', '/').trim()
+  if (!raw || /^[a-z][a-z0-9+.-]*:/i.test(raw) || raw.startsWith('/')) return ''
+  raw = raw.replace(/[?#].*$/, '').replace(/^\.\/+/, '')
+  if (!raw || raw.includes('/') || raw === '.' || raw === '..') return ''
+  if (!/\.[a-z0-9]{1,12}$/i.test(raw)) return ''
+  return raw.normalize('NFC')
+}
+
 export function findArtifactReferenceByRelativePath(references = [], value = '') {
   const relative = normalizeArtifactRelativePath(value)
   if (!relative || !Array.isArray(references)) return null
@@ -244,19 +258,26 @@ export function sameArtifactReference(left, right) {
 }
 
 function referenceForInlineHref(references, label, href) {
+  const visibleLocalPath = normalizeArtifactLocalPath(label)
+  const hrefLocalPath = normalizeArtifactLocalPath(href)
+  if (visibleLocalPath && hrefLocalPath && visibleLocalPath !== hrefLocalPath) return null
   const direct = findArtifactReferenceByHref(references, href)
     || findArtifactReferenceByLocalPath(references, href)
     || findArtifactReferenceBySupersededArtifactHref(references, href)
   if (direct) return direct
-  // An explicit link whose visible label repeats the same repository-relative
-  // path is the model pointing at the file this turn verified.
-  const relativeHref = normalizeArtifactRelativePath(href)
-  const relativeLabel = normalizeArtifactRelativePath(label)
-  if (relativeHref && relativeLabel && relativeHref.toLowerCase() === relativeLabel.toLowerCase()) {
-    const relativeReference = findArtifactReferenceByRelativePath(references, relativeHref)
-    if (relativeReference) return relativeReference
+  if (hrefLocalPath) return null
+  if (!visibleLocalPath) {
+    const relativeHref = normalizeArtifactRelativePath(href)
+    if (relativeHref) {
+      const relativeReference = findArtifactReferenceByRelativePath(references, relativeHref)
+      if (relativeReference) return relativeReference
+    }
+    const singleFileHref = normalizeArtifactSingleFileHref(href)
+    if (singleFileHref) {
+      const filenameReference = findArtifactReferenceByFilename(references, singleFileHref)
+      if (filenameReference) return filenameReference
+    }
   }
-  if (normalizeArtifactLocalPath(href)) return null
   const normalizedLabel = String(label || '').normalize('NFC').trim().toLowerCase()
   if (!normalizedLabel) return null
   return uniqueArtifactReference(references.filter((reference) => (
@@ -269,7 +290,7 @@ function referenceForInlineHref(references, label, href) {
 export function artifactHasInlineLink(content = '', artifact = {}, references = [artifact]) {
   const markdown = String(content || '')
   const candidates = Array.isArray(references) && references.length > 0 ? references : [artifact]
-  const links = /\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^\s)]+))(?:\s+[\x22\x27][^\x22\x27]*[\x22\x27])?\s*\)|<((?:https?:\/\/|\/)[^>]+)>/g
+  const links = /\[([^\]]*)\]\(\s*(?:<([^>]+)>|((?:[^\s()]|\([^()\s]*\))+))(?:\s+[\x22\x27][^\x22\x27]*[\x22\x27])?\s*\)|<((?:https?:\/\/|\/)[^>]+)>/g
   let match
   while ((match = links.exec(markdown)) !== null) {
     const href = match[2] || match[3] || match[4] || ''

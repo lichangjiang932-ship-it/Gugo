@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 
 import { I18nProvider } from '../../src/i18n/I18nProvider.jsx'
 import ActivityStream from '../../src/pages/ChatSplit/chatMessages/ActivityStream.jsx'
+import { reduceMessageState } from '../../src/store/reducers/messageReducer.js'
 
 function render(msg, language = 'en') {
   const previousWindow = globalThis.window
@@ -48,6 +49,18 @@ test('pure reasoning keeps a compact status and never exposes raw text', () => {
   assert.doesNotMatch(markup, />0s</)
   assert.match(markup, /thinking and drafting/)
   assert.doesNotMatch(markup, /secret chain of thought/)
+
+  const withTiming = render({
+    content: '',
+    meta: {
+      streaming: true,
+      reasoning: 'secret chain of thought',
+      modelActivity: { kind: 'reasoning', phase: 'streaming', startedAt: 1000 },
+      modelTiming: { version: 1, startedAt: 1000, firstProgressAt: 1200, firstPublicAt: null },
+    },
+  }, 'zh')
+  assert.match(withTiming, /模型正在思考并撰写回复/)
+  assert.doesNotMatch(withTiming, /已收到模型进展|secret chain of thought/)
 })
 
 test('observed model progress is distinct from receiving public output, including later tool rounds', () => {
@@ -76,8 +89,8 @@ test('model heartbeat phases explain cold start and temporary stream idle', () =
   const waiting = render({
     meta: { streaming: true, modelActivity: { kind: 'model', phase: 'waiting_first_token' } },
   })
-  assert.match(waiting, /Request sent/)
-  assert.match(waiting, /first model output/)
+  assert.match(waiting, /Thinking…/)
+  assert.doesNotMatch(waiting, /Request sent|first model output/)
 
   const idle = render({
     meta: { streaming: true, modelActivity: { kind: 'model', phase: 'idle' } },
@@ -130,11 +143,73 @@ test('provider fallback renders a retry/switch notice line', () => {
   assert.match(failover, /backup/)
 
   const retry = render({
-    meta: { streaming: true, modelFallback: { kind: 'retry', attempt: 3, modelName: 'm1' } },
+    meta: { streaming: true, modelFallback: { kind: 'retry', attempt: 3, modelName: 'm1', reason: 'reasoning_runaway' } },
   })
   assert.match(retry, /data-testid="model-fallback"/)
   assert.match(retry, /Retrying model/)
   assert.match(retry, /\(3\)/)
+  assert.match(retry, /reasoning limit/)
+})
+
+test('retry fallback clears once streaming recovers while provider failover remains visible', () => {
+  const initial = {
+    activeSessionId: 's1',
+    sessions: [{
+      id: 's1',
+      messages: [{
+        id: 'm1',
+        role: 'assistant',
+        content: '',
+        meta: {
+          streaming: true,
+          modelFallback: { kind: 'retry', attempt: 1, modelName: 'mimo-v2.6-flash', reason: 'reasoning_runaway' },
+        },
+      }],
+    }],
+  }
+  const waiting = reduceMessageState(initial, {
+    type: 'UPDATE_LAST_MESSAGE_META',
+    sessionId: 's1',
+    messageId: 'm1',
+    payload: { modelActivity: { kind: 'model', phase: 'waiting_first_token' } },
+  })
+  assert.equal(waiting.sessions[0].messages[0].meta.modelFallback?.kind, 'retry')
+
+  const cursorOnly = reduceMessageState(waiting, {
+    type: 'UPDATE_LAST_MESSAGE_META',
+    sessionId: 's1',
+    messageId: 'm1',
+    payload: { serverLastSequence: 42 },
+  })
+  assert.equal(cursorOnly.sessions[0].messages[0].meta.modelFallback?.kind, 'retry')
+
+  const recovered = reduceMessageState(cursorOnly, {
+    type: 'APPEND_REASONING_TO_LAST_MESSAGE',
+    sessionId: 's1',
+    messageId: 'm1',
+    payload: 'Next step',
+    meta: { modelActivity: { kind: 'reasoning', phase: 'streaming' } },
+  })
+  assert.equal(recovered.sessions[0].messages[0].meta.modelFallback, null)
+
+  const failover = {
+    ...initial,
+    sessions: [{
+      ...initial.sessions[0],
+      messages: [{
+        ...initial.sessions[0].messages[0],
+        meta: { streaming: true, modelFallback: { kind: 'failover', from: 'a', to: 'b', modelName: 'm2' } },
+      }],
+    }],
+  }
+  const failoverAfterStream = reduceMessageState(failover, {
+    type: 'APPEND_TO_LAST_MESSAGE',
+    sessionId: 's1',
+    messageId: 'm1',
+    payload: 'hello',
+    meta: { modelActivity: { kind: 'responding' } },
+  })
+  assert.equal(failoverAfterStream.sessions[0].messages[0].meta.modelFallback?.kind, 'failover')
 })
 
 test('absent fallback metadata renders no fallback line', () => {

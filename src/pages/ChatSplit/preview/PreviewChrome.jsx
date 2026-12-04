@@ -1,12 +1,14 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Segmented from '../../../components/ui/Segmented.jsx'
 import {
+  Check,
   Code,
   ArrowLeft,
   Copy,
   Download,
   Eye,
   Maximize2,
+  MessageSquarePlus,
   Minimize2,
   Presentation,
   Sparkles,
@@ -103,8 +105,18 @@ export function PreviewHeader({ tabs, activeId, maximized, focused = false, setM
   )
 }
 
-export function PreviewToolbar({ preview, content, view, setView, exports, t }) {
+export function PreviewToolbar({ preview, content, view, setView, exports, annotateOpen = false, onToggleAnnotate = null, t }) {
   const actions = getArtifactToolbarActions(preview)
+  const [copied, setCopied] = useState(false)
+  const copyTimerRef = useRef(null)
+  useEffect(() => () => { if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current) }, [])
+  const handleCopy = () => {
+    void copyTextToClipboard(content).then(() => {
+      setCopied(true)
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1600)
+    }).catch(() => {})
+  }
   const downloadLabel = exports.downloading
     ? (exports.premiumProgress ? t('chatPreview.generating', { progress: exports.premiumProgress }) : t('chatPreview.generatingShort'))
     : t(actions.downloadLabelKey)
@@ -113,11 +125,26 @@ export function PreviewToolbar({ preview, content, view, setView, exports, t }) 
     <div data-testid="preview-command-bar" className="chat-preview-toolbar flex min-h-11 shrink-0 items-center gap-3 border-b border-ink/10 bg-paper px-3 py-1.5">
       <FileIdentity preview={preview} t={t} />
       <div className="chat-preview-toolbar-actions ml-auto flex shrink-0 items-center gap-1.5">
+        {typeof onToggleAnnotate === 'function' && (
+          <ActionButton
+            onClick={onToggleAnnotate}
+            primary={annotateOpen}
+            testId="preview-annotate-toggle"
+            icon={<MessageSquarePlus className="h-3.5 w-3.5" />}
+            label={t('chatPreview.annotateToggle')}
+            compact
+          />
+        )}
         {actions.canToggleView && (
           <FileViewToggle view={view} setView={setView} t={t} />
         )}
         {actions.canCopy && (
-          <ActionButton onClick={() => copyTextToClipboard(content).catch(() => {})} icon={<Copy className="h-3.5 w-3.5" />} label={t('chatPreview.copy')} compact />
+          <ActionButton
+            onClick={handleCopy}
+            icon={copied ? <Check className="h-3.5 w-3.5 text-success" /> : <Copy className="h-3.5 w-3.5" />}
+            label={copied ? t('chatMessages.copied') : t('chatPreview.copy')}
+            compact
+          />
         )}
         {actions.canExportEditablePptx && (
           <ActionButton onClick={exports.handleEditablePptxDownload} disabled={exports.premiumExporting || exports.downloading} icon={<Sparkles className="h-3.5 w-3.5" />} label={exports.premiumExporting ? t('chatPreview.exporting', { progress: exports.premiumProgress }) : t('chatPreview.editable')} compact />
@@ -139,13 +166,23 @@ export function PreviewToolbar({ preview, content, view, setView, exports, t }) 
  * the view switch for files with a readable source or the zoom for a laid-out
  * page.
  */
-export function DirectFileToolbar({ filename, type, file = {}, view = 'preview', setView, zoom = null, t }) {
+export function DirectFileToolbar({ filename, type, file = {}, view = 'preview', setView, zoom = null, annotateOpen = false, onToggleAnnotate = null, t }) {
   const preview = { ...file, filename, type, label: type.toUpperCase() }
   const kind = classifyDirectFile(preview)
   return (
     <div data-testid="preview-command-bar" className="chat-preview-toolbar chat-direct-file-toolbar flex min-h-12 shrink-0 items-center gap-2 border-b border-ink/10 bg-paper px-3 py-2">
       <FileActions key={`${file.url || ''}:${file.path || ''}:${file.previewRevision || ''}`} file={preview} t={t} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {typeof onToggleAnnotate === 'function' && (
+          <ActionButton
+            onClick={onToggleAnnotate}
+            primary={annotateOpen}
+            testId="preview-annotate-toggle"
+            icon={<MessageSquarePlus className="h-3.5 w-3.5" />}
+            label={t('chatPreview.annotateToggle')}
+            compact
+          />
+        )}
         {setView && canViewDirectFileSource(preview) && <FileViewToggle view={view} setView={setView} t={t} />}
         {zoom && ZOOMABLE_KINDS.has(kind) && view !== 'source' && <ZoomControl state={zoom} t={t} />}
       </div>
@@ -153,10 +190,11 @@ export function DirectFileToolbar({ filename, type, file = {}, view = 'preview',
   )
 }
 
-function ActionButton({ compact = false, disabled, icon, label, onClick, primary = false }) {
+function ActionButton({ compact = false, disabled, icon, label, onClick, primary = false, testId = undefined }) {
   return (
     <button
       type="button"
+      data-testid={testId}
       onClick={onClick}
       disabled={disabled}
       aria-label={label}

@@ -1,8 +1,9 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Search } from 'lucide-react'
 import NewChatGlyph from './leftRail/NewChatGlyph.jsx'
 import { useLocation, useNavigate } from '../lib/router.jsx'
 import { useAppContext } from '../store/AppContext'
+import { isCompositionEvent } from '../lib/compositionEvent.js'
 import { archiveSessionRemote, forkSessionRemote, pinSessionRemote, unarchiveSessionRemote, unpinSessionRemote } from '../lib/sessionClient.js'
 import { getAuthToken } from '../lib/accountClient.js'
 import { normalizeSessionMutationFailure, sessionMutationFailureKey } from '../lib/sessionMutationFailure.js'
@@ -73,7 +74,30 @@ export default function LeftRail() {
     ? [...savedProjects, { path: draftWorkspacePath, name: chatWorkspaceName(draftWorkspacePath), usedAt: 0 }]
     : savedProjects, [draftWorkspacePath, savedProjects])
 
-  const handleNewChat = () => { controller.closeSessionMenu(); closeMobileRail(); dispatch({ type: 'START_NEW_DRAFT' }); navigate('/chat') }
+  const handleNewChat = useCallback(() => {
+    closeSessionMenu()
+    closeMobileRail()
+    dispatch({ type: 'START_NEW_DRAFT' })
+    navigate('/chat')
+  }, [closeMobileRail, closeSessionMenu, dispatch, navigate])
+  useEffect(() => {
+    const onKey = (event) => {
+      if (isCompositionEvent(event) || event.defaultPrevented) return
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+      const key = String(event.key || '').toLowerCase()
+      if (key === 'n') {
+        event.preventDefault()
+        handleNewChat()
+      } else if (key === ',') {
+        event.preventDefault()
+        closeSessionMenu()
+        closeMobileRail()
+        navigate('/settings')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [closeMobileRail, closeSessionMenu, handleNewChat, navigate])
   const handleNewChatInProject = (project) => {
     controller.closeSessionMenu()
     closeMobileRail()

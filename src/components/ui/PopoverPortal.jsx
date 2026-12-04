@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 
 /** Composer popovers escape containment; React ownership/context remains unchanged. */
-export default function PopoverPortal({ anchorRef, children, ref: externalRef, width = 304, matchAnchorWidth = false, heightLimit = 336, onDismiss }) {
+export default function PopoverPortal({ anchorRef, children, ref: externalRef, align = 'end', width = 304, matchAnchorWidth = false, heightLimit = 336, onDismiss }) {
   const localRef = useRef(null)
   useLayoutEffect(() => {
     const node = localRef.current, anchor = anchorRef?.current
@@ -16,8 +16,9 @@ export default function PopoverPortal({ anchorRef, children, ref: externalRef, w
       const availableBelow = vh - (rect.bottom - oy) - 16
       const above = availableAbove >= Math.min(240, availableBelow)
       const actualWidth = Math.max(0, Math.min(matchAnchorWidth ? rect.width : width, vw - 24))
+      const preferredLeft = align === 'start' ? rect.left : rect.right - actualWidth
       node.style.width = actualWidth + 'px'
-      node.style.left = Math.max(ox + 12, Math.min(rect.right - actualWidth, ox + vw - actualWidth - 12)) + 'px'
+      node.style.left = Math.max(ox + 12, Math.min(preferredLeft, ox + vw - actualWidth - 12)) + 'px'
       node.style.top = above ? 'auto' : rect.bottom + 8 + 'px'
       node.style.bottom = above ? window.innerHeight - rect.top + 8 + 'px' : 'auto'
       node.style.maxHeight = Math.max(40, Math.min(heightLimit, above ? availableAbove : availableBelow)) + 'px'
@@ -49,7 +50,7 @@ export default function PopoverPortal({ anchorRef, children, ref: externalRef, w
       window.removeEventListener('resize', update); window.removeEventListener('scroll', update, true)
       window.visualViewport?.removeEventListener('resize', update); window.visualViewport?.removeEventListener('scroll', update)
     }
-  }, [anchorRef, heightLimit, matchAnchorWidth, onDismiss, width])
+  }, [align, anchorRef, heightLimit, matchAnchorWidth, onDismiss, width])
   if (typeof document === 'undefined' || !anchorRef) return children
   return createPortal(<div data-host-popover="" ref={node => {
     localRef.current = node

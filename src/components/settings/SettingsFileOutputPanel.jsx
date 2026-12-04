@@ -2,6 +2,7 @@ import { FolderOpen, Save } from 'lucide-react'
 import { Spinner as LoaderCircle } from '../ui/LoadingState.jsx'
 import { useEffect, useState } from 'react'
 import InlineDirectoryBrowser from '../InlineDirectoryBrowser.jsx'
+import { pickNativeChatWorkspaceDirectory } from '../../lib/chatWorkspaceSelection.js'
 import {
   getLocalFileAccessApi,
   setDefaultOutputDirectoryApi,
@@ -12,9 +13,32 @@ export default function SettingsFileOutputPanel({ compact = false, t }) {
   const [path, setPath] = useState('')
   const [projectDirectory, setProjectDirectory] = useState('')
   const [browserOpen, setBrowserOpen] = useState(false)
+  const [pickingDirectory, setPickingDirectory] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState({ type: '', text: '' })
+
+  const browseDirectory = async () => {
+    if (loading || saving || pickingDirectory) return
+    if (browserOpen) {
+      setBrowserOpen(false)
+      return
+    }
+    setPickingDirectory(true)
+    setMessage({ type: '', text: '' })
+    try {
+      const result = await pickNativeChatWorkspaceDirectory(path || projectDirectory)
+      if (result?.supported) {
+        if (!result.canceled && result.path) setPath(String(result.path).trim())
+        return
+      }
+      setBrowserOpen(true)
+    } catch {
+      setBrowserOpen(true)
+    } finally {
+      setPickingDirectory(false)
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -71,11 +95,11 @@ export default function SettingsFileOutputPanel({ compact = false, t }) {
           />
           <button
             type="button"
-            onClick={() => setBrowserOpen((open) => !open)}
-            disabled={loading || saving}
+            onClick={() => void browseDirectory()}
+            disabled={loading || saving || pickingDirectory}
             className="settings-action-button"
           >
-            <FolderOpen className="h-3.5 w-3.5" />
+            {pickingDirectory ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5" />}
             {t('fileOutput.browse')}
           </button>
           <button

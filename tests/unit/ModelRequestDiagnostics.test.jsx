@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client'
 import { I18nProvider } from '../../src/i18n/I18nProvider.jsx'
 import { translateKey } from '../../src/i18n/translations.js'
 import MessageRow from '../../src/pages/ChatSplit/chatMessages/MessageRow.jsx'
+import { SideEffectRecoveryCard } from '../../src/pages/ChatSplit/chatMessages/messageRow/FailureCards.jsx'
 import { setupDom } from './helpers/messageRowActivityTestUtils.js'
 
 const t = (key, values = {}) => translateKey(key, 'zh').replace(/\{(\w+)\}/g, (match, name) => values[name] ?? match)
@@ -53,5 +54,79 @@ test('verified file receipts remain visible when the model fails after completed
     assert.ok(receipt, 'deduplication must not discard verified local file evidence')
     assert.match(receipt.textContent, /result\.txt/)
     assert.match(container.querySelector('[data-testid="incomplete-task-missing"]').textContent, /模型请求的上游结果/)
+  })
+})
+
+test('inline model request continuation resolves pending recovery and resumes in place', async () => {
+  const dom = setupDom()
+  const container = document.getElementById('root')
+  const root = createRoot(container)
+  const resolvedCalls = []
+  const resumedCalls = []
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <SideEffectRecoveryCard
+          modelRequest
+          msg={message}
+          sessionId="sess-1"
+          loadModelRequestRecovery={async () => ({
+            modelRequestId: 'mr_interrupted',
+            status: 'pending_verification',
+            checkpointSequence: 12,
+          })}
+          resolveModelRequestRecovery={async (input) => {
+            resolvedCalls.push(input)
+            return { recovery: { ...input.recovery, status: 'resolved_pending_resume', resolution: 'not_sent' } }
+          }}
+          onModelRequestResumed={(payload) => {
+            resumedCalls.push(payload)
+            return true
+          }}
+          t={t}
+        />
+      </I18nProvider>,
+    ))
+    const button = container.querySelector('[data-testid="inline-model-request-continue"]')
+    assert.ok(button)
+    assert.match(button.textContent, /继续完成/)
+    assert.match(container.querySelector('a').getAttribute('href'), /modelRequestId=mr_interrupted/)
+    await act(async () => { button.click() })
+    assert.equal(resolvedCalls.length, 1)
+    assert.equal(resolvedCalls[0].resolution, 'not_sent')
+    assert.equal(resolvedCalls[0].verificationConfirmed, true)
+    assert.equal(resolvedCalls[0].confirmModelRequestId, 'mr_interrupted')
+    assert.deepEqual(resumedCalls, [{
+      sessionId: 'sess-1',
+      turnId: 'interrupted-model',
+      code: 'MODEL_REQUEST_OUTCOME_UNKNOWN',
+      manualRetryable: true,
+      retryRecovery: true,
+    }])
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('terminal failed model_request_outcome_unknown without file receipts renders a single 502-style red line without bureaucratic breakdown', async () => {
+  await inspect({
+    ...message,
+    content: '我先把这份实习方案转成可编辑的 PPT。',
+    meta: {
+      ...message.meta,
+      serverConnectionState: null,
+      serverRecoveryBlocked: false,
+      serverPartialText: '我先把这份实习方案转成可编辑的 PPT。',
+    },
+  }, (container) => {
+    const notice = container.querySelector('[data-testid="incomplete-task-notice"]')
+    assert.ok(notice)
+    assert.equal(notice.classList.contains('text-danger'), true)
+    assert.match(notice.textContent, /等待模型输出超时（180 秒无响应）/)
+    assert.equal(container.querySelector('[data-testid="incomplete-task-missing"]'), null)
+    assert.equal(container.querySelector('[data-testid="incomplete-task-next-step"]'), null)
+    assert.doesNotMatch(container.textContent, /MODEL_REQUEST_OUTCOME_UNKNOWN|未完成原因|仍缺少|下一步/)
+    assert.match(container.textContent, /我先把这份实习方案转成可编辑的 PPT。/)
   })
 })

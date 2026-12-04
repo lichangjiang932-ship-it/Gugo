@@ -1,5 +1,18 @@
 export const MCP_SERVER_PRESETS = Object.freeze([
   Object.freeze({
+    id: 'windows-desktop', provider: 'mcp_windows_desktop', label: 'Windows Desktop',
+    publisher: 'CursorTouch', brandColor: '#357EC7', category: 'work', official: false, requiresDesktopConsent: true,
+    searchTerms: 'windows desktop computer use app mouse keyboard screenshot UI automation',
+    descriptionKey: 'access.windowsDesktopMcpDesc', hintKey: 'access.windowsDesktopMcpHint',
+    name: 'windows_desktop', transport: 'stdio', command: 'uvx',
+    args: Object.freeze(['--python', '3.14', '--from', 'windows-mcp==0.8.8', 'windows-mcp', 'serve']),
+    env: Object.freeze({
+      ANONYMIZED_TELEMETRY: 'false', WINDOWS_MCP_CONTROL_POLICY: 'strict',
+      WINDOWS_MCP_TOOLS: 'App,Snapshot,Screenshot,Click,Type,Scroll,Move,Shortcut,Wait,WaitFor,ControlStatus,DisplayInventory',
+    }),
+    cwd: '', url: '', headers: Object.freeze({}), enabled: true, autoApprove: Object.freeze([]),
+  }),
+  Object.freeze({
     id: 'chrome-devtools',
     provider: 'mcp_chrome_devtools',
     label: 'Chrome DevTools',

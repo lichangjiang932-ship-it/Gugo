@@ -14,6 +14,23 @@ export function isPausedDirectoryMessage(message) {
     && meta.directoryAuthorizationPending !== true && !meta.serverResumeResolution
 }
 
+export function isPausedClarificationMessage(message) {
+  const meta = message?.meta || {}
+  const request = meta.serverClarification
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return false
+  const requestType = String(request.request_type || request.requestType || '').trim().toLowerCase()
+  const reasonCode = String(request.reason_code || request.reasonCode || '').trim().toLowerCase()
+  if (requestType === 'directory' || reasonCode === 'user_paused') return false
+  const hasPrompt = Boolean(String(request.question || '').trim())
+    || Boolean(String(request.why || '').trim())
+    || (Array.isArray(request.options) && request.options.length > 0)
+  return message?.role === 'assistant' && hasPrompt
+    && (meta.paused === true || meta.serverConnectionState === 'paused')
+    && meta.cancelled !== true && meta.failed !== true && meta.streaming !== true
+    && !['reconnecting', 'cancelling', 'cancelled'].includes(meta.serverConnectionState)
+    && !meta.serverResumeResolution
+}
+
 function staleDirectoryRequest() {
   return Object.assign(new Error('The directory request changed. Refresh the current task before deciding.'), {
     code: 'TURN_DIRECTORY_PAUSE_STALE', status: 409,

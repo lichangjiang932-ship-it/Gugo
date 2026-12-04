@@ -135,13 +135,6 @@ export function ToolCallTrace({ calls = [], stepOffset = 0, artifacts = [], onOp
     )
   }
 
-  // Consecutive same-family calls read as one phase of work ("查阅 · 2 搜索,
-  // 2 文件"); a lone call is just its own row. Which calls these are is decided
-  // by the recorded tool names only — see lib/toolStepKinds.js.
-  //
-  // Groups are built from every call so a row keeps its original index, then
-  // trimmed to the visible slice: the compact history limit still holds inside a
-  // group, and the group header describes what is actually on screen.
   const groups = groupToolCalls(normalizedCalls)
   const visibleIndexes = new Set(visibleEntries.map((entry) => entry.index))
   const visibleGroups = groups

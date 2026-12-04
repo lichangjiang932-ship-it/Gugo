@@ -7,16 +7,31 @@ import { toolCallLabel } from '../../../lib/toolCallPresentation.js'
  * 降级链路可视化:provider 重试 / 切换以一条 amber 文字行透出,
  * 让用户知道「模型没死,只是换了条路」,而不是只看到转圈。
  */
+function retryReasonLabel(reason, t) {
+  const code = String(reason || '').trim().toLowerCase()
+  if (!code) return ''
+  if (code === 'reasoning_runaway') return t('chatMessages.modelRetryReasonReasoning')
+  if (code === 'stream_timeout') return t('chatMessages.modelRetryReasonTimeout')
+  if (code === 'output_truncated') return t('chatMessages.modelRetryReasonTruncated')
+  if (code === 'empty_response') return t('chatMessages.modelRetryReasonEmpty')
+  if (code === 'stream_interrupted') return t('chatMessages.modelRetryReasonInterrupted')
+  const httpMatch = code.match(/^http_(\d{3})$/)
+  if (httpMatch) return `HTTP ${httpMatch[1]}`
+  return ''
+}
+
 function fallbackNotice(meta, t) {
   const fb = meta?.modelFallback
   if (!fb) return null
   const retry = fb.kind === 'retry'
   if (retry && !meta.streaming) return null
+  const reasonText = retry ? retryReasonLabel(fb.reason, t) : ''
   return (
     <div className="chat-activity-line chat-activity-line-fallback" data-testid="model-fallback">
       <span className="chat-activity-mark chat-activity-mark-fallback" aria-hidden="true">{retry ? '\u21bb' : '\u21c4'}</span>
       <span className="chat-activity-label">{retry ? t('chatMessages.modelRetrying') : t('chatMessages.modelFailover')}</span>
       {retry && fb.attempt ? <span className="chat-activity-arg">({fb.attempt})</span> : null}
+      {reasonText ? <span className="chat-activity-arg">· {reasonText}</span> : null}
       {!retry && fb.to ? <span className="chat-activity-arg">{'\u2192'} {fb.to}</span> : null}
       {fb.modelName ? <span className="chat-activity-arg">({fb.modelName})</span> : null}
     </div>
@@ -77,15 +92,15 @@ function activityLabel(meta, toolCalls, t, hasAnswerText = false) {
   if (activity?.kind === 'tool_arguments' || activity?.phase === 'tool_arguments') {
     return t('toolActivity.preparingArguments', { name: toolCallLabel(activity.toolName, t) })
   }
-  if (['reasoning', 'responding'].includes(activity?.kind) && meta.modelTiming?.version === 1
+  if (activity?.kind === 'reasoning') return t('chatMessages.activityReasoning')
+  if (activity?.kind === 'responding' && meta.modelTiming?.version === 1
     && Number.isFinite(meta.modelTiming.firstProgressAt) && !Number.isFinite(meta.modelTiming.firstPublicAt)) {
     return t('usage.waitingPublicOutput')
   }
-  if (activity?.kind === 'reasoning') return t('chatMessages.activityReasoning')
   if (activity?.kind === 'model' && activity.phase === 'compacting') return t('chatMessages.activityCompacting')
   if (activity?.kind === 'model' && activity.phase === 'compaction_fallback') return t('chatMessages.activityCompactionFallback')
   if (activity?.kind === 'model' && activity.phase === 'started') return t('chatMessages.activityModelConnecting')
-  if (activity?.kind === 'model' && activity.phase === 'waiting_first_token') return t('chatMessages.activityWaitingFirstOutput')
+  if (activity?.kind === 'model' && activity.phase === 'waiting_first_token') return t('chatMessages.reasoningActive')
   // A pause in the middle of a tool's arguments: name the call the model is in
   // the middle of writing (a whole slide deck, say) without claiming it is
   // producing anything right now — the detail line says how long it has paused.
@@ -117,11 +132,7 @@ function activityLabel(meta, toolCalls, t, hasAnswerText = false) {
 function activityDetail(activity, t) {
   if (!activity) return ''
   const parts = []
-  if (['tool_arguments', 'idle'].includes(activity.phase) && Number.isSafeInteger(activity.toolArgumentsChars)
-    && activity.toolArgumentsChars >= 0) {
-    parts.push(t('toolActivity.argumentsReceived', { count: activity.toolArgumentsChars.toLocaleString() }))
-  }
-  if (['idle', 'waiting_first_token'].includes(activity.phase) && Number.isFinite(activity.idleMs) && activity.idleMs >= 1000) {
+  if (activity.phase === 'idle' && Number.isFinite(activity.idleMs) && activity.idleMs >= 1000) {
     parts.push(t('toolActivity.lastOutputAgo', { seconds: Math.floor(activity.idleMs / 1000) }))
   }
   return parts.join(' · ')

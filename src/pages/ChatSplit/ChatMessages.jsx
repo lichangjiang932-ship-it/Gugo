@@ -1,7 +1,8 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import { messageIndexForTurn, subscribeRevealTurn } from '../../lib/chatMessageSignals.js'
+import { buildPriorSessionArtifactReferences } from '../../lib/sessionArtifactReferences.js'
 import MessageRow from './chatMessages/MessageRow.jsx'
 import ChatMiniTimeline from './chatMessages/ChatMiniTimeline.jsx'
 import ConversationTodoList from './chatMessages/ConversationTodoList.jsx'
@@ -15,6 +16,7 @@ export default function ChatMessages({
   recoveryOwnerScope,
   workspacePath = '',
   onSideEffectResolved,
+  onModelRequestResumed,
   workbenchMessage,
   isGenerating = false,
   todos = [],
@@ -23,6 +25,7 @@ export default function ChatMessages({
   onManageModels,
   onAuthorizeDirectoryRequest,
   onRejectDirectoryRequest,
+  onAnswerClarification,
   onOpenArtifact,
   onOpenInPreview,
   onExpandCompaction,
@@ -56,6 +59,10 @@ export default function ChatMessages({
   const generatingMessageId = isGenerating
     ? [...messages].reverse().find((message) => message?.role === 'assistant')?.id
     : null
+  const priorArtifactReferencesByIndex = useMemo(
+    () => buildPriorSessionArtifactReferences(messages),
+    [messages],
+  )
 
   return (
     <div className="chat-messages-shell relative min-h-0 flex-1">
@@ -78,17 +85,20 @@ export default function ChatMessages({
               <MessageRow
                 key={msg.id ?? hiddenCount + index}
                 msg={msg}
+                priorArtifactReferences={priorArtifactReferencesByIndex[hiddenCount + index]}
                 sessionId={sessionId}
                 workspacePath={workspacePath}
                 recoveryOwnerScope={recoveryOwnerScope}
                 onSideEffectResolved={onSideEffectResolved}
+                onModelRequestResumed={onModelRequestResumed}
                 rowKey={msg.id ?? hiddenCount + index}
                 turnIndex={hiddenCount + index}
-                generatingMessageId={generatingMessageId}
+                generatingMessageId={generatingMessageId != null && msg.id === generatingMessageId ? generatingMessageId : null}
                 lang={lang}
                 isForkingMessage={msg.id === forkingMessageId}
                 onAuthorizeDirectoryRequest={onAuthorizeDirectoryRequest}
                 onRejectDirectoryRequest={onRejectDirectoryRequest}
+                onAnswerClarification={onAnswerClarification}
                 onExpandCompaction={onExpandCompaction}
                 onOpenArtifact={onOpenArtifact}
                 onOpenInPreview={onOpenInPreview}
@@ -111,7 +121,7 @@ export default function ChatMessages({
         </div>
       </ScrollFadeContainer>
         {showJumpToLatest && messages.length > 0 && (
-          <button data-testid="chat-jump-latest" onClick={scrollToBottom} className="chat-chrome-button absolute bottom-4 right-6 z-10 inline-flex h-8 items-center gap-1.5 rounded-pill border border-ink-fade/45 bg-paper px-3 text-xs text-ink-soft hover:border-ink-fade hover:text-ink" title={t('chatMessages.backToBottom')} aria-label={t('chatMessages.backToBottom')}>
+          <button data-testid="chat-jump-latest" onClick={scrollToBottom} className="chat-chrome-button absolute bottom-4 left-1/2 z-10 inline-flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-pill border border-ink/15 bg-surface/95 px-3 text-xs text-ink-soft shadow-[0_6px_20px_rgb(var(--color-shadow-rgb)/0.12)] backdrop-blur-sm hover:border-ink/30 hover:text-ink" title={t('chatMessages.backToBottom')} aria-label={t('chatMessages.backToBottom')}>
             <ChevronDown className="h-3.5 w-3.5" />{t('chatMessages.backToBottom')}
           </button>
         )}
