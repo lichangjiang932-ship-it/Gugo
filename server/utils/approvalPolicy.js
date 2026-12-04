@@ -151,6 +151,7 @@ export const NEVER_APPROVE_TOOLS = Object.freeze([
   'create_pdf',
   'create_html_app',
   'render_pdf_pages',
+  'inspect_visual_artifact',
 ])
 
 const NEVER = new Set(NEVER_APPROVE_TOOLS)
@@ -170,6 +171,7 @@ const PLAN_LOCAL_READ_TOOLS = new Set([
   'manage_todos',
   'goal_plan_status',
   'read_artifact_source',
+  'inspect_visual_artifact',
   'list_directory',
   'read_file',
   'grep_code',

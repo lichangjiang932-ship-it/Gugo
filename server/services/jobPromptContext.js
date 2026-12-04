@@ -66,7 +66,7 @@ export async function injectJobPromptContextAsync({
   })
   const blocks = [...context.messages]
   if (skill?.systemPrompt && !context.skillIds.includes(String(skillId))) {
-    blocks.push({ role: 'system', content: applySkillQualityContract(skill) })
+    blocks.push({ role: 'system', content: applySkillQualityContract(skill), __gugoPromptStability: 'stable' })
   }
   messages.splice(1, 0, ...blocks)
   return context
@@ -87,10 +87,10 @@ export async function buildJobStepPromptMessages({
   if (enableServerTools) {
     messages.push({ role: 'system', content: buildArtifactPrompt(artifactTools, {
       codeSnippetRequested: isExplicitCodeSnippetRequest(userPrompt || job.prompt), ...outputDirectoryContext,
-    }) })
-    messages.push({ role: 'system', content: buildCodeWorkflowPrompt() })
-    messages.push({ role: 'system', content: buildCitationPrompt() })
-    messages.push({ role: 'system', content: buildDelayedFollowupPrompt() })
+    }), __gugoPromptStability: 'stable' })
+    messages.push({ role: 'system', content: buildCodeWorkflowPrompt(), __gugoPromptStability: 'stable' })
+    messages.push({ role: 'system', content: buildCitationPrompt(), __gugoPromptStability: 'stable' })
+    messages.push({ role: 'system', content: buildDelayedFollowupPrompt(), __gugoPromptStability: 'stable' })
   }
   const suffix = step.kind === 'batch_item'
     ? `\n\n这是批量任务中的第 ${step.input?.index || 1} / ${step.input?.total || 1} 项,请只完成这一项。` : ''

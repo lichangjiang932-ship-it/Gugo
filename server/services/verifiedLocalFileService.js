@@ -2,7 +2,11 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { getMessage } from './sessionStore.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
-import { extractVerifiedLocalFiles, recoverLegacyVerifiedLocalFiles } from './turnMessageContext.js'
+import {
+  extractReferencedLocalFiles,
+  extractVerifiedLocalFiles,
+  recoverLegacyVerifiedLocalFiles,
+} from './turnMessageContext.js'
 import { getArtifactDir, isSafeArtifactFilename } from './artifactStorage.js'
 import { listTurnArtifacts } from './turnArtifactStore.js'
 
@@ -99,6 +103,18 @@ function retainedReceiptList(message) {
   return Array.isArray(context.retainedLocalFiles) ? context.retainedLocalFiles : []
 }
 
+function referencedReceiptList(message, { userId } = {}) {
+  const context = message?.modelContext
+  if (!context || typeof context !== 'object') return []
+  if (Object.hasOwn(context, 'referencedLocalFiles')) {
+    return Array.isArray(context.referencedLocalFiles) ? context.referencedLocalFiles : []
+  }
+  return extractReferencedLocalFiles(context.toolTrace, {
+    userId,
+    assistantText: message?.content || '',
+  })
+}
+
 /**
  * The copy this app kept of a receipt's file, for when the file itself has been
  * moved or deleted. A delivered file is also published to the artifact store
@@ -146,13 +162,20 @@ function getReceiptLocalFile({
   receiptKind = 'verified',
 } = {}) {
   const retained = receiptKind === 'retained'
-  const codePrefix = retained ? 'RETAINED_FILE' : 'VERIFIED_FILE'
+  const referenced = receiptKind === 'referenced'
+  const codePrefix = retained
+    ? 'RETAINED_FILE'
+    : referenced ? 'REFERENCED_FILE' : 'VERIFIED_FILE'
   if (!turnId || !fileId) {
     throw serviceError('turnId 和 fileId 必填', 400, `${codePrefix}_ID_REQUIRED`)
   }
   const message = getMessage({ userId, sessionId, messageId: `${turnId}:assistant` })
-  const receipt = (retained ? retainedReceiptList(message) : verifiedReceiptList(message, { userId }))
-    .find((item) => String(item?.id || '') === String(fileId))
+  const receiptList = retained
+    ? retainedReceiptList(message)
+    : referenced
+      ? referencedReceiptList(message, { userId })
+      : verifiedReceiptList(message, { userId })
+  const receipt = receiptList.find((item) => String(item?.id || '') === String(fileId))
   if (!receipt) throw serviceError('文件链接不存在或无权访问', 404, `${codePrefix}_NOT_FOUND`)
   const receiptPath = String(receipt.path || '').trim()
   if (!path.isAbsolute(receiptPath)) {
@@ -161,8 +184,10 @@ function getReceiptLocalFile({
   // Only a file that is gone falls back to the kept copy; a path the user no
   // longer authorizes is still refused.
   const missing = () => {
-    const stored = storedCopyOfReceipt({ userId, sessionId: message?.sessionId || sessionId, turnId, receipt })
-    if (stored) return stored
+    if (!referenced) {
+      const stored = storedCopyOfReceipt({ userId, sessionId: message?.sessionId || sessionId, turnId, receipt })
+      if (stored) return stored
+    }
     throw serviceError('原文件已被移动或删除，也没有保存过它的副本', 404, `${codePrefix}_MISSING`)
   }
   let resolved
@@ -200,4 +225,8 @@ export function getVerifiedLocalFile(options = {}) {
 
 export function getRetainedLocalFile(options = {}) {
   return getReceiptLocalFile({ ...options, receiptKind: 'retained' })
+}
+
+export function getReferencedLocalFile(options = {}) {
+  return getReceiptLocalFile({ ...options, receiptKind: 'referenced' })
 }

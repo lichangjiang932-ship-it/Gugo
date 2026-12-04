@@ -19,10 +19,76 @@ $nativeSource = @'
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public static class GugoExplorerFolderPicker
 {
     private const int ErrorCancelledHResult = unchecked((int)0x800704C7);
+    private const int UoiFlags = 1;
+    private const int UoiName = 2;
+    private const uint WsfVisible = 0x0001;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct USEROBJECTFLAGS
+    {
+        public int fInherit;
+        public int fReserved;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetProcessWindowStation();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetThreadDesktop(uint dwThreadId);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetUserObjectInformation(
+        IntPtr hObj,
+        int nIndex,
+        out USEROBJECTFLAGS pvInfo,
+        int nLength,
+        out int lpnLengthNeeded);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool GetUserObjectInformation(
+        IntPtr hObj,
+        int nIndex,
+        byte[] pvInfo,
+        int nLength,
+        out int lpnLengthNeeded);
+
+    private static string ReadUserObjectName(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return "";
+        byte[] buffer = new byte[512];
+        int needed = 0;
+        if (!GetUserObjectInformation(handle, UoiName, buffer, buffer.Length, out needed)) return "";
+        int count = Math.Min(buffer.Length, Math.Max(0, needed));
+        return Encoding.Unicode.GetString(buffer, 0, count).TrimEnd((char)0);
+    }
+
+    public static bool IsInteractiveDefaultDesktop()
+    {
+        if (!Environment.UserInteractive) return false;
+        IntPtr station = GetProcessWindowStation();
+        IntPtr desktop = GetThreadDesktop(GetCurrentThreadId());
+        if (station == IntPtr.Zero || desktop == IntPtr.Zero) return false;
+        USEROBJECTFLAGS flags;
+        int needed = 0;
+        if (!GetUserObjectInformation(station, UoiFlags, out flags, Marshal.SizeOf(typeof(USEROBJECTFLAGS)), out needed))
+        {
+            return false;
+        }
+        if ((flags.dwFlags & WsfVisible) == 0) return false;
+        string stationName = ReadUserObjectName(station);
+        string desktopName = ReadUserObjectName(desktop);
+        return String.Equals(stationName, "WinSta0", StringComparison.OrdinalIgnoreCase)
+            && String.Equals(desktopName, "Default", StringComparison.OrdinalIgnoreCase);
+    }
 
     [Flags]
     private enum FOS : uint
@@ -156,6 +222,10 @@ public static class GugoExplorerFolderPicker
 }
 '@
 Add-Type -TypeDefinition $nativeSource
+if (-not [GugoExplorerFolderPicker]::IsInteractiveDefaultDesktop()) {
+  [Console]::Out.Write((@{ supported = $false; canceled = $false; path = '' } | ConvertTo-Json -Compress))
+  exit 0
+}
 $owner = New-Object System.Windows.Forms.Form
 try {
   $owner.ShowInTaskbar = $false
@@ -316,6 +386,9 @@ export async function selectNativeDirectory({ defaultPath = '' } = {}, {
       payload = JSON.parse(String(stdout || '').replace(/^\uFEFF/u, '').trim())
     } catch {
       throw pickerRuntimeError('系统文件夹选择器返回了无效结果')
+    }
+    if (payload?.supported === false) {
+      return unsupportedPickerResult()
     }
     if (payload?.canceled === true) {
       return { supported: true, canceled: true, path: '' }

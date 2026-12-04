@@ -151,7 +151,7 @@ function fakeTimeoutClosePreload(output = '') {
   `
 }
 
-function fakeTransientV8OomPreload() {
+function fakeTransientV8OomPreload({ exitCode = null, signal = 'SIGABRT' } = {}) {
   return `
     import childProcess from 'node:child_process'
     import { EventEmitter } from 'node:events'
@@ -168,7 +168,7 @@ function fakeTransientV8OomPreload() {
         child.stdout.end('TAP version 13\\n')
         if (attempts === 1) {
           child.stderr.end('FATAL ERROR: RegExpCompiler Allocation failed - process out of memory\\n')
-          child.emit('close', null, 'SIGABRT')
+          child.emit('close', ${JSON.stringify(exitCode)}, ${JSON.stringify(signal)})
           return
         }
         child.stderr.end()
@@ -337,20 +337,23 @@ test('third native-transform crash is visible and only its final attempt enters 
 })
 
 test('a V8 out-of-memory SIGABRT retries an isolated native transform and can recover', () => {
-  const result = runRunner([ISOLATED_PROBE], {
-    preloadSource: fakeTransientV8OomPreload(),
-  })
-  const output = combinedOutput(result)
+  for (const crash of [
+    { exitCode: null, signal: 'SIGABRT', expected: /exitCode=none; signal=SIGABRT/u },
+    { exitCode: 134, signal: null, expected: /exitCode=134; signal=none/u },
+  ]) {
+    const result = runRunner([ISOLATED_PROBE], {
+      preloadSource: fakeTransientV8OomPreload(crash),
+    })
+    const output = combinedOutput(result)
 
-  assert.equal(result.status, 0)
-  assert.match(
-    output,
-    /attempt 1\/3\); status=native-crash; exitCode=none; signal=SIGABRT; errorCode=none/u,
-  )
-  assert.equal((output.match(/native transform crashed .* retrying/gmu) || []).length, 1)
-  assert.match(output, /starting isolated test .* \(attempt 2\/3\)/u)
-  assert.match(output, /final result: PASS \(1 test file\(s\)\)/u)
-  assert.doesNotMatch(output, /final result: FAIL/u)
+    assert.equal(result.status, 0, output)
+    assert.match(output, /attempt 1\/3\); status=native-crash;/u)
+    assert.match(output, crash.expected)
+    assert.equal((output.match(/native transform crashed .* retrying/gmu) || []).length, 1)
+    assert.match(output, /starting isolated test .* \(attempt 2\/3\)/u)
+    assert.match(output, /final result: PASS \(1 test file\(s\)\)/u)
+    assert.doesNotMatch(output, /final result: FAIL/u)
+  }
 })
 
 test('test runner prints a clear final success result', () => {

@@ -88,7 +88,7 @@ export function fitMemorySystemBlock(memories, { tokenCap, query = '', now = Dat
   return { memories: fitted, text, totalChars: text.length, tokenTruncated }
 }
 
-export function buildMemorySystemBlock(memories) {
+export function buildMemorySystemBlock(memories, { now = Date.now() } = {}) {
   if (!memories?.length) return ''
   const parts = [
     '# 用户长期记忆 (memories)',
@@ -98,13 +98,9 @@ export function buildMemorySystemBlock(memories) {
   for (const m of memories) {
     const updated = Number.isFinite(Number(m.updatedAt)) && Number(m.updatedAt) > 0
       ? new Date(Number(m.updatedAt)).toISOString().slice(0, 10) : '未知日期'
-    // The date and the freshness label are on the heading, and the rule about
-    // re-checking old entries is already in the preamble above. A per-memory
-    // sentence restating it cost ~23 tokens each — with two dozen memories that
-    // was 552 tokens, a quarter of the block, for no information the heading did
-    // not already carry. It is the kind of boilerplate that pushes a block past
-    // its cap and so decides which memories survive.
-    parts.push(`## [${m.type}] ${m.title}（更新：${updated}）`)
+    const freshness = m.freshness?.label ? m.freshness : classifyMemoryFreshness(m.updatedAt, { now })
+    const freshnessTag = freshness?.warning && freshness.label ? `；${freshness.label}` : ''
+    parts.push(`## [${m.type}] ${m.title}（更新：${updated}${freshnessTag}）`)
     if (m.excerpt) {
       const source = [m.slug || m.id, m.frontmatter?.source, m.sourceSessionId, m.sourceMessageId].filter(Boolean).join('；')
       parts.push(`> 摘录（原文字符 ${m.excerpt.start + 1}–${m.excerpt.end}/${m.excerpt.totalChars}；来源：${source}）`)

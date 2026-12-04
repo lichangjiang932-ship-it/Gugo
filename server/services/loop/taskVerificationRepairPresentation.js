@@ -18,7 +18,15 @@ export function resolveTaskVerificationLimits(env = process.env) {
 
 const TASK_VERIFICATION_LIMITS = resolveTaskVerificationLimits()
 export const MAX_TASK_VERIFICATION_FAILURES = TASK_VERIFICATION_LIMITS.maxFailures
+export const LIGHT_MODE_MAX_TASK_VERIFICATION_FAILURES = Math.max(MAX_TASK_VERIFICATION_FAILURES, 6)
 export const MAX_TERMINAL_CHECKS = TASK_VERIFICATION_LIMITS.maxTerminalChecks
+
+export function effectiveTaskVerificationMaxFailures(state) {
+  const configured = Number(state?.maxFailures)
+  return Number.isSafeInteger(configured) && configured > 0
+    ? Math.min(10, configured)
+    : MAX_TASK_VERIFICATION_FAILURES
+}
 const FAILURE_PENDING_REASON = 'verification_failed'
 const STALE_SUCCESS_PENDING_REASON = 'mutation_after_success'
 const GENERIC_VERIFICATION_DIAGNOSTICS = new Set([
@@ -60,7 +68,7 @@ function normalizePathList(value, limit = 16) {
   return [...paths]
 }
 
-function terminalVerificationCheck(entry, status) {
+function terminalVerificationCheck(entry, status, maxFailures = MAX_TASK_VERIFICATION_FAILURES) {
   const diagnostic = redactSensitiveText(String(entry?.message || '').trim()).slice(0, 1_200)
   return {
     status,
@@ -70,7 +78,7 @@ function terminalVerificationCheck(entry, status) {
     coverage: entry?.coverage === 'targeted' ? 'targeted' : 'cwd',
     code: String(entry?.code || 'VERIFICATION_INDETERMINATE').trim().toUpperCase(),
     failures: Math.max(0, Math.min(
-      MAX_TASK_VERIFICATION_FAILURES,
+      maxFailures,
       Math.floor(Number(entry?.failures) || 0),
     )),
     requiredEpoch: normalizeEpoch(entry?.requiredEpoch),
@@ -88,12 +96,14 @@ export function hasPendingTaskVerificationRepair(state) {
 }
 
 export function taskVerificationRepairExhausted(state) {
+  const limit = effectiveTaskVerificationMaxFailures(state)
   const pending = pendingEntries(state)
-  return Number(state?.consecutiveFailures || 0) >= MAX_TASK_VERIFICATION_FAILURES
-    || pending.some((entry) => Number(entry?.failures || 0) >= MAX_TASK_VERIFICATION_FAILURES)
+  return Number(state?.consecutiveFailures || 0) >= limit
+    || pending.some((entry) => Number(entry?.failures || 0) >= limit)
 }
 
 export function taskVerificationRepairDetails(state) {
+  const limit = effectiveTaskVerificationMaxFailures(state)
   const checks = []
   if (verificationOverflowed(state)) {
     checks.push(terminalVerificationCheck({
@@ -102,23 +112,23 @@ export function taskVerificationRepairDetails(state) {
       commandScope: 'verification-state',
       code: 'TASK_VERIFICATION_STATE_OVERFLOW',
       requiredEpoch: Number(state?.mutationEpoch) || 0,
-    }, 'indeterminate'))
+    }, 'indeterminate', limit))
   }
   checks.push(...pendingEntries(state).map((entry) => {
     const status = entry.reason === FAILURE_PENDING_REASON
       ? 'failed'
       : entry.reason === STALE_SUCCESS_PENDING_REASON ? 'stale' : 'rerun_required'
-    return terminalVerificationCheck(entry, status)
+    return terminalVerificationCheck(entry, status, limit)
   }))
   for (const indeterminate of indeterminateEntries(state)) {
-    checks.push(terminalVerificationCheck(indeterminate, 'indeterminate'))
+    checks.push(terminalVerificationCheck(indeterminate, 'indeterminate', limit))
   }
   if (checks.length === 0) return null
   return {
     version: 1,
-    maxFailures: MAX_TASK_VERIFICATION_FAILURES,
+    maxFailures: limit,
     consecutiveFailures: Math.max(0, Math.min(
-      MAX_TASK_VERIFICATION_FAILURES,
+      limit,
       Math.floor(Number(state?.consecutiveFailures) || 0),
     )),
     checks: checks.slice(0, MAX_TERMINAL_CHECKS),

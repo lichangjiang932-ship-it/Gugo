@@ -125,7 +125,7 @@ test('an older host policy is upgraded in place once without preserving obsolete
   assert.match(original[1].content, /optional compatibility helpers/)
 })
 
-for (const version of ['V2', 'V3']) {
+for (const version of ['V2', 'V3', 'V4']) {
   test(`the complete ${version} free-canvas host policy upgrades by exact hash without duplicating live instructions`, () => {
     const prior = { role: 'system', content: readFileSync(new URL(`./fixtures/pptxAuthoringPolicy${version}.txt`, import.meta.url), 'utf8').trimEnd() }
     const upgraded = replacePresentationPromptContext([prior], { enabled: true })
@@ -138,7 +138,7 @@ for (const version of ['V2', 'V3']) {
 }
 
 test('line-ending changes and independent conditions do not broaden exact host-record ownership', () => {
-  for (const version of ['V1', 'V2', 'V3']) {
+  for (const version of ['V1', 'V2', 'V3', 'V4']) {
     const content = readFileSync(new URL(`./fixtures/pptxAuthoringPolicy${version}.txt`, import.meta.url), 'utf8').trimEnd()
     for (const record of [
       { role: 'system', content: content.replaceAll('\n', '\r\n') },

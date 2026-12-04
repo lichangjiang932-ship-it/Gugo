@@ -1,8 +1,14 @@
 import { assertRuntimeStage } from './runtimeContract.js'
 import { captureMutationVerificationIntent } from './mutationVerificationRecovery.js'
 import { localizeForState as localize } from './incompleteTerminalPresentation.js'
+import { recordKnownFilePaths, validateReadBeforeOverwrite } from './readBeforeWriteGuard.js'
 import { toolFreeResponseError, toolStopBoundary } from './runtimeToolStop.js'
 import { pptxExecutionInputError, preparePptxRepairToolInput, withNativePptxPreflightReceipt } from './pptxRepairRuntime.js'
+import {
+  resolveFreshAuthorization,
+  resolveResumedAuthorization,
+  revalidateAuthorization,
+} from './toolCallAuthorization.js'
 import {
   createCallSideEffectBoundary,
   createDynamicRegistrationGuard,
@@ -36,7 +42,13 @@ async function prepareToolCallExecution(s, call) {
   audit.auditStage('started')
   if (typeof s.onToolStarted === 'function') await s.onToolStarted(call)
   const repeatReminder = s.repeatCallGuard.record(name, args)
-  if (repeatReminder) s.pendingRepeatCallReminder = repeatReminder
+  if (repeatReminder) {
+    s.pendingRepeatCallReminder = repeatReminder
+    if (!Array.isArray(s.pendingRepeatCallReminders)) s.pendingRepeatCallReminders = []
+    if (!s.pendingRepeatCallReminders.some((item) => item?.content === repeatReminder.content)) {
+      s.pendingRepeatCallReminders.push(repeatReminder)
+    }
+  }
   const dynamicGuard = createDynamicRegistrationGuard({
     state: s, call, toolName: name, args,
     getToolMetadata: s.d.getToolMetadata,
@@ -88,7 +100,7 @@ async function prepareToolCallExecution(s, call) {
     idempotentResume,
     resumedPreparedSideEffect: recovery.resumedPrepared,
     resumedExecutingSideEffect: recovery.resumedExecuting || false,
-    isFree: ['load_skill', 'reflect', 'request_clarification', 'request_directory', 'sleep_until', 'set_deliverables']
+    isFree: ['load_skill', 'search_tools', 'reflect', 'request_clarification', 'request_directory', 'sleep_until', 'set_deliverables']
       .includes(name),
     audit,
   }
@@ -131,19 +143,54 @@ function refreshDynamicExecutionTools(s, context) {
   if (!refreshed.some((spec) => toolNameFromSpec(spec) === context.name)) return
   const previousNames = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
   s.activeToolSpecs = refreshed
+  const newlyMounted = []
   for (const spec of refreshed) {
     const name = toolNameFromSpec(spec)
     if (DYNAMIC_EXECUTION_TOOL_NAMES.has(name) && !previousNames.has(name)) {
       s.dynamicallyMountedToolNames.add(name)
+      newlyMounted.push(name)
     }
   }
-  s.convo = replaceRuntimeCapabilityBlock(s.convo, {
-    toolSpecs: s.activeToolSpecs,
-    approvalMode: s.approvalMode,
-    ...s.outputDirectoryContext,
-  })
+  if (s.iter > 0 && newlyMounted.length > 0) {
+    // Append a tail notice instead of rewriting the leading capability block so
+    // the established KV-cache prefix stays byte-identical across iterations.
+    s.convo.push({
+      role: 'system',
+      content: `[DYNAMIC TOOL CAPABILITIES MOUNTED] Additional authorized tools are now available: ${newlyMounted.join(', ')}.`,
+    })
+  } else {
+    s.convo = replaceRuntimeCapabilityBlock(s.convo, {
+      toolSpecs: s.activeToolSpecs,
+      approvalMode: s.approvalMode,
+      ...s.outputDirectoryContext,
+    })
+  }
   s.availableVerificationToolNames = s.activeToolSpecs.map(toolNameFromSpec)
     .filter((name) => VERIFICATION_TOOLS.has(name) || isCommandExecutionTool(name))
+}
+
+function withDeferredToolActivationHint(s, name, validationError) {
+  if (validationError?.code !== 'unknown_tool') return validationError
+  const normalizedName = String(name || '').trim()
+  if (!normalizedName) return validationError
+  const specName = (spec) => (
+    typeof s.d?.toolNameFromSpec === 'function' ? s.d.toolNameFromSpec(spec) : spec?.function?.name
+  )
+  const hasSearchTools = Array.isArray(s.activeToolSpecs)
+    && s.activeToolSpecs.some((spec) => specName(spec) === 'search_tools')
+  if (!hasSearchTools) return validationError
+  const isDeferredAuthorized = Array.isArray(s.eligibleFallbackToolSpecs)
+    && s.eligibleFallbackToolSpecs.some((spec) => specName(spec) === normalizedName)
+  if (!isDeferredAuthorized) return validationError
+  return {
+    ...validationError,
+    deferredTool: true,
+    hint: localize(
+      s,
+      `工具 ${normalizedName} 已授权但尚未挂载到当前轮次。请先调用 search_tools(query="${normalizedName}") 激活该工具，再发起调用。`,
+      `The tool ${normalizedName} is authorized but deferred in this turn. Call search_tools(query="${normalizedName}") first to load its schema, then invoke it.`,
+    ),
+  }
 }
 
 function applyToolExecutionGuards(s, context) {
@@ -188,9 +235,10 @@ function applyToolExecutionGuards(s, context) {
   if (!context.result) {
     // Scope/intent denial and original JSON errors take precedence over the
     // specialized authoring schema. Full PPT validation still precedes approval.
-    context.result = pptxExecutionInputError(name, args, s.locale) || s.d.validateToolCall(call, s.activeToolSpecs, {
+    const validationError = pptxExecutionInputError(name, args, s.locale) || s.d.validateToolCall(call, s.activeToolSpecs, {
       allowUnknown: s.executeTool !== s.d.executeServerTool,
     })
+    context.result = withDeferredToolActivationHint(s, name, validationError)
   }
   if (!context.result) context.result = s.explicitReadOnlyValidationError(name, args)
   if (!context.result && name === 'request_directory' && s.hasVerifiedDirectoryResolution) {
@@ -216,212 +264,6 @@ function applyToolExecutionGuards(s, context) {
       if (s.deliveryContractReadyForSelection()) s.deliverableSelectionRetries += 1
     }
   }
-}
-
-async function resolveResumedAuthorization(s, context, authorization) {
-  const { call, name } = context
-  let effectiveArgs = call.checkpointExecutionArgs ?? context.args
-  let gate
-  if (call.checkpointApprovalId) {
-    gate = await s.d.resumePersistedApproval({
-      approvalId: call.checkpointApprovalId,
-      signal: s.signal,
-      requireTerminal: true,
-      expectedApprovalContext: authorization.expectedApprovalContext(),
-      locale: s.locale,
-    })
-    if (gate.proceed) {
-      const approvedArgs = gate.args ?? effectiveArgs
-      if (JSON.stringify(approvedArgs) !== JSON.stringify(effectiveArgs)) {
-        gate = {
-          proceed: false,
-          reason: localize(s, '审批参数与执行快照不一致，已保守拒绝恢复执行。', 'Approval arguments do not match the execution snapshot; resumption was conservatively rejected.'),
-          code: 'approval_context_mismatch',
-          approvalContextMismatch: true,
-          retryable: false,
-          approvalId: call.checkpointApprovalId,
-          policyProvenance: gate.policyProvenance || null,
-        }
-      }
-    }
-  } else if (authorization.trustedInternalExecution) {
-    gate = { proceed: true, args: effectiveArgs, trustedInternal: true }
-  } else if (authorization.checkpointHookAuthorizationProvenance) {
-    const hook = s.d.revalidateHookAuthorization({
-      provenance: authorization.checkpointHookAuthorizationProvenance,
-      userId: s.job?.userId || null,
-      origin: s.approvalOrigin,
-      jobId: s.approvalOrigin === 'chat' ? null : s.job?.id || null,
-      stepId: s.approvalOrigin === 'chat' ? s.job?.id || null : s.step?.id || null,
-      sessionId: s.approvalSessionId || null,
-      requestId: s.step?.id || null,
-      toolCallId: call.id,
-      toolName: name,
-      args: effectiveArgs,
-      requireLive: false,
-      locale: s.locale,
-    })
-    if (!hook.proceed) gate = hook
-    else {
-      const policy = s.d.revalidateToolPermission({
-        userId: s.job?.userId || null,
-        origin: s.approvalOrigin,
-        toolName: name,
-        args: effectiveArgs,
-        taskGrants: s.job?.sourceType === 'cron' ? s.job.grants : [],
-        expectedPolicyProvenance: authorization.checkpointPolicyProvenance,
-        allowAsk: !s.d.requiresPerCallApproval(name),
-        locale: s.locale,
-      })
-      gate = policy.proceed
-        ? { ...policy, hookAuthorized: true, hookAuthorizationProvenance: hook.hookAuthorizationProvenance }
-        : policy
-    }
-  } else {
-    gate = s.d.revalidateToolPermission({
-      userId: s.job?.userId || null,
-      origin: s.approvalOrigin,
-      toolName: name,
-      args: effectiveArgs,
-      taskGrants: s.job?.sourceType === 'cron' ? s.job.grants : [],
-      expectedPolicyProvenance: authorization.checkpointPolicyProvenance,
-      allowAsk: false,
-      locale: s.locale,
-    })
-  }
-  return {
-    effectiveArgs,
-    gate: { ...gate, approvalId: call.checkpointApprovalId || null, resumedIdempotentExecution: true },
-  }
-}
-
-async function resolveFreshAuthorization(s, i, context, authorization) {
-  const { call, name, args } = context
-  let effectiveArgs = args
-  let gate = null
-  let hookAuthorizationProvenance = null
-  let hookRequiresApproval = false
-  let hookApprovalReason = null
-  if (call.checkpointStatus === 'awaiting_approval' && call.checkpointApprovalId) {
-    gate = await s.d.resumePersistedApproval({
-      approvalId: call.checkpointApprovalId,
-      signal: s.signal,
-      expectedApprovalContext: authorization.expectedApprovalContext(),
-      locale: s.locale,
-    })
-    effectiveArgs = gate.args ?? effectiveArgs
-    return { effectiveArgs, gate }
-  }
-  if (s.enableToolHooks && s.job?.userId) {
-    const preHook = call[s.d.TOOL_HOOK_RESULT]
-    if (preHook && !preHook.allow) {
-      context.result = {
-        ok: false, denied: true, code: 'hook_denied',
-        error: preHook.reason || `pre_tool_use hook denied ${name}`, retryable: false,
-      }
-    } else if (name !== 'create_pptx' && preHook?.replacementArgs && typeof preHook.replacementArgs === 'object') {
-      // PPT uses the final pre-tool waterfall args; reapplying an earlier
-      // hook result could restore a stale repair or stale authorization input.
-      effectiveArgs = preHook.replacementArgs
-    }
-    if (preHook?.permissionDecision === 'allow') {
-      hookAuthorizationProvenance = preHook.hookAuthorizationProvenance || null
-    }
-    if (preHook?.permissionDecision === 'ask') {
-      hookRequiresApproval = true
-      hookApprovalReason = preHook.reason || null
-    }
-  }
-  if (!context.result && effectiveArgs !== args) {
-    context.result = s.d.validateToolCall(
-      { ...call, args: effectiveArgs },
-      s.activeToolSpecs,
-      { allowUnknown: s.executeTool !== s.d.executeServerTool },
-    ) || s.explicitReadOnlyValidationError(name, effectiveArgs)
-  }
-  if (!context.result) {
-    gate = authorization.trustedInternalExecution
-      ? { proceed: true, args: effectiveArgs, trustedInternal: true }
-      : !authorization.hasApprovalSubject
-        ? s.d.revalidateToolPermission({
-            userId: s.job?.userId || null,
-            origin: s.approvalOrigin,
-            toolName: name,
-            args: effectiveArgs,
-            taskGrants: s.job?.sourceType === 'cron' ? s.job.grants : [],
-            locale: s.locale,
-          })
-        : await s.requestToolApproval({
-            userId: s.job.userId,
-            origin: s.approvalOrigin,
-            jobId: s.approvalOrigin === 'chat' ? null : s.job?.id || null,
-            stepId: s.approvalOrigin === 'chat' ? s.job?.id || null : s.step?.id || null,
-            sessionId: s.approvalSessionId,
-            toolName: name,
-            args: effectiveArgs,
-            signal: s.signal,
-            mode: ['off', 'unattended', 'all'].includes(s.approvalMode) ? s.approvalMode : undefined,
-            forceApproval: hookRequiresApproval,
-            forceApprovalReason: hookApprovalReason,
-            hookAuthorizationProvenance,
-            requestId: s.step?.id || null,
-            toolCallId: call.id,
-            taskGrants: s.job?.sourceType === 'cron' ? s.job.grants : [],
-            locale: s.locale,
-            onPending: async (approval) => {
-              context.audit.auditStage('approval_requested', { auditArgs: approval.args ?? effectiveArgs })
-              await i.markCall(call, {
-                checkpointStatus: 'awaiting_approval',
-                checkpointApprovalId: approval.id,
-                checkpointPolicyProvenance: approval.policyProvenance ?? null,
-                checkpointHookAuthorizationProvenance: null,
-                checkpointExecutionArgs: approval.args ?? effectiveArgs,
-              })
-              if (typeof s.onApprovalPending === 'function') await s.onApprovalPending(approval)
-            },
-          })
-  }
-  return { effectiveArgs, gate }
-}
-
-function revalidateAuthorization(s, context, authorization, effectiveArgs, gate) {
-  if (!gate?.proceed || gate.resumedIdempotentExecution || authorization.trustedInternalExecution) {
-    return gate
-  }
-  let verifiedHookAuthorization = false
-  if (gate.hookAuthorized) {
-    const hook = s.d.revalidateHookAuthorization({
-      provenance: gate.hookAuthorizationProvenance,
-      userId: s.job?.userId || null,
-      origin: s.approvalOrigin,
-      jobId: s.approvalOrigin === 'chat' ? null : s.job?.id || null,
-      stepId: s.approvalOrigin === 'chat' ? s.job?.id || null : s.step?.id || null,
-      sessionId: s.approvalSessionId || null,
-      requestId: s.step?.id || null,
-      toolCallId: context.call.id,
-      toolName: context.name,
-      args: gate.args ?? effectiveArgs,
-      requireLive: true,
-      locale: s.locale,
-    })
-    if (!hook.proceed) return { ...hook, policyProvenance: gate.policyProvenance }
-    verifiedHookAuthorization = true
-  }
-  const policy = s.d.revalidateToolPermission({
-    userId: s.job?.userId || null,
-    origin: s.approvalOrigin,
-    toolName: context.name,
-    args: gate.args ?? effectiveArgs,
-    taskGrants: s.job?.sourceType === 'cron' ? s.job.grants : [],
-    expectedPolicyProvenance: Object.hasOwn(gate, 'policyProvenance') ? gate.policyProvenance : null,
-    allowAsk: Boolean(gate.approvalId
-      || (verifiedHookAuthorization && !s.d.requiresPerCallApproval(context.name))),
-    locale: s.locale,
-  })
-  return policy.proceed
-    ? { ...gate, authorization: gate.authorization || policy.authorization || null,
-        policyProvenance: policy.policyProvenance }
-    : { ...policy, approvalId: gate.approvalId || null }
 }
 
 async function authorizeAndExecuteTool(s, i, context, durableExecution) {
@@ -477,6 +319,17 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
       || s.explicitReadOnlyValidationError(context.name, executionArgs)
       || s.artifactReplacementValidationError(context.name, executionArgs)
       || s.workspaceTargetValidationError(context.name, executionArgs)
+      || (s.job?.origin === 'chat' && !context.resumedExecutingSideEffect
+        ? validateReadBeforeOverwrite({
+            toolName: context.name,
+            args: executionArgs,
+            messages: s.convo,
+            extraKnownPaths: s.knownReadOrOwnedPaths,
+            userId: s.job?.userId || null,
+            projectDirectory: s.verificationProjectDirectory || '',
+            locale: s.locale,
+          })
+        : null)
     if (finalValidationError) context.result = finalValidationError
     else {
       const execution = await executeAuthorizedTool({
@@ -548,7 +401,7 @@ async function executeOneToolCall(s, call, { durableExecution = true } = {}) {
       context.result = withNativePptxPreflightReceipt(error, s.d.normalizeToolError(error))
     }
   }
-  return finalizeToolCallOutcome({
+  const finalized = await finalizeToolCallOutcome({
     state: s,
     call,
     result: context.result,
@@ -566,6 +419,14 @@ async function executeOneToolCall(s, call, { durableExecution = true } = {}) {
     budgetExceeded: context.outcomeBudgetExceeded,
     noProgressReason: context.outcomeNoProgressReason,
   })
+  recordKnownFilePaths(s.knownReadOrOwnedPaths, {
+    toolName: call.name,
+    args: context.executionArgsUsed,
+    result: context.result,
+    userId: s.job?.userId || null,
+    projectDirectory: s.verificationProjectDirectory || '',
+  })
+  return finalized
 }
 
 export async function executeToolCalls(s) {
@@ -582,9 +443,9 @@ export async function executeToolCalls(s) {
   i.noProgressReason = null
   i.noProgressCode = null
   i.noProgressFailure = null
-  i.markCall = async (call, updates) => {
+  i.markCall = async (call, updates, { persist = true } = {}) => {
     Object.assign(call, updates)
-    await s.persistTurn()
+    if (persist) await s.persistTurn()
   }
   s.d.installToolFailureRecovery(s, i)
   i.executeOne = (call, options) => executeOneToolCall(s, call, options)

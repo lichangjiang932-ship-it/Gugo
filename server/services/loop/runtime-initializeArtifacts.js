@@ -221,7 +221,10 @@ function initializeExecutionIntent(s) {
         ...inheritedPaths,
       ])]
     }
-    if (s.exactWorkspaceTargetPaths.length > 0) s.exactWorkspaceTargetConstraint = true
+    // Prior targets are advisory context for a bare continuation ("继续"): a
+    // multi-file task interrupted after file 1 must still be able to write file
+    // 2. A hard allowlist applies only when the user explicitly demanded an
+    // in-place replacement (s.exactWorkspaceTargetConstraint already true).
   }
   s.workspaceTargetValidationError = createWorkspaceTargetGuard({
     enabled: s.exactWorkspaceTargetConstraint,
@@ -353,7 +356,9 @@ function installCapabilityDecision(s) {
     && hasCommandExecutionTool(s.activeToolSpecs)
   s.requiresExecutionEvidence = s.directExecutionRequested && !s.textDeliverableOnly
   s.requiresSourceHandoffProtection = !s.codeSnippetRequested && (
-    s.directExecutionRequested || s.requiresPersistedArtifact || s.revisesAdjacentArtifact
+    s.requiresPersistedArtifact
+    || s.revisesAdjacentArtifact
+    || (s.loopPolicyMode !== 'light' && s.directExecutionRequested)
   )
   s.availableVerificationToolNames = s.activeToolSpecs.map(toolNameFromSpec)
     .filter((name) => VERIFICATION_TOOLS.has(name) || isCommandExecutionTool(name))

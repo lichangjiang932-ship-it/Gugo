@@ -37,6 +37,7 @@ import { createToolArgumentProgressTracker, hasModelContentProgress } from './mo
 import { modelToolArgumentsIdleMs } from './modelStreamTiming.js'
 import { createUsageTrailerReader, requestsCompatibleUsageTrailer } from './modelStreamUsageTrailer.js'
 import { mergeCumulativeUsage } from './modelUsage.js'
+import { createReasoningLoopDetector } from './reasoningLoopDetector.js'
 
 function reasoningLimitFor({ env, tools, toolChoice }) {
   const executionWithTools = Array.isArray(tools)
@@ -60,19 +61,63 @@ function reasoningLimitError(limit, { native = false } = {}) {
   return error
 }
 
-async function abortRunawayReasoning({ reader, controller, limit, native }) {
-  const error = reasoningLimitError(limit, { native })
+function reasoningLoopError(detection, { native = false } = {}) {
+  const suffix = native
+    ? ''
+    : '模型在思考阶段陷入重复循环，已提前中止以避免长时间空转。'
+  const error = new Error(
+    `模型思考在第 ${detection.totalReasoningChars} 字触发重复循环早停（${detection.kind}）。${suffix}`,
+  )
+  error.code = 'REASONING_RUNAWAY'
+  error.reasoningLoopDetected = true
+  error.reasoningLoopKind = detection.kind
+  error.reasoningChars = detection.totalReasoningChars
+  return error
+}
+
+async function abortRunawayReasoning({ reader, controller, limit, native, error: explicitError = null }) {
+  const error = explicitError || reasoningLimitError(limit, { native })
   try { await reader.cancel(error) } catch { /* best effort */ }
   controller.abort(error)
   throw error
 }
 
-function* consumeNativeFrameWithProgress(chunk, state, argumentProgress, recordProgress) {
+function createReasoningGuard({ env, tools, toolChoice, reader, controller }) {
+  const charLimit = reasoningLimitFor({ env, tools, toolChoice })
+  const loopDetector = String(env?.MODEL_REASONING_LOOP_DETECTION || '').trim() === '0'
+    ? null
+    : createReasoningLoopDetector()
+  let reasoningChars = 0
+  return {
+    disarm() {
+      loopDetector?.disarm()
+    },
+    async observe(delta, { native = false } = {}) {
+      if (!delta) return
+      reasoningChars += delta.length
+      const loopHit = loopDetector?.observe(delta)
+      if (loopHit?.detected) {
+        await abortRunawayReasoning({
+          reader, controller, native, error: reasoningLoopError(loopHit, { native }),
+        })
+      }
+      if (charLimit > 0 && reasoningChars > charLimit) {
+        await abortRunawayReasoning({ reader, controller, limit: charLimit, native })
+      }
+    },
+  }
+}
+
+function* consumeNativeFrameWithProgress(chunk, state, argumentProgress, recordProgress, announcedToolIndexes) {
   const events = consumeNativeProviderStreamPayload(chunk, state)
   // Built-in native adapters retain partial arguments in their stream state;
   // waiting for tool_call_ready would hide progress until the JSON is complete.
   if (state.toolCalls instanceof Map) {
     for (const [index, call] of state.toolCalls) {
+      if (announcedToolIndexes && !announcedToolIndexes.has(index) && (call?.id || call?.function?.name || call?.name)) {
+        announcedToolIndexes.add(index)
+        recordProgress('tool_arguments')
+      }
       const progress = argumentProgress(call, index)
       if (progress) { recordProgress('tool_arguments'); yield progress }
     }
@@ -121,13 +166,13 @@ async function* consumeStreamingResponse({
   if (!reader) throw new Error('无法读取流式响应')
   const toolCallAcc = new Map()
   const readyToolCallIndexes = new Set()
+  const announcedToolIndexes = new Set()
   const nativeStreamState = providerAdapter || NATIVE_PROVIDER_KINDS.has(profile.kind)
     ? createNativeProviderStreamState(profile.kind, providerAdapter, getProviderReplayContext(providerRequest))
     : null
   const compatibleStreamState = createCompatibleModelStreamState()
-  const reasoningCharLimit = reasoningLimitFor({ env, tools, toolChoice })
+  const reasoningGuard = createReasoningGuard({ env, tools, toolChoice, reader, controller })
   let finishReason = null
-  let reasoningChars = 0
   let lastUsage = null
   let sawProviderEvent = false
   let sawTerminal = false
@@ -159,18 +204,13 @@ async function* consumeStreamingResponse({
       throw responseError
     }
     if (nativeStreamState) {
-      const nativeEvents = consumeNativeFrameWithProgress(chunk, nativeStreamState, argumentProgress, recordProgress)
+      const nativeEvents = consumeNativeFrameWithProgress(chunk, nativeStreamState, argumentProgress, recordProgress, announcedToolIndexes)
       for (const event of nativeEvents) {
         if ((['text', 'reasoning'].includes(event.type) && String(event.delta || '').length > 0)
           || ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)) generationObserved = true
-        if (event.type === 'reasoning' && event.delta) {
-          reasoningChars += event.delta.length
-          if (reasoningCharLimit > 0 && reasoningChars > reasoningCharLimit) {
-            await abortRunawayReasoning({
-              reader, controller, limit: reasoningCharLimit, native: true,
-            })
-          }
-        }
+        if ((event.type === 'text' && String(event.delta || '').length > 0)
+          || ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)) reasoningGuard.disarm()
+        if (event.type === 'reasoning' && event.delta) await reasoningGuard.observe(event.delta, { native: true })
         yield event
       }
       if (nativeStreamState.finished) return
@@ -188,15 +228,14 @@ async function* consumeStreamingResponse({
     }
     if (frame.finishReason) finishReason = frame.finishReason
     if (frame.reasoning) {
-      reasoningChars += frame.reasoning.length
-      if (reasoningCharLimit > 0 && reasoningChars > reasoningCharLimit) {
-        await abortRunawayReasoning({
-          reader, controller, limit: reasoningCharLimit, native: false,
-        })
-      }
+      await reasoningGuard.observe(frame.reasoning, { native: false })
       yield { type: 'reasoning', delta: frame.reasoning }
     }
-    if (frame.text) yield { type: 'text', delta: frame.text }
+    if (frame.text) {
+      reasoningGuard.disarm()
+      yield { type: 'text', delta: frame.text }
+    }
+    if (frame.toolCallDeltas.length > 0) reasoningGuard.disarm()
     for (const delta of frame.toolCallDeltas) {
       const index = delta.index ?? 0
       const existing = toolCallAcc.get(index) || { id: '', name: '', arguments: '' }
@@ -206,6 +245,10 @@ async function* consumeStreamingResponse({
       else if (delta.arguments) existing.arguments += delta.arguments
       if (!existing.id && existing.name) existing.id = `call-${index}-${existing.name}`
       toolCallAcc.set(index, existing)
+      if (!announcedToolIndexes.has(index) && (existing.id || existing.name)) {
+        announcedToolIndexes.add(index)
+        recordProgress('tool_arguments')
+      }
       const progress = argumentProgress(existing, index)
       if (progress) { recordProgress('tool_arguments'); yield progress }
       if (!readyToolCallIndexes.has(index) && existing.name && existing.arguments.trim()) {

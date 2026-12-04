@@ -1,5 +1,8 @@
 import { getDb } from '../db.js'
-import { runRuntimePluginCheckpointReferenceWrite } from './runtimePluginLifecycleCoordinator.js'
+import {
+  runRuntimePluginCheckpointReferenceWrite,
+  runRuntimePluginReferenceWrite,
+} from './runtimePluginLifecycleCoordinator.js'
 
 const CHECKPOINT_VERSION = 1
 
@@ -45,12 +48,32 @@ export function getTurnCheckpoint({ userId, sessionId, turnId } = {}) {
   return readTurnCheckpoint(getDb(), { userId, sessionId, turnId })
 }
 
+export function getTurnCheckpointMeta({ userId, sessionId, turnId } = {}) {
+  if (!userId || !sessionId || !turnId) return null
+  const row = getDb().prepare(`
+    SELECT event_sequence, length(state_json) AS state_bytes, created_at, updated_at
+      FROM turn_checkpoints
+     WHERE user_id = ? AND session_id = ? AND turn_id = ?
+  `).get(userId, sessionId, turnId)
+  if (!row) return null
+  return {
+    userId,
+    sessionId,
+    turnId,
+    eventSequence: row.event_sequence,
+    hasState: Number(row.state_bytes) > 2,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }
+}
+
 export function saveTurnCheckpoint({
   userId,
   sessionId,
   turnId,
   eventSequence,
   state,
+  stateJson: providedStateJson = null,
   now = Date.now(),
 } = {}, transactionDb = null) {
   const sequence = Number(eventSequence)
@@ -64,8 +87,11 @@ export function saveTurnCheckpoint({
   if (!ownsSession(db, { userId, sessionId })) return null
   const normalized = { ...state, checkpointVersion: CHECKPOINT_VERSION }
   const timestamp = Number.isFinite(Number(now)) ? Math.max(0, Math.floor(Number(now))) : Date.now()
-  return runRuntimePluginCheckpointReferenceWrite(normalized, () => {
-    db.prepare(`
+  const stateJson = typeof providedStateJson === 'string'
+    ? providedStateJson
+    : JSON.stringify(normalized)
+  const write = () => {
+    const row = db.prepare(`
       INSERT INTO turn_checkpoints
         (user_id, session_id, turn_id, event_sequence, state_json, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -74,17 +100,33 @@ export function saveTurnCheckpoint({
         state_json = excluded.state_json,
         updated_at = excluded.updated_at
       WHERE excluded.event_sequence > turn_checkpoints.event_sequence
-    `).run(
+      RETURNING created_at
+    `).get(
       userId,
       sessionId,
       turnId,
       sequence,
-      JSON.stringify(normalized),
+      stateJson,
       timestamp,
       timestamp,
     )
+    if (row) {
+      return {
+        userId,
+        sessionId,
+        turnId,
+        eventSequence: sequence,
+        state: normalized,
+        createdAt: row.created_at,
+        updatedAt: timestamp,
+      }
+    }
     return readTurnCheckpoint(db, { userId, sessionId, turnId })
-  })
+  }
+  if (!stateJson.includes('"executionEnvironment"')) {
+    return runRuntimePluginReferenceWrite([], write)
+  }
+  return runRuntimePluginCheckpointReferenceWrite(normalized, write)
 }
 
 export function deleteTurnCheckpoint({ userId, sessionId, turnId } = {}) {

@@ -33,7 +33,7 @@ export {
 
 export { ARTIFACT_DELIVERY_TARGETS, parseArtifactSkillId, resolveArtifactToolForSkillId }
 
-const BEFORE_ACTION = /(?:帮我|请|麻烦|给我|我要|我需要|我想要|希望|来(?:一|个|份|套)?|写|编写|撰写|做|制作|生成|创建|输出|导出|整理成|转换成|转换为|转成|转为|改成|改为|做成|放入|放进|加入|写入|整理到|设计|起草|重做|重制|修改|编辑|更新|优化|润色|make|create|generate|build|produce|export|convert|design|draft|prepare|write|revise|edit|update|redesign|give\s+me|i\s+(?:want|need))[^。！？!?\n]{0,32}$/i
+const BEFORE_ACTION = /(?:帮我|请|麻烦|给我|我要|我需要|我想要|希望|来(?:一|个|份|套)?|写|编写|撰写|做|制作|生成|创建|输出|导出|整理成|转换成|转换为|转成|转为|改成|改为|做成|放入|放进|加入|写入|整理到|设计|起草|重做|重制|修改|编辑|更新|优化|润色|make|create|generate|build|produce|export|convert|turn\s+[^。！？!?\n]{0,24}\binto\b|design|draft|prepare|write|revise|edit|update|redesign|give\s+me|i\s+(?:want|need))[^。！？!?\n]{0,32}$/i
 const AFTER_ACTION = /^[^，,；;。！？!?\n]{0,12}(?:写|编写|撰写|做|制作|生成|创建|输出|导出|重做|修改|编辑|更新|优化|润色|make|create|generate|export|edit|update)/i
 const DIRECT_NEGATION = /(?:不要|不再|别再?|禁止|避免|无需|不用|不需要|不可|不能|不应|不想要|勿|拒绝|防止|阻止|确保不会|没有要求|没要求|没有让|没让|没有叫你|没叫你|未要求|不是(?:让|要|要求|叫|需要|用来|来|想|打算|为了|指)|并非(?:让|要|要求|叫|需要)?|(?:没有|没|未)(?:有)?说(?:过)?(?:要)?|without|do\s+not|don't|dont|never|avoid|prevent|stop|must\s+not|should\s+not|no\s+need\s+to)[^，,；;。！？!?\n]{0,28}$/i
 const AUTO_OR_ACCIDENTAL = /(?:自动|随意|擅自|自行|莫名|错误|意外|偷偷|被|乱)[^。！？!?\n]{0,10}(?:生成|制作|创建|输出|导出|变成|转成|generate|create|make|export)[^。！？!?\n]{0,8}$/i
@@ -47,7 +47,7 @@ const GLOBAL_DENIAL = /(?:没有|没|未)(?:有)?(?:说(?:过)?(?:要)?|让|要�
 // a request for a downloadable Word document. Explicit authoring phrases
 // (生成报告 / write a report) remain eligible for DOCX.
 const RESULT_REPORT_OBJECT = /^[\s:：]*(?:(?:the\s+)?(?:real|actual|current|final|latest|specific)\s+|(?:真实|实际|当前|最终|最新|具体|本次)\s*)?(?:(?:test|check|verification|execution)\s+|(?:测试|检查|验证|执行)\s*)?(?:exit\s*code|exitcode|stdout|stderr|status|results?|progress|outcome|error|reason|findings?|退出码|结果|状态|进度|错误|异常|原因|结论|输出)/i
-const ARTIFACT_PRODUCTION_BEFORE = /(?:写(?:一|1)?份?|做|编写|撰写|制作|生成|创建|导出|整理成|转换成|转换为|转成|转为|改成|改为|做成|放入|放进|加入|写入|整理到|make|create|generate|produce|export|draft|prepare|write|build|convert)(?:[^。！？?!\n]{0,24})$/i
+const ARTIFACT_PRODUCTION_BEFORE = /(?:写(?:一|1)?份?|做|编写|撰写|制作|生成|创建|导出|整理成|转换成|转换为|转成|转为|改成|改为|做成|放入|放进|加入|写入|整理到|make|create|generate|produce|export|draft|prepare|write|build|convert|turn\s+[^。！？?!\n]{0,24}\binto\b)(?:[^。！？?!\n]{0,24})$/i
 const ARTIFACT_INPUT_ACTION_BEFORE = /(?:使用|用|利用|采用|基于|根据|参考|读取|查看|浏览|分析|导入|引用|展示|显示|包含|收录|把|将|来自|从|use|using|with|from|read|inspect|browse|analy[sz]e|reference|based\s+on|import|include|show|display)(?:[^。！？!?；;\n]{0,32})$/i
 const ARTIFACT_INPUT_AFTER = /^[^。！？!?；;\n]{0,20}(?:作为|用作|用于|放入|放进|加入|展示在|显示在|写入|整理到|生成|制作|创建|写|编写|撰写|as\s+(?:an?\s+)?(?:input|source|reference)|into|to\s+(?:build|create|write|make)|for\s+(?:a|the)?\s*(?:website|webpage|document|deck|presentation))/i
 const ARTIFACT_COMPOUND_MODIFIER_AFTER = /^(?:展示|浏览|查看|画廊|图库|图片墙|管理|检索|搜索|gallery|viewer|browser|catalog|library|list)(?:网站|网页|页面|系统|工具|应用|app|website|webpage|page)?/i
@@ -59,9 +59,9 @@ const ARTIFACT_OUTPUT_RELATION_BEFORE = /(?:把|将)[^。！？!?；;\n]{1,48}(?
 // HTML and DOCX, while still allowing "/webpage ... and a Word document".
 const ADDITIONAL_ARTIFACT_CUE = /(?:\b(?:also|and|plus|both|too|as\s+well\s+as|along\s+with|additionally|separately)\b|\u540c\u65f6|\u53e6\u5916|\u53e6\u52a0|\u4ee5\u53ca|\u5e76\u4e14|\u518d(?:\u751f\u6210|\u521b\u5efa|\u5236\u4f5c|\u5bfc\u51fa)|\u5404(?:\u751f\u6210|\u521b\u5efa|\u5236\u4f5c|\u5bfc\u51fa)?(?:\u4e00|1)\u4efd)/i
 const STRONG_ARTIFACT_FORMAT = Object.freeze({
-  pptx: /\bpptx?\b|\.pptx?\b|power\s*point|slide\s*deck|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f/i,
+  pptx: /\bpptx?\b|\.pptx?\b|power\s*point|slide\s*deck|\bpresentation\b|\bdeck\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f|\u8bfe\u4ef6/i,
   docx: /\bdocx?\b|\.docx?\b|\bword\b|word\s*document|\u0057\u006f\u0072\u0064\s*\u6587\u6863|\u6587\u6863/i,
-  xlsx: /\bxlsx?\b|\.xlsx?\b|\bexcel\b|spread\s*sheet|\u5de5\u4f5c\u7c3f|\u7535\u5b50\u8868\u683c/i,
+  xlsx: /\bxlsx?\b|\.xlsx?\b|\bexcel\b|spread\s*sheet|\bworkbook\b|\u5de5\u4f5c\u7c3f|\u7535\u5b50\u8868\u683c/i,
   html: /\bhtml?\b|\.html?\b|\bweb\s*page\b|\bwebsite\b|\blanding\s*page\b|\u7f51\u9875|\u7f51\u7ad9|\u843d\u5730\u9875/i,
   pdf: /\bpdf\b|\.pdf\b|\u4fbf\u643a\u5f0f\u6587\u6863/i,
   image: /\bimages?\b|\bpictures?\b|\bphotos?\b|\billustrations?\b|\bposters?\b|\u56fe\u7247|\u56fe\u50cf|\u63d2\u56fe|\u914d\u56fe|\u6d77\u62a5|\u5c01\u9762\u56fe/i,
@@ -71,7 +71,7 @@ const STRONG_ARTIFACT_FORMAT = Object.freeze({
 // file format because the immediately preceding deliverable is the subject.
 // This is deliberately action-oriented: merely discussing or asking about an
 // older file must not keep artifact generators enabled forever.
-const ARTIFACT_REVISION_ACTION = /(?:继续(?:修改|编辑|完善|优化|调整|润色|改进|补充|更新|迭代)|(?:请|帮我|麻烦)?(?:把|将)?(?:它|这个|这里|刚才的|上一个|上一版|该(?:文件|页面|文档|表格|演示|幻灯片))?[^。！？!?\n]{0,24}(?:修改|编辑|完善|优化|调整|润色|改进|补充|更新|迭代|重做|重制|替换|换成|改成|改(?:一?下)?|换(?:一?下|个)?|删(?:一?下|掉)?|删除|添加|加(?:一?下|上)?|补(?:一?下|上)?|缩小|放大)|(?:再|重新|继续|请|帮我|麻烦)?(?:改|换|删|加|补|调|修)(?:一?下|个|掉|成|为)?[^。！？!?\n]{0,24}|(?:这里|这版|上一版|刚才的)[^。！？!?\n]{0,24}(?:不足|不对|不好|有问题)[^。！？!?\n]{0,20}(?:改|修|调整|优化|完善)|(?:revise|edit|update|improve|refine|adjust|polish|iterate|redo|redesign|change|replace|remove|add|continue\s+(?:working|editing|improving))\b)/i
+const ARTIFACT_REVISION_ACTION = /(?:继续(?:修改|编辑|完善|优化|调整|润色|改进|补充|更新|迭代)|(?:请|帮我|麻烦)?(?:把|将)?(?:它|这个|这里|刚才的|上一个|上一版|该(?:文件|页面|文档|表格|演示|幻灯片))?[^。！？!?\n]{0,24}(?:修改|编辑|完善|优化|调整|润色|改进|补充|更新|迭代|重做|重制|重写|重来|替换|换成|改成|改(?:一?下|改)?|换(?:一?下|个)?|删(?:一?下|掉)?|删除|添加|加(?:一?下|上)?|补(?:一?下|上)?|缩小|放大)|(?:再|重新|继续|请|帮我|麻烦)?(?:改|换|删|加|补|调|修)(?:一?下|改|个|掉|成|为)?[^。！？!?\n]{0,24}|(?:这里|这版|上一版|刚才的)?[^。！？!?\n]{0,24}(?:不足|不对|不好|不够好|不行|没做好|有问题)(?:[^。！？!?\n]{0,20}(?:改|修|调整|优化|完善)|$)|(?:revise|edit|update|improve|refine|adjust|polish|iterate|redo|redesign|rewrite|change|replace|remove|add|not\s+good\s+enough|try\s+again|continue\s+(?:working|editing|improving))\b)/i
 // Object-first follow-ups often describe the desired placement instead of
 // saying "modify" explicitly: "把这张人物图作为背景" still changes the
 // immediately preceding webpage. Every branch starts at a sentence boundary
@@ -111,6 +111,9 @@ function hasUnnegatedExplicitImageCreation(prompt = '') {
   const text = artifactInstructionText(prompt)
   const matcher = new RegExp(EXPLICIT_IMAGE_CREATION.source, 'gi')
   for (const match of text.matchAll(matcher)) {
+    // Database/UI views are not illustrations; genuine visual views remain valid.
+    if (/截图$/u.test(match[0])) continue
+    if (/视图$/u.test(match[0]) && !/(?:俯|仰|透|正|侧|后|顶|底|三|轴测)视图$/u.test(match[0])) continue
     const before = text.slice(Math.max(0, match.index - 32), match.index)
     if (!DIRECT_NEGATION.test(before)) return true
   }

@@ -8,31 +8,30 @@ import { PPTX_AUTHORING_DESIGN_SCHEMA, PPTX_AUTHORING_SLIDE_SCHEMA, PPTX_LIMITS,
 const REPLACE_ARTIFACT_ID_PROPERTY = Object.freeze({
   type: 'string',
   minLength: 1,
-  description: 'Set only when the runtime explicitly instructs an in-place revision of an adjacent delivered artifact. Use that exact artifact ID; omit this field when creating a new file or version.',
+  description: 'Exact artifact ID for an explicit in-place revision; omit for new files.',
 })
 
 const OUTPUT_DIRECTORY_PROPERTY = Object.freeze({
   type: 'string',
   minLength: 2,
-  description: 'Optional explicitly requested absolute output directory. Use this when the user names a destination directory or drive but not an exact filename. Omit it to use the configured default output directory.',
+  description: 'Optional requested absolute output directory (omit for default).',
 })
 
 const OFFICE_IMAGES_PROPERTY = Object.freeze({
   type: 'array',
   maxItems: 50,
-  description: 'Existing authorized raster images to embed as real media in the generated Office file. This never generates a new image. target_index is 1-based (slide for PPTX, paragraph position for DOCX, sheet for XLSX). x/y/width/height are optional inches; anchor is an XLSX cell such as D2.',
+  description: 'Existing authorized raster images to embed (1-based target_index; optional inches x/y/width/height; XLSX anchor like D2).',
   items: {
     type: 'object',
     additionalProperties: false,
     properties: {
-      path: { type: 'string', minLength: 1, description: 'Existing workspace/local file path or attachment:// URI.' },
+      path: { type: 'string', minLength: 1 },
       alt: { type: 'string', maxLength: 500 },
       target_index: { type: 'integer', minimum: 1 },
       anchor: {
         type: 'string',
         maxLength: 10,
         pattern: '^[A-Za-z]{1,3}[1-9][0-9]{0,6}$',
-        description: 'Optional Excel cell anchor within A1:XFD1048576.',
       },
       x: { type: 'number', minimum: 0 },
       y: { type: 'number', minimum: 0 },
@@ -54,6 +53,16 @@ export const PPTX_FULL_AUTHORING_PARAMETERS = Object.freeze({
     slides: { type: 'array', minItems: 1, maxItems: PPTX_LIMITS.slides, items: PPTX_AUTHORING_SLIDE_SCHEMA },
   },
   required: ['title', 'slides'],
+})
+
+const PPTX_FULL_AUTHORING_CONSTRAINT = Object.freeze({
+  required: PPTX_FULL_AUTHORING_PARAMETERS.required,
+  not: { anyOf: Object.keys(PPTX_REPAIR_PARAMETERS.properties).map((name) => ({ required: [name] })) },
+})
+
+const PPTX_REPAIR_CONSTRAINT = Object.freeze({
+  required: PPTX_REPAIR_PARAMETERS.required,
+  not: { anyOf: Object.keys(PPTX_FULL_AUTHORING_PARAMETERS.properties).map((name) => ({ required: [name] })) },
 })
 
 export const BUILTIN_ARTIFACT_TOOL_SPECS = Object.freeze({
@@ -112,12 +121,12 @@ export const BUILTIN_ARTIFACT_TOOL_SPECS = Object.freeze({
     type: 'function',
     function: {
       name: 'create_pptx',
-      description: 'Create an editable PowerPoint (.pptx) using a free native-element canvas for every slide. Author colors, typography, placement and composition from the current user request. Every new slide must supply elements; there are no theme, preset layout or legacy content-slot parameters. After a repairable native preflight failure, use repair_from_tool_call_id, base_digest and small geometry edits instead of resending the full deck; the host preserves the source and repeats all validation. Read old source before revising and convert every submitted slide to native elements without losing required content. Never ask the user to select a template. No implicit cover, closing page, brand, date or page number is added.',
+      description: 'Create an editable .pptx using a free native-element canvas per slide (no preset themes or implicit cover/closing/footer). For 6+ slides when shell + python-pptx/pptxgenjs are available, prefer a script with expected_outputs. After a repairable preflight error, send repair_from_tool_call_id + base_digest + geometry edits instead of resending slides.',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: { ...PPTX_FULL_AUTHORING_PARAMETERS.properties, ...PPTX_REPAIR_PARAMETERS.properties },
-        oneOf: [PPTX_FULL_AUTHORING_PARAMETERS, PPTX_REPAIR_PARAMETERS],
+        oneOf: [PPTX_FULL_AUTHORING_CONSTRAINT, PPTX_REPAIR_CONSTRAINT],
       },
     },
   },

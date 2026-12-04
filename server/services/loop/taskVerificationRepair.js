@@ -2,7 +2,16 @@ import { projectVerificationFields } from '../../utils/processExecutionFailure.j
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import { diagnosticPaths, relatedMutationTargets } from './taskVerificationAttribution.js'
 import { compactVerificationFailure, isDeterministicVerificationFailure, isDeterministicVerificationSuccess } from './taskVerificationResult.js'
-import { buildTaskVerificationRepairPrompt, hasPendingTaskVerificationRepair, MAX_TASK_VERIFICATION_FAILURES, TASK_VERIFICATION_REPAIR_MARKER, taskVerificationRepairBlockerText, taskVerificationRepairDetails, taskVerificationRepairExhausted } from './taskVerificationRepairPresentation.js'
+import {
+  buildTaskVerificationRepairPrompt,
+  effectiveTaskVerificationMaxFailures,
+  hasPendingTaskVerificationRepair,
+  MAX_TASK_VERIFICATION_FAILURES,
+  TASK_VERIFICATION_REPAIR_MARKER,
+  taskVerificationRepairBlockerText,
+  taskVerificationRepairDetails,
+  taskVerificationRepairExhausted,
+} from './taskVerificationRepairPresentation.js'
 import {
   taskVerificationScopes,
 } from './taskVerificationCheckScope.js'
@@ -136,6 +145,41 @@ function recordIndeterminateVerification({
   }
 }
 
+function recordPendingVerificationFailureScopes(state, relatedScopes, {
+  normalizedBatchId,
+  currentEpoch,
+  failurePaths,
+  tool,
+  code,
+  message,
+  maxFailures,
+}) {
+  for (const { kind, cwd, commandScope, verifierFamily, coverage, scope, scopeLabel, mutationTargets } of relatedScopes) {
+    const previous = state.pending.get(scope)
+    if (!previous && state.pending.size >= MAX_PENDING_TASK_VERIFICATIONS) {
+      markVerificationOverflow(state, { kind, cwd, commandScope, verifierFamily, coverage, scope, scopeLabel })
+      continue
+    }
+    const scopeAlreadyCounted = Boolean(normalizedBatchId && previous?.lastFailureBatchId === normalizedBatchId)
+    const normalized = normalizeFailure({
+      kind, cwd, commandScope, verifierFamily, coverage, scope, scopeLabel,
+      failures: Number(previous?.failures || 0) + (scopeAlreadyCounted ? 0 : 1),
+      reason: FAILURE_PENDING_REASON,
+      requiredEpoch: currentEpoch,
+      diagnosticPaths: failurePaths,
+      mutationTargets,
+      tool,
+      code,
+      message,
+      lastFailureBatchId: normalizedBatchId,
+    }, kind, { maxFailures })
+    if (normalized) {
+      state.pending.set(normalized.scope, normalized)
+      state.candidates.delete(normalized.scope)
+    }
+  }
+}
+
 export function observeTaskVerificationRepair(state, call, result, {
   mutationObserved = false,
   batchId = '',
@@ -219,66 +263,27 @@ export function observeTaskVerificationRepair(state, call, result, {
     return { changed: false, failed: false, cleared: [], candidateRecorded: true }
   }
 
+  const maxFailures = effectiveTaskVerificationMaxFailures(state)
   const normalizedBatchId = normalizeBatchId(batchId)
   const alreadyCountedBatch = Boolean(
     normalizedBatchId && state.lastFailureBatchId === normalizedBatchId,
   )
   if (!alreadyCountedBatch) {
     state.consecutiveFailures = Math.min(
-      MAX_TASK_VERIFICATION_FAILURES,
+      maxFailures,
       Math.max(0, Number(state.consecutiveFailures) || 0) + 1,
     )
     state.lastFailureBatchId = normalizedBatchId
   }
-  for (const {
-    kind,
-    cwd,
-    commandScope,
-    verifierFamily,
-    coverage,
-    scope,
-    scopeLabel,
-    mutationTargets,
-  } of relatedScopes) {
-    const previous = state.pending.get(scope)
-    if (!previous && state.pending.size >= MAX_PENDING_TASK_VERIFICATIONS) {
-      markVerificationOverflow(state, {
-        kind,
-        cwd,
-        commandScope,
-        verifierFamily,
-        coverage,
-        scope,
-        scopeLabel,
-      })
-      continue
-    }
-    const scopeAlreadyCounted = Boolean(
-      normalizedBatchId && previous?.lastFailureBatchId === normalizedBatchId,
-    )
-    const normalized = normalizeFailure({
-      kind,
-      cwd,
-      commandScope,
-      verifierFamily,
-      coverage,
-      scope,
-      scopeLabel,
-      failures: Number(previous?.failures || 0) + (scopeAlreadyCounted ? 0 : 1),
-      reason: FAILURE_PENDING_REASON,
-      requiredEpoch: currentEpoch,
-      diagnosticPaths: failurePaths,
-      mutationTargets,
-      tool,
-      code,
-      message,
-      lastFailureBatchId: normalizedBatchId,
-    }, kind)
-    if (normalized) {
-      state.pending.set(normalized.scope, normalized)
-      state.candidates.delete(normalized.scope)
-    }
-  }
+  recordPendingVerificationFailureScopes(state, relatedScopes, {
+    normalizedBatchId,
+    currentEpoch,
+    failurePaths,
+    tool,
+    code,
+    message,
+    maxFailures,
+  })
   return {
     changed: true,
     failed: true,
@@ -339,6 +344,7 @@ export function observeTaskVerificationMutation(state, targets, { workspaceRoot 
     mutationTargetsOverflowed,
   )
 
+  const maxFailures = effectiveTaskVerificationMaxFailures(state)
   const promoted = []
   for (const candidate of [...state.candidates.values()]) {
     const related = relatedMutationTargets(
@@ -359,7 +365,7 @@ export function observeTaskVerificationMutation(state, targets, { workspaceRoot 
       reason: PRE_MUTATION_FAILURE_PENDING_REASON,
       requiredEpoch: currentEpoch,
       mutationTargets: related,
-    }, candidate.kind)
+    }, candidate.kind, { maxFailures })
     if (!normalized) continue
     state.pending.set(normalized.scope, normalized)
     state.candidates.delete(normalized.scope)
@@ -392,7 +398,7 @@ export function observeTaskVerificationMutation(state, targets, { workspaceRoot 
       code: previous?.code || 'task_verification_stale',
       message: previous?.message
         || 'The check passed before a later related mutation and must be rerun.',
-    }, verified.kind)
+    }, verified.kind, { maxFailures })
     if (!normalized) continue
     state.pending.set(normalized.scope, normalized)
     state.verified.delete(normalized.scope)
@@ -411,7 +417,7 @@ export function observeTaskVerificationMutation(state, targets, { workspaceRoot 
       ...pending,
       requiredEpoch: currentEpoch,
       mutationTargets: [...new Set([...pending.mutationTargets, ...related])],
-    }, pending.kind)
+    }, pending.kind, { maxFailures })
     if (normalized) state.pending.set(normalized.scope, normalized)
   }
 

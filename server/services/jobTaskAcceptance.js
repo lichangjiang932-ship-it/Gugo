@@ -142,6 +142,15 @@ export function evaluateTaskVerificationAcceptance({ taskVerification, evidence 
   }
 }
 
+const EVIDENCE_FAILURE_SIGNAL = /(?:exit(?:Code)?\s*[=:]\s*[1-9]\d*|\b(?:[1-9]\d*\s+failed|tests?\s+failed|build\s+failed|assertion(?:error)?\s+failed)\b|测试失败|构建失败|验证失败|未通过)/iu
+
+function findContradictingFailureEvidence(evidenceList = []) {
+  return evidenceList.filter((line) => (
+    EVIDENCE_FAILURE_SIGNAL.test(line)
+    && !/\b0\s+failed\b|fail(?:ed)?\s*[:=]\s*0\b/iu.test(line)
+  ))
+}
+
 /**
  * Default TaskEvaluator SPI. A runtime plugin may replace this function via
  * createDefaultExecuteStep({ taskEvaluator }) without changing orchestration.
@@ -152,9 +161,31 @@ export function evaluateTaskAcceptance({ text = '', evidence = [], taskVerificat
 
   const structured = parseTaskEvaluation(text)
   if (structured) {
+    const mergedEvidence = structured.evidence.length ? structured.evidence : normalizeJobStringList(evidence)
+    if (structured.verdict === 'pass') {
+      if (mergedEvidence.length === 0) {
+        return {
+          ...structured,
+          verdict: 'blocked',
+          summary: '结构化结论声明 pass，但缺少任何可核验的执行或检查证据',
+          issues: [...structured.issues, '结构化 pass 缺少可核验执行证据'],
+          evidence: [],
+        }
+      }
+      const failingEvidence = findContradictingFailureEvidence(mergedEvidence)
+      if (failingEvidence.length > 0) {
+        return {
+          ...structured,
+          verdict: 'fixable',
+          summary: '结构化结论声明 pass，但附带证据包含失败记录',
+          issues: [...structured.issues, ...failingEvidence.slice(0, 4)],
+          evidence: mergedEvidence,
+        }
+      }
+    }
     return {
       ...structured,
-      evidence: structured.evidence.length ? structured.evidence : normalizeJobStringList(evidence),
+      evidence: mergedEvidence,
     }
   }
 
@@ -196,11 +227,30 @@ export function evaluateTaskAcceptance({ text = '', evidence = [], taskVerificat
       source: 'fallback',
     }
   }
+  if (normalizedEvidence.length === 0) {
+    return {
+      verdict: 'blocked',
+      summary: '缺少可核验的执行或检查证据，无法仅凭总结文本判定通过',
+      issues: ['缺少结构化验收结论及可核验执行证据'],
+      evidence: [],
+      source: 'fallback',
+    }
+  }
+  const failingFallbackEvidence = findContradictingFailureEvidence(normalizedEvidence)
+  if (failingFallbackEvidence.length > 0) {
+    return {
+      verdict: 'fixable',
+      summary: '总结文本未声明失败，但附带执行证据包含失败记录',
+      issues: failingFallbackEvidence.slice(0, 4),
+      evidence: normalizedEvidence,
+      source: 'fallback',
+    }
+  }
   return {
     verdict: 'pass',
     summary: '任务已通过验收',
     issues: [],
-    evidence: normalizedEvidence.length ? normalizedEvidence : [cleanText(conclusion).slice(0, 1000)],
+    evidence: normalizedEvidence,
     source: 'fallback',
   }
 }

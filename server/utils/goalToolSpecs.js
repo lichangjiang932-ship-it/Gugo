@@ -9,6 +9,7 @@
  */
 export const GOAL_TOOL_NAMES = Object.freeze([
   'goal_plan_status',
+  'goal_plan_propose',
   'goal_step_update',
   'goal_plan_rewrite',
 ])
@@ -30,6 +31,44 @@ export const GOAL_TOOL_SPECS = [
         properties: {
           plan_id: { type: 'string', description: '省略时返回本会话当前未终结的计划。' },
         },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'goal_plan_propose',
+      description: [
+        '★ 为当前会话主动提出一份持久化目标计划草稿（待用户批准后执行）。',
+        '适用于多步骤复杂任务或需要用户先确认方案的场景；提出后计划处于 awaiting_approval 状态，宿主绝不允许模型自批准。',
+        '若当前会话已有未终结计划，请改用 goal_plan_rewrite。',
+      ].join('\n'),
+      parameters: {
+        type: 'object',
+        properties: {
+          objective: { type: 'string', description: '清晰、可核验的总体目标描述。' },
+          steps: {
+            type: 'array',
+            minItems: 1,
+            items: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                acceptance: {
+                  type: 'array',
+                  items: {
+                    anyOf: [
+                      { type: 'string' },
+                      { type: 'object', properties: { kind: { type: 'string' } } },
+                    ],
+                  },
+                },
+              },
+              required: ['title'],
+            },
+          },
+        },
+        required: ['objective', 'steps'],
       },
     },
   },

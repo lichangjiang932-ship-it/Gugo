@@ -22,6 +22,7 @@ function add(lines, condition, text) {
  */
 export function buildRuntimeCapabilityBlock({
   toolSpecs = [],
+  deferredToolSpecs = [],
   approvalMode = null,
   defaultOutputDirectory = '',
   projectDirectory = '',
@@ -71,6 +72,8 @@ export function buildRuntimeCapabilityBlock({
     '- Batch files: inspect ZIP contents without extraction, create/extract ZIP archives, perform staged bulk file or directory renames, and build SHA-256 duplicate manifests with the exposed batch file tools.')
   add(lines, hasAny(names, ['create_pptx', 'create_docx', 'create_xlsx', 'create_pdf', 'create_html_app', 'generate_image', 'render_pdf_pages']),
     '- Artifacts: use the exposed create_*, generate_image, or render_pdf_pages tool only when the user requested that deliverable. Existing files are inputs to the matching deterministic file tool; generate_image is only for a genuinely new AI-created image.')
+  add(lines, names.has('inspect_visual_artifact'),
+    '- Visual verification: after generating or editing .pptx, .docx, .pdf, or .html files, call inspect_visual_artifact (with page=1, 2, ...) to render slides/pages/webpages to PNG and inspect layout, typography, overlap, and alignment directly before final delivery.')
   add(lines, hasAny(names, ['web_search', 'fetch_url']),
     isPlanMode
       ? '- Web: unavailable while plan mode is active because network access is excluded.'
@@ -88,9 +91,17 @@ export function buildRuntimeCapabilityBlock({
   add(lines, names.has('load_skill'),
     '- Skills: the system catalog contains metadata only. When one listed Skill clearly fits the task and is not already loaded, call load_skill with its exact ID. Continue only after the host injects the validated instructions as a separate system block.')
   add(lines, names.has('search_tools'),
-    '- Deferred tools: when the visible schemas cannot perform a browser, connected-app, MCP, plugin, or specialized action, call search_tools with a concrete capability query. The host may add already-authorized matching schemas for the next response; activation never approves their execution.')
+    '- Deferred tools: when the visible schemas cannot perform a browser, connected-app, MCP, plugin, or specialized action, call search_tools with a concrete capability query or `select:<tool_name>`. The host may add already-authorized matching schemas for the next response; activation never approves their execution.')
+  const deferredNames = [...toolNames(deferredToolSpecs)].filter((name) => !names.has(name)).sort()
+  if (names.has('search_tools') && deferredNames.length > 0) {
+    const shown = deferredNames.slice(0, 48)
+    const suffix = deferredNames.length > shown.length ? `, +${deferredNames.length - shown.length} more` : ''
+    lines.push(`- Available deferred tools (activate via search_tools): ${shown.join(', ')}${suffix}.`)
+  }
+  add(lines, names.has('request_clarification'),
+    '- Clarification: inspect workspace files and prior session deliverables first. Call request_clarification only when missing requirements, genuine scope ambiguity, or an irreversible trade-off would cause major rework; supply 2-4 concrete options with a recommended default when helpful.')
   add(lines, names.has('manage_todos'),
-    '- Planning: keep multi-step execution visible with manage_todos and update statuses as work progresses.')
+    '- Planning: for non-trivial multi-step tasks, decompose user requirements into manage_todos items, update statuses as you complete them, and verify all items before giving the final answer.')
   add(lines, names.has('request_directory') && approvalMode !== 'bypass',
     '- Authorization: if a required local path is not authorized, call request_directory with the needed read or read/write access instead of asking the user to edit environment files.')
   add(lines, approvalMode !== 'bypass' && hasAny(names, [

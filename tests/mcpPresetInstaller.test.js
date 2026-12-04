@@ -48,3 +48,30 @@ test('MCP preset installer leaves a failed installation disabled', async () => {
   )
   assert.deepEqual(enabledStates, [false, false])
 })
+
+test('desktop MCP cannot download/probe/start before explicit desktop consent', async () => {
+  let calls = 0
+  const api = { upsert: async () => { calls++; throw Error('must not run') } }
+  await assert.rejects(installMcpPreset({ presetId: 'windows-desktop', api }), { code: 'DESKTOP_ACCESS_CONFIRMATION_REQUIRED' })
+  assert.equal(calls, 0)
+})
+
+test('consented desktop MCP stays disabled if its prerequisites or handshake fail', async () => {
+  const states = []
+  await assert.rejects(installMcpPreset({ presetId: 'windows-desktop', desktopAccessConfirmed: true, api: {
+    upsert: async payload => { states.push(payload.enabled); return { server: { ...payload, id: 'desktop-test' } } },
+    test: async () => { throw Error('uvx unavailable') },
+    connect: async () => { throw Error('must not connect') },
+  } }), error => error.message === 'uvx unavailable' && error.disabledServer.enabled === false)
+  assert.deepEqual(states, [false, false])
+})
+
+test('a false connection acknowledgement is not installation success', async () => {
+  const states = []
+  await assert.rejects(installMcpPreset({ presetId: 'chrome-devtools', api: {
+    upsert: async payload => { states.push(payload.enabled); return { server: { ...payload, id: 'not-connected' } } },
+    test: async () => ({ capabilities: { tools: [] } }),
+    connect: async () => ({ connected: false }),
+  } }), error => error.code === 'MCP_CONNECTION_NOT_ESTABLISHED' && error.disabledServer.enabled === false)
+  assert.deepEqual(states, [false, true, false])
+})

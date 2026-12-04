@@ -57,7 +57,14 @@ function enumIssue(path, values) {
   return `${path} 必须是允许的枚举值之一`
 }
 
-/** Show only short schema enum identifiers, never argument values, consts, URLs or patterns. */
+function formatIssue(path, format) {
+  if (typeof format === 'string' && /^[a-z][a-z0-9-]{0,31}$/iu.test(format)) {
+    return `${path} 不符合要求的格式 (${format})`
+  }
+  return `${path} 不符合要求的格式`
+}
+
+/** Show only short schema enum/format identifiers, never argument values, consts, URLs or patterns. */
 export function toolSchemaIssues(errors = [], { schema, args } = {}) {
   const relevant = relevantErrors(errors, schema, args)
   return (relevant.length ? relevant : errors).slice(0, 8).map((entry) => {
@@ -76,7 +83,8 @@ export function toolSchemaIssues(errors = [], { schema, args } = {}) {
       case 'maxLength': return `${path} 长度不能大于 ${params.limit}`
       case 'minItems': return `${path} 至少需要 ${params.limit} 项`
       case 'maxItems': return `${path} 最多允许 ${params.limit} 项`
-      case 'pattern': case 'format': return `${path} 不符合要求的格式`
+      case 'pattern': return `${path} 不符合要求的格式`
+      case 'format': return formatIssue(path, params.format)
       case 'anyOf': return `${path} 不符合任一允许的参数形状`
       case 'oneOf': return `${path} 必须恰好符合一种允许的参数形状`
       case 'const': return `${path} 必须符合指定的固定值`

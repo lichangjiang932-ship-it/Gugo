@@ -343,6 +343,7 @@ export async function callBackgroundModelWithTools({
         modelName: candidate.modelName,
         providerId: candidate.providerId,
         ...(costUsd !== null ? { costUsd } : {}),
+        ...(parsed.reasoning && !parsed.nativeContent ? { reasoning: parsed.reasoning } : {}),
       }
     }), {
       signal,
@@ -381,6 +382,21 @@ function retainInterruptedGeneration(error, { nativeContent, content, usage, con
 }
 
 /** Stream progress while retaining complete tool batches for the durable loop. */
+function streamingTimingMetrics({ startedAt, firstByteAt, usage, finishedAt = Date.now() }) {
+  const durationMs = Math.max(0, finishedAt - startedAt)
+  const ttftMs = firstByteAt !== null ? Math.max(0, firstByteAt - startedAt) : null
+  const decodeMs = firstByteAt !== null ? Math.max(1, finishedAt - firstByteAt) : Math.max(1, durationMs)
+  const completionTokens = Number(usage?.completionTokens)
+  const tokensPerSecond = Number.isFinite(completionTokens) && completionTokens > 0
+    ? Math.round((completionTokens / (decodeMs / 1000)) * 10) / 10
+    : null
+  return {
+    durationMs,
+    ...(ttftMs !== null ? { ttftMs } : {}),
+    ...(tokensPerSecond !== null ? { tokensPerSecond } : {}),
+  }
+}
+
 export async function callStreamingModelWithTools({
   messages,
   maxTokens,
@@ -431,6 +447,8 @@ export async function callStreamingModelWithTools({
   let usage = null
   let finishReason = null
   let providerReplay = null
+  const startedAt = Date.now()
+  let firstByteAt = null
   const textToolCallFilter = createTextToolCallDeltaFilter()
   const trackProviderAttempt = createProviderAttemptTracker(candidates, onProviderAttempt)
 
@@ -447,6 +465,7 @@ export async function callStreamingModelWithTools({
         env: runtimeEnv,
         modelRequestId,
         cacheOwnerId: usageOwnerId,
+        onFirstByte: () => { if (firstByteAt === null) firstByteAt = Date.now() },
         onProviderAttempt: trackProviderAttempt,
       }),
       { signal, onFailover, onRetry },
@@ -516,6 +535,7 @@ export async function callStreamingModelWithTools({
     ...(costUsd !== null ? { costUsd } : {}),
     streamed: true,
     reasoningChars,
+    ...streamingTimingMetrics({ startedAt, firstByteAt, usage }),
     // Retained chain-of-thought for the current turn. This is delivered to the
     // client for inline display; outbound replay is governed by
     // retainReasoningForEnv ( default-on for OpenAI-compatible ).

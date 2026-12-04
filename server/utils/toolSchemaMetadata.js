@@ -74,13 +74,24 @@ function buildBuiltinToolMetadata(codexModelsToolName) {
       interruptBehavior: 'block',
       isDestructive: false,
     }),
-    manage_todos: builtinMetadata('external', false),
+    manage_todos: builtinMetadata('read', false, {
+      requiredApproval: false,
+      requiresApproval: false,
+      isDestructive: false,
+    }),
     // Goal-plan bookkeeping has no filesystem or network side effects, the state
     // machine bounds every transition, and a step only becomes `done` when the
     // host re-verifies evidence against persisted Turn events. Approving each
     // update would be approval spam with no safety gain, so it is grouped with
     // the other server-owned local control (`set_deliverables`).
     goal_plan_status: builtinMetadata('read', true),
+    goal_plan_propose: builtinMetadata('write_local', false, {
+      requiredApproval: false,
+      requiresApproval: false,
+      isIdempotent: false,
+      interruptBehavior: 'block',
+      isDestructive: false,
+    }),
     goal_step_update: builtinMetadata('write_local', false, {
       requiredApproval: false,
       requiresApproval: false,
@@ -115,6 +126,11 @@ function buildBuiltinToolMetadata(codexModelsToolName) {
     reflect: builtinMetadata('read', false),
     request_clarification: builtinMetadata('read', false),
     read_artifact_source: builtinMetadata('read', true),
+    inspect_visual_artifact: builtinMetadata('read', true, {
+      requiredApproval: false,
+      requiresApproval: false,
+      isDestructive: false,
+    }),
     generate_image: builtinMetadata('external', false),
     create_pdf: builtinMetadata('external', false),
     create_html_app: builtinMetadata('external', false),
@@ -188,10 +204,12 @@ function buildBuiltinToolMetadata(codexModelsToolName) {
 
 const READ_ONLY_MODE_TOOLS = new Set([
   'goal_plan_status',
+  'manage_todos',
   'load_skill',
   'search_tools',
   'read_skill_resource',
   'read_artifact_source',
+  'inspect_visual_artifact',
   'list_directory',
   'web_search',
   'fetch_url',
@@ -220,6 +238,7 @@ const READ_ONLY_MODE_TOOLS = new Set([
 const BUILTIN_CONCURRENCY_SAFE_TOOLS = new Set([
   'read_skill_resource',
   'read_artifact_source',
+  'inspect_visual_artifact',
   'web_search',
   'fetch_url',
   'list_directory',
@@ -309,7 +328,10 @@ export function createToolSchemaMetadataCatalog(
 
     if (builtin.metadata) {
       if (name === 'Agent' && isReadOnlySubagentRequest(args)) {
-        return normalizeToolRiskMetadata(builtinMetadata('read', false), { origin: 'builtin', source: 'declared' })
+        return normalizeToolRiskMetadata(
+          { ...builtinMetadata('read', true), maxParallel: 4 },
+          { origin: 'builtin', source: 'declared' },
+        )
       }
       // bash_exec retains its exact argv classifier. Other command runners
       // remain exec/high until they have dedicated safety parsers.
@@ -318,6 +340,7 @@ export function createToolSchemaMetadataCatalog(
           ...builtin.metadata,
           riskLevel: 'low',
           category: 'read',
+          executionMode: 'parallel',
           requiredApproval: false,
           requiresApproval: false,
           isReadOnly: true,

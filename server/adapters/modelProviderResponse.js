@@ -287,6 +287,32 @@ function compatibleResponseStatus(data) {
   return null
 }
 
+export function extractCompatibleReasoningText(data) {
+  if (!data || typeof data !== 'object') return ''
+  const message = data?.choices?.[0]?.message || data?.message || null
+  for (const candidate of [
+    message?.reasoning_content,
+    message?.reasoning,
+    message?.thinking,
+    data?.reasoning_content,
+    data?.reasoning,
+    data?.thinking,
+  ]) {
+    const text = extractModelContentText(candidate)
+    if (text) return text
+  }
+  if (Array.isArray(data?.output)) {
+    const parts = []
+    for (const item of data.output) {
+      if (item?.type !== 'reasoning') continue
+      const text = extractModelContentText(item.content) || extractModelContentText(item.summary)
+      if (text) parts.push(text)
+    }
+    if (parts.length > 0) return parts.join('\n')
+  }
+  return ''
+}
+
 export function parseModelProviderResponse(data, profile = {}, { providerRequest = null } = {}) {
   const responseError = extractModelResponseError(data)
   if (responseError) throw responseError
@@ -303,6 +329,7 @@ export function parseModelProviderResponse(data, profile = {}, { providerRequest
     return { ...parsed, content: parsed.providerReplay ? parsed.content : stripEmbeddedReasoning(parsed?.content), nativeContent: true }
   }
   const toolCalls = extractCompatibleToolCalls(data)
+  const reasoning = extractCompatibleReasoningText(data)
   const responseStatus = compatibleResponseStatus(data)
   const incompleteReason = data?.incomplete_details?.reason
     || data?.response?.incomplete_details?.reason
@@ -317,5 +344,6 @@ export function parseModelProviderResponse(data, profile = {}, { providerRequest
     toolCalls,
     usage: extractUsage(data),
     finishReason: normalizeCompatibleFinishReason(rawFinishReason, toolCalls.length > 0, { response: data, providerRequest }),
+    ...(reasoning ? { reasoning } : {}),
   }
 }

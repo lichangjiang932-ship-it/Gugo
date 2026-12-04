@@ -12,6 +12,7 @@ import { dispatchMemoryTool } from '../utils/memoryTools.js'
 import { normalizeTurnLocale } from '../../shared/turnLocale.js'
 import { requestApproval } from './approvalGate.js'
 import { getSubagentExecutionPolicy } from './subagentExecutionPolicy.js'
+import { inspectVisualArtifact } from './windowsVisualRenderer.js'
 import { dispatchHooks } from './hooksService.js'
 import {
   normalizePromptContextIds,
@@ -74,6 +75,7 @@ import {
 } from './subagentRunState.js'
 import { dispatchSubagentExecutionTool } from './subagentExecutionTools.js'
 import { runSubagentToolLoop } from './subagentToolLoop.js'
+import { normalizeSubagentIsolation, normalizeSubagentMaxTurns, withSubagentWorktree } from './subagentWorktreeIsolation.js'
 import { searchWeb } from './webSearchService.js'
 export {
   SUBAGENT_TYPES,
@@ -137,6 +139,15 @@ async function executeSubagentTool(toolName, args, {
     case 'request_directory':
     case 'sleep_until':
       return dispatchAgenticTool(toolName, args, { userId })
+    case 'inspect_visual_artifact':
+      return inspectVisualArtifact({
+        path: args?.path,
+        page: args?.page,
+        width: args?.width,
+        height: args?.height,
+        userId,
+        signal,
+      })
     // Control tools the shared loop resolves itself: search_tools mounts from
     // this run's authorized snapshot, load_skill activates through the same
     // runtimeSkillActivation as the main agent. The executor only acknowledges.
@@ -222,7 +233,10 @@ function normalizeSubagentInput(options = {}) {
     persistencePort: options.persistencePort || null,
     resolveModelBinding: options.resolveModelBinding || resolveSubagentModelBinding,
     invokeSubagentProvider: options.invokeSubagentProvider || invokeRuntimeSubagentProvider,
+    onProgress: typeof options.onProgress === 'function' ? options.onProgress : null,
     resumeBlocked: options.resumeBlocked === true,
+    maxTurns: normalizeSubagentMaxTurns(options.maxTurns ?? options.max_turns),
+    isolation: normalizeSubagentIsolation(options.isolation ?? 'inherit'),
   }
   if (!input.userId) throw new Error('userId is required')
   if (!input.prompt || !String(input.prompt).trim()) throw new Error('prompt is required')
@@ -314,6 +328,13 @@ async function prepareSubagentRuntime(input) {
     state,
     onTranscriptEvent(event) {
       trace.push({ ...event, type: 'transcript', eventType: event.type })
+      if (typeof input.onProgress === 'function') {
+        try {
+          input.onProgress(event)
+        } catch {
+          /* live subagent progress is best-effort */
+        }
+      }
     },
   }
 }
@@ -435,6 +456,7 @@ async function executeBuiltinSubagent(runtime) {
         messages,
         tools: effectiveTools,
         signal: input.signal,
+        ...(input.maxTurns ? { maxIters: input.maxTurns } : {}),
         userId: input.userId,
         modelName: modelBinding.modelName || undefined,
         modelProviderId: modelBinding.providerId || null,
@@ -543,7 +565,11 @@ export async function runSubagent(options = {}) {
     await persistSubagentRunStart(runtime)
     const providerResult = await invokeSubagentProviderPhase(runtime)
     if (providerResult) return providerResult
-    return await executeBuiltinSubagent(runtime)
+    const { value, worktree } = await withSubagentWorktree(
+      { userId: input.userId, runId: input.id, isolation: input.isolation },
+      () => executeBuiltinSubagent(runtime),
+    )
+    return worktree ? { ...value, worktree } : value
   } catch (error) {
     return handleSubagentFailure(runtime, error)
   } finally {

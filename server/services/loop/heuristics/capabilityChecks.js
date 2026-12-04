@@ -153,9 +153,17 @@ export function requestedPdfSectionLabel(text) {
   return `Writing Task ${number}`
 }
 
+const CODE_FILE_REFERENCE = /\.(?:js|jsx|ts|tsx|mjs|cjs|py|java|go|rs|rb|php|cs|cpp|c|h|vue|svelte|json|ya?ml|toml|md|css|html?)\b/i
+const PDF_FILE_TARGET = /(?:[\w\u4e00-\u9fff.()-]+\.pdf\b|application\/pdf)/i
+
 export function shouldRequirePdfLayoutVerification(text) {
   const input = String(text || '')
-  return PDF_DOCUMENT_REFERENCE.test(input) && PDF_LAYOUT_MUTATION_INTENT.test(input)
+  if (!PDF_DOCUMENT_REFERENCE.test(input) || !PDF_LAYOUT_MUTATION_INTENT.test(input)) return false
+  // A prompt that merely mentions "PDF" while editing source code (for
+  // example "fix the PDF export bug in src/export.js") is not a PDF layout
+  // deliverable: require a concrete .pdf target unless no code file is named.
+  if (CODE_FILE_REFERENCE.test(input) && !PDF_FILE_TARGET.test(input)) return false
+  return true
 }
 
 export function buildPdfLayoutExecutionContract(text) {

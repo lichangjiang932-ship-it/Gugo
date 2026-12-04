@@ -118,15 +118,69 @@ async function initializeToolBatch(s, i) {
   }
 }
 
+function collectBatchAdvisories(s, i) {
+  const {
+    EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD,
+    EXECUTION_CONVERGENCE_MARKER,
+    EXECUTION_CONVERGENCE_ROUND_THRESHOLD,
+    REPEAT_CALL_GUARD_MARKER,
+    TOOL_FAILURE_STRATEGY_MARKER,
+  } = s.d
+  const batchAdvisories = []
+  i.failureStrategyAdvisories = s.loopGuard.pendingAdvisories?.() || []
+  for (const advisory of i.failureStrategyAdvisories) {
+    batchAdvisories.push([
+      TOOL_FAILURE_STRATEGY_MARKER,
+      'code=' + advisory.code,
+      'level=' + advisory.level,
+      'tool=' + advisory.tool,
+      'failures=' + advisory.count + '.',
+      advisory.content,
+    ].join(' '))
+  }
+  if (i.failureStrategyAdvisories.length > 0) s.loopGuard.commitPendingAdvisories?.()
+  if (s.executionConvergenceEnabled) {
+    const convergenceThreshold = s.loopPolicyMode === 'light'
+      ? EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD
+      : EXECUTION_CONVERGENCE_ROUND_THRESHOLD
+    if (i.convergenceBatch.productiveSuccess) {
+      s.executionConvergence.unproductiveRounds = 0
+      s.executionConvergence.interventionActive = false
+      s.executionConvergence.installAttempts = []
+    } else if (i.convergenceBatch.exploratorySuccess) {
+      s.executionConvergence.unproductiveRounds += 1
+    }
+    if (!s.executionConvergence.interventionActive
+      && s.executionConvergence.unproductiveRounds >= convergenceThreshold) {
+      s.executionConvergence.interventions += 1
+      s.executionConvergence.interventionActive = true
+      batchAdvisories.push([
+        EXECUTION_CONVERGENCE_MARKER,
+        `${s.executionConvergence.unproductiveRounds} consecutive tool batches completed discovery or inspection work without producing the requested output.`,
+        'Discovery is now considered complete. Do not create or run more inspect/probe/diagnostic scripts, repeat dependency checks, or reinstall an already attempted dependency.',
+        'Immediately execute the requested mutation or artifact-generation step, declare expected_outputs for generated local files when supported, and then verify the resulting files or project state.',
+        'If execution is genuinely blocked, report the single concrete command error or missing authorization; do not substitute another exploration loop.',
+      ].join(' '))
+    }
+  }
+  const repeatReminders = Array.isArray(s.pendingRepeatCallReminders) && s.pendingRepeatCallReminders.length > 0
+    ? s.pendingRepeatCallReminders
+    : (s.pendingRepeatCallReminder ? [s.pendingRepeatCallReminder] : [])
+  for (const reminder of repeatReminders) {
+    batchAdvisories.push(`${REPEAT_CALL_GUARD_MARKER} ${reminder.content}`)
+  }
+  s.pendingRepeatCallReminders = []
+  s.pendingRepeatCallReminder = null
+  if (batchAdvisories.length > 0) {
+    s.convo.push({ role: 'system', content: batchAdvisories.join('\n\n') })
+  }
+}
+
 export async function completeToolBatch(s) {
   assertRuntimeStage(s, 'complete-tool-batch')
   const i = s.iteration
   const {
-    EXECUTION_CONVERGENCE_MARKER,
-    EXECUTION_CONVERGENCE_ROUND_THRESHOLD,
     JOB_READ_CONCURRENCY,
-    REPEAT_CALL_GUARD_MARKER,
-    TOOL_FAILURE_STRATEGY_MARKER,
     getToolMetadata,
     mapWithConcurrency,
   } = s.d
@@ -172,7 +226,8 @@ export async function completeToolBatch(s) {
           ).catch((error) => { batchFailed = true; batchError = error })
           const outcomes = completed.filter((outcome) => outcome !== undefined)
           const hardNoProgressOutcome = outcomes.find((outcome) => outcome.noProgressReason) || null
-          for (const outcome of outcomes) await i.recordOutcome(outcome)
+          for (const outcome of outcomes) await i.recordOutcome(outcome, { persist: false })
+          if (outcomes.length > 0) await s.persistTurn()
           if (batchFailed) throw batchError
           // A success in this segment zeroes the guard's consecutive-failure
           // count, so the verdict follows it; a fuse decided before the calls ran
@@ -219,52 +274,7 @@ export async function completeToolBatch(s) {
   }
   await publishContextUsage(s, { stage: 'retained' })
   if (i.goalPlanBlocked || i.toolStop) return { kind: 'next' }
-  i.failureStrategyAdvisories = s.loopGuard.pendingAdvisories?.() || []
-  for (const advisory of i.failureStrategyAdvisories) {
-        s.convo.push({
-          role: 'system',
-          content: [
-            TOOL_FAILURE_STRATEGY_MARKER,
-            'code=' + advisory.code,
-            'level=' + advisory.level,
-            'tool=' + advisory.tool,
-            'failures=' + advisory.count + '.',
-            advisory.content,
-          ].join(' '),
-        })
-      }
-  if (i.failureStrategyAdvisories.length > 0) s.loopGuard.commitPendingAdvisories?.()
-  if (s.executionConvergenceEnabled) {
-        if (i.convergenceBatch.productiveSuccess) {
-          s.executionConvergence.unproductiveRounds = 0
-          s.executionConvergence.interventionActive = false
-          s.executionConvergence.installAttempts = []
-        } else if (i.convergenceBatch.exploratorySuccess) {
-          s.executionConvergence.unproductiveRounds += 1
-        }
-        if (!s.executionConvergence.interventionActive
-          && s.executionConvergence.unproductiveRounds >= EXECUTION_CONVERGENCE_ROUND_THRESHOLD) {
-          s.executionConvergence.interventions += 1
-          s.executionConvergence.interventionActive = true
-          s.convo.push({
-            role: 'system',
-            content: [
-              EXECUTION_CONVERGENCE_MARKER,
-              `${s.executionConvergence.unproductiveRounds} consecutive tool batches completed discovery or inspection work without producing the requested output.`,
-              'Discovery is now considered complete. Do not create or run more inspect/probe/diagnostic scripts, repeat dependency checks, or reinstall an already attempted dependency.',
-              'Immediately execute the requested mutation or artifact-generation step, declare expected_outputs for generated local files when supported, and then verify the resulting files or project state.',
-              'If execution is genuinely blocked, report the single concrete command error or missing authorization; do not substitute another exploration loop.',
-            ].join(' '),
-          })
-        }
-      }
+  collectBatchAdvisories(s, i)
   i.appendFailureRecoveryPrompt()
-  if (s.pendingRepeatCallReminder) {
-        s.convo.push({
-          role: 'system',
-          content: `${REPEAT_CALL_GUARD_MARKER} ${s.pendingRepeatCallReminder.content}`,
-        })
-        s.pendingRepeatCallReminder = null
-      }
   return { kind: 'next' }
 }

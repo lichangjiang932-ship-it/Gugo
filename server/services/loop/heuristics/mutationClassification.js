@@ -49,6 +49,34 @@ export function isReadOnlyPythonVerificationCall(call) {
     && !hasInlinePythonMutation(code)
 }
 
+const NODE_INLINE_READ_PROBE = /(?:\brequire(?:\.resolve)?\s*\(|\bprocess\.versions?\b)/
+const NODE_INLINE_UNSAFE_OR_MUTATION = /(?:\b(?:fs|node:fs|child_process|node:child_process|worker_threads|vm|http|https|net|dgram|tls|fetch|eval|Function)\b|\b(?:writeFile|appendFile|mkdir|rmdir|rm|unlink|rename|copyFile|chmod|chown|truncate|open|createWriteStream|exec|execSync|execFile|execFileSync|spawn|spawnSync|fork)\b)/i
+
+export function isReadOnlyNodeProbeCall(call) {
+  if (!isCommandExecutionTool(call)) return false
+  if (Array.isArray(call?.args?.expected_outputs) && call.args.expected_outputs.length > 0) return false
+  const source = String(call?.args?.command || '').trim()
+  const match = source.match(/^(?:(?:"[^"]*node(?:\.exe)?")|(?:[^\s"]*[\\/])?node(?:\.exe)?)(?:\s+(?:--input-type=[^\s]+|-p|--print))*\s+(?:-e|--eval)\s+([\s\S]+)$/i)
+  if (!match) return false
+  const rawCode = String(match[1] || '').trim()
+  const quote = rawCode[0]
+  if (!['"', "'"].includes(quote) || rawCode.at(-1) !== quote) return false
+  const code = rawCode.slice(1, -1)
+  return Boolean(code) && NODE_INLINE_READ_PROBE.test(code) && !NODE_INLINE_UNSAFE_OR_MUTATION.test(code)
+}
+
+export function isReadOnlyPackageProbeCommand(call) {
+  if (!isCommandExecutionTool(call)) return false
+  if (Array.isArray(call?.args?.expected_outputs) && call.args.expected_outputs.length > 0) return false
+  const withoutNullRedirects = String(call?.args?.command || '')
+    .trim()
+    .replace(/\d?>&\d+/g, ' ')
+    .replace(/\d?>{1,2}\s*(?:"(?:\\\\\.\\)?nul:?"|'(?:\\\\\.\\)?nul:?'|(?:\\\\\.\\)?nul:?|\/dev\/null)(?=$|\s)/gi, ' ')
+    .trim()
+  if (!withoutNullRedirects || /[<>|;&\r\n^\x60]/.test(withoutNullRedirects)) return false
+  return /^(?:(?:npm|pnpm|yarn)(?:\.(?:cmd|exe))?\s+(?:ls|list|why)\b|(?:pip(?:3)?|python(?:3)?\s+-m\s+pip|py\s+-m\s+pip)\s+(?:show|list|check)\b|(?:python(?:3)?|py|node)(?:\.exe)?\s+(?:--version|-V)\s*$)/i.test(withoutNullRedirects)
+}
+
 export function powerShellCommandScript(call) {
   if (!isCommandExecutionTool(call)) return ''
   const command = String(call?.args?.command || '').trim()
@@ -153,6 +181,8 @@ export function isVerificationCall(call, { userId = null } = {}) {
     || readOnlyGitCommand
     || PDF_LAYOUT_VALIDATOR_COMMAND.test(command)
     || isReadOnlyPythonVerificationCall(call)
+    || isReadOnlyNodeProbeCall(call)
+    || isReadOnlyPackageProbeCommand(call)
     || isReadOnlyPowerShellVerificationCall(call)
     || isReadOnlyWindowsCmdVerificationCall(call)
     || getToolMetadata(call.name, { args: call.args, userId }).isReadOnly === true

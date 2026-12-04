@@ -152,6 +152,11 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
     purpose: 'States the execution contract for host-managed attachments in the current turn.',
   }),
   Object.freeze({
+    name: 'MODEL_STREAM_TIMEOUT_RECOVERY_MARKER',
+    definedIn: 'server/services/turnStreamTimeoutRecovery.js',
+    purpose: 'Guides a checkpoint-recovered model attempt after a transient stream timeout or runaway interruption.',
+  }),
+  Object.freeze({
     name: 'PDF_LAYOUT_EXECUTION_CONTRACT_MARKER',
     definedIn: 'server/services/loop/heuristics/constants.js',
     purpose: 'States how a PDF deliverable must be laid out and verified this turn.',
@@ -216,10 +221,11 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
 /**
  * Growth fence. Adding a marker requires raising this number deliberately, so the set
  * cannot drift upward silently. Lower it when a marker is genuinely removed — the
- * dead `EXECUTION_REASONING_RECOVERY_MARKER` was deleted on 2026-09-17, taking the
- * count from 38 to 37.
+ * dead `EXECUTION_REASONING_RECOVERY_MARKER` was deleted on 2026-09-17 (38 -> 37),
+ * and `MODEL_STREAM_TIMEOUT_RECOVERY_MARKER` (stream timeout checkpoint recovery)
+ * was formally registered on 2026-11-27 (37 -> 38).
  */
-export const CONTROL_MARKER_COUNT_BASELINE = 37
+export const CONTROL_MARKER_COUNT_BASELINE = 38
 
 export const CONTROL_MARKER_NAMES = Object.freeze(CONTROL_MARKER_REGISTRY.map((entry) => entry.name))
 

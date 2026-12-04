@@ -1,5 +1,6 @@
 import { normalizeModelUsage } from '../../shared/modelUsage.js'
 import {
+  buildSessionDeliverablesContextBlock,
   expandStoredMessages,
   selectAttachmentIdsForModelRequest,
   selectStoredMessagesAfterCompaction,
@@ -30,8 +31,10 @@ import { resetManualRetryVerificationBudget } from './turnFailedRetryPolicy.js'
 import { filterAuthorizedDirectoryResolutions } from './turnResolutionRuntime.js'
 import { normalizeTurnApprovalMode } from './turnStartRuntime.js'
 import { PERMISSION_MODES } from '../utils/approvalPolicy.js'
+import { isToolFreeResponseRequest } from '../utils/executionIntent.js'
 import { createTurnPublicTimeline } from './turnPublicTimeline.js'
 import { createBoundBackgroundModelCaller } from '../adapters/modelInvocationRuntime.js'
+import { runLoopWithStreamTimeoutRecovery } from './turnStreamTimeoutRecovery.js'
 
 export function checkpointStateForFailedRetry(state, { manualRetry = false } = {}) {
   if (!state || typeof state !== 'object') return state || null
@@ -143,10 +146,13 @@ async function prepareTurnPromptAndTools(runtime, input, recovery, configuredApp
           memoryQueryVector = await deps.prepareMemoryQueryVector({ query: content, env: deps.env, signal })
         } catch { memoryQueryVector = null }
       }
+      const includeSkillCatalog = !isToolFreeResponseRequest(content)
+        && input.toolsConfig?.load_skill !== false
       promptContext = await deps.preparePromptContext({
         userId, agentId, skillIds, skillDefinitions, sessionId,
         recentMessages: recovery.storedMessages,
         includeRecentTranscript: false,
+        includeSkillCatalog,
         query: content,
         memoryQueryVector,
         signal,
@@ -183,10 +189,48 @@ async function prepareTurnPromptAndTools(runtime, input, recovery, configuredApp
     ? [...selected, recovery.currentUserMessage]
     : selected
   const historyMessages = expandStoredMessages(promptStoredMessages)
-  const messages = [
-    ...(Array.isArray(promptContext.messages) ? promptContext.messages : []),
-    ...historyMessages,
-  ]
+  const promptMessages = Array.isArray(promptContext.messages) ? promptContext.messages : []
+  let stablePrefixEnd = 0
+  while (
+    stablePrefixEnd < promptMessages.length
+    && promptMessages[stablePrefixEnd]?.role === 'system'
+    && promptMessages[stablePrefixEnd]?.__gugoPromptStability === 'stable'
+  ) {
+    stablePrefixEnd += 1
+  }
+  const hasPriorHistory = historyMessages.length > 1 && historyMessages.at(-1)?.role === 'user'
+  // Chronology + KV-cache order:
+  //   [Stable System Prefix] -> [Compacted Archive (older history)]
+  //   -> [Recent Post-Compaction History] -> [Turn-Volatile Tail] -> [Current User Turn]
+  // Placing Compacted Archive ahead of recent history prevents older summaries
+  // from overshadowing newer user instructions.
+  const trailingPromptBlocks = promptMessages.slice(stablePrefixEnd)
+  const beforeHistoryBlocks = []
+  const volatileTailBlocks = []
+  for (const block of trailingPromptBlocks) {
+    const text = typeof block?.content === 'string' ? block.content : ''
+    if (block?.role === 'system' && text.startsWith('# Session Context') && text.includes('## Compacted Archive')) {
+      beforeHistoryBlocks.push(block)
+    } else {
+      volatileTailBlocks.push(block)
+    }
+  }
+  if (hasPriorHistory) {
+    const deliverablesBlock = buildSessionDeliverablesContextBlock(recovery.storedMessages)
+    if (deliverablesBlock) volatileTailBlocks.push(deliverablesBlock)
+  }
+  const messages = hasPriorHistory && stablePrefixEnd > 0 && (beforeHistoryBlocks.length > 0 || volatileTailBlocks.length > 0)
+    ? [
+        ...promptMessages.slice(0, stablePrefixEnd),
+        ...beforeHistoryBlocks,
+        ...historyMessages.slice(0, -1),
+        ...volatileTailBlocks,
+        historyMessages.at(-1),
+      ]
+    : [
+        ...promptMessages,
+        ...historyMessages,
+      ]
   const toolResolutionMessages = Array.isArray(recovery.restoredCheckpointState?.messages)
     ? recovery.restoredCheckpointState.messages
     : messages
@@ -237,10 +281,18 @@ function createTurnExecutionState(runtime, input, recovery, prepared) {
     streamedAssistantText: String(
       recovery.pendingRecoveryAttempt?.assistantText || restored?.retryAssistantText || '',
     ),
+    confirmedStreamedAssistantText: String(
+      recovery.pendingRecoveryAttempt?.assistantText || restored?.retryAssistantText || '',
+    ),
+    reasoningTrace: [],
+    lastStreamEventSequence: 0,
   }
   state.publicTimeline = createTurnPublicTimeline({ userId: input.userId, sessionId: input.sessionId, turnId: input.turnId },
     restored, state.streamedAssistantText)
-  if (!state.streamedAssistantText && state.publicTimeline) state.streamedAssistantText = state.publicTimeline.text
+  if (!state.streamedAssistantText && state.publicTimeline) {
+    state.streamedAssistantText = state.publicTimeline.text
+    state.confirmedStreamedAssistantText = state.publicTimeline.text
+  }
   const recordCanaryTerminal = (
     terminalState,
     errorCode = null,
@@ -366,24 +418,36 @@ async function executePreparedTurn(runtime, input, recovery, prepared, signal) {
         options,
       )
     }
-    const result = await runTurnLoopExecution({
-      ...input,
-      scope: recovery.scope,
+    const result = await runLoopWithStreamTimeoutRecovery({
+      runOnce: ({ restoredCheckpointState, messages, pendingRecoveryAttempt }) => runTurnLoopExecution({
+        ...input,
+        scope: recovery.scope,
+        signal,
+        contextWindow,
+        attachmentIdsForFirstModelRequest: prepared.attachmentIdsForFirstModelRequest,
+        pendingRecoveryAttempt,
+        promptContextSnapshot: prepared.promptContextSnapshot,
+        promptContext: prepared.promptContext,
+        previousUserPrompt: recovery.previousUserPrompt,
+        managedAttachments: recovery.managedAttachments,
+        messages,
+        steeringOwnerId: recovery.steeringOwnerId,
+        steeringScope: recovery.steeringScope,
+        restoredCheckpointState,
+        effectiveExecutionEnvironment: effective,
+        state: execution.state,
+        ...prepared.toolContext,
+      }),
+      loadCheckpoint: () => deps.runtimeCore.checkpoint.load(recovery.scope),
+      emitter: input.emitter,
       signal,
-      contextWindow,
-      attachmentIdsForFirstModelRequest: prepared.attachmentIdsForFirstModelRequest,
-      pendingRecoveryAttempt: recovery.pendingRecoveryAttempt,
-      promptContextSnapshot: prepared.promptContextSnapshot,
-      promptContext: prepared.promptContext,
-      previousUserPrompt: recovery.previousUserPrompt,
-      managedAttachments: recovery.managedAttachments,
-      messages: prepared.messages,
-      steeringOwnerId: recovery.steeringOwnerId,
-      steeringScope: recovery.steeringScope,
-      restoredCheckpointState: recovery.restoredCheckpointState,
-      effectiveExecutionEnvironment: effective,
       state: execution.state,
-      ...prepared.toolContext,
+      initialRestoredCheckpointState: recovery.restoredCheckpointState,
+      initialMessages: prepared.messages,
+      initialPendingRecoveryAttempt: recovery.pendingRecoveryAttempt,
+      modelName: input.modelName,
+      maxAttempts: deps.autoRecoverModelStreamTimeouts,
+      retryBaseDelayMs: deps.autoRecoverModelStreamRetryDelayMs,
     })
     await terminalOutcomeRuntime.settleResult({
       scope: recovery.scope,

@@ -8,6 +8,11 @@ import {
   serializeModelProviderRuntimeBindings,
 } from '../utils/modelProviderRuntimeBinding.js'
 import {
+  findSettingsProviderId,
+  providersFromSettings,
+  readSettings,
+} from '../llm/llmConfigStore.js'
+import {
   buildProviderOverrides,
   envPrefix,
   expectedProviderRevision,
@@ -160,12 +165,15 @@ function checkpointProviderDeletionWal(db, phase) {
   }
 }
 
-export function listModelProviders({ userId, includeSecrets = false } = {}) {
+export function listModelProviders({ userId, includeSecrets = false, excludeSettingsProviders = null } = {}) {
   if (!userId) return []
-  return getDb()
+  const rows = getDb()
     .prepare('SELECT * FROM model_providers WHERE user_id = ? ORDER BY is_default DESC, label, provider_key')
     .all(userId)
-    .map((row) => mapRow(row, { includeSecrets }))
+  const filtered = excludeSettingsProviders
+    ? rows.filter((row) => !findSettingsProviderId(excludeSettingsProviders, row.provider_key))
+    : rows
+  return filtered.map((row) => mapRow(row, { includeSecrets }))
 }
 
 export function getModelProvider({ userId, id, includeSecrets = false } = {}) {
@@ -495,8 +503,31 @@ export function deleteModelProvider({ userId, id } = {}) {
 
 export function buildUserModelEnv({ userId, env = process.env } = {}) {
   if (!userId) return env
-  const providers = listModelProviders({ userId, includeSecrets: true }).filter((provider) => provider.enabled)
-  if (!providers.length) return env
+  const rawRows = getDb()
+    .prepare('SELECT * FROM model_providers WHERE user_id = ? AND enabled = 1 ORDER BY is_default DESC, label, provider_key')
+    .all(userId)
+  if (!rawRows.length) return env
+  const settingsProviders = providersFromSettings(readSettings(env))
+  // Providers actively managed in settings.yaml + .credentials.yaml own their
+  // runtime config and credentials; skip decrypting shadowed legacy SQLite rows
+  // (avoiding cold vault ACL overhead) while keeping UUID -> key bindings intact.
+  const runtimeBindings = serializeModelProviderRuntimeBindings(rawRows.map((row) => ({
+    id: row.id,
+    key: findSettingsProviderId(settingsProviders, row.provider_key) || row.provider_key,
+  })))
+  const activeRows = rawRows.filter((row) => !findSettingsProviderId(settingsProviders, row.provider_key))
+  if (!activeRows.length) {
+    const preferredRow = rawRows.find((row) => row.is_default) || rawRows[0]
+    const matchedSettingsId = preferredRow ? findSettingsProviderId(settingsProviders, preferredRow.provider_key) : null
+    const settingsEntry = matchedSettingsId ? settingsProviders?.[matchedSettingsId] : null
+    const settingsBaseUrl = String(settingsEntry?.baseURL || settingsEntry?.baseUrl || preferredRow?.base_url || '').trim()
+    return {
+      ...env,
+      ...(!env.MODEL_BASE_URL && settingsBaseUrl ? { MODEL_BASE_URL: settingsBaseUrl } : {}),
+      [MODEL_PROVIDER_RUNTIME_BINDINGS_ENV]: runtimeBindings,
+    }
+  }
+  const providers = activeRows.map((row) => mapRow(row, { includeSecrets: true }))
   const envIds = String(env.MODEL_PROVIDERS || '').split(',').map((item) => item.trim()).filter(Boolean)
   for (const provider of providers) {
     const conflict = envIds.find((environmentKey) => (
@@ -527,7 +558,7 @@ export function buildUserModelEnv({ userId, env = process.env } = {}) {
     return !ownerPrefix || !databasePrefixes.has(ownerPrefix)
   }))
   next.MODEL_PROVIDERS = [...new Set([...providers.map((provider) => provider.key), ...envIds])].join(',')
-  next[MODEL_PROVIDER_RUNTIME_BINDINGS_ENV] = serializeModelProviderRuntimeBindings(providers)
+  next[MODEL_PROVIDER_RUNTIME_BINDINGS_ENV] = runtimeBindings
   for (const provider of providers) {
     const prefix = envPrefix(provider.key)
     next[`${prefix}_LABEL`] = provider.label

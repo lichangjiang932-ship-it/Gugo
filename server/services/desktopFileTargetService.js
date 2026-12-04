@@ -4,7 +4,7 @@ import { desktopFileError, desktopFileOpenPolicy, normalizeDesktopFileReference 
 import { desktopFileStatFingerprint, signDesktopFileMessage, verifyDesktopFileMessage } from '../utils/desktopFileProtocol.js'
 import { getArtifactDir, isSafeArtifactFilename } from './artifactStorage.js'
 import { resolveOwnedArtifactByFilename } from './artifactDelivery.js'
-import { getRetainedLocalFile, getVerifiedLocalFile } from './verifiedLocalFileService.js'
+import { getReferencedLocalFile, getRetainedLocalFile, getVerifiedLocalFile } from './verifiedLocalFileService.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
 
 const TARGET_ERROR_STATUS = {
@@ -49,7 +49,9 @@ export function resolveDesktopFileTarget({ userId, request, secret, now = Date.n
     if (!['open', 'reveal'].includes(message.action)) throw desktopFileError('DESKTOP_FILE_ACTION_INVALID')
     const reference = normalizeDesktopFileReference(message.reference)
     const receiptFile = reference.kind === 'artifact' ? null
-      : (reference.kind === 'retained' ? getRetainedLocalFile : getVerifiedLocalFile)({ ...reference, userId })
+      : (reference.kind === 'retained'
+          ? getRetainedLocalFile
+          : reference.kind === 'referenced' ? getReferencedLocalFile : getVerifiedLocalFile)({ ...reference, userId })
     const fullPath = receiptFile ? receiptFile.fullPath : resolveManagedTarget(reference, userId)
     const canonicalPath = fs.realpathSync(fullPath)
     // The app's own kept copy lives in the artifact store, not an authorized folder.

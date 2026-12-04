@@ -102,7 +102,7 @@ test('mid-session goal tools extend the cached tool prefix instead of splitting 
   const goalToolContextForTurn = () => ({
     active: true,
     planId: 'plan-1',
-    toolSpecs: ['goal_plan_rewrite', 'goal_plan_status', 'goal_step_update']
+    toolSpecs: [...GOAL_TOOL_NAMES]
       .map((name) => ({ type: 'function', function: { name, parameters: { type: 'object' } } })),
     promptBlock: 'plan',
   })

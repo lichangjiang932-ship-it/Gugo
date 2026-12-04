@@ -119,6 +119,7 @@ export async function runOfflineEvalCaseInWorker({
 } = {}) {
   const startedAt = Date.now()
   const worker = createWorker(WORKER_ENTRY, {
+    execArgv: [],
     workerData: {
       suiteId: suite.id,
       caseId: evalCase.id,

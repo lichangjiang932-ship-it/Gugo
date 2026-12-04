@@ -58,6 +58,13 @@ const retainedLocalFileSchema = z.object({
   relatedArtifactIds: z.array(z.string().min(1).max(160)).max(32).optional(),
 }).strict()
 const retainedLocalFilesSchema = z.array(retainedLocalFileSchema).max(64).optional()
+const referencedLocalFileSchema = z.object({
+  id: z.string().min(1).max(160),
+  path: z.string().min(1).max(32_768),
+  filename: z.string().min(1).max(1_024),
+  size: z.number().nonnegative().optional(),
+}).strict()
+const referencedLocalFilesSchema = z.array(referencedLocalFileSchema).max(64).optional()
 const managedAttachmentSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -183,6 +190,7 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     modelName: nullableText,
     attempt: z.number().int().positive().optional(),
     delayMs: z.number().int().nonnegative().optional(),
+    reason: z.string().max(120).optional(),
   }).strict(),
   'assistant.delta': z.object({
     text: z.string(), iteration: z.number().int().nonnegative().optional(), modelName: nullableText,
@@ -403,6 +411,7 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     text: z.string().optional(), artifactIds: z.array(z.string()).optional(), deliveryArtifactIds: z.array(z.string()).optional(), iterations: z.number().int().nonnegative().optional(),
     verifiedLocalFiles: verifiedLocalFilesSchema,
     retainedLocalFiles: retainedLocalFilesSchema,
+    referencedLocalFiles: referencedLocalFilesSchema,
     usage: jsonRecord.nullable().optional(),
     turnModelUsage: jsonRecord.nullable().optional(),
     estimatedPromptTokens: z.number().int().nonnegative().optional(),

@@ -164,3 +164,62 @@ test('evolution model runtime gives a durable UUID precedence over another Provi
   assert.equal(identity.runtimeProviderId, target.key)
   assert.equal(identity.configRevision, target.configRevision)
 })
+
+test('evolution model runtime yields shadowed legacy SQLite providers to settings.yaml credentials', async (t) => {
+  const { setCredential, upsertProvider } = await import('../server/llm/llmProviderService.js')
+  const gugoHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-evo-settings-'))
+  const prevHome = process.env.GUGO_HOME
+  process.env.GUGO_HOME = gugoHome
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.GUGO_HOME
+    else process.env.GUGO_HOME = prevHome
+    fs.rmSync(gugoHome, { recursive: true, force: true })
+  })
+
+  const calls = []
+  const freshServer = await startModelServer('settings-yaml-endpoint', calls)
+  t.after(() => new Promise((resolve) => freshServer.close(resolve)))
+
+  const { userId } = issueTestSession({ email: 'evolution-settings-owner@example.com' })
+  const legacy = upsertModelProvider({
+    userId,
+    provider: {
+      key: 'evo-gw',
+      label: 'Legacy Evo',
+      baseUrl: 'http://127.0.0.1:9/v1',
+      apiKey: 'sk-old-evo-key',
+      models: ['evo-model'],
+      defaultModel: 'evo-model',
+      enabled: true,
+    },
+  })
+  upsertProvider({
+    id: 'evo-gw',
+    displayName: 'Fresh Evo',
+    api: 'openai-completions',
+    baseURL: `http://127.0.0.1:${freshServer.address().port}/v1`,
+    models: ['evo-model'],
+    custom: true,
+  }, process.env)
+  setCredential('evo-gw', 'sk-fresh-evo-key', process.env)
+
+  const identity = resolveEvolutionModelIdentity({
+    userId,
+    providerId: legacy.id,
+    modelName: 'evo-model',
+  })
+  assert.equal(identity.source, 'environment')
+  assert.equal(identity.runtimeProviderId, 'evo-gw')
+
+  const response = await callEvolutionBackgroundModel({
+    messages: [{ role: 'user', content: 'ping' }],
+    userId,
+    providerId: identity.providerId,
+    runtimeProviderId: identity.runtimeProviderId,
+    runtimeEnv: identity.runtimeEnv,
+    modelName: identity.modelName,
+  })
+  assert.equal(response.content, 'settings-yaml-endpoint')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].authorization, 'Bearer sk-fresh-evo-key')
+})

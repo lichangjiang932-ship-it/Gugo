@@ -27,7 +27,7 @@ export function normalizeDesktopFileReference(value) {
   if (value.kind === 'artifact' && opaqueId(value.filename)) {
     return { kind: 'artifact', filename: value.filename }
   }
-  if (['verified', 'retained'].includes(value.kind) && opaqueId(value.fileId) && opaqueId(value.turnId)
+  if (['verified', 'retained', 'referenced'].includes(value.kind) && opaqueId(value.fileId) && opaqueId(value.turnId)
     && (!value.sessionId || opaqueId(value.sessionId))) {
     return {
       kind: value.kind, fileId: value.fileId, turnId: value.turnId,
@@ -42,7 +42,7 @@ export function desktopFileReferenceFromUrl(value, origin) {
     const url = new URL(String(value || ''), origin)
     if (!['http:', 'https:'].includes(url.protocol) || url.origin !== new URL(origin).origin
       || url.username || url.password) return null
-    const receipt = url.pathname.match(/^\/api\/local-files\/(verified|retained)\/([^/]+)$/u)
+    const receipt = url.pathname.match(/^\/api\/local-files\/(verified|retained|referenced)\/([^/]+)$/u)
     if (receipt) {
       if (url.searchParams.getAll('turnId').length !== 1 || url.searchParams.getAll('sessionId').length > 1) return null
       return normalizeDesktopFileReference({

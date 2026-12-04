@@ -1,5 +1,12 @@
 import { activeKey } from './turnEnginePolicy.js'
 
+function deferExecutionTick() {
+  return new Promise((resolve) => {
+    if (typeof setImmediate === 'function') setImmediate(resolve)
+    else setTimeout(resolve, 0)
+  })
+}
+
 export function createTurnSchedulingRuntime({
   active,
   scheduling,
@@ -42,7 +49,7 @@ export function createTurnSchedulingRuntime({
         emitter: context.emitter,
       }
       active.set(key, entry)
-      entry.promise = Promise.resolve()
+      entry.promise = deferExecutionTick()
         .then(() => runWithProjectDirectory({
           userId: context.userId,
           projectDirectory: context.projectDirectory,

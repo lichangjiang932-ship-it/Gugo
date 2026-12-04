@@ -357,3 +357,46 @@ test('audio transcription cancels a chunked JSON response above its limit', asyn
   assert.equal(chunksSent, 3)
   assert.equal(cancelled, true)
 })
+
+test('media model service resolves settings.yaml providers and updated credentials over stale SQLite rows', async () => {
+  const fs = await import('node:fs')
+  const { setCredential, upsertProvider } = await import('../server/llm/llmProviderService.js')
+  const gugoHome = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-media-settings-'))
+  const prevHome = process.env.GUGO_HOME
+  process.env.GUGO_HOME = gugoHome
+  try {
+    const { userId } = issueTestSession()
+    const oldKey = ['sk', 'old', 'exhausted'].join('-')
+    const freshKey = ['sk', 'fresh', 'media', 'key'].join('-')
+    upsertModelProvider({
+      userId,
+      provider: {
+        key: 'media-yaml', label: 'Legacy Media', baseUrl: 'https://legacy-media.example/v1',
+        models: ['img-v1'], defaultModel: 'img-v1', apiKey: oldKey,
+      },
+    })
+    upsertProvider({
+      id: 'media-yaml',
+      displayName: 'Updated Media',
+      api: 'openai-completions',
+      baseURL: 'https://fresh-media.example/v1',
+      models: ['img-v2'],
+      custom: true,
+    }, process.env)
+    setCredential('media-yaml', freshKey, process.env)
+
+    const seen = []
+    const fetchImpl = async (url, init) => {
+      seen.push({ url: String(url), auth: init.headers.Authorization })
+      return new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('png').toString('base64') }] }), { status: 200 })
+    }
+    const image = await generateImage({ userId, providerKey: 'media-yaml', model: 'img-v2', prompt: 'hello', fetchImpl })
+    assert.equal(image.buffer.toString(), 'png')
+    assert.equal(seen[0].url, 'https://fresh-media.example/v1/images/generations')
+    assert.equal(seen[0].auth, `Bearer ${freshKey}`)
+  } finally {
+    if (prevHome === undefined) delete process.env.GUGO_HOME
+    else process.env.GUGO_HOME = prevHome
+    fs.rmSync(gugoHome, { recursive: true, force: true })
+  }
+})

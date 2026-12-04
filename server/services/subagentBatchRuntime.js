@@ -20,6 +20,7 @@ import {
 } from './subagentRuntimePolicy.js'
 import { boundedRecoveryId } from './subagentRunState.js'
 import { subagentTasks, subagentTaskType } from '../utils/subagentTaskPolicy.js'
+import { normalizeSubagentIsolation, normalizeSubagentMaxTurns } from './subagentWorktreeIsolation.js'
 
 let runSubagentImpl = null
 
@@ -57,13 +58,191 @@ function normalizeSubagentTasks(request = {}) {
     const rawConfigRevision = task?.modelConfigRevision ?? task?.model_config_revision
       ?? request?.modelConfigRevision ?? request?.model_config_revision
     const modelConfigRevision = Number(rawConfigRevision)
+    const maxTurns = normalizeSubagentMaxTurns(
+      task?.max_turns ?? task?.maxTurns ?? request?.max_turns ?? request?.maxTurns,
+    )
+    const isolation = normalizeSubagentIsolation(task?.isolation ?? request?.isolation ?? 'inherit')
     return {
       type, prompt, description, role, agentId, skillIds, skillDefinitions, modelName,
       modelProviderId,
       modelConfigRevision: Number.isInteger(modelConfigRevision) && modelConfigRevision > 0
         ? modelConfigRevision
         : null,
+      maxTurns,
+      isolation,
     }
+  })
+}
+
+const MAX_RECORDED_SUBAGENT_STEPS = 24
+
+function extractSubagentStepTarget(args) {
+  if (!args || typeof args !== 'object') return ''
+  const raw = args.path || args.filePath || args.file || args.command || args.query || args.url || args.pattern || ''
+  return String(raw || '').trim().replace(/\s+/g, ' ').slice(0, 100)
+}
+
+function emitSubagentProgress(onProgress, event) {
+  if (typeof onProgress !== 'function') return
+  try {
+    onProgress(event)
+  } catch {
+    /* live subagent progress is best-effort */
+  }
+}
+
+function createMemberProgressHandler({ index, task, total, onProgress, steps }) {
+  return (event) => {
+    if (!event || typeof event !== 'object') return
+    const at = Date.now()
+    if (event.type === 'model_request') {
+      emitSubagentProgress(onProgress, {
+        kind: 'model_request',
+        index,
+        total,
+        iteration: Number(event.iteration) || 0,
+        at,
+      })
+      return
+    }
+    if (event.type === 'tool_start') {
+      const name = String(event.name || '').trim()
+      const target = extractSubagentStepTarget(event.args)
+      const toolCallId = String(event.toolCallId || `step-${steps.length + 1}`)
+      if (name && steps.length < MAX_RECORDED_SUBAGENT_STEPS) {
+        steps.push({ toolCallId, name, target, status: 'running', ok: null })
+      }
+      emitSubagentProgress(onProgress, {
+        kind: 'tool_start',
+        index,
+        total,
+        type: task.type,
+        toolCallId,
+        name,
+        target,
+        at,
+      })
+      return
+    }
+    if (event.type === 'tool_result') {
+      const toolCallId = String(event.toolCallId || '')
+      const ok = event.ok !== false
+      const matched = [...steps].reverse().find((step) => (
+        (toolCallId && step.toolCallId === toolCallId)
+        || (step.name === event.name && step.status === 'running')
+      ))
+      if (matched) {
+        matched.status = ok ? 'success' : 'error'
+        matched.ok = ok
+      }
+      emitSubagentProgress(onProgress, {
+        kind: 'tool_result',
+        index,
+        total,
+        toolCallId,
+        name: String(event.name || '').trim(),
+        ok,
+        at,
+      })
+    }
+  }
+}
+
+function formatSettledSubagentRun(result, task, { durationMs, steps }) {
+  if (result.status === 'fulfilled') {
+    return {
+      ok: result.value.status === 'completed',
+      id: result.value.id,
+      type: task.type,
+      description: task.description,
+      status: result.value.status,
+      durationMs,
+      steps,
+      result: result.value.resultText,
+      ...(result.value.worktree ? { worktree: result.value.worktree } : {}),
+    }
+  }
+  const recovery = result.reason?.recoveryKind === SUBAGENT_SIDE_EFFECT_RECOVERY_KIND
+    && result.reason?.requiresUserVerification === true
+    ? {
+        runId: boundedRecoveryId(result.reason.runId),
+        toolCallId: boundedRecoveryId(result.reason.toolCallId),
+        requiresUserVerification: true,
+        recoveryKind: SUBAGENT_SIDE_EFFECT_RECOVERY_KIND,
+      }
+    : null
+  return {
+    ok: false,
+    ...(recovery?.runId ? { id: recovery.runId } : {}),
+    type: task.type,
+    description: task.description,
+    status: recovery ? SUBAGENT_NEEDS_VERIFICATION : 'failed',
+    durationMs,
+    steps,
+    error: recovery
+      ? 'Subagent side-effect outcome requires manual verification before explicit resume.'
+      : result.reason?.message || String(result.reason),
+    ...(recovery || {}),
+  }
+}
+
+function executeBatchMember({
+  task, index, total, team, shared, steps, onDuration, onProgress,
+}) {
+  const startedAt = Date.now()
+  emitSubagentProgress(onProgress, {
+    kind: 'member_start',
+    index,
+    total,
+    type: task.type,
+    role: task.role,
+    description: task.description,
+    at: startedAt,
+  })
+  const handleProgress = createMemberProgressHandler({ index, task, total, onProgress, steps })
+  return Promise.resolve().then(() => runSubagentImpl({
+    ...shared,
+    type: task.type,
+    prompt: task.prompt,
+    description: task.description,
+    agentId: task.agentId,
+    skillIds: task.skillIds,
+    skillDefinitions: task.skillDefinitions,
+    modelName: task.modelName,
+    modelProviderId: task.modelProviderId,
+    modelConfigRevision: task.modelConfigRevision,
+    maxTurns: task.maxTurns,
+    isolation: task.isolation,
+    team: { ...team, role: task.role, memberIndex: index },
+    onProgress: handleProgress,
+  })).then((value) => {
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    onDuration(durationMs)
+    emitSubagentProgress(onProgress, {
+      kind: 'member_done',
+      index,
+      total,
+      status: value?.status || 'completed',
+      ok: value?.status === 'completed',
+      durationMs,
+      stepCount: steps.length,
+      at: Date.now(),
+    })
+    return value
+  }, (error) => {
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    onDuration(durationMs)
+    emitSubagentProgress(onProgress, {
+      kind: 'member_done',
+      index,
+      total,
+      status: error?.name === 'AbortError' ? 'interrupted' : 'failed',
+      ok: false,
+      durationMs,
+      stepCount: steps.length,
+      at: Date.now(),
+    })
+    throw error
   })
 }
 
@@ -86,6 +265,7 @@ export async function runSubagentBatch({
   persistencePort = null,
   resolveModelBinding = resolveSubagentModelBinding,
   invokeSubagentProvider = invokeRuntimeSubagentProvider,
+  onProgress = null,
 } = {}) {
   if (!userId) throw new Error('userId is required')
   if (depth >= MAX_SUBAGENT_DEPTH) {
@@ -103,27 +283,15 @@ export async function runSubagentBatch({
     mode: tasks.length > 1 ? 'swarm' : 'solo',
     size: tasks.length,
   }
-  const effectiveBudget = budget || createJobBudget({ ...SUBAGENT_BUDGET })
-  const effectiveApprovalContext = approvalContext || createSubagentApprovalContext()
-  const settled = await Promise.allSettled(tasks.map((task) => runSubagentImpl({
+  const shared = {
     userId,
     locale,
-    type: task.type,
-    prompt: task.prompt,
-    description: task.description,
-    agentId: task.agentId,
-    skillIds: task.skillIds,
-    skillDefinitions: task.skillDefinitions,
-    modelName: task.modelName,
-    modelProviderId: task.modelProviderId,
-    modelConfigRevision: task.modelConfigRevision,
-    team: { ...team, role: task.role, memberIndex: tasks.indexOf(task) },
     parentSessionId,
     parentMessageId,
     depth: depth + 1,
     signal,
-    budget: effectiveBudget,
-    approvalContext: effectiveApprovalContext,
+    budget: budget || createJobBudget({ ...SUBAGENT_BUDGET }),
+    approvalContext: approvalContext || createSubagentApprovalContext(),
     approveTool,
     callModel,
     executeTool,
@@ -133,38 +301,36 @@ export async function runSubagentBatch({
     persistencePort,
     resolveModelBinding,
     invokeSubagentProvider,
-  })))
-  const runs = settled.map((result, index) => result.status === 'fulfilled'
-    ? {
-        ok: result.value.status === 'completed',
-        id: result.value.id,
-        type: tasks[index].type,
-        description: tasks[index].description,
-        status: result.value.status,
-        result: result.value.resultText,
-      }
-    : (() => {
-        const recovery = result.reason?.recoveryKind === SUBAGENT_SIDE_EFFECT_RECOVERY_KIND
-          && result.reason?.requiresUserVerification === true
-          ? {
-              runId: boundedRecoveryId(result.reason.runId),
-              toolCallId: boundedRecoveryId(result.reason.toolCallId),
-              requiresUserVerification: true,
-              recoveryKind: SUBAGENT_SIDE_EFFECT_RECOVERY_KIND,
-            }
-          : null
-        return {
-          ok: false,
-          ...(recovery?.runId ? { id: recovery.runId } : {}),
-          type: tasks[index].type,
-          description: tasks[index].description,
-          status: recovery ? SUBAGENT_NEEDS_VERIFICATION : 'failed',
-          error: recovery
-            ? 'Subagent side-effect outcome requires manual verification before explicit resume.'
-            : result.reason?.message || String(result.reason),
-          ...(recovery || {}),
-        }
-      })())
+  }
+  const memberSteps = tasks.map(() => [])
+  const memberDurations = tasks.map(() => 0)
+  // Read-only subagents (explore/plan) and worktree-isolated subagents run in
+  // parallel safely. Multiple mutating `general` subagents sharing the parent
+  // workspace are serialized to prevent concurrent file write corruption.
+  let sharedWriterQueue = Promise.resolve()
+  const runMember = (task, index) => {
+    const start = () => executeBatchMember({
+      task,
+      index,
+      total: tasks.length,
+      team,
+      shared,
+      steps: memberSteps[index],
+      onDuration: (durationMs) => { memberDurations[index] = durationMs },
+      onProgress,
+    })
+    if (task.type === 'general' && task.isolation !== 'worktree') {
+      const next = sharedWriterQueue.then(start, start)
+      sharedWriterQueue = next.catch(() => {})
+      return next
+    }
+    return start()
+  }
+  const settled = await Promise.allSettled(tasks.map((task, index) => runMember(task, index)))
+  const runs = settled.map((result, index) => formatSettledSubagentRun(result, tasks[index], {
+    durationMs: memberDurations[index],
+    steps: memberSteps[index],
+  }))
   return {
     ok: runs.some((run) => run.ok),
     parallel: tasks.length > 1,

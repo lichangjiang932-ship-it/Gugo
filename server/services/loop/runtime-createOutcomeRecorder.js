@@ -4,70 +4,12 @@ import { recordMutationVerificationRecoveryOutcome } from './mutationVerificatio
 import { recordVerificationObservations } from './runtime-recordVerificationObservations.js'
 import { recordPdfLayoutMutation } from './runtime-pdfLayoutCompletion.js'
 import { recordMutationEvidence } from './runtime-recordMutationEvidence.js'
+import { recordExternalAppEvidence } from './externalAppEvidence.js'
 import { artifactPreviewIdentity } from '../artifactPreviewIdentity.js'
 import { trackPolicyBlockedArtifactRejection } from './artifactFormatRejections.js'
+import { resolveArtifactToolForSkillId } from '../../../shared/artifactIntent.js'
 import { toolStopBoundary } from './runtimeToolStop.js'
-
-function toolSearchScore(spec, query) {
-  const name = String(spec?.function?.name || '').trim().toLowerCase()
-  const description = String(spec?.function?.description || '').trim().toLowerCase()
-  const normalizedQuery = String(query || '').trim().toLowerCase()
-  if (!name || !normalizedQuery) return 0
-  const compactQuery = normalizedQuery.replace(/[\s-]+/gu, '_')
-  let score = name === compactQuery ? 100 : name.includes(compactQuery) ? 50 : 0
-  const terms = [...new Set(normalizedQuery.match(/[\p{L}\p{N}_-]+/gu) || [])]
-  for (const term of terms) {
-    if (term.length < 2) continue
-    if (name.includes(term)) score += 12
-    else if (description.includes(term)) score += 3
-  }
-  return score
-}
-
-function activateSearchedTools(s, outcome, executedCall) {
-  if (executedCall?.name !== 'search_tools' || outcome.result?.ok !== true) return
-  const { VERIFICATION_TOOLS, isCommandExecutionTool, isFileArtifactTool,
-    replaceRuntimeCapabilityBlock, toolNameFromSpec } = s.d
-  const query = String(executedCall.args?.query || '').trim()
-  const limit = Math.max(1, Math.min(20, Math.floor(Number(executedCall.args?.limit) || 8)))
-  const activeNames = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
-  const matches = s.eligibleFallbackToolSpecs
-    .map((spec) => ({ spec, name: toolNameFromSpec(spec), score: toolSearchScore(spec, query) }))
-    .filter(({ name, score }) => name && name !== 'search_tools' && score > 0
-      && (!isFileArtifactTool(name) || s.authorizedArtifactTools.has(name)))
-    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name, 'en'))
-    .slice(0, limit)
-  const activated = []
-  for (const { spec, name } of matches) {
-    if (activeNames.has(name)) continue
-    s.activeToolSpecs.push(spec)
-    activeNames.add(name)
-    activated.push(name)
-    s.dynamicallyMountedToolNames.add(name)
-  }
-  outcome.result = {
-    ok: true,
-    query,
-    matches: matches.map(({ spec, name }) => ({
-      name,
-      description: String(spec?.function?.description || '').trim().slice(0, 500),
-      activated: activeNames.has(name),
-    })),
-    activatedToolNames: activated,
-  }
-  if (!activated.length) return
-  s.convo = replaceRuntimeCapabilityBlock(s.convo, {
-    toolSpecs: s.activeToolSpecs,
-    approvalMode: s.approvalMode,
-    ...s.outputDirectoryContext,
-  })
-  s.availableVerificationToolNames = s.activeToolSpecs.map(toolNameFromSpec)
-    .filter((name) => VERIFICATION_TOOLS.has(name) || isCommandExecutionTool(name))
-  s.iteration.deferredPostBatchMessages.push({
-    role: 'system',
-    content: `[AUTHORIZED TOOL SEARCH RESULT] The host activated these already-authorized tools for the next response: ${activated.join(', ')}. Use only the supplied schemas and continue the original task; activation does not grant approval for execution.`,
-  })
-}
+import { activateSearchedTools } from './toolSearchActivation.js'
 
 function activateRequestedSkill(s, outcome, executedCall) {
   if (executedCall?.name !== 'load_skill' || outcome.result?.ok !== true) return
@@ -110,11 +52,34 @@ function activateRequestedSkill(s, outcome, executedCall) {
   s.loadedSkillIds.add(activation.skillId)
   s.dynamicallyLoadedSkillIds.add(activation.skillId)
   s.job = { ...s.job, skillIds: [...s.loadedSkillIds] }
+  const { toolNameFromSpec } = s.d
+  const activeNames = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
+  const skillActivatedTools = []
+  const mountFromFallback = (targetName) => {
+    if (!targetName || activeNames.has(targetName)) return
+    const spec = (Array.isArray(s.eligibleFallbackToolSpecs) ? s.eligibleFallbackToolSpecs : [])
+      .find((item) => toolNameFromSpec(item) === targetName)
+    if (!spec) return
+    s.activeToolSpecs.push(spec)
+    activeNames.add(targetName)
+    s.dynamicallyMountedToolNames.add(targetName)
+    skillActivatedTools.push(targetName)
+  }
+  if (String(activation.promptBlock || '').includes('read_skill_resource')) {
+    mountFromFallback('read_skill_resource')
+  }
+  const skillArtifactTool = resolveArtifactToolForSkillId(activation.skillId)
+  if (skillArtifactTool && s.artifactDeliveryStep) {
+    s.authorizedArtifactTools.add(skillArtifactTool)
+    s.stepArtifactTools.add(skillArtifactTool)
+    mountFromFallback(skillArtifactTool)
+  }
   outcome.result = {
     ok: true,
     skillId: activation.skillId,
     name: activation.name,
     activated: true,
+    ...(skillActivatedTools.length > 0 ? { activatedToolNames: skillActivatedTools } : {}),
   }
   s.iteration.deferredPostBatchMessages.push({
     role: 'system',
@@ -369,6 +334,7 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
           || s.outputDirectoryContext?.projectDirectory || '',
         projectDirectories: s.verificationProjectDirectories,
         contentBinding: s.mutationContentBinding,
+        workspaceGitBaseline: s.workspaceGitBaseline || null,
       },
     )
     const clearedDeletion = clearVerifiedDeletionTargets(
@@ -435,6 +401,7 @@ function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
   const bundle = buildToolResultMessageBundle(outcome.call, visibleResult, {
     maxChars: i.toolResultMaxChars,
   })
+  if (bundle.compactResult) outcome.result = bundle.compactResult
   if (bundle.ephemeralMessages.length > 0 && outcome.result?.image?.data) {
     const compactImage = { ...outcome.result.image }
     delete compactImage.data
@@ -528,7 +495,7 @@ function recordNoProgressAndSignals(s, outcome, executedCall) {
   }
 }
 
-async function recordOutcome(s, outcome) {
+async function recordOutcome(s, outcome, { persist = true } = {}) {
   const i = s.iteration
   const { isSuccessfulToolResult } = s.d
   outcome.result = s.d.normalizeToolResult(outcome.result)
@@ -540,6 +507,7 @@ async function recordOutcome(s, outcome) {
   activateSearchedTools(s, outcome, executedCall)
   activateRequestedSkill(s, outcome, executedCall)
   const succeeded = isSuccessfulToolResult(outcome.result)
+  recordExternalAppEvidence(s, executedCall, outcome.result)
   await publishLocalArtifacts(s, outcome, executedCall, succeeded)
   const execution = recordExecutionProgress(s, outcome, executedCall, succeeded)
   recordDynamicFailureRecovery(s, outcome, executedCall, succeeded)
@@ -558,17 +526,20 @@ async function recordOutcome(s, outcome) {
   recordMutationVerificationRecoveryOutcome(s, executedCall, outcome.result)
   appendToolOutcomeMessages(s, outcome, executedCall, succeeded)
   recordNoProgressAndSignals(s, outcome, executedCall)
+  const shouldPersist = persist
+    || outcome.result?.formatValidationPolicyBlocked === true
+    || Boolean(i.noProgressCode)
   await i.markCall(outcome.call, {
     checkpointStatus: 'completed',
     checkpointResult: outcome.result,
     checkpointArtifactId: outcome.artifactId || null,
-  })
+  }, { persist: shouldPersist })
   if (typeof s.onToolCompleted === 'function') await s.onToolCompleted(outcome)
   await s.emitToolProgress('tool_completed')
 }
 
 export async function createOutcomeRecorder(s) {
   assertRuntimeStage(s, 'create-outcome-recorder')
-  s.iteration.recordOutcome = (outcome) => recordOutcome(s, outcome)
+  s.iteration.recordOutcome = (outcome, options) => recordOutcome(s, outcome, options)
   return { kind: 'next' }
 }

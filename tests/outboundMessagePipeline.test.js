@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { buildModelProviderRequest } from '../server/adapters/modelProxy.js'
 import { prepareOutboundMessages } from '../server/adapters/outboundMessagePipeline.js'
+import { modelAssistantHistoryMessage } from '../server/services/loop/modelAssistantHistory.js'
 
 test('outbound pipeline clones input, removes display notices, and isolates provider sidecars', () => {
   const messages = [
@@ -143,4 +144,50 @@ test('OpenAI, Anthropic, and Gemini adapters share the outbound privacy boundary
     }
   }
   assert.deepEqual(messages, original)
+})
+
+test('active thinking-mode continuation turns keep reasoning_content on no-tool assistant messages', () => {
+  const firstStep = {
+    role: 'assistant',
+    content: null,
+    reasoning_content: 'Step 1 thinking before reading file.',
+    tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.js"}' } }],
+  }
+  const continuationWithThought = modelAssistantHistoryMessage('Draft answer', {
+    reasoning: 'Step 2 thinking before continuation gate.',
+  })
+  const continuationWithoutThought = modelAssistantHistoryMessage('Second draft', {})
+  assert.equal(continuationWithThought.reasoning_content, 'Step 2 thinking before continuation gate.')
+  assert.equal('reasoning_content' in continuationWithoutThought, false)
+
+  const prepared = prepareOutboundMessages({
+    messages: [
+      { role: 'user', content: 'Fix a.js' },
+      firstStep,
+      { role: 'tool', tool_call_id: 'c1', name: 'read_file', content: '{"ok":true}' },
+      continuationWithThought,
+      { role: 'system', content: 'Continue and verify.' },
+      continuationWithoutThought,
+      { role: 'system', content: 'Continue again.' },
+    ],
+    providerKind: 'openai-compatible',
+    retainReasoning: true,
+  })
+  const assistants = prepared.filter((m) => m.role === 'assistant')
+  assert.equal(assistants.length, 3)
+  assert.equal(assistants[0].reasoning_content, 'Step 1 thinking before reading file.')
+  assert.equal(assistants[1].reasoning_content, 'Step 2 thinking before continuation gate.')
+  assert.equal(assistants[2].reasoning_content, '')
+
+  // Non-thinking turns must not inject empty reasoning_content residue.
+  const nonThinking = prepareOutboundMessages({
+    messages: [
+      { role: 'user', content: 'Fix a.js' },
+      { role: 'assistant', content: 'Draft answer' },
+      { role: 'system', content: 'Continue.' },
+    ],
+    providerKind: 'openai-compatible',
+    retainReasoning: true,
+  })
+  assert.equal('reasoning_content' in nonThinking[1], false)
 })

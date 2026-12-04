@@ -11,8 +11,8 @@ import { enqueueAgentEventOutboxInDb } from './agentEventOutboxStore.js'
 import { saveTurnCheckpoint } from './turnCheckpointStore.js'
 import { replayTurnEventWriteFailure as replayStoredTurnEventWriteFailure } from './turnEventWriteFailureStore.js'
 import {
-  canonicalCheckpointState,
   failureAllowsAttempt,
+  serializeCheckpointState,
   storedTurnEventIsTerminal,
   turnCompletionInvalid,
 } from './turnEventValidation.js'
@@ -287,7 +287,8 @@ function normalizeAppendEntry({ userId, event, checkpointState = null } = {}) {
   return {
     userId,
     value,
-    checkpointState: checkpointState === null ? null : canonicalCheckpointState(checkpointState),
+    checkpointState,
+    checkpointStateJson: checkpointState === null ? null : serializeCheckpointState(checkpointState),
     payloadJson: JSON.stringify(value.payload),
   }
 }
@@ -325,7 +326,7 @@ export function appendTurnEventsInTransaction(entries = [], db, {
   const insertedEvents = []
 
   for (const entry of normalized) {
-      const { userId, value, checkpointState, payloadJson } = entry
+      const { userId, value, checkpointState, checkpointStateJson, payloadJson } = entry
       if (!ownsSession.get(userId, value.sessionId)) throw new Error('session not found')
       const existing = readEvent.get(userId, value.sessionId, value.turnId, value.sequence)
       if (existing) {
@@ -337,11 +338,14 @@ export function appendTurnEventsInTransaction(entries = [], db, {
       }
       if (checkpointState !== null) {
         const checkpoint = readCheckpoint.get(userId, value.sessionId, value.turnId)
-        let storedState = null
-        try { storedState = checkpoint?.state_json ? JSON.parse(checkpoint.state_json) : null } catch { /* conflict below */ }
-        const expectedState = { ...checkpointState, checkpointVersion: 1 }
-        if (checkpoint?.event_sequence !== value.sequence
-          || !isDeepStrictEqual(storedState, expectedState)) {
+        let matches = checkpoint?.event_sequence === value.sequence
+          && checkpoint?.state_json === checkpointStateJson
+        if (!matches && checkpoint?.event_sequence === value.sequence && checkpoint?.state_json) {
+          try {
+            matches = isDeepStrictEqual(JSON.parse(checkpoint.state_json), JSON.parse(checkpointStateJson))
+          } catch { /* conflict below */ }
+        }
+        if (!matches) {
           throw turnCheckpointIdentityConflict()
         }
       }
@@ -407,6 +411,7 @@ export function appendTurnEventsInTransaction(entries = [], db, {
           turnId: value.turnId,
           eventSequence: value.sequence,
           state: checkpointState,
+          stateJson: checkpointStateJson,
           now: value.createdAt,
         }, db)
         if (!checkpoint?.state) {

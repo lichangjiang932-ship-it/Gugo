@@ -88,6 +88,8 @@ export class TurnEngine {
     readRuntimePlugins = () => [],
     readRuntimePluginStates = listRuntimePluginStates,
     resolveToolImplementationRevisions = resolveCurrentToolImplementationRevisions,
+      autoRecoverModelStreamTimeouts = 0,
+      autoRecoverModelStreamRetryDelayMs = 1_500,
       env = process.env,
     } = options
     const {
@@ -140,6 +142,8 @@ export class TurnEngine {
       readModelRequestResolution: persistenceDeps.readModelRequestResolution,
       commitPendingModelRequest: persistenceDeps.commitPendingModelRequest,
       supportsAtomicCheckpointState: persistenceDeps.supportsAtomicCheckpointState === true,
+      autoRecoverModelStreamTimeouts,
+      autoRecoverModelStreamRetryDelayMs,
     }
     this.active = new Map()
     this.scheduling = new Set()

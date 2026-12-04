@@ -160,3 +160,46 @@ test('independent reviewer can veto a worker pass in the default job executor', 
   assert.equal(result.acceptance.reviewer.reviewerModel, 'reviewer-model')
   assert.equal(result.error, 'no reproducible evidence')
 })
+
+test('distinct-model independent review is auto-enabled by default when another chat model exists, and supports opt-out', async () => {
+  let calledModel = null
+  const reviewer = createTaskReviewer({
+    reviewerModelName: '',
+    availableModels: ['whisper-large', 'worker-model', 'independent-chat-v2'],
+    runReviewerModel: async ({ modelName }) => {
+      calledModel = modelName
+      return '<task_evaluation>{"verdict":"pass","summary":"verified independently","issues":[],"evidence":["npm test: pass"]}</task_evaluation>'
+    },
+  })
+  const acceptance = await reviewer(reviewInput())
+  assert.equal(calledModel, 'independent-chat-v2')
+  assert.equal(acceptance.verdict, 'pass')
+  assert.equal(acceptance.source, 'independent_reviewer')
+  assert.equal(acceptance.reviewer.independent, true)
+  assert.equal(acceptance.reviewer.mode, 'auto_distinct_model_review')
+  assert.equal(acceptance.reviewer.reviewerModel, 'independent-chat-v2')
+
+  const optedOut = createTaskReviewer({
+    reviewerModelName: '',
+    autoSelectDistinctModel: false,
+    availableModels: ['worker-model', 'independent-chat-v2'],
+    runReviewerModel: async () => {
+      throw new Error('must not run reviewer when opted out')
+    },
+  })
+  const fallbackAcceptance = await optedOut(reviewInput())
+  assert.equal(fallbackAcceptance.reviewer.independent, false)
+  assert.equal(fallbackAcceptance.reviewer.mode, 'reviewer_not_configured')
+
+  const failedAuto = createTaskReviewer({
+    reviewerModelName: '',
+    availableModels: ['worker-model', 'independent-chat-v2'],
+    runReviewerModel: async () => {
+      throw new Error('upstream 503')
+    },
+  })
+  const failedAcceptance = await failedAuto(reviewInput())
+  assert.equal(failedAcceptance.verdict, 'blocked')
+  assert.equal(failedAcceptance.reviewer.mode, 'reviewer_error')
+  assert.equal(failedAcceptance.reviewer.reviewerModel, 'independent-chat-v2')
+})

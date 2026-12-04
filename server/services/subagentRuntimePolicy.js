@@ -178,6 +178,10 @@ const READONLY_TOOL_SPECS = [
   getBuiltinSpec('fetch_url'),
   getBuiltinSpec('list_directory'),
   getBuiltinSpec('read_file'),
+  getBuiltinSpec('git_status'),
+  getBuiltinSpec('git_diff'),
+  getBuiltinSpec('git_log'),
+  getBuiltinSpec('git_blame'),
   // ★ M1:代码搜索三件套(全只读,适合 explore/plan)
   ...CODE_SEARCH_TOOL_SPECS,
   ...LSP_TOOL_SPECS,
@@ -221,10 +225,6 @@ const FULL_TOOL_SPECS = [
   getBuiltinSpec('run_command'),
   getBuiltinSpec('run_test'),
   getBuiltinSpec('run_project_check'),
-  getBuiltinSpec('git_status'),
-  getBuiltinSpec('git_diff'),
-  getBuiltinSpec('git_log'),
-  getBuiltinSpec('git_blame'),
   // ★ M2: Codex 风格多文件原子 patch
   ...APPLY_PATCH_TOOL_SPECS,
   getBuiltinSpec('Agent'),

@@ -41,21 +41,13 @@ test('every turn tells the model the response shape the interface parses', async
   assert.equal(contracts.length, 1, 'exactly one output-contract block reaches the model')
   const text = contracts[0].content
 
-  // The section labels, spelled the way the parser accepts them.
-  for (const label of ['【任务完成报告】', '【Thought】', '【Action】', '【Observation】']) {
-    assert.ok(text.includes(label), `the contract states ${label}`)
-  }
-  // The container marker, with the title the interface shows for it.
-  assert.ok(text.includes('<collapsible title="完整执行过程（点击展开）">'), 'the container is stated literally')
-  assert.ok(text.includes('</collapsible>'), 'the container is closed in the example')
-  // The rules the product owner asked for.
-  assert.match(text, /Never put intermediate logs/i)
-  assert.match(text, /no other tags or markup/i)
-  assert.match(text, /[Rr]epeat until the task is finished/, 'the ReAct loop is stated')
-  // The two the model actually missed when measured against real turns.
-  assert.match(text, /Always emit 【任务完成报告】/, 'the report is stated as mandatory')
-  assert.match(text, /Whenever you ran at least one tool, put those steps in the container/,
-    'the container is required whenever a tool ran')
+  assert.match(text, /Always emit 【任务完成报告】/u)
+  assert.match(text, /Optional evidence summary/u)
+  assert.match(text, /<collapsible title="完整执行过程（点击展开）">/u)
+  assert.match(text, /submitted.*not.*completed/iu)
+  assert.match(text, /target application or window/iu)
+  assert.doesNotMatch(text, /what you are thinking and why|Each round has exactly this shape/u)
+  assert.match(text, /Do not output internal reasoning/u)
 
   // It belongs to the stable prefix, not to the per-turn tail.
   const index = prepared.messages.indexOf(contracts[0])

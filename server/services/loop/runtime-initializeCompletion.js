@@ -1,9 +1,20 @@
+import { FINAL_ANSWER_EVIDENCE_REVIEW_MARKER } from './finalAnswerEvidenceReview.js'
+import { normalizeExternalAppLaunches } from './externalAppEvidence.js'
 import { createMutationContentBinding } from './mutationContentBinding.js'
 import { ARTIFACT_DELIVERY_INCOMPLETE_REASON } from '../turnTerminalProjection.js'
 import { restoreCompletionPolicyState } from './completionPolicy.js'
 import { restoreMutationVerificationRecovery } from './mutationVerificationRecovery.js'
 import { createRequestedMutationContract } from './requestedMutationContract.js'
 import { initializePdfLayoutCompletion } from './runtime-pdfLayoutCompletion.js'
+import { getTodoStatuses } from '../todoTracker.js'
+import {
+  captureWorkspaceGitBaseline,
+  restoreWorkspaceGitBaseline,
+} from './workspaceGitBaseline.js'
+import {
+  captureWorkspaceFsBaseline,
+  restoreWorkspaceFsBaseline,
+} from './workspaceFsBaseline.js'
 
 /** Restored completion-policy counters, memoized on the loop state when present. */
 function completionPolicyCounters(s) {
@@ -195,6 +206,25 @@ function initializeMutationVerification(s) {
   s.mutationVerificationRecovery = restoreMutationVerificationRecovery(
     s.restoredState?.completionGuards?.mutationVerificationRecovery,
   )
+  const baselineProjectRoot = s.verificationProjectDirectory
+    || s.executionScope?.projectDirectory
+    || s.outputDirectoryContext?.projectDirectory
+    || ''
+  const shouldCaptureWorkspaceBaseline = s.executeTool === s.d.executeServerTool
+    && (s.mutationExecutionRequested || s.requiresExecutionEvidence)
+  s.workspaceGitBaseline = Object.hasOwn(s.restoredState?.completionGuards || {}, 'workspaceGitBaseline')
+    ? restoreWorkspaceGitBaseline(s.restoredState.completionGuards.workspaceGitBaseline)
+    // The baseline only matters for turns using the real server executor that
+    // may mutate the workspace; skip synchronous git scans for chat/Q&A,
+    // read-only turns, and injected-executor offline evals.
+    : shouldCaptureWorkspaceBaseline
+      ? captureWorkspaceGitBaseline(baselineProjectRoot)
+      : null
+  s.workspaceFsBaseline = Object.hasOwn(s.restoredState?.completionGuards || {}, 'workspaceFsBaseline')
+    ? restoreWorkspaceFsBaseline(s.restoredState.completionGuards.workspaceFsBaseline)
+    : (shouldCaptureWorkspaceBaseline && !s.workspaceGitBaseline)
+      ? captureWorkspaceFsBaseline(baselineProjectRoot)
+      : null
   initializePdfLayoutCompletion(s)
   s.pdfLayoutVerificationRetries = restoredPolicies.pdfLayoutVerificationRetries || 0
 }
@@ -303,6 +333,7 @@ function installTaskVerification(s) {
   }
   s.taskVerificationRepair = restoreTaskVerificationRepair(
     s.restoredState?.completionGuards?.taskVerificationRepair,
+    s.loopPolicyMode === 'light' ? { maxFailures: 6 } : {},
   )
   s.hasPendingTaskVerificationRepair = () => hasPendingTaskVerificationRepair(s.taskVerificationRepair)
   s.taskVerificationRepairExhausted = () => taskVerificationRepairExhausted(s.taskVerificationRepair)
@@ -472,6 +503,8 @@ function installFinalAnswerEvidence(s) {
       : null
   }
   s.missingArtifactBlocker = () => missingArtifactBlocker(s.missingArtifactTools())
+  s.externalAppLaunches = normalizeExternalAppLaunches(s.restoredState?.completionGuards?.externalAppLaunches)
+  s.externalAppLaunchOverflow = s.restoredState?.completionGuards?.externalAppLaunchOverflow === true
   const restoredReview = s.restoredState?.completionGuards?.finalAnswerEvidenceReview
   const restoredEvidence = s.restoredState?.completionGuards?.finalAnswerToolEvidence
   s.finalAnswerToolEvidence = Array.isArray(restoredEvidence)
@@ -480,8 +513,9 @@ function installFinalAnswerEvidence(s) {
   s.finalAnswerEvidenceReview = /^[a-f0-9]{64}$/i.test(String(restoredReview?.digest || ''))
     ? { digest: String(restoredReview.digest), iteration: Math.max(0, Number(restoredReview.iteration) || 0) }
     : null
-  s.requiresFinalAnswerEvidenceReview = () => s.mutationExecutionObserved === true
-    || (s.hasCurrentDeliverableSelection() && s.deliveryArtifactIds.length > 0)
+  s.requiresFinalAnswerEvidenceReview = () => s.loopPolicyMode !== 'light'
+    && (s.mutationExecutionObserved === true
+      || (s.hasCurrentDeliverableSelection() && s.deliveryArtifactIds.length > 0))
   s.finalAnswerEvidenceSnapshot = () => buildFinalAnswerEvidenceSnapshot({
     objective: s.artifactAuthorizationText || s.job?.prompt || '',
     requiredArtifactTools: [...s.expectedArtifactTools],
@@ -517,6 +551,12 @@ function installFinalAnswerEvidence(s) {
     const snapshot = s.finalAnswerEvidenceSnapshot()
     const digest = finalAnswerEvidenceDigest(snapshot)
     s.finalAnswerEvidenceReview = { digest, iteration: s.iter }
+    // Supersede (not stack) earlier review snapshots: each tool batch changes the
+    // evidence digest, and re-appending the full HOST_EVIDENCE dump every
+    // iteration bloated context and busted the prompt cache.
+    s.convo = s.convo.filter((message) => !(message?.role === 'system'
+      && typeof message.content === 'string'
+      && message.content.startsWith(FINAL_ANSWER_EVIDENCE_REVIEW_MARKER)))
     s.convo.push({ role: 'system', content: buildFinalAnswerEvidenceReviewPrompt(snapshot, digest) })
     return true
   }
@@ -529,5 +569,10 @@ export async function initializeCompletion(s) {
   installTaskVerification(s)
   installCompletionPrompts(s)
   installFinalAnswerEvidence(s)
+  // Remember the session todo list as it stood at turn start so completion can
+  // tell whether this turn actually worked on a checklist (stale todos from an
+  // earlier turn must never block an unrelated answer).
+  s.todoBaselineSignature = JSON.stringify([...getTodoStatuses(s.job?.sessionId)])
+  s.openTodosReminded = false
   return { kind: 'next' }
 }

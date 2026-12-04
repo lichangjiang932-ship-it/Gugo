@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
 import { validateLocalHtmlDelivery } from './localHtmlDeliveryValidation.js'
 import {
+  getReferencedLocalFile,
   getRetainedLocalFile,
   getVerifiedLocalFile,
   localFileMimeType,
@@ -320,7 +321,7 @@ export async function createLocalHtmlPreviewSession({
 } = {}) {
   const getReceiptFile = receiptKind === 'retained'
     ? getRetainedLocalFile
-    : getVerifiedLocalFile
+    : receiptKind === 'referenced' ? getReferencedLocalFile : getVerifiedLocalFile
   const file = getReceiptFile({ userId, sessionId, turnId, fileId })
   if (!/^text\/html(?:;|$)/i.test(file.mimeType)) {
     throw serviceError('只有 HTML 文件可以创建网页预览', 400, 'LOCAL_HTML_PREVIEW_TYPE_REQUIRED')

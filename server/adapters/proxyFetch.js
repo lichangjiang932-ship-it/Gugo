@@ -43,6 +43,8 @@ function getProxyAgent(env = process.env) {
     httpProxy: httpProxy || undefined,
     httpsProxy: httpsProxy || undefined,
     noProxy,
+    headersTimeout: 0,
+    bodyTimeout: 0,
   })
   proxySignature = signature
   return proxyAgent

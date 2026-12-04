@@ -31,6 +31,7 @@ import { createJobRuntimeCore } from './runtimeCore.js'
 import { markJobAwaitingApproval, markJobRunningAgain } from './jobRuntimeLifecycle.js'
 import { readJobModelRequestRecoveryResolution } from './jobModelRequestRecoveryService.js'
 import { buildUserModelEnv } from './modelProviderStore.js'
+import { resolveEnvLoopPolicyMode } from '../utils/endpointProfile.js'
 import {
   createJobLoopModelBridge,
   runDefaultJobModel,
@@ -139,7 +140,13 @@ async function executeJobToolStep({
     job, step, selectedModel, modelEnv, runModelWithTools,
     readModelRequestResolution, reconcileModelRequest,
   })
+  const effectiveModelEnv = modelEnv || buildUserModelEnv({ userId: job.userId })
+  const resolvedLoopPolicyMode = resolveEnvLoopPolicyMode({
+    env: effectiveModelEnv,
+    modelName: selectedModel,
+  })
   const result = await runToolLoop({
+    ...(resolvedLoopPolicyMode ? { loopPolicyMode: resolvedLoopPolicyMode } : {}),
     job,
     step,
     messages,
@@ -173,7 +180,7 @@ async function executeJobToolStep({
       : null,
     contextWindow: getModelContextWindow({
       modelName: selectedModel,
-      env: modelEnv || buildUserModelEnv({ userId: job.userId }),
+      env: effectiveModelEnv,
     }),
   })
   if (result.paused && checkpointEnabled) {

@@ -51,10 +51,12 @@ test('every builtin spec carries a complete explicit risk declaration', () => {
   // when `record_experience` was added (write_local, exclusive, approval-free
   // bookkeeping into the workspace's own .agent/ journal), 67 → 75 with the
   // preview family (three read-only page reads and five that act inside the
-  // reader's own dev server), and 75 → 76 with `find_files` (read-only, parallel-
-  // safe name/glob discovery — the read+concurrency-safe twin of grep_code).
+  // reader's own dev server), 75 → 76 with `find_files` (read-only, parallel-
+  // safe name/glob discovery — the read+concurrency-safe twin of grep_code),
+  // 76 → 77 with `inspect_visual_artifact` (read-only local visual rendering),
+  // and 77 → 78 with `goal_plan_propose` (model-initiated unapproved plan draft).
   // See the declarations in toolSchemaMetadata for the per-tool rationale.
-  assert.equal(names.length, 76)
+  assert.equal(names.length, 78)
   for (const name of names) {
     const spec = getBuiltinSpec(name)
     assert.ok(spec?.metadata, `${name} metadata`)

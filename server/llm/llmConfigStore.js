@@ -100,6 +100,15 @@ export function providersFromSettings(settings = {}) {
   return providers && typeof providers === 'object' && !Array.isArray(providers) ? providers : {}
 }
 
+/** Match a legacy SQLite provider key against providers actively managed in settings.yaml. */
+export function findSettingsProviderId(settingsProviders = {}, key = '') {
+  const raw = String(key || '').trim().toLowerCase()
+  if (!raw || !settingsProviders || typeof settingsProviders !== 'object') return ''
+  if (Object.hasOwn(settingsProviders, raw)) return raw
+  const normalized = raw.replace(/[^a-z0-9-]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 40)
+  return normalized && Object.hasOwn(settingsProviders, normalized) ? normalized : ''
+}
+
 export function readDefaultModel(settings = {}) {
   const entry = settings?.['agent-default-model']
   if (!entry || typeof entry !== 'object') return { provider: '', model: '' }

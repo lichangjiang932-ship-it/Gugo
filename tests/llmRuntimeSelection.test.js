@@ -84,3 +84,67 @@ test('normal startup reads the same default home as model settings without requi
   const script = `import{upsertProvider,setCredential}from ${JSON.stringify(service)};import{getModelStatus}from ${JSON.stringify(runtime)};upsertProvider({id:'fixture',baseURL:'https://fixture.invalid/v1',models:['saved']});setCredential('fixture','synthetic-fixture-token');const s=getModelStatus();if(!s.configured||s.models?.[0]?.name!=='saved')throw Error('default-home model is invisible')`
   execFileSync(process.execPath, ['--input-type=module', '-e', script], { env: { ...process.env, HOME: home, USERPROFILE: home, GUGO_HOME: '' }, stdio: 'pipe' })
 })
+
+test('settings.yaml credentials override stale legacy SQLite model_providers for the same provider key', context => {
+  const home = fixture(context).GUGO_HOME
+  const dataDir = mkdtempSync(join(tmpdir(), 'gugo-legacy-override-db-'))
+  context.after(() => rmSync(dataDir, { recursive: true, force: true }))
+  const dbUrl = new URL('../server/db.js', import.meta.url).href
+  const storeUrl = new URL('../server/services/modelProviderStore.js', import.meta.url).href
+  const readinessUrl = new URL('../server/services/modelReadinessService.js', import.meta.url).href
+  const configUrl = new URL('../server/adapters/modelProviderConfig.js', import.meta.url).href
+  const serviceUrl = new URL('../server/llm/llmProviderService.js', import.meta.url).href
+  const script = `
+    import assert from 'node:assert/strict'
+    import { closeDb, createUser } from ${JSON.stringify(dbUrl)}
+    import { buildUserModelEnv, upsertModelProvider } from ${JSON.stringify(storeUrl)}
+    import { resolveChatModelRuntimeBinding } from ${JSON.stringify(readinessUrl)}
+    import { resolveModelConfigForModel } from ${JSON.stringify(configUrl)}
+    import { setCredential, upsertProvider } from ${JSON.stringify(serviceUrl)}
+    const userId = 'u-legacy-shadow'
+    createUser({ id: userId, email: 'legacy-shadow@example.com' })
+    const legacySecret = ['sk', 'legacy', 'exhausted', '0000'].join('-')
+    const freshSecret = ['sk', 'fresh', 'balance', '9999'].join('-')
+    const legacy = upsertModelProvider({
+      userId,
+      provider: {
+        key: 'custom_gw',
+        label: 'Legacy Gateway',
+        baseUrl: 'https://legacy.invalid/v1',
+        apiKey: legacySecret,
+        models: ['demo-flash'],
+        defaultModel: 'demo-flash',
+        isDefault: true,
+      },
+    })
+    const env = { GUGO_HOME: process.env.GUGO_HOME }
+    upsertProvider({
+      id: 'custom-gw',
+      displayName: 'Updated Gateway',
+      api: 'openai-completions',
+      baseURL: 'https://updated.invalid/v1',
+      models: ['demo-flash', 'demo-pro'],
+      custom: true,
+    }, env)
+    setCredential('custom-gw', freshSecret, env)
+    const runtimeEnv = buildUserModelEnv({ userId, env })
+    const byKey = resolveModelConfigForModel({ modelName: 'demo-flash', providerId: 'custom-gw', env: runtimeEnv })
+    assert.equal(byKey.configured, true)
+    assert.equal(byKey.baseUrl, 'https://updated.invalid/v1')
+    assert.equal(byKey.apiKey, freshSecret)
+    const byLegacyUuid = resolveModelConfigForModel({ modelName: 'demo-pro', providerId: legacy.id, env: runtimeEnv })
+    assert.equal(byLegacyUuid.configured, true)
+    assert.equal(byLegacyUuid.apiKey, freshSecret)
+    const boundByKey = resolveChatModelRuntimeBinding({ userId, providerId: 'custom-gw', modelName: 'demo-flash', env })
+    assert.equal(boundByKey.source, 'environment')
+    assert.equal(boundByKey.providerId, 'custom-gw')
+    const boundByLegacyUuid = resolveChatModelRuntimeBinding({ userId, providerId: legacy.id, modelName: 'demo-pro', env })
+    assert.equal(boundByLegacyUuid.source, 'environment')
+    assert.equal(boundByLegacyUuid.providerId, 'custom-gw')
+    closeDb()
+  `
+  execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: { ...process.env, GUGO_HOME: home, APP_DATA_DIR: dataDir, APP_DB_PATH: join(dataDir, 'app.db') },
+    stdio: 'pipe',
+  })
+})

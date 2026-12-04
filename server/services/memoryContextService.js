@@ -1,3 +1,4 @@
+import path from 'node:path'
 import {
   buildMemorySystemBlock,
   classifyMemoryFreshness,
@@ -7,6 +8,7 @@ import {
 } from './memoryStore.js'
 import { fitMemorySystemBlock } from './memoryPromptRendering.js'
 import { traverseMemoryGraph } from './knowledgeGraph.js'
+import { getScopedTurnProjectDirectory } from './localFileAccessService.js'
 import { logWarn } from '../utils/logger.js'
 
 const DEFAULT_TOKEN_CAP = 800
@@ -15,6 +17,25 @@ const DEFAULT_LINK_NODES = 24
 const VERIFIED_FILESYSTEM_SUCCESS = /\[VERIFIED LOCAL FILESYSTEM ACCESS\][\s\S]*?Succeeded:\s*yes\b/i
 const FILESYSTEM_STATE_MEMORY = /WORKSPACE_FS_ENABLED|list_directory|read_file|local\s+file(?:system)?|file\s*system|filesystem|本地文件|文件系统/i
 const NEGATIVE_AVAILABILITY = /unavailable|not\s+enabled|disabled|cannot|can't|inaccessible|deterministic\s+failure|无法|不可访问|未启用|失败/i
+
+function normalizeWorkspacePath(value) {
+  const raw = String(value || '').trim()
+  if (!raw) return ''
+  const resolved = path.normalize(raw).replace(/[\\/]+$/u, '')
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+export function memoryBelongsToDifferentWorkspace(memory, activeProjectDirectory = '') {
+  if (!memory || memory.type !== 'project') return false
+  const memoryWorkspace = normalizeWorkspacePath(memory.frontmatter?.workspace)
+  const currentWorkspace = normalizeWorkspacePath(activeProjectDirectory)
+  if (!memoryWorkspace || !currentWorkspace) return false
+  if (memoryWorkspace === currentWorkspace) return false
+  const relA = path.relative(memoryWorkspace, currentWorkspace)
+  const relB = path.relative(currentWorkspace, memoryWorkspace)
+  const nested = (rel) => rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel))
+  return !(nested(relA) || nested(relB))
+}
 
 export function memoryContradictsVerifiedFilesystem(memory, query = '') {
   if (!VERIFIED_FILESYSTEM_SUCCESS.test(String(query || ''))) return false
@@ -71,6 +92,7 @@ export function prepareMemoryInjectionContext({
   querySpace = null,
   signal = null,
   semanticLimits = {},
+  projectDirectory = null,
 } = {}, dependencies = {}) {
   if (!userId) return emptyContext({ query })
   if (signal?.aborted) return emptyContext({ query })
@@ -123,11 +145,22 @@ export function prepareMemoryInjectionContext({
   }
 
   const deduped = [...new Map([...seeds, ...linked].map((memory) => [memory.id, memory])).values()]
+  const activeProjectDir = String(projectDirectory || getScopedTurnProjectDirectory({ userId }) || '').trim()
   // Runtime evidence is fresher than durable memory. In particular, a memory
   // captured during an earlier disabled-filesystem run must not override a
-  // successful grant + probe from the current turn.
-  const suppressedMemories = deduped.filter((memory) => memoryContradictsVerifiedFilesystem(memory, query))
-  const candidates = deduped.filter((memory) => !memoryContradictsVerifiedFilesystem(memory, query))
+  // successful grant + probe from the current turn, and project memories tied
+  // to another workspace must not bleed into the active project.
+  const isSuppressed = (memory) => (
+    memoryContradictsVerifiedFilesystem(memory, query)
+    || memoryBelongsToDifferentWorkspace(memory, activeProjectDir)
+  )
+  const suppressedMemories = deduped.filter(isSuppressed)
+  const candidates = deduped
+    .filter((memory) => !isSuppressed(memory))
+    .map((memory) => ({
+      ...memory,
+      freshness: classifyMemoryFreshness(memory.updatedAt, { now }),
+    }))
   let fitted
   try {
     fitted = fitMemorySystemBlock(candidates, { tokenCap: memoryInjectionTokenCap(tokenCap), query, buildBlock, now })
@@ -137,7 +170,7 @@ export function prepareMemoryInjectionContext({
   }
   const freshness = fitted.memories.map((memory) => ({
     id: memory.id,
-    ...classifyMemoryFreshness(memory.updatedAt, { now }),
+    ...(memory.freshness || classifyMemoryFreshness(memory.updatedAt, { now })),
   }))
   const freshnessById = new Map(freshness.map((item) => [item.id, item]))
   const memories = fitted.memories.map((memory) => ({

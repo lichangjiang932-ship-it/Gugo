@@ -3,9 +3,10 @@ import path from 'node:path'
 import http from 'node:http'
 import https from 'node:https'
 import net from 'node:net'
+import tls from 'node:tls'
 import { createHash, randomBytes } from 'node:crypto'
 
-import { assertSafeOutboundUrl } from '../utils/outboundNetworkGuard.js'
+import { assertSafeOutboundUrl, pinnedLookup } from '../utils/outboundNetworkGuard.js'
 import { writeLimiter } from '../utils/rateLimiter.js'
 import { resolveForFileTool } from './fsShellTools.js'
 import {
@@ -38,12 +39,18 @@ function requestDownload(target, { headers = {}, timeoutMs, signal }) {
       },
     }
     if (lockedIp) {
-      const family = net.isIPv6(lockedIp) ? 6 : 4
-      options.lookup = (_hostname, lookupOptions, callback) => {
-        if (lookupOptions?.all) callback(null, [{ address: lockedIp, family }])
-        else callback(null, lockedIp, family)
+      const hostName = String(target.hostname || '').replace(/^\[|\]$/g, '')
+      const port = Number(options.port) || (isHttps ? 443 : 80)
+      const servername = isHttps && !net.isIP(hostName) ? hostName : undefined
+      const connectOptions = {
+        host: lockedIp,
+        port,
+        ...(servername ? { servername } : {}),
       }
-      if (isHttps) options.servername = target.hostname
+      options.agent = false
+      options.lookup = pinnedLookup(lockedIp)
+      options.createConnection = () => (isHttps ? tls.connect(connectOptions) : net.connect(connectOptions))
+      if (servername) options.servername = servername
     }
     const request = transport.request(options, resolve)
     const abort = () => request.destroy(toolError('下载已取消', 499, 'DOWNLOAD_CANCELLED'))

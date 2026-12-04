@@ -18,6 +18,11 @@ const memoryDiagnostics = z.object({
     space: z.string().regex(/^memspace:v\d+:[a-f0-9]{32}$/u).optional(), dimensions: z.number().int().positive().optional() }).strict().optional(),
 }).strict()
 
+const mentionDiagnostics = z.object({
+  count: z.number().int().nonnegative(),
+  labels: z.array(z.string().max(120)).max(8),
+}).strict()
+
 /** Bounded observations only: never raw prompts, tool arguments, credentials or reasoning. */
 export const modelContextDiagnosticsSchema = z.object({
   version: z.literal(1), stage: z.literal('pre_compaction'),
@@ -27,4 +32,5 @@ export const modelContextDiagnosticsSchema = z.object({
   messageCount: z.number().int().nonnegative(), toolCount: z.number().int().nonnegative(),
   prefixComparable: z.boolean(), stablePrefixChanged: z.boolean().nullable(), toolsChanged: z.boolean().nullable(),
   memory: memoryDiagnostics.optional(),
+  mentions: mentionDiagnostics.optional(),
 }).strict()

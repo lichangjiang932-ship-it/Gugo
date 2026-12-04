@@ -14,6 +14,7 @@
  *   - 不做删除 —— 删记忆是用户的事,模型不该有这个权限
  */
 import { findExactMemory, upsertMemory, withMemoryMatchTransaction } from '../services/memoryStore.js'
+import { getScopedTurnProjectDirectory } from '../services/localFileAccessService.js'
 
 const ALLOWED_TYPES = ['user', 'feedback', 'project', 'reference']
 const MAX_TITLE = 120
@@ -71,6 +72,10 @@ export function dispatchMemoryTool(name, args = {}, { userId = null, sessionId =
       // Legacy slugs may collide and another agent's memory is a different record.
       const existing = findExactMemory({ userId, agentId, type, title, mode: 'exact_title' })
       const existingId = existing?.id
+      const scopedWorkspace = type === 'project' ? getScopedTurnProjectDirectory({ userId }) : null
+      const frontmatter = scopedWorkspace
+        ? { ...(existing?.frontmatter || {}), workspace: scopedWorkspace }
+        : existing?.frontmatter
       const memory = upsertMemory({
         id: existingId || undefined,
         userId,
@@ -78,6 +83,7 @@ export function dispatchMemoryTool(name, args = {}, { userId = null, sessionId =
         title,
         body,
         agentId: agentId || null,
+        ...(frontmatter ? { frontmatter } : {}),
         sourceSessionId: sessionId || null,
     })
     return {

@@ -6,7 +6,7 @@ import { lookup, translations } from '../src/i18n/translations.js'
 
 test('Chrome DevTools MCP preset uses the official stdio package', () => {
   const preset = createMcpServerFromPreset('chrome-devtools')
-  assert.equal(MCP_SERVER_PRESETS.length, 13)
+  assert.equal(MCP_SERVER_PRESETS.length, 14)
   assert.equal(preset.name, 'chrome_devtools')
   assert.equal(preset.transport, 'stdio')
   assert.equal(preset.command, 'npx')

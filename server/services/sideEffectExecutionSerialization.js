@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { redactSensitiveText } from '../utils/toolCallErrors.js'
+import { splitMcpToolImages } from '../utils/toolResultImages.js'
 
 export const DEFAULT_MAX_OUTCOME_BYTES = 128 * 1024
 
@@ -285,6 +286,9 @@ function fitArrayPrefix(envelope, key, values, maxOutcomeBytes) {
 }
 
 export function encodeSideEffectOutcome(outcome, maxOutcomeBytes = DEFAULT_MAX_OUTCOME_BYTES) {
+  // The live invocation still carries images to one model request. The durable
+  // replay ledger only needs receipts; restarting must not recover screen bytes.
+  outcome = splitMcpToolImages(outcome)?.compactResult || outcome
   const replayableOutcome = outcome && typeof outcome === 'object'
     ? Object.fromEntries(Object.entries(outcome).filter(([key]) => key !== 'audit'))
     : outcome

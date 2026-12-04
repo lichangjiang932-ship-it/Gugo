@@ -1,5 +1,9 @@
 import { DEFAULT_CLOUD_CONTEXT_WINDOW } from '../utils/endpointProfile.js'
 import { compactionDirectionSection } from './contextCompactionDirections.js'
+import {
+  collapseSupersededToolResults as collapseSupersededWithCompactor,
+  findLatestToolBatchIds,
+} from './contextMicroCompaction.js'
 
 export const DEFAULT_ACTIVE_CONTEXT_TOKENS = 128_000
 export const MAX_AUTO_COMPACTION_TOKENS = DEFAULT_ACTIVE_CONTEXT_TOKENS
@@ -158,6 +162,9 @@ const MAX_ROLLING_TOOL_RESULT_TOKENS = 24_000
 const MIN_ROLLING_TOOL_RESULT_TOKENS = 256
 const COMPACTED_TOOL_ERROR_CHARS = 600
 const COMPACTED_TOOL_PREVIEW_CHARS = 160
+const COMPACTED_TOOL_DIAGNOSTIC_TAIL_CHARS = 240
+const TOKEN_CALIBRATION_MIN_RATIO = 0.5
+const TOKEN_CALIBRATION_MAX_RATIO = 2.5
 
 function boundedSummaryValue(value, maxChars = 320) {
   if (typeof value === 'string') return value.slice(0, maxChars)
@@ -165,7 +172,13 @@ function boundedSummaryValue(value, maxChars = 320) {
   return undefined
 }
 
-function compactToolResultContent(value) {
+function tailExcerpt(value, maxChars = COMPACTED_TOOL_DIAGNOSTIC_TAIL_CHARS) {
+  const text = String(value || '').trim()
+  if (!text) return ''
+  return text.length > maxChars ? `…${text.slice(-maxChars)}` : text
+}
+
+export function compactToolResultContent(value, extraFields = null) {
   const text = typeof value === 'string' ? value : JSON.stringify(value ?? '')
   let parsed = null
   try { parsed = JSON.parse(text) } catch { /* non-JSON tool output */ }
@@ -175,14 +188,30 @@ function compactToolResultContent(value) {
     contextCompacted: true,
     originalChars: text.length,
     note: 'Earlier tool output was compacted. Re-read the source if exact content is needed.',
+    ...(extraFields && typeof extraFields === 'object' ? extraFields : {}),
   }
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    for (const key of ['code', 'artifactId', 'filename', 'path', 'url', 'sha256', 'scope']) {
+    const preservedKeys = [
+      'code', 'artifactId', 'filename', 'path', 'url', 'sha256', 'scope',
+      'command', 'cwd', 'exitCode', 'exit_code', 'replacedCount', 'bytes',
+      'totalLines', 'lineCount', 'offset', 'returnedLines', 'matchCount',
+      'logPath', 'fullLogPath', 'fullOutputPath',
+    ]
+    for (const key of preservedKeys) {
       const bounded = boundedSummaryValue(parsed[key])
       if (bounded !== undefined && bounded !== '') summary[key] = bounded
     }
-    if (parsed.ok === false && parsed.error) {
+    const failed = parsed.ok === false
+      || (Number.isInteger(parsed.exitCode) && parsed.exitCode !== 0)
+      || (Number.isInteger(parsed.exit_code) && parsed.exit_code !== 0)
+    if (failed && parsed.error) {
       summary.error = String(parsed.error).slice(0, COMPACTED_TOOL_ERROR_CHARS)
+    }
+    if (failed) {
+      const stderrTail = tailExcerpt(parsed.stderr)
+      const stdoutTail = tailExcerpt(parsed.stdout)
+      if (stderrTail) summary.stderrTail = stderrTail
+      if (stdoutTail && stdoutTail !== stderrTail) summary.stdoutTail = stdoutTail
     }
     if (Array.isArray(parsed.artifactIds)) {
       summary.artifactIds = parsed.artifactIds.map(String).slice(0, 8)
@@ -202,9 +231,42 @@ function compactToolResultContent(value) {
 }
 
 /**
+ * Calibrate a heuristic token estimate against the most recent provider-measured
+ * prompt token count. The correction factor is clamped to [0.5, 2.5] so a single
+ * anomalous response cannot collapse or explode the context budget.
+ */
+export function calibrateTokenEstimate(estimatedTokens, {
+  observedInputTokens,
+  observedEstimatedTokens,
+} = {}) {
+  const estimate = Number(estimatedTokens)
+  if (!Number.isFinite(estimate) || estimate <= 0) return 0
+  const actual = Number(observedInputTokens)
+  const baseline = Number(observedEstimatedTokens)
+  if (!Number.isFinite(actual) || actual <= 0 || !Number.isFinite(baseline) || baseline <= 0) {
+    return Math.ceil(estimate)
+  }
+  const rawRatio = actual / baseline
+  // Ignore implausible order-of-magnitude under-reports (e.g., gateways that
+  // exclude cached prefix/tool tokens or stubbed test fixtures) so context
+  // safety compaction is never suppressed by an incomplete prompt_tokens count.
+  if (rawRatio < 0.35) return Math.ceil(estimate)
+  const ratio = Math.min(TOKEN_CALIBRATION_MAX_RATIO, Math.max(TOKEN_CALIBRATION_MIN_RATIO, rawRatio))
+  return Math.max(1, Math.ceil(estimate * ratio))
+}
+
+export function collapseSupersededToolResults(messages = [], options = {}) {
+  return collapseSupersededWithCompactor(messages, {
+    ...options,
+    compactContent: compactToolResultContent,
+  })
+}
+
+/**
  * Keep the newest tool evidence verbatim while replacing older large results
- * with protocol-safe structured summaries. This bounds long tool loops before
- * a full conversation compaction is necessary.
+ * with protocol-safe structured summaries. First collapses semantically
+ * superseded tool outputs (stale file reads, repeated identical shell runs),
+ * then enforces the rolling token budget on remaining older tool outputs.
  */
 export function applyRollingToolResultBudget(messages = [], {
   contextWindow = DEFAULT_CONTEXT_WINDOW,
@@ -220,17 +282,25 @@ export function applyRollingToolResultBudget(messages = [], {
         MIN_ROLLING_TOOL_RESULT_TOKENS,
         Math.min(MAX_ROLLING_TOOL_RESULT_TOKENS, Math.floor(threshold * TOOL_RESULT_CONTEXT_RATIO)),
       )
-  const output = source.slice()
+  const latestBatchIds = findLatestToolBatchIds(source)
+  const superseded = collapseSupersededToolResults(source, {
+    protectedToolCallIds: latestBatchIds,
+  })
+  const supersededIndexSet = new Set(superseded.supersededIndexes)
+  const working = superseded.messages
+  const output = working.slice()
   let remainingTokens = budgetTokens
   let retainedFullCount = 0
-  let compactedCount = 0
-  const latestBatch = source.findLast((message) => message?.role === 'assistant' && message.tool_calls?.length)
-  const latestBatchIds = new Set((latestBatch?.tool_calls || []).map((call) => call?.id).filter(Boolean))
+  let budgetCompactedCount = 0
 
-  for (let index = source.length - 1; index >= 0; index -= 1) {
-    const message = source[index]
+  for (let index = working.length - 1; index >= 0; index -= 1) {
+    const message = working[index]
     if (message?.role !== 'tool') continue
     const originalTokens = 6 + textTokens(message.content)
+    if (supersededIndexSet.has(index)) {
+      remainingTokens = Math.max(0, remainingTokens - originalTokens)
+      continue
+    }
     if (originalTokens <= remainingTokens || retainedFullCount === 0 || latestBatchIds.has(message.tool_call_id)) {
       remainingTokens = Math.max(0, remainingTokens - originalTokens)
       retainedFullCount += 1
@@ -245,12 +315,14 @@ export function applyRollingToolResultBudget(messages = [], {
     }
     output[index] = { ...message, content: compactedContent }
     remainingTokens = Math.max(0, remainingTokens - compactedTokens)
-    compactedCount += 1
+    budgetCompactedCount += 1
   }
 
+  const totalCompactedCount = superseded.compactedCount + budgetCompactedCount
   return {
-    messages: compactedCount > 0 ? output : source,
-    compactedCount,
+    messages: totalCompactedCount > 0 ? output : source,
+    compactedCount: totalCompactedCount,
+    supersededCount: superseded.compactedCount,
     retainedFullCount,
     budgetTokens,
   }

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { writeLimiter } from '../utils/rateLimiter.js'
 import { checkWorkspaceSize } from '../utils/workspaceSize.js'
 import { codeMatchOffset } from '../utils/jsAstEdit.js'
+import { collectPostWriteDiagnostics } from '../utils/postWriteDiagnostics.js'
 import {
   extractManagedAttachmentContent,
   extractOfficeBufferContent,
@@ -19,6 +20,79 @@ import {
   mapWriteError,
   resolveForFileTool,
 } from './fsShellSupport.js'
+import { applySingleEditOperation } from './fsEditHelpers.js'
+
+const LARGE_FILE_SLICE_MAX_CHARS = 512 * 1024
+
+function readLargeTextFileSlice(full, { offset, limit }) {
+  const fd = fs.openSync(full, 'r')
+  try {
+    const probe = Buffer.alloc(8192)
+    const probeBytes = fs.readSync(fd, probe, 0, probe.length, 0)
+    if (probe.subarray(0, probeBytes).includes(0)) {
+      const err = badReq('大文件为二进制格式，无法按 UTF-8 文本分片读取。', 415)
+      err.code = 'BINARY_FILE_UNSUPPORTED'
+      throw err
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+  return new Promise((resolve, reject) => {
+    const stream = fs.createReadStream(full, { encoding: 'utf8', highWaterMark: 64 * 1024 })
+    const targetEnd = offset + limit
+    const collected = []
+    let lineIndex = 0
+    let carry = ''
+    let chars = 0
+    let hasMore = false
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      resolve({ lines: collected, hasMore })
+    }
+    stream.on('data', (chunk) => {
+      if (settled) return
+      const parts = (carry + chunk).split('\n')
+      carry = parts.pop() ?? ''
+      for (const line of parts) {
+        if (lineIndex >= targetEnd) {
+          hasMore = true
+          stream.destroy()
+          finish()
+          return
+        }
+        if (lineIndex >= offset) {
+          if (chars + line.length + 1 > LARGE_FILE_SLICE_MAX_CHARS && collected.length > 0) {
+            hasMore = true
+            stream.destroy()
+            finish()
+            return
+          }
+          collected.push(line)
+          chars += line.length + 1
+        }
+        lineIndex += 1
+      }
+    })
+    stream.on('end', () => {
+      if (settled) return
+      if (carry) {
+        if (lineIndex >= targetEnd) {
+          hasMore = true
+        } else if (lineIndex >= offset) {
+          collected.push(carry)
+        }
+      }
+      finish()
+    })
+    stream.on('error', (error) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    })
+  })
+}
 
 export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userId = null }) {
   const resolved = resolveForFileTool(rawPath, { userId })
@@ -48,14 +122,60 @@ export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userI
       content: slice.join('\n'),
     }
   }
+  const o = Math.max(0, Math.floor(Number(offset) || 0))
+  const l = Math.max(0, Math.floor(Number(limit) || 0))
   if (stat.size > MAX_FILE_BYTES) {
-    throw badReq(`文件过大(${stat.size} 字节,上限 ${MAX_FILE_BYTES})`, 413)
+    const extension = path.extname(full).toLowerCase()
+    const isBinaryDocument = ['.pdf', '.docx', '.pptx', '.xlsx'].includes(extension)
+    if (l > 0 && !isBinaryDocument) {
+      const sliced = await readLargeTextFileSlice(full, { offset: o, limit: l })
+      return {
+        ok: true,
+        path: resolved.displayPath,
+        scope: resolved.source,
+        size: stat.size,
+        offset: o,
+        returnedLines: sliced.lines.length,
+        largeFileSlice: true,
+        ...(sliced.hasMore ? { hasMore: true, nextOffset: o + sliced.lines.length } : {}),
+        content: sliced.lines.join('\n'),
+      }
+    }
+    const err = badReq(
+      `文件过大(${stat.size} 字节,上限 ${MAX_FILE_BYTES})。请指定 offset 和 limit 参数分片读取大文件（例如 offset=0, limit=200）。`,
+      413,
+    )
+    err.hint = 'Pass explicit offset and limit parameters to read a line window of this large file.'
+    throw err
   }
   const buffer = fs.readFileSync(full)
   const extension = path.extname(full).toLowerCase()
   const isPdf = extension === '.pdf'
     || buffer.subarray(0, 5).toString('ascii') === '%PDF-'
   const isOffice = ['.docx', '.pptx', '.xlsx'].includes(extension)
+  if (!isPdf && !isOffice && buffer.subarray(0, 8192).includes(0)) {
+    const isImage = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.avif'].includes(extension)
+    if (isImage) {
+      const mimeExt = extension === '.jpg' ? 'jpeg' : extension === '.ico' ? 'x-icon' : extension.slice(1)
+      return {
+        ok: true, path: resolved.displayPath, scope: resolved.source, size: stat.size,
+        sha256: createHash('sha256').update(buffer).digest('hex'),
+        mimeType: `image/${mimeExt}`, binary: true, requiresVision: true,
+        totalLines: 1, offset: 0, returnedLines: 1,
+        content: `[图片文件 (${extension.slice(1).toUpperCase()}, ${stat.size} 字节)；如需像素尺寸请使用 image_info。]`,
+      }
+    }
+    const isArchive = ['.zip', '.tar', '.gz', '.tgz', '.7z', '.rar'].includes(extension)
+    const isMedia = ['.mp4', '.mov', '.mkv', '.webm', '.avi', '.mp3', '.wav', '.m4a', '.flac', '.ogg'].includes(extension)
+    const suggestedTool = isArchive ? 'archive_list' : isMedia ? 'media_probe' : 'file_hash_manifest'
+    const err = badReq(
+      `检测到二进制文件 (${extension || 'binary'}, ${stat.size} 字节)，无法按 UTF-8 文本读取。请改用 ${suggestedTool} 等专用工具检查该文件。`,
+      415,
+    )
+    err.code = 'BINARY_FILE_UNSUPPORTED'
+    err.hint = `Use ${suggestedTool} instead of read_file for binary files.`
+    throw err
+  }
   const extracted = isPdf
     ? extractPdfBufferContent(buffer)
     : isOffice
@@ -90,8 +210,6 @@ export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userI
       ? extracted.text || '[Office 文件未提取到可读文本，或文件结构无效。]'
       : buffer.toString('utf8')
   const lines = all.split('\n')
-  const o = Math.max(0, Math.floor(Number(offset) || 0))
-  const l = Math.max(0, Math.floor(Number(limit) || 0))
   const slice = l > 0 ? lines.slice(o, o + l) : lines.slice(o)
   return {
     ok: true,
@@ -117,6 +235,7 @@ export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userI
     totalLines: lines.length,
     offset: o,
     returnedLines: slice.length,
+    ...(o + slice.length < lines.length ? { hasMore: true, nextOffset: o + slice.length } : {}),
     content: slice.join('\n'),
   }
 }
@@ -220,8 +339,29 @@ function lineChangeStats(previous, next) {
   return { additions: m, deletions: n }
 }
 
+function assertExpectedFileSha256({ expectedSha256, observedSha256, fileExists, displayPath }) {
+  const normalized = String(expectedSha256 || '').trim().toLowerCase()
+  if (!normalized) return
+  if (!/^[0-9a-f]{64}$/u.test(normalized)) {
+    const err = badReq('expected_sha256 必须是 64 位十六进制字符串', 400)
+    err.code = 'FS_CHECKSUM_INVALID'
+    throw err
+  }
+  if (!fileExists || observedSha256 !== normalized) {
+    const err = badReq(
+      `文件 ${displayPath} 自上次读取后已变化或不存在（expected_sha256 不匹配），请先重新 read_file 再修改。`,
+      409,
+    )
+    err.code = 'FS_STALE_VERSION'
+    err.expectedSha256 = normalized
+    err.observedSha256 = observedSha256 || null
+    err.hint = 'Call read_file on the target path to inspect the latest content and sha256 before retrying.'
+    throw err
+  }
+}
+
 export async function writeFileTool(
-  { path: rawPath, content, userId = null },
+  { path: rawPath, content, expected_sha256, expectedSha256: expectedSha256Camel, userId = null },
   {
     permissionToolName = 'write_file',
     idempotentResume = false,
@@ -265,6 +405,14 @@ export async function writeFileTool(
   } catch {
     // Progress metadata must not turn a permitted write into a failure.
   }
+  if (idempotentResume !== true) {
+    assertExpectedFileSha256({
+      expectedSha256: expected_sha256 ?? expectedSha256Camel,
+      observedSha256: observedBefore?.type === 'file' ? observedBefore.sha256 : null,
+      fileExists: observedBefore?.exists === true && observedBefore?.type === 'file',
+      displayPath: resolved.displayPath,
+    })
+  }
   const changed = !previousContentKnown || previousContent !== content
   const changes = previousContentKnown ? [{
     path: resolved.displayPath,
@@ -272,6 +420,7 @@ export async function writeFileTool(
       ? { additions: contentLineCount(content), deletions: 0 }
       : lineChangeStats(previousContent, content)),
   }] : []
+  const diagnostics = collectPostWriteDiagnostics(full, content)
   const outcome = {
     ok: true,
     path: resolved.displayPath,
@@ -281,6 +430,7 @@ export async function writeFileTool(
     changed,
     changedPaths: changed ? [resolved.displayPath] : [],
     changes,
+    ...(diagnostics.length ? { diagnostics } : {}),
   }
   const unknownRecoveryResult = (observed = observedBefore) => ({
     ok: false,
@@ -363,6 +513,9 @@ export async function editFileTool({
   old_string,
   new_string,
   replace_all = false,
+  edits,
+  expected_sha256,
+  expectedSha256: expectedSha256Camel,
   userId = null,
 }, {
   permissionToolName = 'edit_file',
@@ -371,42 +524,46 @@ export async function editFileTool({
   if (userId && !writeLimiter.tryConsume(userId, 'write')) {
     throw badReq('编辑限流:超过 120 次/分钟', 429)
   }
-  if (typeof old_string !== 'string' || old_string.length === 0) {
-    throw badReq('old_string 必填且不能为空')
+  const editList = Array.isArray(edits) && edits.length > 0
+    ? edits
+    : [{ old_string, new_string, replace_all }]
+  for (const item of editList) {
+    if (!item || typeof item !== 'object') throw badReq('edits 中的每一项必须为对象')
+    if (typeof item.old_string !== 'string' || item.old_string.length === 0) {
+      throw badReq('old_string 必填且不能为空')
+    }
+    if (typeof item.new_string !== 'string') throw badReq('new_string 必填')
+    if (item.old_string === item.new_string) throw badReq('old_string 与 new_string 相同,没有改动')
   }
-  if (typeof new_string !== 'string') throw badReq('new_string 必填')
-  if (old_string === new_string) throw badReq('old_string 与 new_string 相同,没有改动')
   const resolved = resolveForFileTool(rawPath, { userId, write: true })
   const full = resolved.fullPath
   const stat = fs.statSync(full)
   if (stat.size > MAX_FILE_BYTES) {
     throw badReq(`文件过大(${stat.size} 字节,上限 ${MAX_FILE_BYTES})`, 413)
   }
-  const orig = fs.readFileSync(full, 'utf8')
-  let next
-  let replacedCount
-  if (replace_all) {
-    const parts = orig.split(old_string)
-    replacedCount = parts.length - 1
-    if (replacedCount === 0) throw badReq('old_string 在文件里未找到')
-    next = parts.join(new_string)
-  } else {
-    const idx = orig.indexOf(old_string)
-    if (idx === -1) throw badReq('old_string 在文件里未找到')
-    const second = orig.indexOf(old_string, idx + old_string.length)
-    let target = idx
-    if (second !== -1) {
-      // Several exact matches: for JavaScript, prefer the one a real parse places
-      // in code (not a comment or string). Only an unambiguous single code hit is
-      // accepted; otherwise fall through to the "not unique" error rather than guess.
-      const codeIdx = codeMatchOffset(full, orig, old_string)
-      if (codeIdx == null) {
-        throw badReq('old_string 在文件里出现多次,请加上下文使其唯一,或传 replace_all:true')
-      }
-      target = codeIdx
-    }
-    next = orig.slice(0, target) + new_string + orig.slice(target + old_string.length)
-    replacedCount = 1
+  const origBytes = fs.readFileSync(full)
+  const currentSha256 = createHash('sha256').update(origBytes).digest('hex')
+  assertExpectedFileSha256({
+    expectedSha256: expected_sha256 ?? expectedSha256Camel,
+    observedSha256: currentSha256,
+    fileExists: true,
+    displayPath: resolved.displayPath,
+  })
+  const orig = origBytes.toString('utf8')
+  let next = orig
+  let replacedCount = 0
+  let matchStrategy = 'exact'
+  for (const item of editList) {
+    const applied = applySingleEditOperation(full, next, {
+      old_string: item.old_string,
+      new_string: item.new_string,
+      replace_all: Boolean(item.replace_all),
+      codeMatchOffset,
+      badReq,
+    })
+    next = applied.next
+    replacedCount += applied.replacedCount
+    if (applied.matchStrategy !== 'exact') matchStrategy = applied.matchStrategy
   }
   try {
     fs.writeFileSync(full, next, 'utf8')
@@ -414,14 +571,17 @@ export async function editFileTool({
     throw mapWriteError(error, full)
   }
   const nextBytes = Buffer.from(next, 'utf8')
+  const diagnostics = collectPostWriteDiagnostics(full, next)
   return {
     ok: true,
     path: resolved.displayPath,
     scope: resolved.source,
     replacedCount,
+    ...(matchStrategy !== 'exact' ? { matchStrategy } : {}),
     bytes: nextBytes.byteLength,
     sha256: createHash('sha256').update(nextBytes).digest('hex'),
     deltaBytes: Buffer.byteLength(next, 'utf8') - Buffer.byteLength(orig, 'utf8'),
     changes: [{ path: resolved.displayPath, ...lineChangeStats(orig, next) }],
+    ...(diagnostics.length ? { diagnostics } : {}),
   }
 }

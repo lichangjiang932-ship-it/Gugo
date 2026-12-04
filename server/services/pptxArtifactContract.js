@@ -39,8 +39,8 @@ export const PPTX_DESIGN_SCHEMA = Object.freeze({
     heading_font_size: FONT_SIZE,
     body_font_size: FONT_SIZE,
     aspect_ratio: { type: 'string', enum: ['16:9', '4:3', '16:10', '1:1', '9:16'] },
-    width: { type: 'number', minimum: 4, maximum: PPTX_LIMITS.maxDimension, description: 'Slide width in inches. Supply width and height together for an exact custom size.' },
-    height: { type: 'number', minimum: 4, maximum: PPTX_LIMITS.maxDimension, description: 'Slide height in inches. Supply width and height together for an exact custom size.' },
+    width: { type: 'number', minimum: 4, maximum: PPTX_LIMITS.maxDimension },
+    height: { type: 'number', minimum: 4, maximum: PPTX_LIMITS.maxDimension },
     show_page_numbers: { type: 'boolean' },
     show_brand: { type: 'boolean' },
     show_date: { type: 'boolean' },
@@ -52,7 +52,7 @@ export const PPTX_DESIGN_SCHEMA = Object.freeze({
 export const PPTX_AUTHORING_DESIGN_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,
-  description: 'Free canvas colors, typography and dimensions authored from the user request. There is no theme or automatic footer selection. Place requested dates, brands and page numbers yourself as native elements.',
+  description: 'Canvas colors, typography, and optional inch dimensions (supply width+height together).',
   properties: Object.freeze(Object.fromEntries([
     'background', 'foreground', 'accent', 'secondary', 'muted',
     'heading_font', 'body_font', 'east_asian_font', 'heading_font_size', 'body_font_size',
@@ -67,7 +67,7 @@ export const PPTX_CHART_TYPES = Object.freeze([
 export const PPTX_CHART_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,
-  description: 'Native editable chart with supplied numeric evidence. Every series must have the same number of values as categories. Never invent zeros or discard missing/invalid points; resolve missing data before calling the tool.',
+  description: 'Editable chart; each series length must match categories.',
   properties: {
     type: { type: 'string', enum: PPTX_CHART_TYPES },
     categories: { type: 'array', maxItems: PPTX_LIMITS.points, items: LABEL },
@@ -96,7 +96,7 @@ export const PPTX_CHART_SCHEMA = Object.freeze({
 export const PPTX_TABLE_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,
-  description: 'Native editable rectangular table. Keep every requested row and column; the tool rejects content that cannot fit rather than dropping cells or adding pages.',
+  description: 'Editable rectangular table.',
   properties: {
     rows: {
       type: 'array', minItems: 1, maxItems: PPTX_LIMITS.rows,
@@ -105,11 +105,10 @@ export const PPTX_TABLE_SCHEMA = Object.freeze({
         items: { anyOf: [{ type: 'string', maxLength: 2000 }, { type: 'number' }, { type: 'boolean' }, { type: 'null' }] },
       },
     },
-    header: { type: 'boolean', description: 'Treat the first supplied row as the header; no header text is fabricated.' },
+    header: { type: 'boolean' },
     column_widths: {
       type: 'array', minItems: 1, maxItems: PPTX_LIMITS.columns,
       items: EXTENT,
-      description: 'Optional relative widths within the table, one per column, adding up to 1.',
     },
     // Models reliably put a table's colours on the table they describe. Accepting
     // them here costs nothing, while rejecting them threw away a whole generated
@@ -142,11 +141,11 @@ function elementSchema(type, properties, required = []) {
 }
 
 export const PPTX_ELEMENT_SCHEMA = Object.freeze({
-  description: 'One native editable element. x/y/w/h are fractions of the entire slide, not inches; x+w and y+h must be at most 1. Array order is the intentional back-to-front drawing order. Keep sufficient space for complete text and do not overlap evidence with decoration.',
+  description: 'Native element in draw order; x/y/w/h are slide fractions (x+w<=1, y+h<=1).',
   oneOf: [
     elementSchema('text', {
       text: TEXT,
-      role: { type: 'string', enum: ['heading', 'body', 'caption'], description: 'Optional text role. heading inherits heading_font and heading_font_size; body is the default. Explicit font_face/font_size always take priority.' },
+      role: { type: 'string', enum: ['heading', 'body', 'caption'] },
       ...TEXT_STYLE,
       fill: COLOR,
     }, ['text']),
@@ -178,7 +177,7 @@ export const PPTX_ELEMENT_SCHEMA = Object.freeze({
     elementSchema('image', {
       image_index: {
         type: 'integer', minimum: 1, maximum: PPTX_LIMITS.imageIndex,
-        description: '1-based index into the top-level images array, which the host authorizes and prepares. Never put a file path, URL, code, or data URI in an element.',
+        description: '1-based index into images[].',
       },
       fit: { type: 'string', enum: ['contain', 'cover', 'stretch'] },
       alt: LABEL,
@@ -225,9 +224,9 @@ export const PPTX_SLIDE_SCHEMA = Object.freeze({
 export const PPTX_AUTHORING_SLIDE_SCHEMA = Object.freeze({
   type: 'object',
   additionalProperties: false,
-  description: 'A free canvas composed entirely of native elements. Every visible title, word, image, chart and table must be an element. No preset page type, implicit content block, cover or closing page is available.',
+  description: 'Slide canvas composed solely of elements[].',
   properties: {
-    title: { ...TEXT, description: 'Optional slide metadata only; it is not rendered. Put any visible title in a text element.' },
+    title: { ...TEXT, description: 'Metadata only (not rendered).' },
     background: COLOR,
     notes: TEXT,
     elements: PPTX_SLIDE_SCHEMA.properties.elements,
@@ -238,11 +237,11 @@ export const PPTX_AUTHORING_SLIDE_SCHEMA = Object.freeze({
 export const PPTX_REPAIR_PARAMETERS = Object.freeze({
   type: 'object', additionalProperties: false,
   properties: {
-    repair_from_tool_call_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Exact create_pptx tool-call ID from this same turn that returned a repairable native preflight failure. Never use an artifact ID, another turn, or an unknown execution.' },
-    base_digest: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Copy the exact base_digest from that failed call\'s pptx_preflight receipt. The host verifies it against the original complete authoring arguments.' },
+    repair_from_tool_call_id: { type: 'string', minLength: 1, maxLength: 200, description: 'Same-turn failed create_pptx tool_call_id.' },
+    base_digest: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Exact base_digest from pptx_preflight.' },
     edits: {
       type: 'array', minItems: 1, maxItems: PPTX_LIMITS.elements,
-      description: 'Only change existing native-element geometry. Do not resend slide text. No insertion, deletion, font changes, arbitrary paths or executable patches are allowed.',
+      description: 'Geometry-only patches (x/y/w/h) on existing elements.',
       items: {
         type: 'object', additionalProperties: false,
         properties: {

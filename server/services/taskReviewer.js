@@ -1,10 +1,48 @@
 import { callBackgroundModel } from '../adapters/modelProxy.js'
+import { providersFromSettings, readSettings, resolveApiKey } from '../llm/llmConfigStore.js'
 import { ensureSafetySystemMessages } from './promptCompiler.js'
 import { evaluateTaskAcceptance, parseTaskEvaluation } from './jobWorkflow.js'
 import { evaluateTaskVerificationAcceptance } from './jobTaskAcceptance.js'
 
 const MAX_REVIEW_TEXT_CHARS = 24_000
 const MAX_REVIEW_EVIDENCE_CHARS = 12_000
+const NON_CHAT_MODEL_RE = /(?:asr|tts|whisper|embedding|rerank|voice|speech|audio|dall-e|imagen|flux|midjourney)/iu
+
+export function resolveAutoDistinctReviewerModel({ workerModel = '', availableModels = null, env = process.env } = {}) {
+  const normalizedWorker = clean(workerModel).toLowerCase()
+  if (!normalizedWorker) return ''
+  const candidates = []
+  if (Array.isArray(availableModels)) {
+    for (const item of availableModels) {
+      const id = clean(typeof item === 'string' ? item : item?.id || item?.model)
+      if (id) candidates.push(id)
+    }
+  } else {
+    const isTestProcess = env?.NODE_ENV === 'test' || Boolean(env?.YMA_TEST_DATA_ROOT) || Boolean(env?.NODE_TEST_CONTEXT)
+    if (isTestProcess && !enabled(env?.JOB_REVIEWER_AUTO)) return ''
+    try {
+      const providers = providersFromSettings(readSettings(env))
+      for (const [providerId, provider] of Object.entries(providers || {})) {
+        const baseUrl = clean(provider?.baseURL || provider?.baseUrl)
+        if (!baseUrl) continue
+        const { apiKey } = resolveApiKey(providerId, provider, { env })
+        if (!apiKey) continue
+        for (const item of Array.isArray(provider?.models) ? provider.models : []) {
+          const id = clean(typeof item === 'string' ? item : item?.id || item?.model)
+          if (id) candidates.push(id)
+        }
+      }
+    } catch {
+      return ''
+    }
+  }
+  for (const id of candidates) {
+    const lower = id.toLowerCase()
+    if (lower === normalizedWorker || NON_CHAT_MODEL_RE.test(lower)) continue
+    return id
+  }
+  return ''
+}
 
 function clean(value, max = 512) {
   return String(value || '').trim().slice(0, max)
@@ -12,6 +50,10 @@ function clean(value, max = 512) {
 
 function enabled(value) {
   return ['1', 'true', 'yes', 'on'].includes(String(value || '').trim().toLowerCase())
+}
+
+function disabled(value) {
+  return ['0', 'false', 'no', 'off'].includes(String(value || '').trim().toLowerCase())
 }
 
 function reviewerMetadata({ independent, mode, reviewerModel, workerModel, error = null }) {
@@ -83,6 +125,8 @@ function buildReviewerMessages({ job, step, text, evidence, artifactIds, workerM
 export function createTaskReviewer({
   reviewerModelName = process.env.JOB_REVIEWER_MODEL_NAME,
   requireIndependent = enabled(process.env.JOB_REQUIRE_INDEPENDENT_REVIEWER),
+  autoSelectDistinctModel = !disabled(process.env.JOB_REVIEWER_AUTO),
+  availableModels = null,
   runReviewerModel = ({ messages, signal, userId, modelName, modelEnv }) => callBackgroundModel({
     messages,
     signal,
@@ -100,12 +144,22 @@ export function createTaskReviewer({
     const hostVerification = evaluateTaskVerificationAcceptance(input)
     if (hostVerification) return hostVerification
 
-    const hasDistinctReviewer = configuredReviewerModel
+    let effectiveReviewerModel = configuredReviewerModel
+    let autoSelected = false
+    if ((!effectiveReviewerModel || effectiveReviewerModel === workerModel) && autoSelectDistinctModel && workerModel) {
+      const discovered = resolveAutoDistinctReviewerModel({ workerModel, availableModels })
+      if (discovered) {
+        effectiveReviewerModel = discovered
+        autoSelected = true
+      }
+    }
+
+    const hasDistinctReviewer = effectiveReviewerModel
       && workerModel
-      && configuredReviewerModel !== workerModel
+      && effectiveReviewerModel !== workerModel
 
     if (!hasDistinctReviewer) {
-      const reason = !configuredReviewerModel
+      const reason = !effectiveReviewerModel
         ? 'reviewer_not_configured'
         : !workerModel
           ? 'worker_model_unknown'
@@ -113,7 +167,7 @@ export function createTaskReviewer({
       const reviewer = reviewerMetadata({
         independent: false,
         mode: reason,
-        reviewerModel: configuredReviewerModel,
+        reviewerModel: effectiveReviewerModel,
         workerModel,
       })
       if (requireIndependent) {
@@ -128,8 +182,8 @@ export function createTaskReviewer({
 
     const reviewer = reviewerMetadata({
       independent: true,
-      mode: 'distinct_model_review',
-      reviewerModel: configuredReviewerModel,
+      mode: autoSelected ? 'auto_distinct_model_review' : 'distinct_model_review',
+      reviewerModel: effectiveReviewerModel,
       workerModel,
     })
     try {
@@ -138,7 +192,7 @@ export function createTaskReviewer({
         step: input.step,
         userId: input.job?.userId,
         signal: input.signal,
-        modelName: configuredReviewerModel,
+        modelName: effectiveReviewerModel,
         modelEnv: input.modelEnv || null,
         messages: buildReviewerMessages({
           ...input,
@@ -162,7 +216,7 @@ export function createTaskReviewer({
         reviewerMetadata({
           independent: true,
           mode: 'reviewer_error',
-          reviewerModel: configuredReviewerModel,
+          reviewerModel: effectiveReviewerModel,
           workerModel,
           error: error?.message || error,
         }),

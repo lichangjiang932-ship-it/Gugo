@@ -11,6 +11,7 @@ import {
 import {
   deleteTurnCheckpoint,
   getTurnCheckpoint,
+  getTurnCheckpointMeta,
   saveTurnCheckpoint,
 } from './turnCheckpointStore.js'
 import { createJobExecutionLeaseCoordinator } from './jobExecutionLeaseRuntime.js'
@@ -196,13 +197,18 @@ export function createJobRuntimeCore({
 export function createTurnRuntimeCore({
   executionLeases = createTurnExecutionLeaseCoordinator(),
   readCheckpoint = getTurnCheckpoint,
+  readCheckpointMeta = null,
   writeCheckpoint = saveTurnCheckpoint,
   clearCheckpoint = deleteTurnCheckpoint,
   releaseApprovals = releaseApprovalsForTurn,
 } = {}) {
+  const effectiveMeta = typeof readCheckpointMeta === 'function'
+    ? readCheckpointMeta
+    : (readCheckpoint === getTurnCheckpoint ? getTurnCheckpointMeta : null)
   return createRuntimeCore({
     checkpoint: {
       load: readCheckpoint,
+      ...(effectiveMeta ? { loadMeta: effectiveMeta } : {}),
       save: writeCheckpoint,
       clear: clearCheckpoint,
     },

@@ -23,6 +23,7 @@ import {
   withSubagentExecutionPolicyCheckpoint,
 } from './subagentExecutionPolicy.js'
 import { getToolMetadata } from '../utils/toolSchemaCatalog.js'
+import { resolveEnvLoopPolicyMode } from '../utils/endpointProfile.js'
 import { SUBAGENT_DEFERRED_TOOL_NAMES, SUBAGENT_SEARCH_TOOL_SPEC } from './subagentRuntimePolicy.js'
 import {
   SUBAGENT_BUDGET,
@@ -253,7 +254,12 @@ export async function runSubagentToolLoop({ messages, tools, signal, maxIters = 
     runToolLoop,
     effectiveSideEffectLedger,
   })
+  const resolvedLoopPolicyMode = resolveEnvLoopPolicyMode({
+    env: contextRuntimeEnv,
+    modelName: selectedModel,
+  })
   const result = await runToolLoop({
+    ...(resolvedLoopPolicyMode ? { loopPolicyMode: resolvedLoopPolicyMode } : {}),
     job: loopJob,
     step: loopStep,
     messages,

@@ -212,9 +212,12 @@ export function installTerminalCompletion(s) {
     sourceHandoffViolation,
   } = s.d
   s.finishIncomplete = createFinishIncomplete(s, formatIncompleteTerminalText)
+  const localHtmlRetryLimit = s.loopPolicyMode === 'light'
+    ? Math.min(2, MAX_LOCAL_HTML_DELIVERY_RETRIES)
+    : MAX_LOCAL_HTML_DELIVERY_RETRIES
   s.handleLocalHtmlDeliveryFailure = createLocalHtmlFailureHandler(
     s,
-    MAX_LOCAL_HTML_DELIVERY_RETRIES,
+    localHtmlRetryLimit,
   )
   s.finishTerminalResult = createFinishTerminalResult(s, {
     formatIncompleteTerminalText,

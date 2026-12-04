@@ -69,13 +69,24 @@ test('rewind_files restores a write_file mutation within the same turn', async (
           content: '',
           finishReason: 'tool_calls',
           toolCalls: [{
+            id: 'read-before-write-1',
+            type: 'function',
+            function: { name: 'read_file', arguments: JSON.stringify({ path: 'notes.txt' }) },
+          }],
+        }
+      }
+      if (modelCalls === 2) {
+        return {
+          content: '',
+          finishReason: 'tool_calls',
+          toolCalls: [{
             id: 'write-1',
             type: 'function',
             function: { name: 'write_file', arguments: JSON.stringify({ path: 'notes.txt', content: 'changed' }) },
           }],
         }
       }
-      if (modelCalls === 2) {
+      if (modelCalls === 3) {
         assert.equal(fs.readFileSync(targetFile, 'utf8'), 'changed')
         return {
           content: '',
@@ -87,7 +98,7 @@ test('rewind_files restores a write_file mutation within the same turn', async (
           }],
         }
       }
-      if (modelCalls === 3) {
+      if (modelCalls === 4) {
         const rewindResult = messages.find((message) => message.role === 'tool' && message.name === 'rewind_files')
         assert.ok(rewindResult, 'rewind_files tool result must reach the model')
         assert.equal(JSON.parse(rewindResult.content).ok, true)

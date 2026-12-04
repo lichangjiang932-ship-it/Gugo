@@ -26,6 +26,7 @@ export async function buildSubagentMessages(runtime) {
     input: {
       userId: input.userId, agentId, skillIds: normalizePromptContextIds(input.skillIds),
       skillDefinitions: prepareInlineSkillsForPrompt({ skillIds: input.skillIds, skillDefinitions: input.skillDefinitions }),
+      includeSkillCatalog: effectiveTools.some((spec) => spec?.function?.name === 'load_skill'),
       query: input.normalizedPrompt, env, signal: input.signal, resuming: Boolean(runtime.storedRun),
     },
     scope: 'subagent.prompt',
@@ -37,11 +38,11 @@ export async function buildSubagentMessages(runtime) {
   return {
     effectiveTools,
     messages: [
-      { role: 'system', content: buildSafetyBlock().text },
+      { role: 'system', content: buildSafetyBlock().text, __gugoPromptStability: 'stable' },
       ...promptContext.messages,
       { role: 'system', content: input.type === 'general'
         ? `${system}\nYou may call Agent with up to ${SUBAGENT_MAX_PER_BATCH} independent tasks to run them in parallel. Nested delegation is bounded to ${MAX_SUBAGENT_DEPTH} levels.`
-        : system },
+        : system, __gugoPromptStability: 'stable' },
       ...(input.team ? [{ role: 'system',
         content: `# Team Context\nTeam: ${input.team.name} (${input.team.id})\nMode: ${input.team.mode}\nYour role: ${input.team.role || input.description || input.type}\nWork only on your assigned scope. Your transcript is isolated from other members; return a concise result for the leader to merge.`,
       }] : []),

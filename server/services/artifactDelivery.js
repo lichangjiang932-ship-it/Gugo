@@ -12,6 +12,7 @@ import { listArtifactsByFilename } from './jobStore.js'
 import { hasTemporaryArtifactPreviewGrant } from './artifactPreviewGrantStore.js'
 import { ARTIFACT_DIR, ensureArtifactDir, isSafeArtifactFilename } from './artifactStorage.js'
 import { listTurnArtifactsByFilename } from './turnArtifactStore.js'
+import { detectVisualRenderers, renderPptxPageToPng } from './windowsVisualRenderer.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -127,22 +128,6 @@ export function resolveOwnedArtifactByFilename(filename, userId) {
   }
 }
 
-async function findExecutable(names) {
-  for (const name of names) {
-    try {
-      const { stdout } = await execFileAsync('which', [name], {
-        env: sanitizeChildEnv(),
-        timeout: 3000,
-      })
-      const bin = stdout.trim().split(/\n+/)[0]
-      if (bin) return bin
-    } catch {
-      // try next executable name
-    }
-  }
-  return ''
-}
-
 function filenameFromArtifactPath(input) {
   const raw = String(input || '').trim()
   if (!raw) return ''
@@ -188,26 +173,39 @@ function resolvePreviewArtifactPath(input, userId) {
 }
 
 export async function getArtifactPreviewRendererStatus() {
-  const libreOfficePath = await findExecutable(['libreoffice', 'soffice'])
-  const pdftoppmPath = await findExecutable(['pdftoppm'])
+  const caps = await detectVisualRenderers()
   return {
-    available: !!libreOfficePath,
-    libreOfficePath,
-    pdftoppmPath,
+    available: caps.pptxAvailable,
+    libreOfficePath: caps.libreOfficePath,
+    pdftoppmPath: caps.pdftoppmPath,
+    powerPointProgId: caps.powerPointProgId,
+    wordProgId: caps.wordProgId,
+    chromiumPath: caps.chromiumPath,
+    pdfBuiltin: caps.pdfBuiltin,
   }
 }
 
 export async function renderArtifactPreviewPng({ artifactPath, page = 1, userId = '' } = {}) {
   const status = await getArtifactPreviewRendererStatus()
-  if (!status.libreOfficePath) {
-    throw withStatus(503, 'LibreOffice is not installed; render-preview is unavailable')
-  }
-  if (!status.pdftoppmPath) {
-    throw withStatus(503, 'pdftoppm is not installed; render-preview cannot extract a specific page')
+  if (!status.available) {
+    throw withStatus(503, 'No PPTX renderer is available (install PowerPoint, WPS, or LibreOffice)')
   }
 
   const pageNo = Math.max(1, Math.floor(Number(page) || 1))
   const input = resolvePreviewArtifactPath(artifactPath, userId)
+  // Prefer native PowerPoint/WPS COM on Windows or built-in pdfjs+LibreOffice
+  // without requiring external pdftoppm.
+  if (status.powerPointProgId || !status.pdftoppmPath) {
+    const rendered = await renderPptxPageToPng({ inputPath: input, page: pageNo, width: 1280 })
+    return {
+      dataUrl: `data:image/png;base64,${rendered.buffer.toString('base64')}`,
+      page: rendered.page,
+      totalPages: rendered.totalPages,
+      byteLength: rendered.buffer.length,
+      renderer: rendered.renderer,
+      libreOfficePath: status.libreOfficePath,
+    }
+  }
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-preview-'))
   try {
     const profileDir = path.join(tmp, 'lo-profile')

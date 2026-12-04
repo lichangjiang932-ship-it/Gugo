@@ -218,6 +218,7 @@ function buildLoopContext(inputOptions = {}, {
       runtimeBudget: options.runtimeBudget,
       executionGuardMode: options.executionGuardMode,
       intentMode: options.intentMode,
+      loopPolicyMode: options.loopPolicyMode,
     }),
     artifact: Object.freeze({ skillId: options.skillId }),
     ...(externalAdapter && harness !== undefined ? { harness } : {}),

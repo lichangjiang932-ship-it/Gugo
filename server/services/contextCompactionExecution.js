@@ -16,6 +16,8 @@ import {
   DEFAULT_CONTEXT_WINDOW,
   MAX_COMPACTION_PASSES,
   applyRollingToolResultBudget,
+  calibrateTokenEstimate,
+  collapseSupersededToolResults,
   estimateContextTokens,
   getAutoCompactionThreshold,
   getCompactionSummaryTokenLimit,
@@ -112,6 +114,7 @@ async function runCompactionPasses({
   threshold,
   summaryTokenLimit,
   onCompactionProgress,
+  activeState = null,
 }) {
   const policy = resolveSemanticSummaryPolicy(semanticSummary)
   let result = null
@@ -123,7 +126,7 @@ async function runCompactionPasses({
     assertContextRecoveryActive(signal)
     passes = pass + 1
     const keepMessages = pass === 0 ? initialKeepMessages : 1
-    let candidate = buildCompaction({ messages: preparedMessages, keepMessages, force: true })
+    let candidate = buildCompaction({ messages: preparedMessages, keepMessages, force: true, activeState })
     if (!candidate.ok || !candidate.compacted || candidate.replacedMessageCount === 0) {
       buildError = candidate.error || 'compaction did not replace any messages'
       break
@@ -223,6 +226,35 @@ async function finalizeCompactionResult(convergence, {
   }, archive ? result.outboundMessages : sourceMessages)
 }
 
+function prepareRollingCompactionInput({
+  messages,
+  sourceMessages,
+  tools,
+  contextWindow,
+  activeContextTokens,
+  threshold,
+  force,
+  observedUsage,
+}) {
+  const rawMessageEstimatedTokens = calibrateTokenEstimate(estimateContextTokens(sourceMessages, []), observedUsage)
+  const rollingPruningWatermark = Math.floor(threshold * 0.75)
+  const shouldApplyRollingPruning = force
+    || sourceMessages.length > MAX_OUTBOUND_MESSAGES
+    || rawMessageEstimatedTokens >= rollingPruningWatermark
+  const rollingToolResults = shouldApplyRollingPruning
+    ? applyRollingToolResultBudget(messages, { contextWindow, activeContextTokens })
+    : { messages: sourceMessages, compactedCount: 0, supersededCount: 0, retainedFullCount: 0, budgetTokens: 0 }
+  const preparedMessages = rollingToolResults.messages
+  const estimatedTokens = calibrateTokenEstimate(estimateContextTokens(preparedMessages, tools), observedUsage)
+  let messageEstimatedTokens = rawMessageEstimatedTokens
+  if (!force && rawMessageEstimatedTokens >= threshold && (rollingToolResults.supersededCount || 0) > 0) {
+    const supersededOnly = collapseSupersededToolResults(sourceMessages)
+    const supersededTokens = calibrateTokenEstimate(estimateContextTokens(supersededOnly.messages, []), observedUsage)
+    if (supersededTokens < threshold) messageEstimatedTokens = supersededTokens
+  }
+  return { rollingToolResults, preparedMessages, estimatedTokens, messageEstimatedTokens }
+}
+
 export async function compactForModel({
   messages = [],
   tools = [],
@@ -240,17 +272,27 @@ export async function compactForModel({
   maxRetainedMessages,
   onCompactionProgress,
   priorArchive,
+  observedUsage,
+  activeState = null,
 } = {}) {
   assertContextRecoveryActive(signal)
   const sourceMessages = Array.isArray(messages) ? messages : []
   const threshold = getAutoCompactionThreshold(contextWindow, activeContextTokens)
-  const rollingToolResults = applyRollingToolResultBudget(messages, {
+  const {
+    rollingToolResults,
+    preparedMessages,
+    estimatedTokens,
+    messageEstimatedTokens,
+  } = prepareRollingCompactionInput({
+    messages,
+    sourceMessages,
+    tools,
     contextWindow,
     activeContextTokens,
+    threshold,
+    force,
+    observedUsage,
   })
-  const preparedMessages = rollingToolResults.messages
-  const estimatedTokens = estimateContextTokens(preparedMessages, tools)
-  const messageEstimatedTokens = estimateContextTokens(sourceMessages, [])
   const overMessageLimit = preparedMessages.length > MAX_OUTBOUND_MESSAGES
   const nonSystemCount = preparedMessages.filter((message) => message?.role !== 'system').length
   const adaptiveTail = chooseTailSize(sourceMessages, threshold)
@@ -297,6 +339,7 @@ export async function compactForModel({
       postCompactionEstimatedTokens: estimatedTokens,
       threshold,
       rollingToolResultsCompacted: rollingToolResults.compactedCount,
+      supersededToolResultsCollapsed: rollingToolResults.supersededCount || 0,
       runtimeStrategy: strategy.provenance,
     }, sourceMessages)
   }
@@ -316,6 +359,7 @@ export async function compactForModel({
     threshold,
     summaryTokenLimit,
     onCompactionProgress,
+    activeState,
   })
   const { result } = convergence
   assertContextRecoveryActive(signal)

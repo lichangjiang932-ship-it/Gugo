@@ -7,6 +7,7 @@ import {
   isUserPausedMessage,
   latestUserPausedTurn,
   matchesFailedTurnRetryResume,
+  resolveResumeRequestFlags,
 } from '../src/pages/ChatSplit/serverTurnResumePolicy.js'
 
 function pausedMessage(meta = {}) {
@@ -68,4 +69,40 @@ test('an explicit continue matches a paused turn without a failure payload', () 
   assert.equal(matchesFailedTurnRetryResume(session, message, {
     sessionId: 'session-1', turnId: 'turn-paused', code: 'TURN_INCOMPLETE', manualRetryable: true,
   }), false)
+})
+
+test('resolveResumeRequestFlags keeps retryFailed and retryRecovery mutually exclusive across recovery, pause, and failed retries', () => {
+  // Inline "Continue & complete" on a blocked MODEL_REQUEST_OUTCOME_UNKNOWN turn
+  assert.deepEqual(resolveResumeRequestFlags({
+    failedRetry: true,
+    failedTurnRetry: { code: 'MODEL_REQUEST_OUTCOME_UNKNOWN', manualRetryable: true, retryRecovery: true },
+    message: { meta: { serverConnectionState: 'blocked', serverRecoveryBlocked: true } },
+  }), { retryFailed: false, retryRecovery: true })
+
+  // Banner retry click on a MODEL_REQUEST_OUTCOME_UNKNOWN turn without explicit retryRecovery flag
+  assert.deepEqual(resolveResumeRequestFlags({
+    failedRetry: true,
+    failedTurnRetry: { code: 'MODEL_REQUEST_OUTCOME_UNKNOWN', manualRetryable: true },
+    message: { meta: { failed: true } },
+  }), { retryFailed: false, retryRecovery: true })
+
+  // Hand-paused turn uses plain resume (neither retryFailed nor retryRecovery)
+  assert.deepEqual(resolveResumeRequestFlags({
+    failedRetry: true,
+    failedTurnRetry: { code: USER_PAUSED_TURN_CODE },
+    message: pausedMessage(),
+  }), { retryFailed: false, retryRecovery: false })
+
+  // Ordinary failed turn retry uses retryFailed only
+  assert.deepEqual(resolveResumeRequestFlags({
+    failedRetry: true,
+    failedTurnRetry: { code: 'TURN_INCOMPLETE', manualRetryable: true },
+    message: { meta: { failed: true, serverConnectionState: null } },
+  }), { retryFailed: true, retryRecovery: false })
+
+  // Side-effect manual recovery uses retryRecovery only
+  assert.deepEqual(resolveResumeRequestFlags({
+    manualRecovery: true,
+    failedRetry: false,
+  }), { retryFailed: false, retryRecovery: true })
 })

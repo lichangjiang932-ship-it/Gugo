@@ -1,4 +1,9 @@
-import { extractVerifiedLocalFiles, recoverLegacyVerifiedLocalFiles } from './turnMessageContext.js'
+import {
+  extractReferencedLocalFiles,
+  extractVerifiedLocalFiles,
+  recoverLegacyVerifiedLocalFiles,
+} from './turnMessageContext.js'
+import { canonicalLocalPath } from './turnMessageLocalFileEvidence.js'
 import {
   missingRequirementsForIncompleteReason,
   normalizeIncompleteReason,
@@ -21,28 +26,40 @@ function parseModelContext(value) {
 
 export function withRecoveredVerifiedLocalFiles(message) {
   const context = message?.modelContext
-  if (message?.role !== 'assistant'
-    || !context
-    || typeof context !== 'object'
-    || Object.hasOwn(context, 'verifiedLocalFiles')) {
+  if (message?.role !== 'assistant' || !context || typeof context !== 'object') {
     return message
   }
-  const options = {
-    userId: message.userId,
-    verifiedAt: context.turnCompletedAt || message.updatedAt || message.createdAt,
+  let nextContext = context
+  if (!Object.hasOwn(context, 'verifiedLocalFiles')) {
+    const options = {
+      userId: message.userId,
+      verifiedAt: context.turnCompletedAt || message.updatedAt || message.createdAt,
+    }
+    const verifiedLocalFiles = extractVerifiedLocalFiles(context.toolTrace, options)
+    const compatibleVerifiedLocalFiles = verifiedLocalFiles.length > 0
+      ? verifiedLocalFiles
+      : recoverLegacyVerifiedLocalFiles(context.toolTrace, options)
+    if (compatibleVerifiedLocalFiles.length > 0) {
+      // Older messages predate persisted receipts. Enrich only this read response;
+      // the database remains unchanged and the download route independently
+      // reconstructs and authorizes the same deterministic receipt.
+      nextContext = { ...nextContext, verifiedLocalFiles: compatibleVerifiedLocalFiles }
+    }
   }
-  const verifiedLocalFiles = extractVerifiedLocalFiles(context.toolTrace, options)
-  const compatibleVerifiedLocalFiles = verifiedLocalFiles.length > 0
-    ? verifiedLocalFiles
-    : recoverLegacyVerifiedLocalFiles(context.toolTrace, options)
-  if (compatibleVerifiedLocalFiles.length === 0) return message
-  // Older messages predate persisted receipts. Enrich only this read response;
-  // the database remains unchanged and the download route independently
-  // reconstructs and authorizes the same deterministic receipt.
-  return {
-    ...message,
-    modelContext: { ...context, verifiedLocalFiles: compatibleVerifiedLocalFiles },
+  if (!Object.hasOwn(nextContext, 'referencedLocalFiles') && Array.isArray(nextContext.toolTrace)) {
+    const occupiedPaths = new Set([
+      ...(Array.isArray(nextContext.verifiedLocalFiles) ? nextContext.verifiedLocalFiles : []),
+      ...(Array.isArray(nextContext.retainedLocalFiles) ? nextContext.retainedLocalFiles : []),
+    ].map((file) => canonicalLocalPath(file?.path)))
+    const referencedLocalFiles = extractReferencedLocalFiles(nextContext.toolTrace, {
+      userId: message.userId,
+      assistantText: message.content || '',
+    }).filter((file) => !occupiedPaths.has(canonicalLocalPath(file.path)))
+    if (referencedLocalFiles.length > 0) {
+      nextContext = { ...nextContext, referencedLocalFiles }
+    }
   }
+  return nextContext === context ? message : { ...message, modelContext: nextContext }
 }
 
 export function withTranscriptRecoveryFence(message, suppressedTurnIds) {

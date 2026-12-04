@@ -4,6 +4,7 @@ import { prepareOutboundMessages, retainReasoningForEnv } from './outboundMessag
 import { buildNativeProviderRequest, isNativeProviderKind } from './nativeModelProviders.js'
 import { canonicalizeModelTools, promptCacheKeyFor } from './modelRequestCache.js'
 import { attachModelWireDiagnostics } from './modelWireDiagnostics.js'
+import { projectToolsForWire } from './wireToolProjection.js'
 
 export function normalizeOpenAICompatibleUrl(rawUrl = '') {
   const trimmed = rawUrl.trim().replace(/\/+$/, '')
@@ -134,6 +135,9 @@ export function buildOpenAICompatibleRequest({
   }
 
   const headers = { 'Content-Type': 'application/json', ...(config?.headers || {}) }
+  if (!headers['User-Agent'] && !headers['user-agent']) {
+    headers['User-Agent'] = 'Gugo'
+  }
   if (config?.apiKey && !headers.Authorization && !headers.authorization) {
     headers.Authorization = `Bearer ${config.apiKey}`
   }
@@ -194,9 +198,13 @@ export function buildOpenAICompatibleRequest({
 
 export function buildModelProviderRequest(args = {}) {
   const profile = args.profile || profileForConfig(args.config || {}, args.env)
+  const projectedTools = projectToolsForWire(args.tools, args.messages, { env: args.env })
+  const requestArgs = projectedTools === args.tools
+    ? { ...args, profile }
+    : { ...args, profile, tools: projectedTools }
   const providerRequest = isNativeProviderKind(profile.kind)
-    ? buildNativeProviderRequest({ ...args, profile })
-    : buildOpenAICompatibleRequest({ ...args, profile })
+    ? buildNativeProviderRequest(requestArgs)
+    : buildOpenAICompatibleRequest(requestArgs)
   return attachModelWireDiagnostics(attachModelRequestIdentity(providerRequest, args.modelRequestId), {
     config: args.config, profile, ownerId: args.cacheOwnerId,
   })

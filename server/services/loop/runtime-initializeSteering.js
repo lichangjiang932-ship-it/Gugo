@@ -10,13 +10,31 @@ import {
 } from './modelInvocationCheckpoint.js'
 import { installArtifactSteeringContract } from './runtime-initializeArtifactSteering.js'
 import { installTerminalCompletion } from './runtime-initializeTerminalCompletion.js'
-import { discardContinuedAnswer } from './outputContinuation.js'
+import {
+  initializeExecutionBudget,
+  installConvergenceRuntime,
+  installSteeringMessageRuntime,
+} from './steeringConvergence.js'
 import { assertContextRecoveryActive } from '../contextCompactionState.js'
 import { publicModelRequestDiagnostics, snapshotInterruptedModelRequest } from './modelGenerationRecovery.js'
 import { SEMANTIC_SUMMARY_CACHE_HIT, semanticSummaryError } from '../contextSemanticSummaryPolicy.js'
 import { normalizeModelUsage } from '../../../shared/modelUsage.js'
 import { isContextOverflowWithoutGeneration } from '../../adapters/modelContextOverflow.js'
 import { assertCompactionRequestSettled, assertMainRequestSettled, cachedCompactionResponse, cacheCompactionResponse, compactionInvocationState, createCompactionRecoveryCheckpoint, restoreCompactionCheckpoint } from './compactionCheckpoint.js'
+import { buildStreamTimeoutRecoveryGuidance, MODEL_STREAM_TIMEOUT_RECOVERY_MARKER } from '../turnStreamTimeoutRecovery.js'
+import { getTodoStatuses } from '../todoTracker.js'
+
+function snapshotActiveCompactionState(s) {
+  const pendingMutations = s?.pendingMutationTargets instanceof Set ? [...s.pendingMutationTargets] : []
+  const pendingDeletions = s?.pendingDeletionTargets instanceof Set ? [...s.pendingDeletionTargets] : []
+  const repairRequired = typeof s?.pendingTaskVerificationRepair?.reason === 'string'
+    ? s.pendingTaskVerificationRepair.reason
+    : (typeof s?.taskVerificationRepair?.reason === 'string' ? s.taskVerificationRepair.reason : '')
+  const todoMap = s?.recoverySessionId ? getTodoStatuses(s.recoverySessionId) : new Map()
+  const todos = [...todoMap.entries()].map(([content, status]) => ({ content, status }))
+  if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos.length) return null
+  return { pendingMutations, pendingDeletions, repairRequired, todos }
+}
 
 export function resolveExecutionBudgetOptions(job, restoredBudget) {
   if (!restoredBudget || typeof restoredBudget !== 'object') return restoredBudget
@@ -25,63 +43,41 @@ export function resolveExecutionBudgetOptions(job, restoredBudget) {
   return executionBudget
 }
 
-function installSteeringMessageRuntime(s) {
-  const { LIVE_STEERING_GUARD_MARKER, hasMutationExecutionIntent,
-    requestedArtifactOutputDirective } = s.d
-  s.appendSteeringMessages = (messages = []) => {
-    if (!messages.length) return 0
-    discardContinuedAnswer(s)
-    s.repeatCallGuard.reset()
-    s.loopGuard.resetRepetition?.()
-    s.pendingRepeatCallReminder = null
-    if (!s.hasRuntimeMarker(LIVE_STEERING_GUARD_MARKER)) {
-      s.convo.push({
-        role: 'system',
-        content: `${LIVE_STEERING_GUARD_MARKER} The user sent steering updates while this task was running. Apply them now; newer user direction takes precedence.`,
-      })
-    }
-    for (const steering of messages) {
-      const id = String(steering?.id || '').trim()
-      if (id) s.appliedSteeringIds.add(id)
-      s.convo.push({ role: 'user', content: steering.content })
-      if (requestedArtifactOutputDirective(steering.content).hasDirective) {
-        s.activeArtifactOutputPrompt = String(steering.content || '').trim()
-      }
-      s.refreshArtifactContractFromSteering(steering.content)
-      s.requestedMutationContract.steer(steering.content)
-      if (hasMutationExecutionIntent(String(steering?.content || ''))) {
-        s.mutationSteeringPending = true
-        s.verifiedRecoveredMutationObserved = false
-        s.recoveredMutationVerificationPending = false
-      }
-    }
-    return messages.length
+function applyTimeoutRecoveryHintToRequest(s, request, fingerprint, resolution, previousDiagnostics) {
+  const recoveredFromTimeout = resolution.kind === 'retry'
+    && previousDiagnostics
+    && (
+      previousDiagnostics.upstreamCode === 'MODEL_TIMEOUT'
+      || ['idle', 'first_token'].includes(String(previousDiagnostics.timeoutPhase || '').toLowerCase())
+    )
+  if (!recoveredFromTimeout || !Array.isArray(request.messages)) {
+    return { request, fingerprint }
   }
-}
-
-function initializeExecutionBudget(s) {
-  const { attachJobBudget, createJobBudget, getJobBudget } = s.d
-  s.restoredBudget = s.restoredState?.budget && typeof s.restoredState.budget === 'object'
-    ? {
-        maxTotalCalls: s.restoredState.budget.maxTotalCalls,
-        maxWallMs: s.restoredState.budget.maxWallMs,
-        maxModelCalls: s.restoredState.budget.maxModelCalls,
-        maxModelTokens: s.restoredState.budget.maxModelTokens,
-        maxCostUsd: s.restoredState.budget.maxCostUsd,
-        initialUsed: s.restoredState.budget.used,
-        initialElapsedMs: s.restoredState.budget.elapsed,
-        initialModelMs: s.restoredState.budget.modelMs,
-        initialModelCalls: s.restoredState.budget.modelCalls,
-        initialModelTokens: s.restoredState.budget.modelTokens,
-        initialCostUsd: s.restoredState.budget.costUsd,
-        initialCostEvidenceComplete: s.restoredState.budget.costEvidenceComplete,
-      }
-    : undefined
-  const usesSharedJobBudget = s.job && s.job.origin !== 'chat'
-  const options = resolveExecutionBudgetOptions(s.job, s.restoredBudget)
-  s.budget = s.runtimeBudget || (usesSharedJobBudget
-    ? (getJobBudget(s.job) || attachJobBudget(s.job, options))
-    : createJobBudget(options))
+  const hasRecoveryHint = request.messages.some((message) => (
+    message?.role === 'system'
+    && typeof message.content === 'string'
+    && message.content.trim().startsWith(MODEL_STREAM_TIMEOUT_RECOVERY_MARKER)
+  ))
+  if (hasRecoveryHint) return { request, fingerprint }
+  const nextRequest = {
+    ...request,
+    messages: [
+      ...request.messages,
+      { role: 'system', content: buildStreamTimeoutRecoveryGuidance(previousDiagnostics) },
+    ],
+  }
+  const nextFingerprint = fingerprintModelRequest(nextRequest, {
+    jobId: s.job?.id,
+    stepId: s.step?.id,
+    iteration: s.iter,
+    modelName: s.job?.modelName,
+    modelProviderId: s.job?.modelProviderId,
+    modelConfigRevision: s.job?.modelConfigRevision,
+    attachmentIds: Array.isArray(s.job?.managedAttachments)
+      ? s.job.managedAttachments.map((attachment) => attachment?.id)
+      : [],
+  })
+  return { request: nextRequest, fingerprint: nextFingerprint }
 }
 
 async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
@@ -98,8 +94,11 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
       ? s.job.managedAttachments.map((attachment) => attachment?.id)
       : [],
   })
+  let effectiveRequest = preparedRequest
+  let effectiveFingerprint = requestFingerprint
   let recoveredNextAttempt = null
   if (s.restoredModelInvocation) {
+    const previousDiagnostics = s.restoredModelInvocation.modelRequestDiagnostics || null
     const resolution = await reconcileRecoveredModelInvocation(s.restoredModelInvocation, {
       fingerprint: requestFingerprint,
       iteration: s.iter,
@@ -136,13 +135,22 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
         ...resolution,
         ...(recoveredBudgetError ? { budgetError: recoveredBudgetError } : {}),
       }
-      return { ...preparedRequest, modelRequestId: resolution.invocation.id }
+      return { ...effectiveRequest, modelRequestId: resolution.invocation.id }
     }
     recoveredNextAttempt = resolution.nextAttempt || null
+    const hinted = applyTimeoutRecoveryHintToRequest(
+      s,
+      effectiveRequest,
+      effectiveFingerprint,
+      resolution,
+      previousDiagnostics,
+    )
+    effectiveRequest = hinted.request
+    effectiveFingerprint = hinted.fingerprint
   }
   context.assertActive()
   const invocation = createModelInvocation({
-    fingerprint: requestFingerprint,
+    fingerprint: effectiveFingerprint,
     jobId: s.job?.id,
     stepId: s.step?.id,
     iteration: s.iter,
@@ -164,7 +172,7 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
   })
   context.assertActive()
   return {
-    ...preparedRequest,
+    ...effectiveRequest,
     modelRequestId: invocation.id,
     onProviderAttempt: async (providerAttempt) => {
       context.assertActive()
@@ -456,6 +464,13 @@ async function callTrackedModel(s, options) {
       userId: s.job?.userId || null,
       sessionId: s.recoverySessionId,
       compactionArchivePort: s.compactionArchivePort,
+      observedUsage: s.modelContextUsage
+        ? {
+            observedInputTokens: s.modelContextUsage.inputTokens,
+            observedEstimatedTokens: s.modelContextUsage.inputEstimatedTokens,
+          }
+        : undefined,
+      activeState: snapshotActiveCompactionState(s),
       ...(toolChoice !== undefined ? { toolChoice } : {}),
       onTextDelta: async (text, metadata = {}) => {
         if (typeof text === 'string' && text.trim()) await heartbeat.recordDelta()
@@ -485,56 +500,11 @@ async function callTrackedModel(s, options) {
   }
 }
 
-function installConvergenceRuntime(s) {
-  const { MAX_INSTALL_ATTEMPT_SIGNATURES, createSubagentApprovalContext,
-    createToolLoopGuard, installAttemptSignature, isProbeLikeCall } = s.d
-  s.subagentApprovalContext = s.approvalContext || createSubagentApprovalContext()
-  s.loopGuard = createToolLoopGuard({
-    maxRepeatedCalls: 2,
-    maxConsecutiveErrors: 20,
-    maxSameToolFailures: 20,
-    initialState: s.restoredState?.loopGuard,
-  })
-  s.rememberInstallAttempt = (signature) => {
-    if (!signature) return
-    s.executionConvergence.installAttempts = s.executionConvergence.installAttempts
-      .filter((item) => item !== signature)
-    s.executionConvergence.installAttempts.push(signature)
-    s.executionConvergence.installAttempts = s.executionConvergence.installAttempts
-      .slice(-MAX_INSTALL_ATTEMPT_SIGNATURES)
-  }
-  s.convergenceBlockFor = (call) => {
-    if (!s.executionConvergenceEnabled || !s.executionConvergence.interventionActive) return null
-    if (isProbeLikeCall(call)) {
-      return {
-        ok: false,
-        code: 'execution_convergence_probe_blocked',
-        error: 'The call was blocked because this execution task already spent several rounds on environment or inspection probes without producing the requested output.',
-        retryable: false,
-        blockedKind: 'probe',
-        hint: 'Stop creating or running inspection scripts. Execute the requested mutation or artifact generation now, then verify its actual output.',
-      }
-    }
-    const signature = installAttemptSignature(call)
-    if (signature && s.executionConvergence.installAttempts.includes(signature)) {
-      return {
-        ok: false,
-        code: 'execution_convergence_install_blocked',
-        error: `The repeated dependency installation (${signature}) was blocked after the task failed to converge.`,
-        retryable: false,
-        blockedKind: 'repeated_install',
-        hint: 'Use the dependency state already observed and execute the requested output-producing command. Only report a blocker when a concrete execution error proves the dependency is unusable.',
-      }
-    }
-    return null
-  }
-}
-
 export async function initializeSteering(s) {
   installArtifactSteeringContract(s)
   installTerminalCompletion(s)
   installSteeringMessageRuntime(s)
-  initializeExecutionBudget(s)
+  initializeExecutionBudget(s, resolveExecutionBudgetOptions)
   s.callTrackedModel = (options) => callTrackedModel(s, options)
   installConvergenceRuntime(s)
   if (s.restoredLocalHtmlDeliveryFailure) {

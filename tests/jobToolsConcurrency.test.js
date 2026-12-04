@@ -7,6 +7,7 @@ process.env.APP_DATA_DIR = path.join(os.tmpdir(), 'yma-job-tools-concurrency-tes
 process.env.APPROVAL_MODE = 'off'
 
 const { runToolsLoop } = await import('../server/services/jobTools.js')
+const { JOB_READ_CONCURRENCY } = await import('../server/services/loop/heuristics/constants.js')
 const { setApprovalMode } = await import('../server/services/approvalSettingsStore.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
 
@@ -76,12 +77,16 @@ test('parallel execution failure drains reads, records completed siblings and ne
   const failed = new Promise((resolve) => { announceFailure = resolve })
   let settled = false
   const checkpoints = []
+  const totalReads = JOB_READ_CONCURRENCY + 2
+  const expectedStarted = Array.from({ length: JOB_READ_CONCURRENCY }, (_, index) => `drain-${index}.txt`)
+  const expectedCompleted = Array.from({ length: JOB_READ_CONCURRENCY - 1 }, (_, index) => `drain-${index + 1}.txt`)
+  const expectedSavedIds = Array.from({ length: JOB_READ_CONCURRENCY - 1 }, (_, index) => `drain-${index + 1}`)
   const run = runToolsLoop({
     job: { id: 'job-read-failure-drain', userId: TEST_USER, title: 'read failure drain' },
     step: { id: 'step-read-failure-drain', kind: 'execute' },
-    messages: [{ role: 'user', content: 'Read five files.' }],
+    messages: [{ role: 'user', content: 'Read files in parallel.' }],
     saveCheckpoint: async (state) => { checkpoints.push(structuredClone(state)); return true },
-    runModel: async () => ({ content: '', toolCalls: Array.from({ length: 5 }, (_, index) => (
+    runModel: async () => ({ content: '', toolCalls: Array.from({ length: totalReads }, (_, index) => (
       toolCall(`drain-${index}`, 'read_file', { path: `drain-${index}.txt` })
     )) }),
     executeTool: async ({ args }) => {
@@ -104,27 +109,28 @@ test('parallel execution failure drains reads, records completed siblings and ne
   await rejected
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(settledBeforeDrain, false)
-  assert.deepEqual(started, ['drain-0.txt', 'drain-1.txt', 'drain-2.txt'])
-  assert.deepEqual(completed.sort(), ['drain-1.txt', 'drain-2.txt'])
+  assert.deepEqual(started, expectedStarted)
+  assert.deepEqual(completed.sort(), expectedCompleted.sort())
   const saved = checkpoints.at(-1).toolCalls.filter((call) => call.checkpointStatus === 'completed')
-  assert.deepEqual(saved.map((call) => call.id), ['drain-1', 'drain-2'])
+  assert.deepEqual(saved.map((call) => call.id), expectedSavedIds)
 })
 
-test('runToolsLoop caps a large parallel read batch at three active tools', async () => {
+test('runToolsLoop caps a large parallel read batch at JOB_READ_CONCURRENCY active tools', async () => {
   let modelTurns = 0
   let active = 0
   let peak = 0
+  const totalReads = JOB_READ_CONCURRENCY + 3
 
   const result = await runToolsLoop({
     job: { id: 'job-read-parallel-cap', userId: TEST_USER, title: 'bounded parallel reads' },
     step: { id: 'step-read-parallel-cap', kind: 'execute' },
-    messages: [{ role: 'user', content: 'Read five files.' }],
+    messages: [{ role: 'user', content: 'Read files in parallel.' }],
     runModel: async () => {
       modelTurns += 1
       if (modelTurns === 1) {
         return {
           content: '',
-          toolCalls: Array.from({ length: 5 }, (_, index) => (
+          toolCalls: Array.from({ length: totalReads }, (_, index) => (
             toolCall(`bounded-read-${index}`, 'read_file', { path: `bounded-${index}.txt` })
           )),
         }
@@ -141,7 +147,7 @@ test('runToolsLoop caps a large parallel read batch at three active tools', asyn
   })
 
   assert.equal(result.text, 'bounded done')
-  assert.equal(peak, 3)
+  assert.equal(peak, JOB_READ_CONCURRENCY)
 })
 
 test('runToolsLoop runs read segments concurrently around a durable write barrier and preserves result order', async () => {

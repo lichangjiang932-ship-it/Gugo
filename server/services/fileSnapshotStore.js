@@ -284,6 +284,23 @@ export function listSnapshots({ userId, sessionId, turnId, limit = 500 } = {}) {
   `).all(userId, sessionId, turnId, lim).map(mapSnapshot)
 }
 
+export function listSessionSnapshots({ userId, sessionId, limit = 200 } = {}) {
+  if (!userId || !sessionId) return []
+  const lim = Math.min(500, Math.max(1, Number(limit) || 200))
+  return getDb().prepare(`
+    SELECT * FROM file_snapshots
+    WHERE user_id = ? AND session_id = ?
+    ORDER BY created_at DESC, id DESC
+    LIMIT ?
+  `).all(userId, sessionId, lim).map(mapSnapshot)
+}
+
+export function getSnapshotById({ userId, id } = {}) {
+  if (!userId || !id) return null
+  const row = getDb().prepare('SELECT * FROM file_snapshots WHERE id = ? AND user_id = ?').get(id, userId)
+  return mapSnapshot(row)
+}
+
 function restoreOne(snapshot) {
   const filePath = snapshot.filePath
   const expected = expectedAfterIdentity(snapshot)

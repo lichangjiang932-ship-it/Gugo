@@ -1,10 +1,17 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 import { clearVerifiedMutationTargets } from '../server/services/loop/heuristics/mutationVerification.js'
 import { PROJECT_SCOPE_TARGET } from '../server/services/loop/heuristics/constants.js'
 import { normalizeMutationTarget } from '../server/services/loop/heuristics/mutationClassification.js'
+import {
+  captureWorkspaceGitBaseline,
+  restoreWorkspaceGitBaseline,
+} from '../server/services/loop/workspaceGitBaseline.js'
 
 // The workspace sentinel is the debt a command leaves when nobody can tell which
 // files it touched (`node gen.js`). Any non-empty git diff used to clear it — a
@@ -48,4 +55,52 @@ test('a clean git status leaves nothing open; another repository proves nothing'
   assert.equal(clearVerifiedMutationTargets(elsewhere, { name: 'git_status', args: {} },
     { ok: true, root: path.resolve('/other/repo'), clean: true, files: [] }, { projectDirectory: root }), false)
   assert.ok(elsewhere.has(PROJECT_SCOPE_TARGET))
+})
+
+test('workspace git baseline skips unchanged pre-existing dirty files while still requiring newly created or re-modified files', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-git-baseline-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const git = (args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', windowsHide: true })
+  git(['init'])
+  git(['config', 'user.email', 'test@example.com'])
+  git(['config', 'user.name', 'Test'])
+  fs.writeFileSync(path.join(dir, 'unchanged-dirty.txt'), 'v1\n')
+  fs.writeFileSync(path.join(dir, 'remodified-dirty.txt'), 'v1\n')
+  git(['add', '.'])
+  git(['commit', '-m', 'init'])
+
+  // Pre-existing uncommitted & untracked files BEFORE the turn starts.
+  fs.writeFileSync(path.join(dir, 'unchanged-dirty.txt'), 'v1-dirty-before-turn\n')
+  fs.writeFileSync(path.join(dir, 'remodified-dirty.txt'), 'v1-dirty-before-turn\n')
+  fs.writeFileSync(path.join(dir, 'preexisting-untracked.yml'), 'snapshot: 1\n')
+
+  const baseline = restoreWorkspaceGitBaseline(captureWorkspaceGitBaseline(dir))
+  assert.ok(baseline, 'expected valid git baseline snapshot')
+  assert.equal(restoreWorkspaceGitBaseline({ version: 99, root: dir, files: {} }), null)
+
+  // During the turn: create a new PPTX and modify one pre-existing dirty file.
+  fs.writeFileSync(path.join(dir, 'deck.pptx'), 'fake-pptx-bytes')
+  fs.writeFileSync(path.join(dir, 'remodified-dirty.txt'), 'v2-changed-during-turn-with-new-size\n')
+
+  const pending = new Set([PROJECT_SCOPE_TARGET])
+  const status = {
+    ok: true,
+    root: dir,
+    clean: false,
+    files: [
+      { status: ' M', path: 'unchanged-dirty.txt' },
+      { status: ' M', path: 'remodified-dirty.txt' },
+      { status: '??', path: 'preexisting-untracked.yml' },
+      { status: '??', path: 'deck.pptx' },
+    ],
+  }
+  assert.equal(clearVerifiedMutationTargets(pending, { name: 'git_status', args: {} }, status, {
+    projectDirectory: dir,
+    workspaceGitBaseline: baseline,
+  }), true)
+
+  assert.deepEqual([...pending].sort(), [
+    normalizeMutationTarget(path.join(dir, 'deck.pptx')),
+    normalizeMutationTarget(path.join(dir, 'remodified-dirty.txt')),
+  ].sort())
 })

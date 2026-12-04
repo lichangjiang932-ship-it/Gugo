@@ -354,7 +354,7 @@ function confirmSymbolMatches(matches, { name, kind, definitionRegex }) {
   const fromAst = refineSymbolMatches(matches, {
     name,
     kind,
-    readFile: (file) => fs.readFileSync(path.join(root, file), 'utf8'),
+    readFile: (file) => fs.readFileSync(path.isAbsolute(file) ? file : path.join(root, file), 'utf8'),
   })
   return fromAst.filter((match) => match.astKind || definitionRegex.test(match.text || ''))
 }

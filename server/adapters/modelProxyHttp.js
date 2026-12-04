@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { acquireCompactionArchivePort as acquireActiveCompactionArchivePort } from '../core/compactionArchivePort.js'
 import { checkRateLimit } from '../db.js'
+import { findSettingsProviderId, providersFromSettings, readSettings } from '../llm/llmConfigStore.js'
 import { authenticateRequest } from '../middleware.js'
 import { buildUserModelEnv, listModelProviders } from '../services/modelProviderStore.js'
 import { readJson } from '../utils.js'
@@ -42,13 +43,15 @@ function sendJson(res, statusCode, body) {
   res.end(JSON.stringify(body))
 }
 
-function resolveRuntimeProviderId({ userId, requestedProviderId }) {
+function resolveRuntimeProviderId({ userId, requestedProviderId, env = process.env }) {
   const requested = String(requestedProviderId || '').trim()
   if (!requested) return ''
   const provider = listModelProviders({ userId }).find((candidate) => (
     candidate.id === requested || candidate.key === requested
   ))
-  return provider?.key || requested
+  if (!provider) return requested
+  const settingsId = findSettingsProviderId(providersFromSettings(readSettings(env)), provider.key)
+  return settingsId || provider.key
 }
 
 function authorizeModelProxyRequest(req, res, testMode) {
@@ -127,10 +130,7 @@ async function handleModelProxyRequestRuntime(req, res, {
         requestCompactionArchivePort = compactionArchiveLease.port
       }
       let session = null
-      const requestedProviderId = resolveRuntimeProviderId({
-        userId: requestUserId,
-        requestedProviderId: body.modelProviderId,
-      })
+      const requestedProviderId = resolveRuntimeProviderId({ userId: requestUserId, requestedProviderId: body.modelProviderId, env: runtimeEnv })
       const selectedModel = pickAllowedModel({
         requestedModel: body.modelName,
         requestedProviderId,
@@ -243,9 +243,11 @@ async function handleModelStatusRequestRuntime(req, res) {
       sendJson(res, 401, { error: 'Unauthorized' })
       return
     }
-    const status = getModelStatus(buildUserModelEnv({ userId, env: getRuntimeEnv() }))
+    const runtimeEnv = getRuntimeEnv()
+    const status = getModelStatus(buildUserModelEnv({ userId, env: runtimeEnv }))
+    const settingsProviders = providersFromSettings(readSettings(runtimeEnv))
     const persistedProvidersByKey = new Map(
-      listModelProviders({ userId })
+      listModelProviders({ userId, excludeSettingsProviders: settingsProviders })
         .filter((provider) => provider.enabled)
         .map((provider) => [provider.key, provider]),
     )

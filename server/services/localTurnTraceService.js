@@ -38,11 +38,13 @@ function usageTotals(usage, totals) {
 export function summarizeTurnTrace(events = []) {
   const totals = { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0, cacheMissTokens: 0 }
   const tools = new Map()
+  const toolStarts = new Map()
   const aggregates = {
     modelPhases: 0,
     modelFailovers: 0,
     toolCalls: 0,
     toolFailures: 0,
+    toolWallMs: 0,
     approvalsRequired: 0,
     approvalsDenied: 0,
     checkpoints: 0,
@@ -60,6 +62,7 @@ export function summarizeTurnTrace(events = []) {
   }
   for (const event of Array.isArray(events) ? events : []) {
     const payload = event?.payload && typeof event.payload === 'object' ? event.payload : {}
+    const eventTime = Number(event?.createdAt)
     switch (event?.type) {
       case 'model.phase':
         aggregates.modelPhases += 1
@@ -85,16 +88,29 @@ export function summarizeTurnTrace(events = []) {
       case 'model.failover':
         aggregates.modelFailovers += 1
         break
-      case 'tool.started':
+      case 'tool.started': {
         aggregates.toolCalls += 1
+        const callId = String(payload.toolCallId || payload.id || '').trim()
+        if (callId && Number.isFinite(eventTime)) toolStarts.set(callId, eventTime)
         break
+      }
       case 'tool.completed': {
         const name = String(payload.name || payload.toolName || 'unknown')
         const failed = Boolean(payload.error)
         if (failed) aggregates.toolFailures += 1
+        const callId = String(payload.toolCallId || payload.id || '').trim()
+        const startedAt = callId ? toolStarts.get(callId) : undefined
+        const durationMs = Number.isFinite(Number(payload.durationMs)) && Number(payload.durationMs) >= 0
+          ? Math.round(Number(payload.durationMs))
+          : (Number.isFinite(startedAt) && Number.isFinite(eventTime) ? Math.max(0, Math.round(eventTime - startedAt)) : null)
         const entry = tools.get(name) || { name, calls: 0, failures: 0 }
         entry.calls += 1
         if (failed) entry.failures += 1
+        if (durationMs !== null) {
+          entry.totalMs = (entry.totalMs || 0) + durationMs
+          entry.maxMs = Math.max(entry.maxMs || 0, durationMs)
+          aggregates.toolWallMs += durationMs
+        }
         tools.set(name, entry)
         break
       }

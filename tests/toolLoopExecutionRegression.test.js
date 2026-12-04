@@ -2186,7 +2186,7 @@ test('a current-turn explicit read-only constraint blocks mutating calls before 
     // the execution boundary is independent of visibility filtering.
     toolSpecs: [readFile],
     approvalMode: 'bypass',
-    maxIters: 3,
+    maxIters: 4,
     enableToolHooks: false,
     runModel: async () => {
       modelCalls += 1
@@ -2203,21 +2203,36 @@ test('a current-turn explicit read-only constraint blocks mutating calls before 
           }],
         }
       }
-      // The refusal goes back to the model, which answers without writing.
+      if (modelCalls === 2) {
+        // After write refusal, inspect the file read-only to ground the answer.
+        return {
+          content: '',
+          toolCalls: [{
+            id: 'read-only-inspect',
+            type: 'function',
+            function: {
+              name: 'read_file',
+              arguments: JSON.stringify({ path: target }),
+            },
+          }],
+        }
+      }
       return { content: '只读检查完成，未修改任何文件。', toolCalls: [] }
     },
-    onToolCompleted: async ({ result }) => {
-      assert.equal(result.code, 'explicit_read_only_constraint')
-      assert.match(result.error, /不是缺少写入或执行工具/)
+    onToolCompleted: async ({ name, result }) => {
+      if (name === 'write_file') {
+        assert.equal(result.code, 'explicit_read_only_constraint')
+        assert.match(result.error, /不是缺少写入或执行工具/)
+      }
     },
     executeTool: async ({ name }) => {
       executed.push(name)
-      return { ok: true }
+      return { ok: true, path: target, content: 'audit content' }
     },
   })
 
-  assert.deepEqual(executed, [])
-  assert.equal(modelCalls, 2)
+  assert.deepEqual(executed, ['read_file'])
+  assert.equal(modelCalls, 3)
   assert.equal(result.text, '只读检查完成，未修改任何文件。')
 })
 

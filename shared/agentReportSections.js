@@ -66,7 +66,10 @@ function kindForLabel(label) {
  * @returns {{hasMarkers: boolean, report: string, reportFound: boolean, trajectory: Array<{kind: string, text: string}>, kinds: string[]}}
  */
 export function parseAgentReportSections(text = '') {
-  const source = typeof text === 'string' ? text : String(text ?? '')
+  const rawSource = typeof text === 'string' ? text : String(text ?? '')
+  // Persona templates occasionally emit a leading `<mood>...</mood>` block;
+  // strip it before parsing so internal persona XML never leaks into answers.
+  const source = rawSource.replace(/^\s*<mood>[\s\S]*?<\/mood>\s*/iu, '')
   const empty = Object.freeze({
     hasMarkers: false,
     report: source,

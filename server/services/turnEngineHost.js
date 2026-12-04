@@ -24,6 +24,7 @@ import {
 } from './modelReadinessService.js'
 import { configureSubagentModelBindingResolver } from './subagentModelBindingRuntime.js'
 import { createTurnEnginePersistenceBundle } from './turnEnginePersistenceBundle.js'
+import { resolveHostAutoRecoverModelTimeoutMax } from './turnStreamTimeoutRecovery.js'
 import { normalizeTurnModelMode } from './turnStartRuntime.js'
 import {
   releaseTurnEngineHostResources,
@@ -96,7 +97,16 @@ export function getTurnEngine() {
           ...options,
           compactionArchivePort: compactionArchiveLease.port,
         }),
-        runModel: callStreamingModelWithTools,
+        runModel: (options = {}) => callStreamingModelWithTools({
+          ...options,
+          env: {
+            // Degenerate reasoning spirals are stopped early (<4k chars) by
+            // createReasoningLoopDetector; give healthy high-entropy multi-file
+            // engineering reasoning enough headroom (~16k tokens) before aborting.
+            MODEL_EXECUTION_REASONING_MAX_CHARS: '64000',
+            ...(options.env || process.env),
+          },
+        }),
         toolSpecs: SERVER_TOOL_SPECS,
         directoryAuthorizationToolSpecs: SERVER_TOOL_SPECS,
         runMemoryModel: callBackgroundModel,
@@ -116,6 +126,7 @@ export function getTurnEngine() {
             : resolveAgentModelRuntimeBinding(options)
         ),
         readRuntimePlugins: listRuntimePlugins,
+        autoRecoverModelStreamTimeouts: resolveHostAutoRecoverModelTimeoutMax(process.env),
       })
       singletonPersistenceLease = lease
       singletonCompactionArchiveLease = compactionArchiveLease

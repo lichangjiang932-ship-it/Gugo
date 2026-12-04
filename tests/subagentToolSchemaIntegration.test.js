@@ -181,16 +181,17 @@ test('canonical edit arguments still enforce the existing directory write grant'
 test('subagent policies reuse canonical catalog objects without expanding their tool names', () => {
   const readonlyNames = [
     'web_search', 'fetch_url', 'list_directory', 'read_file',
+    'git_status', 'git_diff', 'git_log', 'git_blame',
     'grep_code', 'find_symbol', 'list_imports', 'find_files', 'lsp',
     'reflect', 'request_clarification', 'request_directory', 'sleep_until',
-    'load_skill',
+    'inspect_visual_artifact', 'load_skill',
   ]
   for (const [type, policy] of Object.entries(SUBAGENT_TYPES)) {
     const expected = type === 'general'
       ? [
           ...readonlyNames,
           'remember', 'write_file', 'edit_file',
-          'bash_exec', 'run_command', 'run_test', 'run_project_check', 'git_status', 'git_diff', 'git_log', 'git_blame',
+          'bash_exec', 'run_command', 'run_test', 'run_project_check',
           'apply_patch', 'Agent',
         ]
       : readonlyNames

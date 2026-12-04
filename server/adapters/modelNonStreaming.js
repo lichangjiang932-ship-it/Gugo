@@ -14,6 +14,7 @@ export function* modelProviderResponseEvents(data, profile, options = {}) {
   }
   const parsed = parseModelProviderResponse(data, profile, options)
   if (parsed.usage) yield { type: 'usage', usage: parsed.usage }
+  if (parsed.reasoning && !parsed.nativeContent) yield { type: 'reasoning', delta: parsed.reasoning }
   if (parsed.content) yield { type: 'text', delta: parsed.content }
   if (parsed.toolCalls.length) {
     for (const [index, toolCall] of parsed.toolCalls.entries()) {

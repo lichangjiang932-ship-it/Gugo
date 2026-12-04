@@ -59,6 +59,7 @@ import {
 } from './appServerHttpSurface.js'
 import { RUNTIME_KERNEL_REVISION } from '../shared/runtimeCapabilities.js'
 import { enforceLocalRequestBoundary } from './utils/localRequestPolicy.js'
+import { warmCredentialVaultKey } from './utils/credentialVault.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -489,7 +490,7 @@ export function startAppServer({
       startupAbortGuard,
       runtimeReadiness,
       startBackgroundRuntimes,
-    })),
+    }).then((readyResult) => { void warmCredentialVaultKey(runtimeEnv).catch(() => {}); return readyResult })),
     { server, runtimeReadiness, startupAbortGuard },
   )
   Object.defineProperty(server, 'startupReady', {

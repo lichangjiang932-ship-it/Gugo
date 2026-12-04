@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { availableParallelism, tmpdir, totalmem } from 'node:os'
 import { isAbsolute, join, normalize } from 'node:path'
 import { spawn } from 'node:child_process'
@@ -33,6 +34,28 @@ try {
   console.error(`[run-tests] ${error.message}`)
   process.exit(error.exitCode)
 }
+
+function assertNativeSqliteAbiMatches() {
+  const require = createRequire(import.meta.url)
+  try {
+    const Database = require('better-sqlite3')
+    const probe = new Database(':memory:')
+    probe.close()
+  } catch (error) {
+    const message = String(error?.message || error || '')
+    if (error?.code === 'ERR_DLOPEN_FAILED' || /NODE_MODULE_VERSION/u.test(message)) {
+      console.error(
+        `[run-tests] NATIVE_ABI_MISMATCH: better-sqlite3 cannot load under Node ${process.version} `
+        + `(NODE_MODULE_VERSION ${process.versions.modules}).\n`
+        + `Details: ${message}\n`
+        + 'Fix: switch to the Node major version that matches node_modules/better-sqlite3, or run `npm rebuild better-sqlite3`.',
+      )
+      process.exit(2)
+    }
+  }
+}
+
+assertNativeSqliteAbiMatches()
 
 const coverageMode = testArgs.includes('--coverage')
 const selectors = testArgs.filter((arg) => !arg.startsWith('-'))
@@ -88,12 +111,16 @@ const batchTimeoutMs = coverageMode
     positiveIntegerEnv('TEST_BATCH_TIMEOUT_MS', DEFAULT_COVERAGE_TIMEOUT_MS))
   : positiveIntegerEnv('TEST_BATCH_TIMEOUT_MS', DEFAULT_BATCH_TIMEOUT_MS)
 const isolatedTimeoutMs = positiveIntegerEnv('TEST_ISOLATED_TIMEOUT_MS', DEFAULT_ISOLATED_TIMEOUT_MS)
-const isolatedCapacity = Math.max(1, Math.min(2, availableParallelism(), Math.floor(totalmem() / (3 * 1024 ** 3))))
-const isolatedConcurrency = Math.min(isolatedCapacity,
-  positiveIntegerEnv('TEST_ISOLATED_CONCURRENCY', isolatedCapacity))
+const isolatedCapacity = process.platform === 'win32'
+  ? 1
+  : Math.max(1, Math.min(2, availableParallelism(), Math.floor(totalmem() / (3 * 1024 ** 3))))
+const isolatedConcurrency = positiveIntegerEnv('TEST_ISOLATED_CONCURRENCY', isolatedCapacity)
 const batchNodeArgs = nodeArgs.some((arg) => arg.startsWith('--test-concurrency'))
   ? nodeArgs
   : [`--test-concurrency=${testConcurrency}`, ...nodeArgs]
+const reporterArgs = nodeArgs.some((arg) => arg === '--test-reporter' || arg.startsWith('--test-reporter='))
+  ? []
+  : ['--test-reporter=tap']
 
 // Thresholds are a ratchet: raise them as coverage improves, never lower them to
 // make a red run green. These values re-baseline the include set that now also
@@ -379,6 +406,7 @@ if (batchFiles.length) {
     const result = await runTestProcess([
       ...testSetupArgs,
       '--test',
+      ...reporterArgs,
       ...coverageArgs,
       ...batchNodeArgs,
       ...batch,
@@ -407,8 +435,12 @@ if (batchFiles.length) {
 function isRetryableNativeCrash(result) {
   return result.status === 3221225477
     || result.status === -1073741819
+    || result.status === 3221226505
+    || result.status === -1073740791
+    || result.status === 2147483651
+    || result.status === -2147483645
     || result.signal === 'SIGSEGV'
-    || (result.signal === 'SIGABRT' && (
+    || ((result.signal === 'SIGABRT' || result.status === 134) && (
       /FATAL ERROR:[^\r\n]*(?:Allocation failed - process out of memory|JavaScript heap out of memory)/iu
         .test(capturedOutput(result))
     ))
@@ -465,6 +497,7 @@ async function runIsolatedTest(file) {
     const result = await runTestProcess([
       ...testSetupArgs,
       ...loaderArgs,
+      ...reporterArgs,
       ...nodeArgs,
       file,
     ], {

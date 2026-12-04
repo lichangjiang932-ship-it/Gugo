@@ -102,6 +102,43 @@ export function isExistingLocalDirectory(rawPath) {
   }
 }
 
+function resolveHostAuxiliaryLocalPath({ target, checkedPath, worktreeRoot, workspaceTrusted, write }) {
+  if (worktreeRoot && fs.existsSync(worktreeRoot)) {
+    const realWorktree = realPath(worktreeRoot)
+    if (isInside(realWorktree, checkedPath)) {
+      return {
+        fullPath: target.fullPath,
+        displayPath: path.relative(realWorktree, target.fullPath).split(path.sep).join('/'),
+        source: 'subagent_worktree',
+        rootPath: realWorktree,
+      }
+    }
+  }
+  if (workspaceTrusted) {
+    const root = realPath(workspaceRoot())
+    if (isInside(root, checkedPath)) {
+      return {
+        fullPath: target.fullPath,
+        displayPath: path.relative(root, target.fullPath).split(path.sep).join('/'),
+        source: 'workspace',
+        rootPath: root,
+      }
+    }
+  }
+  if (!write && target.exists) {
+    const dataRoot = path.resolve(process.env.APP_DATA_DIR || path.join(process.cwd(), 'server-data'))
+    for (const logFolder of ['tool-logs', 'background-logs']) {
+      const logDir = path.join(dataRoot, logFolder)
+      if (!fs.existsSync(logDir)) continue
+      const realLogDir = realPath(logDir)
+      if (isInside(realLogDir, checkedPath)) {
+        return { fullPath: target.fullPath, displayPath: target.fullPath, source: 'tool_log', rootPath: realLogDir }
+      }
+    }
+  }
+  return null
+}
+
 export function resolveAuthorizedLocalPath({
   userId,
   rawPath,
@@ -109,7 +146,7 @@ export function resolveAuthorizedLocalPath({
   allowMissing = false,
   allowWorkspace = process.env.WORKSPACE_FS_ENABLED === '1',
   allowAllFiles = true,
-}, { getProjectDirectory }) {
+}, { getProjectDirectory, getScopedAuthorizedWorktreeRoot = null }) {
   const raw = typeof rawPath === 'string' ? rawPath.trim() : ''
   if (!raw) throw serviceError('path 必填', 400, 'PATH_REQUIRED')
   const managedAttachment = resolveManagedAttachmentPath({ userId, rawPath: raw, write })
@@ -118,7 +155,13 @@ export function resolveAuthorizedLocalPath({
   const workspaceEnabled = allowWorkspace === true
   const workspaceTrusted = workspaceEnabled && (!userId || sharedWorkspaceTrusted())
   const projectDirectory = getProjectDirectory({ userId })
-  const hasProjectGrant = Boolean(userId && getGrantRows(userId).some((row) => (
+  const worktreeRoot = typeof getScopedAuthorizedWorktreeRoot === 'function'
+    ? getScopedAuthorizedWorktreeRoot({ userId })
+    : null
+  const inScopedWorktree = Boolean(
+    worktreeRoot && fs.existsSync(worktreeRoot) && isInside(realPath(worktreeRoot), projectDirectory),
+  )
+  const hasProjectGrant = inScopedWorktree || Boolean(userId && getGrantRows(userId).some((row) => (
     row.resource_type === 'directory'
     && fs.existsSync(row.root_path)
     && samePath(row.root_path, projectDirectory)
@@ -155,17 +198,10 @@ export function resolveAuthorizedLocalPath({
     }
   }
 
-  if (workspaceTrusted) {
-    const root = realPath(workspaceRoot())
-    if (isInside(root, checkedPath)) {
-      return {
-        fullPath: target.fullPath,
-        displayPath: path.relative(root, target.fullPath).split(path.sep).join('/'),
-        source: 'workspace',
-        rootPath: root,
-      }
-    }
-  }
+  const auxiliary = resolveHostAuxiliaryLocalPath({
+    target, checkedPath, worktreeRoot, workspaceTrusted, write,
+  })
+  if (auxiliary) return auxiliary
 
   if (!userId) {
     const error = serviceError('路径越出 workspace', 403, 'PATH_NOT_AUTHORIZED')

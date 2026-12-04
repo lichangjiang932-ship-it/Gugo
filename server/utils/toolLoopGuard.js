@@ -8,6 +8,7 @@ const NON_SUBSTANTIVE_TOOL_NAMES = new Set([
   'search_tools',
   'manage_todos',
   'goal_plan_status',
+  'goal_plan_propose',
   'goal_step_update',
   'goal_plan_rewrite',
   'reflect',
@@ -19,15 +20,21 @@ const NON_SUBSTANTIVE_TOOL_NAMES = new Set([
 const OBSERVATION_TOOL_NAMES = new Set([
   'archive_list',
   'file_hash_manifest',
+  'find_files',
+  'find_symbol',
   'git_diff',
   'git_status',
+  'grep_code',
   'image_info',
+  'inspect_visual_artifact',
   'list_directory',
+  'list_imports',
   'media_probe',
   'pdf_info',
   'pdf_text',
   'read_file',
   'run_project_check',
+  'run_test',
 ])
 
 export function isSubstantiveToolCall(call) {
@@ -120,11 +127,23 @@ function restoreAdvisoryThresholds(value, hardLimit) {
   )
 }
 
+function observationTargetKey(call, result) {
+  const name = String(call?.name || '').trim()
+  if (!OBSERVATION_TOOL_NAMES.has(name) || result?.ok !== true) return null
+  const args = call?.args && typeof call.args === 'object' ? call.args : {}
+  const target = String(
+    result?.path || result?.filePath || result?.file_path || args.path
+    || args.filePath || args.file_path || args.cwd || '<default>',
+  ).trim().replace(/\\/g, '/').toLowerCase()
+  return createHash('sha256').update(`target:${name}:${target}`).digest('hex')
+}
+
 function resetToolLoopRepetition(state) {
   state.lastSignature = null
   state.repeatedCallStreak = 0
   state.recentSignatures.length = 0
   state.recentObservationSignatures.length = 0
+  state.recentObservationTargets.length = 0
 }
 
 function beforeToolCall(state, call) {
@@ -223,14 +242,35 @@ function recordToolObservation(state, call, normalized) {
     (count, candidate) => count + (candidate === observation ? 1 : 0),
     0,
   )
-  if (occurrences <= state.safeObservationRepeatLimit) return null
-  const reason = `工具 ${name} 在最近 ${state.recentObservationSignatures.length} 次观察中重复返回相同状态 ${occurrences} 次，未取得新进展`
+  if (occurrences > state.safeObservationRepeatLimit) {
+    const reason = `工具 ${name} 在最近 ${state.recentObservationSignatures.length} 次观察中重复返回相同状态 ${occurrences} 次，未取得新进展`
+    return {
+      ok: false,
+      reason,
+      result: toolError('repeated_tool_observation', reason, {
+        retryable: false,
+        hint: '停止继续改变无关参数；请使用已有观察结果执行下一步、验证交付，或报告一个具体阻塞。',
+      }),
+    }
+  }
+  const targetKey = observationTargetKey(call, normalized)
+  if (!targetKey) return null
+  state.recentObservationTargets.push(targetKey)
+  if (state.recentObservationTargets.length > state.safeObservationWindowSize) {
+    state.recentObservationTargets.shift()
+  }
+  const targetOccurrences = state.recentObservationTargets.reduce(
+    (count, candidate) => count + (candidate === targetKey ? 1 : 0),
+    0,
+  )
+  if (targetOccurrences <= state.safeTargetObservationLimit) return null
+  const reason = `工具 ${name} 在最近 ${state.recentObservationTargets.length} 次观察中对同一目标反复探测 ${targetOccurrences} 次，仍未推进到修改或验证`
   return {
     ok: false,
     reason,
-    result: toolError('repeated_tool_observation', reason, {
+    result: toolError('repeated_target_observation_thrash', reason, {
       retryable: false,
-      hint: '停止继续改变无关参数；请使用已有观察结果执行下一步、验证交付，或报告一个具体阻塞。',
+      hint: '停止在同一文件或目录上不断微调 offset/glob/query 重复探测；请直接基于已有上下文执行修改、运行检查或明确说明阻塞原因。',
     }),
   }
 }
@@ -320,6 +360,7 @@ function markToolLoopProgress(state, call = null) {
     ...Array(currentStreak).fill(signature).slice(-state.safeWindowSize),
   )
   state.recentObservationSignatures.length = 0
+  state.recentObservationTargets.length = 0
 }
 
 function snapshotToolLoopGuard(state) {
@@ -331,6 +372,7 @@ function snapshotToolLoopGuard(state) {
     lastSignature: state.lastSignature,
     recentSignatures: [...state.recentSignatures],
     recentObservationSignatures: [...state.recentObservationSignatures],
+    recentObservationTargets: [...state.recentObservationTargets],
     failedTools: Object.fromEntries(state.failedToolCounts),
     firedToolAdvisoryThresholds: Object.fromEntries(state.firedToolAdvisoryThresholds),
     pendingToolAdvisoryThresholds: Object.fromEntries(state.pendingToolAdvisoryThresholds),
@@ -343,6 +385,7 @@ export function createToolLoopGuard({
   maxWindowRepeatedCalls = 6,
   repeatWindowSize = 24,
   maxRepeatedObservations = 6,
+  maxSameTargetObservations = 12,
   observationWindowSize = 24,
   maxConsecutiveErrors = 6,
   maxAuthoringErrors = 20,
@@ -389,6 +432,7 @@ export function createToolLoopGuard({
     ),
     safeObservationWindowSize: Math.max(2, Math.floor(Number(observationWindowSize) || 24)),
     safeObservationRepeatLimit: Math.max(2, Math.floor(Number(maxRepeatedObservations) || 6)),
+    safeTargetObservationLimit: Math.max(3, Math.floor(Number(maxSameTargetObservations) || 12)),
     seenSignatures: new Set(),
     untrackedUniqueCalls: 0,
     failedToolCounts: new Map(
@@ -409,6 +453,11 @@ export function createToolLoopGuard({
       : [],
     recentObservationSignatures: Array.isArray(restored.recentObservationSignatures)
       ? restored.recentObservationSignatures.map(String)
+          .filter((value) => /^[a-f0-9]{64}$/u.test(value))
+          .slice(-Math.max(2, Math.floor(Number(observationWindowSize) || 24)))
+      : [],
+    recentObservationTargets: Array.isArray(restored.recentObservationTargets)
+      ? restored.recentObservationTargets.map(String)
           .filter((value) => /^[a-f0-9]{64}$/u.test(value))
           .slice(-Math.max(2, Math.floor(Number(observationWindowSize) || 24)))
       : [],

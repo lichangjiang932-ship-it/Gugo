@@ -4,7 +4,10 @@ import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
 import { relatedMutationTargets } from './taskVerificationAttribution.js'
 import { compactVerificationDiagnostic } from './taskVerificationResult.js'
-import { MAX_TASK_VERIFICATION_FAILURES } from './taskVerificationRepairPresentation.js'
+import {
+  MAX_TASK_VERIFICATION_FAILURES,
+  effectiveTaskVerificationMaxFailures,
+} from './taskVerificationRepairPresentation.js'
 import {
   normalizeCheckKind,
   normalizeScopePath,
@@ -86,7 +89,7 @@ export function normalizeScopeDescriptor(value, fallbackKind = '') {
   }
 }
 
-export function normalizeFailure(value, fallbackKind = '') {
+export function normalizeFailure(value, fallbackKind = '', { maxFailures = MAX_TASK_VERIFICATION_FAILURES } = {}) {
   const descriptor = normalizeScopeDescriptor(value, fallbackKind)
   if (!descriptor) return null
   const reason = [
@@ -97,10 +100,13 @@ export function normalizeFailure(value, fallbackKind = '') {
     ? value.reason
     : FAILURE_PENDING_REASON
   const defaultFailures = reason === FAILURE_PENDING_REASON ? 1 : 0
+  const failureCap = Number.isSafeInteger(Number(maxFailures)) && Number(maxFailures) > 0
+    ? Math.min(10, Number(maxFailures))
+    : MAX_TASK_VERIFICATION_FAILURES
   return {
     ...descriptor,
     failures: Math.min(
-      MAX_TASK_VERIFICATION_FAILURES,
+      failureCap,
       Math.max(0, Math.floor(Number(value?.failures) || defaultFailures)),
     ),
     reason,
@@ -283,8 +289,15 @@ export function relatedVerificationScopes(scopes, mutationTargets, workspaceRoot
   })).filter((scope) => scope.mutationTargets.length > 0)
 }
 
-export function restoreTaskVerificationRepair(value = {}) {
-  const pending = restoreEntryMap(value?.pending, normalizeFailure, MAX_PENDING_TASK_VERIFICATIONS)
+export function restoreTaskVerificationRepair(value = {}, { maxFailures } = {}) {
+  const resolvedLimit = effectiveTaskVerificationMaxFailures({
+    maxFailures: maxFailures ?? value?.maxFailures,
+  })
+  const pending = restoreEntryMap(
+    value?.pending,
+    (entry, key) => normalizeFailure(entry, key, { maxFailures: resolvedLimit }),
+    MAX_PENDING_TASK_VERIFICATIONS,
+  )
   const candidates = restoreEntryMap(
     value?.candidates,
     normalizeCandidate,
@@ -357,9 +370,10 @@ export function restoreTaskVerificationRepair(value = {}) {
     mutationEpoch,
     mutationTargets,
     consecutiveFailures: Math.min(
-      MAX_TASK_VERIFICATION_FAILURES,
+      resolvedLimit,
       Math.max(0, Math.floor(Number(value?.consecutiveFailures) || 0)),
     ),
+    ...(resolvedLimit !== MAX_TASK_VERIFICATION_FAILURES ? { maxFailures: resolvedLimit } : {}),
     lastFailureBatchId: normalizeBatchId(value?.lastFailureBatchId),
   }
   syncVerificationOverflow(restored)
@@ -429,9 +443,12 @@ export function serializeTaskVerificationRepair(value = {}) {
       .slice(-MAX_TASK_VERIFICATION_MUTATION_TARGETS)
       .map(([target, epoch]) => ({ target, epoch: normalizeEpoch(epoch) })),
     consecutiveFailures: Math.min(
-      MAX_TASK_VERIFICATION_FAILURES,
+      effectiveTaskVerificationMaxFailures(value),
       Math.max(0, Math.floor(Number(value?.consecutiveFailures) || 0)),
     ),
+    ...(effectiveTaskVerificationMaxFailures(value) !== MAX_TASK_VERIFICATION_FAILURES
+      ? { maxFailures: effectiveTaskVerificationMaxFailures(value) }
+      : {}),
     lastFailureBatchId: normalizeBatchId(value?.lastFailureBatchId),
   }
 }

@@ -1,4 +1,5 @@
 import { callBackgroundModelWithTools, getRuntimeEnv } from '../adapters/modelProxy.js'
+import { findSettingsProviderId, providersFromSettings, readSettings } from '../llm/llmConfigStore.js'
 import {
   buildUserModelEnv,
   getModelProvider,
@@ -47,17 +48,21 @@ export function resolveEvolutionModelIdentity({ userId, providerId, modelName } 
   const owner = String(userId || '').trim()
   const requestedProvider = String(providerId || '').trim()
   const requestedModel = String(modelName || '').trim()
+  const settingsProviders = providersFromSettings(readSettings(getRuntimeEnv()))
   const providers = listModelProviders({ userId: owner })
   // Durable UUIDs are authoritative. Provider keys are user-controlled legacy
   // aliases and one key may equal another row's UUID, so resolve in two passes
   // instead of allowing list order to decide which Provider owns the request.
   const provider = providers.find((item) => item.id === requestedProvider)
     || providers.find((item) => item.key === requestedProvider)
+  const settingsProviderId = provider
+    ? findSettingsProviderId(settingsProviders, provider.key)
+    : findSettingsProviderId(settingsProviders, requestedProvider)
 
-  if (!provider) {
+  if (!provider || settingsProviderId) {
     return {
       providerId: requestedProvider,
-      runtimeProviderId: requestedProvider,
+      runtimeProviderId: settingsProviderId || requestedProvider,
       modelName: requestedModel,
       configRevision: null,
       source: 'environment',

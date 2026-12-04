@@ -173,6 +173,22 @@ function appendEphemeralContext(messages, ephemeralContext) {
  * Every adapter uses this boundary so failover candidates re-evaluate private
  * sidecars and content capabilities for the actual target endpoint.
  */
+function ensureActiveTurnReasoningContent(messages = []) {
+  const lastUserIndex = messages.findLastIndex((message) => message?.role === 'user')
+  if (lastUserIndex < 0) return messages
+  const activeTurnHasReasoning = messages.slice(lastUserIndex + 1).some((message) => (
+    message?.role === 'assistant'
+    && typeof message.reasoning_content === 'string'
+    && message.reasoning_content.trim().length > 0
+  ))
+  if (!activeTurnHasReasoning) return messages
+  return messages.map((message, index) => {
+    if (index <= lastUserIndex || message?.role !== 'assistant' || message.providerReplay) return message
+    if (typeof message.reasoning_content === 'string') return message
+    return { ...message, reasoning_content: '' }
+  })
+}
+
 export function prepareOutboundMessages({
   messages = [],
   profile = {},
@@ -186,12 +202,13 @@ export function prepareOutboundMessages({
 } = {}) {
   const providerKeys = activeProviderKeys({ profile, providerKind, providerId })
   const replayContext = providerReplayContext({ config: { modelName, providerId, baseUrl }, profile })
-  const sanitized = removeOrphanToolResults((Array.isArray(messages) ? messages : [])
+  const sanitizedRaw = removeOrphanToolResults((Array.isArray(messages) ? messages : [])
     .filter((message) => message && typeof message === 'object' && !isDisplayOnly(message))
     .map((message) => sanitizeMessage(message, providerKeys, {
       retainReasoning, replayContext,
       retainPromptStability: retainPromptStability && (providerKind || profile.kind) === 'anthropic',
     })))
+  const sanitized = retainReasoning ? ensureActiveTurnReasoningContent(sanitizedRaw) : sanitizedRaw
   const withContext = appendEphemeralContext(sanitized, ephemeralContext)
   const visionSafe = profile?.supportsVision === true
     ? withContext

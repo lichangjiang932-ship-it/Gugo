@@ -5,7 +5,7 @@ const VERSION = 1
 const NO_PLAN = Object.freeze({ version: VERSION, planId: null, revision: null })
 const UNKNOWN_PLAN = Object.freeze({ ...NO_PLAN, unknown: true })
 const CONTROL_TOOLS = new Set([
-  'goal_plan_status', 'goal_step_update', 'goal_plan_rewrite', 'manage_todos',
+  'goal_plan_status', 'goal_plan_propose', 'goal_step_update', 'goal_plan_rewrite', 'manage_todos',
   'reflect', 'request_clarification', 'request_directory', 'load_skill', 'search_tools', 'set_deliverables',
 ])
 

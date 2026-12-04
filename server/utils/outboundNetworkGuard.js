@@ -7,6 +7,8 @@ import { fetchWithEnvProxy, shouldUseEnvProxy } from '../adapters/proxyFetch.js'
 export { maskOutboundUrl } from './urlDisplay.js'
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const unsentRequests = new WeakSet()
+export function isUnsentOutboundRequestError(error) { return unsentRequests.has(error) }
 const METADATA_IPV4 = new Set(['100.100.100.200', '169.254.169.254'])
 const METADATA_IPV6 = new Set(['fd00:ec2::254'])
 const METADATA_HOST_RE = /^(?:metadata|metadata\.google\.internal)$/i
@@ -187,8 +189,10 @@ export async function assertSafeOutboundUrl(rawUrl, options = {}) {
 export function pinnedLookup(lockedIp) {
   const family = net.isIPv6(lockedIp) ? 6 : 4
   return (_hostname, options, callback) => {
-    if (options?.all) callback(null, [{ address: lockedIp, family }])
-    else callback(null, lockedIp, family)
+    const cb = typeof options === 'function' ? options : callback
+    const opts = typeof options === 'function' ? {} : options
+    if (opts?.all) cb(null, [{ address: lockedIp, family }])
+    else cb(null, lockedIp, family)
   }
 }
 
@@ -217,7 +221,11 @@ export async function fetchSafeOutbound(rawUrl, init = {}, {
   resolveDns = true,
   maxRedirects = 5,
   allowCrossOriginRedirects = false,
-  dispatcherFactory = (lockedIp) => new Agent({ connect: { lookup: pinnedLookup(lockedIp) } }),
+  dispatcherFactory = (lockedIp) => new Agent({
+    connect: { lookup: pinnedLookup(lockedIp) },
+    headersTimeout: 0,
+    bodyTimeout: 0,
+  }),
 } = {}) {
   let current = String(rawUrl || '')
   let currentInit = { ...init }
@@ -226,7 +234,13 @@ export async function fetchSafeOutbound(rawUrl, init = {}, {
   // behaviour it asked for.
   const usingGlobalFetch = fetchImpl === globalThis.fetch
   for (let redirectCount = 0; redirectCount <= maxRedirects; redirectCount += 1) {
-    const target = await assertSafeOutboundUrl(current, { lookup, allowLocal, resolveDns })
+    const target = await assertSafeOutboundUrl(current, { lookup, allowLocal, resolveDns }).catch(error => {
+      if (error && typeof error === 'object') {
+        unsentRequests.delete(error)
+        if (redirectCount === 0) unsentRequests.add(error)
+      }
+      throw error
+    })
     // A forward proxy resolves the hostname itself, so the address validated
     // above is not the address that gets connected to: a dispatcher pinned to
     // that address reaches around the proxy and the request hangs until it times
@@ -245,6 +259,13 @@ export async function fetchSafeOutbound(rawUrl, init = {}, {
         redirect: 'manual',
         ...(dispatcher ? { dispatcher } : {}),
       })
+    } catch (error) {
+      const code = error?.code || error?.cause?.code
+      if (error && typeof error === 'object') {
+        unsentRequests.delete(error)
+        if (redirectCount === 0 && ['ECONNREFUSED', 'EAI_AGAIN', 'ENOTFOUND', 'UND_ERR_CONNECT_TIMEOUT'].includes(code)) unsentRequests.add(error)
+      }
+      throw error
     } finally {
       if (dispatcher?.close) void dispatcher.close().catch(() => {})
     }

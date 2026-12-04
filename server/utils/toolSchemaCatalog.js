@@ -139,12 +139,13 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     type: 'function',
     function: {
       name: 'write_file',
-      description: 'Create or overwrite a UTF-8 file inside the workspace.',
+      description: 'Create or overwrite a UTF-8 file inside the workspace. Pass expected_sha256 from read_file when updating an existing file to prevent silent overwrites.',
       parameters: {
         type: 'object',
         properties: {
           path: { type: 'string' },
           content: { type: 'string' },
+          expected_sha256: { type: 'string', description: 'Optional optimistic-lock sha256 from prior read_file; fails with FS_STALE_VERSION on mismatch.' },
         },
         required: ['path', 'content'],
       },
@@ -154,7 +155,7 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     type: 'function',
     function: {
       name: 'edit_file',
-      description: 'Precise string replacement inside a workspace file.',
+      description: 'Precise string replacement inside a workspace file. Pass expected_sha256 from read_file to guard against stale edits.',
       parameters: {
         type: 'object',
         properties: {
@@ -162,6 +163,7 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
           old_string: { type: 'string' },
           new_string: { type: 'string' },
           replace_all: { type: 'boolean' },
+          expected_sha256: { type: 'string', description: 'Optional optimistic-lock sha256 from prior read_file; fails with FS_STALE_VERSION on mismatch.' },
         },
         required: ['path', 'old_string', 'new_string'],
       },
@@ -282,25 +284,24 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
           subagent_type: { type: 'string', enum: ['explore', 'plan', 'general'] },
           prompt: { type: 'string' },
           description: { type: 'string' },
+          max_turns: { type: 'integer', minimum: 1, maximum: 50 },
+          isolation: { type: 'string', enum: ['inherit', 'worktree'] },
           tasks: {
-            type: 'array',
-            minItems: 1,
-            maxItems: SUBAGENT_MAX_PER_BATCH,
+            type: 'array', minItems: 1, maxItems: SUBAGENT_MAX_PER_BATCH,
             items: {
               type: 'object',
               properties: {
                 subagent_type: { type: 'string', enum: ['explore', 'plan', 'general'] },
                 prompt: { type: 'string' },
                 description: { type: 'string' },
+                max_turns: { type: 'integer', minimum: 1, maximum: 50 },
+                isolation: { type: 'string', enum: ['inherit', 'worktree'] },
               },
               required: ['subagent_type', 'prompt'],
             },
           },
         },
-        anyOf: [
-          { required: ['subagent_type', 'prompt'] },
-          { required: ['tasks'] },
-        ],
+        anyOf: [{ required: ['subagent_type', 'prompt'] }, { required: ['tasks'] }],
       },
     },
   },

@@ -60,7 +60,10 @@ function updateArtifactRecovery(s) {
       || targetAttempted) {
       s.forcedArtifactAttemptPending = false
       s.artifactDeliveryRetries += 1
-      if (s.artifactDeliveryRetries >= MAX_ARTIFACT_DELIVERY_RETRIES) {
+      const artifactRetryLimit = s.loopPolicyMode === 'light'
+        ? Math.min(2, MAX_ARTIFACT_DELIVERY_RETRIES)
+        : MAX_ARTIFACT_DELIVERY_RETRIES
+      if (s.artifactDeliveryRetries >= artifactRetryLimit) {
         s.artifactRecoveryIterationLimit = 0
         i.artifactRecoveryExhausted = true
       } else {
@@ -200,7 +203,8 @@ async function finishBudgetExceeded(s) {
         wrapUpRequest.response?.content,
         { strictLocale: true },
       )
-    } catch {
+    } catch (error) {
+      if (error?.name === 'AbortError' || s.signal?.aborted) throw error
       writeToolAudit?.({
         userId: s.job?.userId,
         origin: 'budget',
@@ -267,7 +271,8 @@ async function finishNoProgress(s) {
       wrapUpRequest.response?.content,
       { strictLocale: true },
     )
-  } catch {
+  } catch (error) {
+    if (error?.name === 'AbortError' || s.signal?.aborted) throw error
     s.finalText = ''
   }
   const terminal = await s.finishTerminalResult({

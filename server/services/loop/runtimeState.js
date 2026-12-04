@@ -66,7 +66,7 @@ export function latestPriorTurnOutcome(messages = []) {
     const jsonLine = content.split(/\r?\n/, 3)[1]
     try {
       const parsed = JSON.parse(jsonLine || '{}')
-      if (['failed', 'interrupted'].includes(String(parsed?.state || ''))) return parsed
+      if (['blocked', 'failed', 'interrupted'].includes(String(parsed?.state || ''))) return parsed
     } catch { /* trusted marker with malformed legacy payload: ignore */ }
   }
   return null

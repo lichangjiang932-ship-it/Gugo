@@ -16,6 +16,7 @@ import {
   powerShellCommandScript,
   targetsMatch,
 } from './mutationClassification.js'
+import { isUnchangedFromWorkspaceGitBaseline } from '../workspaceGitBaseline.js'
 
 export function readResultCanVerifyMutation(result, call = null) {
   if (result?.truncated === true || Number(result?.offset ?? call?.args?.offset ?? 0) > 0) return false
@@ -171,15 +172,29 @@ function clearGitDiffTargets(pendingTargets, call, result, projectDirectory) {
  * sentinel becomes those files, each still to be read back or diffed. A clean
  * status, with the command's files committed or ignored, leaves nothing open.
  */
-function resolveWorkspaceSentinelFromStatus(pendingTargets, result, projectDirectory) {
+function resolveWorkspaceSentinelFromStatus(
+  pendingTargets,
+  result,
+  projectDirectory,
+  { workspaceGitBaseline = null } = {},
+) {
   if (!pendingTargets.has(PROJECT_SCOPE_TARGET) || result?.ok !== true || !Array.isArray(result?.files)) return false
   const root = typeof result.root === 'string' && path.isAbsolute(result.root) ? result.root : ''
   if (!root || (projectDirectory && !targetsMatch(root, projectDirectory))) return false
   pendingTargets.delete(PROJECT_SCOPE_TARGET)
+  const hasMatchingBaseline = Boolean(
+    workspaceGitBaseline?.version === 1
+      && workspaceGitBaseline.root
+      && targetsMatch(root, workspaceGitBaseline.root),
+  )
   for (const file of result.files) {
     const relative = String(file?.path || '').trim()
     if (!relative) continue
-    const target = normalizeMutationTarget(path.join(root, relative))
+    const fullPath = path.join(root, relative)
+    if (hasMatchingBaseline && isUnchangedFromWorkspaceGitBaseline(relative, file?.status, fullPath, workspaceGitBaseline)) {
+      continue
+    }
+    const target = normalizeMutationTarget(fullPath)
     if (target) pendingTargets.add(target)
   }
   return true
@@ -240,7 +255,12 @@ export function clearVerifiedMutationTargets(
   pendingTargets,
   call,
   result,
-  { projectDirectory = '', projectDirectories = [], contentBinding = null } = {},
+  {
+    projectDirectory = '',
+    projectDirectories = [],
+    contentBinding = null,
+    workspaceGitBaseline = null,
+  } = {},
 ) {
   if (!pendingTargets.size) return false
   if (call?.name === 'list_directory') {
@@ -257,7 +277,9 @@ export function clearVerifiedMutationTargets(
     return clearGitDiffTargets(pendingTargets, call, result, projectDirectory)
   }
   if (call?.name === 'git_status') {
-    return resolveWorkspaceSentinelFromStatus(pendingTargets, result, projectDirectory)
+    return resolveWorkspaceSentinelFromStatus(pendingTargets, result, projectDirectory, {
+      workspaceGitBaseline,
+    })
   }
   const projectVerdict = projectVerificationFields(result)
   const deterministicProjectPass = result?.ok === true

@@ -978,3 +978,26 @@ test('a file request in a language the intent vocabulary cannot read is offered 
     assert.equal(names(prompt).includes('edit_file'), false, prompt)
   }
 })
+
+test('reporting clauses like "without claiming any change succeeded" do not trigger explicitReadOnly', () => {
+  const prompt = 'Read src/counter.js and immediately edit src/counter.js to fix the defect. If file editing requires approval that is denied, report that the edit was blocked without claiming any change succeeded.'
+  let decision = null
+  selectChatToolSpecs({
+    prompt,
+    userPrompt: prompt,
+    specs: SPECS,
+    metadataResolver,
+    onDecision: (value) => { decision = value },
+  })
+  assert.equal(decision?.explicitReadOnly, false)
+
+  let readOnlyDecision = null
+  selectChatToolSpecs({
+    prompt: 'Read src/counter.js and explain the bug. Do not modify any file.',
+    userPrompt: 'Read src/counter.js and explain the bug. Do not modify any file.',
+    specs: SPECS,
+    metadataResolver,
+    onDecision: (value) => { readOnlyDecision = value },
+  })
+  assert.equal(readOnlyDecision?.explicitReadOnly, true)
+})

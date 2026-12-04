@@ -18,6 +18,7 @@
  */
 import {
   GoalPlanError,
+  createGoalPlan,
   findActiveGoalPlanForSession,
   getGoalPlan,
   rewriteGoalPlan,
@@ -99,6 +100,37 @@ export function dispatchGoalTool(name, args = {}, { userId = null, sessionId = n
         : findActiveGoalPlan({ userId, sessionId })
       if (!plan) return { ok: true, plan: null, message: 'this session has no active goal plan' }
       return { ok: true, plan, ...planProgress(plan) }
+    }
+    if (name === 'goal_plan_propose') {
+      if (!sessionId) {
+        throw new GoalPlanError('GOAL_PLAN_SESSION_REQUIRED', 'goal_plan_propose requires an active session')
+      }
+      const existing = findActiveGoalPlan({ userId, sessionId })
+      if (existing) {
+        throw new GoalPlanError(
+          'GOAL_PLAN_ALREADY_ACTIVE',
+          `session already has an active plan (${existing.id}); use goal_plan_rewrite instead`,
+        )
+      }
+      const objective = String(args?.objective || '').trim()
+      if (!objective) return { ok: false, error: 'objective is required' }
+      if (!Array.isArray(args?.steps) || args.steps.length === 0) {
+        return { ok: false, error: 'steps must be a non-empty array' }
+      }
+      const plan = createGoalPlan({
+        userId,
+        sessionId,
+        objective,
+        steps: args.steps,
+        requireApproval: true,
+      })
+      return {
+        ok: true,
+        plan,
+        awaitingApproval: true,
+        message: 'plan proposal created in awaiting_approval state; wait for user approval before executing',
+        ...planProgress(plan),
+      }
     }
     if (name === 'goal_step_update') {
       const planId = String(args?.plan_id || '').trim()

@@ -1,4 +1,5 @@
 import {
+  extractReferencedLocalFiles,
   extractRetainedLocalFiles,
   extractVerifiedLocalFiles,
 } from './turnMessageContext.js'
@@ -97,6 +98,23 @@ function retainedLocalFilesAt(runtime, retainedAt = runtime.ports.now(), verifie
   }).filter((file) => !verifiedIds.has(String(file?.id || '').trim()))
 }
 
+function referencedLocalFilesAt(runtime, {
+  assistantText = '',
+  verifiedLocalFiles = [],
+  retainedLocalFiles = [],
+} = {}) {
+  const state = stateSnapshot(runtime)
+  const occupiedIds = new Set([
+    ...(Array.isArray(verifiedLocalFiles) ? verifiedLocalFiles : []),
+    ...(Array.isArray(retainedLocalFiles) ? retainedLocalFiles : []),
+  ].map((file) => String(file?.id || '').trim()).filter(Boolean))
+  return extractReferencedLocalFiles(state.checkpointMessages, {
+    userId: runtime.scope.userId,
+    baselineToolCallIds: state.baselineToolCallIds,
+    assistantText,
+  }).filter((file) => !occupiedIds.has(String(file?.id || '').trim()))
+}
+
 function projectEvidence(runtime, options = {}) {
   const state = stateSnapshot(runtime)
   const writtenAt = options.writtenAt ?? runtime.ports.now()
@@ -112,6 +130,7 @@ function projectEvidence(runtime, options = {}) {
     ...runtime.scope,
     checkpointMessages: state.checkpointMessages,
     publicTimeline: state.publicTimeline,
+    reasoningTrace: state.reasoningTrace,
     baselineToolCallIds: state.baselineToolCallIds,
     pluginPromptBlockIds: state.promptContextSnapshot?.pluginPromptBlockIds,
     checkpointRecovery: state.checkpointRecovery,
@@ -384,6 +403,7 @@ export function createTurnTerminalEvidenceRuntime({
     atomicTurnBoundary: runtime.atomicTurnBoundary,
     verifiedLocalFilesAt: (at) => verifiedLocalFilesAt(runtime, at),
     retainedLocalFilesAt: (at, files) => retainedLocalFilesAt(runtime, at, files),
+    referencedLocalFilesAt: (options) => referencedLocalFilesAt(runtime, options),
     projectEvidence: (options) => projectEvidence(runtime, options),
     persistEvidence: async (options) => {
       const message = projectEvidence(runtime, options)

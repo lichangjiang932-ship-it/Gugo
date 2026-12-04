@@ -20,7 +20,25 @@ export function resolveMaxIters(env = process.env) {
 }
 
 export const MAX_ITERS = resolveMaxIters()
-export const JOB_READ_CONCURRENCY = 3
+export const DEFAULT_READ_CONCURRENCY = 8
+export const MAX_READ_CONCURRENCY = 32
+
+export function resolveReadConcurrency(env = process.env) {
+  const parsed = Number(env?.GUGO_READ_CONCURRENCY)
+  if (!Number.isFinite(parsed) || parsed <= 0) return DEFAULT_READ_CONCURRENCY
+  return Math.min(MAX_READ_CONCURRENCY, Math.floor(parsed))
+}
+
+export const JOB_READ_CONCURRENCY = resolveReadConcurrency()
+export const LOOP_POLICY_MODES = Object.freeze(['light', 'guided'])
+
+export function normalizeLoopPolicyMode(value, env = process.env) {
+  const direct = String(value ?? '').trim().toLowerCase()
+  if (direct === 'light' || direct === 'guided') return direct
+  const fromEnv = String(env?.GUGO_LOOP_POLICY ?? '').trim().toLowerCase()
+  if (fromEnv === 'light' || fromEnv === 'guided') return fromEnv
+  return 'guided'
+}
 export const ARTIFACT_DELIVERY_GUARD_MARKER = '[PERSISTED ARTIFACT DELIVERY REQUIRED]'
 // A completion guard must actively recover the requested file instead of
 // merely detecting that a model ignored the tool contract once. The runtime
@@ -78,11 +96,12 @@ export const VERIFICATION_TOOLS = new Set([
   'pdf_info',
   'pdf_text',
   'archive_list',
+  'inspect_visual_artifact',
 ])
 export const POWERSHELL_READ_ONLY_COMMAND = /\b(?:Get-Content|Get-FileHash|Get-ChildItem|Get-Item|Test-Path|Select-String|Measure-Object|Compare-Object)\b/i
 export const POWERSHELL_MUTATION_COMMAND = /\b(?:Set-Content|Add-Content|Clear-Content|Out-File|New-Item|Remove-Item|Copy-Item|Move-Item|Rename-Item|Set-Item|Set-ItemProperty|New-ItemProperty|Remove-ItemProperty|Set-Acl|Start-Process|Invoke-Expression)\b|(?:^|[^>])>{1,2}(?!=)/i
-export const PYTHON_INLINE_READ_EVIDENCE = /(?:\b(?:fitz|pymupdf)\.open\s*\(|\bImage\.open\s*\(|\bopen\s*\(|\bos\.path\.(?:exists|isfile|getsize)\s*\(|\bPath\s*\([^)]*\)\.(?:exists|is_file|stat|read_text|read_bytes)\s*\(|\.read\s*\(|\.verify\s*\()/i
-export const PYTHON_INLINE_MUTATION = /(?:\bopen\s*\([^)]*(?:,\s*['"][^'"]*[wax+]|\bmode\s*=\s*['"][^'"]*[wax+])|\bos\.open\s*\(|\.(?:write|writelines|truncate|write_text|write_bytes|save|saveIncr|insert_text|insert_image|new_page|delete_page|touch|mkdir|unlink|rename|replace|chmod)\s*\(|\b(?:os\.(?:remove|unlink|rename|replace|mkdir|makedirs|rmdir|removedirs|chmod|utime|symlink|link)|shutil\.(?:copy|copy2|copyfile|move|rmtree|make_archive|unpack_archive)|subprocess\.|eval\s*\(|exec\s*\()|(?:^|[;\s])(?:remove|unlink|rename|replace)\s*\()/i
+export const PYTHON_INLINE_READ_EVIDENCE = /(?:\b(?:fitz|pymupdf)\.open\s*\(|\bImage\.open\s*\(|\bopen\s*\(|\b(?:zipfile\.)?ZipFile\s*\(|\bglob\.glob\s*\(|\bos\.(?:listdir|scandir|stat)\s*\(|\bos\.path\.(?:exists|isfile|getsize)\s*\(|\bPath\s*\([^)]*\)\.(?:exists|is_file|stat|read_text|read_bytes|glob|rglob|iterdir)\s*\(|\.read\s*\(|\.verify\s*\(|\b__version__\b|\bimportlib\.util\.find_spec\s*\()/i
+export const PYTHON_INLINE_MUTATION = /(?:\bopen\s*\([^)]*(?:,\s*['"][^'"]*[wax+]|\bmode\s*=\s*['"][^'"]*[wax+])|\b(?:zipfile\.)?ZipFile\s*\([^)]*(?:,\s*['"][^'"]*[wax+]|\bmode\s*=\s*['"][^'"]*[wax+])|\bos\.open\s*\(|\.(?:write|writelines|writestr|extract|extractall|truncate|write_text|write_bytes|save|saveIncr|insert_text|insert_image|new_page|delete_page|touch|mkdir|unlink|rename|replace|chmod)\s*\(|\b(?:os\.(?:remove|unlink|rename|replace|mkdir|makedirs|rmdir|removedirs|chmod|utime|symlink|link)|shutil\.(?:copy|copy2|copyfile|move|rmtree|make_archive|unpack_archive)|subprocess\.|eval\s*\(|exec\s*\()|(?:^|[;\s])(?:remove|unlink|rename|replace)\s*\()/i
 export const PYTHON_PATH_OPEN_MUTATION = /\.\s*open\s*\(\s*(?:mode\s*=\s*)?(['"])(?=[rwaxtb+u]*[wax+])[rwaxtb+u]+\1/i
 export const PYTHON_PRINT_FILE_MUTATION = /\bprint\s*\([^;\r\n]{0,1000}\bfile\s*=/i
 export const SCHEDULED_WAIT_INTENT = /\b(?:sleep|wait|wake|schedule|delay|follow[- ]?up|remind)\b|(?:\u7b49\u5f85|\u5ef6\u8fdf|\u5b9a\u65f6|\u5230\u65f6|\u5524\u9192|\u63d0\u9192|\u7a0d\u540e\u7ee7\u7eed)/i
@@ -133,6 +152,7 @@ export const ADJACENT_ARTIFACT_REVISION_MARKER = '[ADJACENT ARTIFACT REVISION CO
 export const ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER = '[ARTIFACT SOURCE DELIVERY POLICY]'
 export const DIRECT_EXECUTION_REQUIRED_MARKER = '[DIRECT EXECUTION REQUIRED]'
 export const EXECUTION_CONVERGENCE_ROUND_THRESHOLD = 3
+export const EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD = 10
 export const MAX_INSTALL_ATTEMPT_SIGNATURES = 24
 export const PROBE_SCRIPT_PATH = /(?:^|[\\/])(?:[._-]?(?:inspect|probe|diagnos(?:e|tic)|debug[-_]?env|check[-_]?env|env[-_]?check|test[-_]?(?:import|dependency)))(?:[-_.0-9][^\\/]*)?\.(?:py|m?js|cjs|ts|ps1|sh|cmd|bat)$/i
 export const PROBE_SCRIPT_REFERENCE = /(?:^|[\s"'`])(?:[^\s"'`;|&]*[\\/])?(?:[._-]?(?:inspect|probe|diagnos(?:e|tic)|debug[-_]?env|check[-_]?env|env[-_]?check|test[-_]?(?:import|dependency)))(?:[-_.0-9][^\s"'`;|&]*)?\.(?:py|m?js|cjs|ts|ps1|sh|cmd|bat)(?=$|[\s"'`;|&])/i

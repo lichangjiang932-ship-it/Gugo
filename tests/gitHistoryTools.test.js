@@ -167,17 +167,23 @@ test('history tools are offered in chat, plan and code modes without approval', 
   }
 })
 
-test('a general sub-agent may read history, and a planning explorer is told it may', async () => {
+test('general and readonly explore/plan sub-agents may read git history without mutation tools', async () => {
   const { SUBAGENT_TYPES } = await import('../server/services/subagentRuntimePolicy.js')
   const general = (SUBAGENT_TYPES.general.tools || []).map((spec) => spec?.function?.name || '')
-  for (const name of ['git_log', 'git_blame']) {
+  for (const name of ['git_status', 'git_diff', 'git_log', 'git_blame']) {
     assert.ok(general.includes(name), `a general sub-agent must be able to call ${name}`)
   }
-  // The explore/plan read-only allowlist deliberately has no Git tools at all;
-  // history must not become the first one through that door.
-  const explore = (SUBAGENT_TYPES.explore.tools || []).map((spec) => spec?.function?.name || '')
-  assert.equal(explore.includes('git_log'), false)
-  assert.equal(explore.includes('git_status'), false)
+  // Explore and plan sub-agents expose read-only Git inspection tools, while
+  // strictly excluding mutating file/shell/git tools.
+  for (const kind of ['explore', 'plan']) {
+    const names = (SUBAGENT_TYPES[kind].tools || []).map((spec) => spec?.function?.name || '')
+    for (const name of ['git_status', 'git_diff', 'git_log', 'git_blame']) {
+      assert.ok(names.includes(name), `${kind} sub-agent must expose read-only ${name}`)
+    }
+    for (const forbidden of ['write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_command', 'git_commit']) {
+      assert.equal(names.includes(forbidden), false, `${kind} sub-agent must never expose ${forbidden}`)
+    }
+  }
 
   // Assert the published list, not a private table: a guarded import would have
   // made this a silent no-op.

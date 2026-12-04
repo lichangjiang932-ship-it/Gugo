@@ -24,6 +24,7 @@ export {
   MAX_COMPACTION_SUMMARY_TOKENS,
   applyRollingToolResultBudget,
   boundCompactionSummary,
+  collapseSupersededToolResults,
   estimateContextTokens,
   getAutoCompactionThreshold,
   getCompactionSummaryTokenLimit,
@@ -208,6 +209,8 @@ export async function callModelWithContextRecovery({
   activeContextTokens,
   compactionStrategyResolver = resolveRuntimeContextCompactionStrategy,
   compactionArchivePort,
+  observedUsage,
+  activeState = null,
   ...modelOptions
 } = {}) {
   if (typeof callModel !== 'function') throw new Error('callModel is required')
@@ -217,7 +220,7 @@ export async function callModelWithContextRecovery({
   const compactionOptions = {
     tools, contextWindow, semanticSummary, callModel: callSummaryModel, signal, userId, sessionId,
     consumeBudget, activeContextTokens, compactionStrategyResolver, compactionArchivePort,
-    onCompactionProgress,
+    onCompactionProgress, observedUsage, activeState,
   }
   const resumeAttempt = recoveryCheckpoint?.begin({ messages, tools, contextWindow, activeContextTokens, semanticSummary }) || 0
   let prepared

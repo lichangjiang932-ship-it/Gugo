@@ -12,6 +12,7 @@ import {
 } from '../../../adapters/pdfTools.js'
 import {
   generateImage,
+  isUnsentImageGenerationError,
 } from '../../mediaModelService.js'
 import {
   artifactReplacementError,
@@ -160,6 +161,31 @@ async function executeRenderedPdfPages({
   })
 }
 
+async function generateImageWithKnownFailure(userId, args, signal) {
+  try { return await generateImage({ ...args, userId, signal }) } catch (error) {
+    if (!isUnsentImageGenerationError(error)) throw error
+    if (error?.name === 'AbortError') throw markSideEffectOutcomeKnownFailed(error, { code: 'ABORT_ERR', message: 'Image request cancelled before send.' })
+    const message = '图片生成请求未发送：服务未连接或请求在发出前被拒绝。'
+    const failure = Object.assign(new Error(message, { cause: error }), { code: 'IMAGE_REQUEST_NOT_SENT', retryable: false })
+    throw markSideEffectOutcomeKnownFailed(failure, {
+      code: failure.code, message, causeCode: error?.cause?.code || error?.code,
+    })
+  }
+}
+
+function prepareOfficeArgsBeforeWrite(args, userId, extractPayload) {
+  try {
+    const resolvedArgs = resolveOfficeArtifactArgs(args, { userId })
+    return { resolvedArgs, payload: extractPayload(resolvedArgs) }
+  } catch (error) {
+    throw markSideEffectOutcomeKnownFailed(error, {
+      code: error?.code,
+      message: error?.message,
+      retryable: error?.retryable === true,
+    })
+  }
+}
+
 export async function executeGeneratedArtifactTool({
   name,
   args,
@@ -170,7 +196,7 @@ export async function executeGeneratedArtifactTool({
   toolCallId,
 }) {
   if (name === 'generate_image') {
-    const generated = await generateImage({ userId: job.userId, ...args })
+    const generated = await generateImageWithKnownFailure(job.userId, args, signal)
     const generatedArtifact = createImageArtifact({
       title: args.title || args.prompt,
       buffer: generated.buffer,
@@ -199,18 +225,9 @@ export async function executeGeneratedArtifactTool({
     })
   }
   if (name === 'create_pptx') {
-    let resolvedArgs
-    let slides
-    try {
-      resolvedArgs = resolveOfficeArtifactArgs(args, { userId: job?.userId || null })
-      slides = pptxSlidesFromArtifactArgs(resolvedArgs)
-    } catch (error) {
-      throw markSideEffectOutcomeKnownFailed(error, {
-        code: error?.code,
-        message: error?.message,
-        retryable: error?.retryable === true,
-      })
-    }
+    const { resolvedArgs, payload: slides } = prepareOfficeArgsBeforeWrite(
+      args, job?.userId || null, pptxSlidesFromArtifactArgs,
+    )
     let generatedArtifact
     try {
       generatedArtifact = await createPptx({
@@ -237,10 +254,12 @@ export async function executeGeneratedArtifactTool({
     return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_docx') {
-    const resolvedArgs = resolveOfficeArtifactArgs(args, { userId: job?.userId || null })
+    const { resolvedArgs, payload: paragraphs } = prepareOfficeArgsBeforeWrite(
+      args, job?.userId || null, docxParagraphsFromArtifactArgs,
+    )
     const generatedArtifact = await createDocx({
       title: resolvedArgs.title,
-      paragraphs: docxParagraphsFromArtifactArgs(resolvedArgs),
+      paragraphs,
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })
@@ -248,10 +267,12 @@ export async function executeGeneratedArtifactTool({
     return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_xlsx') {
-    const resolvedArgs = resolveOfficeArtifactArgs(args, { userId: job?.userId || null })
+    const { resolvedArgs, payload: sheets } = prepareOfficeArgsBeforeWrite(
+      args, job?.userId || null, xlsxSheetsFromArtifactArgs,
+    )
     const generatedArtifact = await createXlsx({
       title: resolvedArgs.title,
-      sheets: xlsxSheetsFromArtifactArgs(resolvedArgs),
+      sheets,
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })
@@ -259,10 +280,12 @@ export async function executeGeneratedArtifactTool({
     return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_pdf') {
-    const resolvedArgs = resolveOfficeArtifactArgs(args, { userId: job?.userId || null })
+    const { resolvedArgs, payload: blocks } = prepareOfficeArgsBeforeWrite(
+      args, job?.userId || null, pdfBlocksFromArtifactArgs,
+    )
     const generatedArtifact = await createPdf({
       title: resolvedArgs.title,
-      blocks: pdfBlocksFromArtifactArgs(resolvedArgs),
+      blocks,
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })

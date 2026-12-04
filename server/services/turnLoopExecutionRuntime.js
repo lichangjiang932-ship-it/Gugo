@@ -22,9 +22,14 @@ import { abortError, normalizePositiveInteger } from './turnEnginePolicy.js'
 import { getTurnPermissionContextSnapshot } from './turnPermissionContext.js'
 import { optionalContextDiagnostics, optionalWireDiagnostics, requireContextDiagnosticDurability } from './loop/runtimeContextDiagnostics.js'
 import { copyPublicTimelineCheckpoint, recordPublicToolAnchor, updateTurnPublicText } from './turnPublicTimeline.js'
+import { resolveEnvLoopPolicyMode } from '../utils/endpointProfile.js'
 
 const ATOMIC_CHECKPOINT_UNSUPPORTED_CODE = 'TURN_ATOMIC_CHECKPOINT_UNSUPPORTED'
 const ATOMIC_CHECKPOINT_COMMIT_MISMATCH_CODE = 'TURN_ATOMIC_CHECKPOINT_COMMIT_MISMATCH'
+
+function resolveTurnLoopPolicyMode({ modelRuntimeEnv, env, modelName }) {
+  return resolveEnvLoopPolicyMode({ env: modelRuntimeEnv || env || {}, modelName })
+}
 
 function createModelRequestReconciler({
   deps,
@@ -62,95 +67,127 @@ function createCheckpointWriter({
   executionLease,
   state,
 }) {
-  return async (checkpoint) => {
-    if (!deps.supportsAtomicCheckpointState) {
-      const error = new TurnEngineError(
-        ATOMIC_CHECKPOINT_UNSUPPORTED_CODE,
-        'The configured turn event adapter does not support atomic checkpoint state commits.',
-        503,
+  let writeChain = Promise.resolve()
+  return (checkpoint) => {
+    const run = async () => {
+      if (!deps.supportsAtomicCheckpointState) {
+        const error = new TurnEngineError(
+          ATOMIC_CHECKPOINT_UNSUPPORTED_CODE,
+          'The configured turn event adapter does not support atomic checkpoint state commits.',
+          503,
+        )
+        error.retryable = false
+        error.unsafeToReplay = true
+        throw error
+      }
+      state.checkpointMessages = checkpointMessagesForTurn(checkpoint, {
+        content,
+        fallback: state.checkpointMessages,
+      })
+      const checkpointState = {
+        ...checkpoint,
+        approvalMode: effectiveApprovalMode,
+        turnPermissionContext: getTurnPermissionContextSnapshot(scope),
+        modelMode: normalizedModelMode,
+        executionEnvironment: effectiveExecutionEnvironment,
+        promptContextSnapshot,
+        turnMessages: state.checkpointMessages,
+        // Host-produced display evidence overrides any loop/plugin checkpoint field.
+        publicTimeline: copyPublicTimelineCheckpoint(state.publicTimeline, scope),
+        requestDiagnostics: publicRequestDiagnostics(state.requestDiagnostics),
+        ...(state.latestModelUsage ? { latestModelUsage: state.latestModelUsage } : {}),
+        ...(state.turnModelUsage ? { turnModelUsage: state.turnModelUsage } : {}),
+        ...(state.latestEstimatedPromptTokens !== null
+          ? { latestEstimatedPromptTokens: state.latestEstimatedPromptTokens }
+          : {}),
+      }
+      const nextCheckpointArtifactIds = normalizeArtifactIds(
+        checkpointState?.artifactIds ?? state.checkpointArtifactIds,
       )
-      error.retryable = false
-      error.unsafeToReplay = true
-      throw error
-    }
-    state.checkpointMessages = checkpointMessagesForTurn(checkpoint, {
-      content,
-      fallback: state.checkpointMessages,
-    })
-    const checkpointState = {
-      ...checkpoint,
-      approvalMode: effectiveApprovalMode,
-      turnPermissionContext: getTurnPermissionContextSnapshot(scope),
-      modelMode: normalizedModelMode,
-      executionEnvironment: effectiveExecutionEnvironment,
-      promptContextSnapshot,
-      turnMessages: state.checkpointMessages,
-      // Host-produced display evidence overrides any loop/plugin checkpoint field.
-      publicTimeline: copyPublicTimelineCheckpoint(state.publicTimeline, scope),
-      requestDiagnostics: publicRequestDiagnostics(state.requestDiagnostics),
-      ...(state.latestModelUsage ? { latestModelUsage: state.latestModelUsage } : {}),
-      ...(state.turnModelUsage ? { turnModelUsage: state.turnModelUsage } : {}),
-      ...(state.latestEstimatedPromptTokens !== null
-        ? { latestEstimatedPromptTokens: state.latestEstimatedPromptTokens }
-        : {}),
-    }
-    const nextCheckpointArtifactIds = normalizeArtifactIds(
-      checkpointState?.artifactIds ?? state.checkpointArtifactIds,
-    )
-    const artifactCollectionChanged = !sameArtifactIds(
-      state.checkpointArtifactIds,
-      nextCheckpointArtifactIds,
-    )
-    state.checkpointArtifactIds = nextCheckpointArtifactIds
-    state.checkpointDeliveryArtifactIds = optionalDeliveryArtifactIds(
-      checkpointState,
-      artifactCollectionChanged ? [] : state.checkpointDeliveryArtifactIds,
-    )
-    state.checkpointIterations = Math.max(
-      0,
-      Number(checkpointState?.iterations) || state.checkpointIterations,
-    )
-    state.checkpointRecovery = checkpointState?.recovery || state.checkpointRecovery
-    const checkpointEvent = await emitter('turn.checkpoint', {
-      storage: 'turn_checkpoints',
-      checkpointVersion: 1,
-      iterations: state.checkpointIterations,
-      toolCallCount: Array.isArray(checkpointState?.toolCalls) ? checkpointState.toolCalls.length : 0,
-    }, {
-      checkpointState,
-      commitEvent: typeof deps.commitTurnCheckpoint === 'function'
-        ? ({ event, checkpointState: durableState }) => deps.commitTurnCheckpoint({
-            userId: scope.userId,
-            event,
-            checkpointState: durableState,
-            executionLease,
-          })
-        : null,
-    })
-    const saved = await deps.runtimeCore.checkpoint.load(scope)
-    if (saved?.eventSequence !== checkpointEvent.sequence) {
-      const error = new TurnEngineError(
-        ATOMIC_CHECKPOINT_COMMIT_MISMATCH_CODE,
-        'The turn event adapter acknowledged a checkpoint event without atomically committing its state.',
-        503,
+      const artifactCollectionChanged = !sameArtifactIds(
+        state.checkpointArtifactIds,
+        nextCheckpointArtifactIds,
       )
-      error.retryable = false
-      error.unsafeToReplay = true
-      error.eventSequence = checkpointEvent.sequence
-      throw error
-    }
-    if (!saved?.state) {
-      const error = new TurnEngineError(
-        'TURN_CHECKPOINT_PERSISTENCE_FAILED',
-        'Failed to persist turn checkpoint',
-        503,
+      state.checkpointArtifactIds = nextCheckpointArtifactIds
+      state.checkpointDeliveryArtifactIds = optionalDeliveryArtifactIds(
+        checkpointState,
+        artifactCollectionChanged ? [] : state.checkpointDeliveryArtifactIds,
       )
-      error.retryable = true
-      throw error
+      state.checkpointIterations = Math.max(
+        0,
+        Number(checkpointState?.iterations) || state.checkpointIterations,
+      )
+      state.checkpointRecovery = checkpointState?.recovery || state.checkpointRecovery
+      const checkpointEvent = await emitter('turn.checkpoint', {
+        storage: 'turn_checkpoints',
+        checkpointVersion: 1,
+        iterations: state.checkpointIterations,
+        toolCallCount: Array.isArray(checkpointState?.toolCalls) ? checkpointState.toolCalls.length : 0,
+      }, {
+        checkpointState,
+        commitEvent: typeof deps.commitTurnCheckpoint === 'function'
+          ? ({ event, checkpointState: durableState }) => deps.commitTurnCheckpoint({
+              userId: scope.userId,
+              event,
+              checkpointState: durableState,
+              executionLease,
+            })
+          : null,
+      })
+      const saved = typeof deps.runtimeCore.checkpoint.loadMeta === 'function'
+        ? await deps.runtimeCore.checkpoint.loadMeta(scope)
+        : await deps.runtimeCore.checkpoint.load(scope)
+      if (saved?.eventSequence !== checkpointEvent.sequence) {
+        const error = new TurnEngineError(
+          ATOMIC_CHECKPOINT_COMMIT_MISMATCH_CODE,
+          'The turn event adapter acknowledged a checkpoint event without atomically committing its state.',
+          503,
+        )
+        error.retryable = false
+        error.unsafeToReplay = true
+        error.eventSequence = checkpointEvent.sequence
+        throw error
+      }
+      const hasPersistedState = Object.hasOwn(saved || {}, 'hasState')
+        ? saved.hasState === true
+        : Boolean(saved?.state)
+      if (!hasPersistedState) {
+        const error = new TurnEngineError(
+          'TURN_CHECKPOINT_PERSISTENCE_FAILED',
+          'Failed to persist turn checkpoint',
+          503,
+        )
+        error.retryable = true
+        throw error
+      }
+      state.latestCheckpointSequence = checkpointEvent.sequence
+      return true
     }
-    state.latestCheckpointSequence = checkpointEvent.sequence
-    return true
+    const next = writeChain.then(run, run)
+    writeChain = next.catch(() => {})
+    return next
   }
+}
+
+const MAX_REASONING_TRACE_CHARS = 32_000
+
+function appendReasoningTraceEntry(state, { text, iteration }) {
+  const chunk = String(text || '')
+  if (!chunk || !state) return
+  if (!Array.isArray(state.reasoningTrace)) state.reasoningTrace = []
+  const currentChars = state.reasoningTrace.reduce((sum, entry) => sum + String(entry?.text || '').length, 0)
+  if (currentChars >= MAX_REASONING_TRACE_CHARS) return
+  const bounded = chunk.slice(0, MAX_REASONING_TRACE_CHARS - currentChars)
+  const iter = Number.isInteger(iteration) && iteration >= 0 ? iteration : 0
+  const last = state.reasoningTrace.at(-1)
+  const toolCountBefore = Array.isArray(state.publicTimeline?.toolAnchors)
+    ? state.publicTimeline.toolAnchors.length
+    : 0
+  if (last && last.iteration === iter && last.toolCountBefore === toolCountBefore) {
+    last.text += bounded
+    return
+  }
+  state.reasoningTrace.push({ iteration: iter, text: bounded, toolCountBefore })
 }
 
 function toolFailure(result) {
@@ -165,18 +202,22 @@ function toolFailure(result) {
   }
 }
 
-function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null, compilerDiagnostics = null }) {
+function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null, mentionDiagnostics = null, compilerDiagnostics = null }) {
   let memoryReported = false
   let compilerReported = false
   return {
     onModelPhase: requireContextDiagnosticDurability(async ({ phase, iteration, usage, modelName, error, contextDiagnostics, wireDiagnostics, modelSource, modelRequestId, physicalAttempt, contextUsage, ...progress }) => {
+      if (phase === 'started' || phase === 'completed') {
+        state.confirmedStreamedAssistantText = state.streamedAssistantText
+      }
       const normalizedUsage = phase === 'completed' ? normalizeModelUsage(usage) : null
       if (normalizedUsage) {
         state.latestModelUsage = normalizedUsage
         state.turnModelUsage = addTurnModelUsage(state.turnModelUsage, normalizedUsage)
       }
       const diagnostics = contextDiagnostics ? optionalContextDiagnostics({ ...contextDiagnostics,
-        ...(memoryDiagnostics && !memoryReported ? { memory: memoryDiagnostics } : {}) }) : null
+        ...(memoryDiagnostics && !memoryReported ? { memory: memoryDiagnostics } : {}),
+        ...(mentionDiagnostics && !memoryReported ? { mentions: mentionDiagnostics } : {}) }) : null
       const wire = wireDiagnostics ? optionalWireDiagnostics(wireDiagnostics) : null
       if (diagnostics) state.requestDiagnostics = { modelContextDiagnostics: diagnostics }
       if (wire) state.requestDiagnostics = { ...state.requestDiagnostics, modelWireDiagnostics: wire }
@@ -200,10 +241,13 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
     onModelDelta: async ({ text, iteration, modelName }) => {
       state.streamedAssistantText += String(text || '')
       updateTurnPublicText(state, state.streamedAssistantText)
-      await emitter('assistant.delta', { text, iteration, modelName })
+      const event = await emitter('assistant.delta', { text, iteration, modelName })
+      if (Number.isInteger(event?.sequence)) state.lastStreamEventSequence = event.sequence
     },
     onReasoningDelta: async ({ text, iteration, modelName }) => {
-      await emitter('reasoning.delta', { text, iteration, modelName })
+      appendReasoningTraceEntry(state, { text, iteration })
+      const event = await emitter('reasoning.delta', { text, iteration, modelName })
+      if (Number.isInteger(event?.sequence)) state.lastStreamEventSequence = event.sequence
     },
     onProgress: async ({
       completed, total, iteration, filesChanged, additions, deletions, phase,
@@ -341,6 +385,7 @@ export function createTurnLoopExecutionRuntime({ deps }) {
       pendingRecoveryAttempt,
       onRecoveryAttempt: (attempt) => {
         state.streamedAssistantText = String(attempt?.assistantText || '')
+        state.confirmedStreamedAssistantText = state.streamedAssistantText
         updateTurnPublicText(state, state.streamedAssistantText)
       },
       onPromptTokenEstimate: (value) => {
@@ -372,11 +417,17 @@ export function createTurnLoopExecutionRuntime({ deps }) {
       state,
     })
     const eventCallbacks = createTurnLoopEventCallbacks({ emitter, state,
-      memoryDiagnostics: promptContext?.memoryDiagnostics || null, compilerDiagnostics: promptContext?.compilerDiagnostics || null })
+      memoryDiagnostics: promptContext?.memoryDiagnostics || null, mentionDiagnostics: promptContext?.mentionDiagnostics || null, compilerDiagnostics: promptContext?.compilerDiagnostics || null })
     const steeringOptions = createTurnSteeringOptions({
       deps, scope, steeringOwnerId, steeringScope,
     })
+    const resolvedLoopPolicyMode = resolveTurnLoopPolicyMode({
+      modelRuntimeEnv,
+      env: deps.env,
+      modelName,
+    })
     return deps.runLoop({
+      ...(resolvedLoopPolicyMode ? { loopPolicyMode: resolvedLoopPolicyMode } : {}),
       job: {
         id: turnId,
         userId,

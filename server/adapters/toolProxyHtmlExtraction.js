@@ -47,7 +47,7 @@ export function parseBingHtml(html, limit) {
 }
 
 function extractMainContent(doc) {
-  const candidates = [
+  const semanticCandidates = [
     ...doc.querySelectorAll('article'),
     ...doc.querySelectorAll('main'),
     doc.querySelector('#content'),
@@ -55,15 +55,16 @@ function extractMainContent(doc) {
     doc.querySelector('.content'),
     doc.querySelector('.post'),
     doc.querySelector('.article'),
-    doc.body,
   ].filter(Boolean)
   let best = null
   let bestLen = 0
-  for (const node of candidates) {
+  for (const node of semanticCandidates) {
     const len = (node.textContent || '').replace(/\s+/g, ' ').trim().length
     if (len > bestLen) { best = node; bestLen = len }
   }
-  return best || doc.body
+  // Only fall back to doc.body when no semantic container holds substantive text.
+  if (best && bestLen >= 200) return best
+  return doc.body || best
 }
 
 function nodeToMarkdown(node, depth = 0) {

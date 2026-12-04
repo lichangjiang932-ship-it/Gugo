@@ -74,16 +74,27 @@ async function forwardHttp(req, res, options) {
     sendProxyError(res, 403, error?.code || 'BROWSER_OUTBOUND_DENIED')
     return
   }
-  const transport = target.protocol === 'https:' ? https : http
+  const secure = target.protocol === 'https:'
+  const transport = secure ? https : http
+  const hostName = bareHostname(target.hostname)
+  const port = Number(target.port) || (secure ? 443 : 80)
+  const servername = secure && !net.isIP(hostName) ? hostName : undefined
+  const connectOptions = {
+    host: target.lockedIp,
+    port,
+    ...(servername ? { servername } : {}),
+  }
   const upstream = transport.request({
+    agent: false,
     protocol: target.protocol,
-    hostname: bareHostname(target.hostname),
-    port: target.port || (target.protocol === 'https:' ? 443 : 80),
+    hostname: hostName,
+    port,
     method: req.method,
     path: `${target.pathname}${target.search}`,
     headers: proxyHeaders(req.headers, target),
     lookup: pinnedLookup(target.lockedIp),
-    ...(target.protocol === 'https:' ? { servername: bareHostname(target.hostname) } : {}),
+    createConnection: () => (secure ? tls.connect(connectOptions) : net.connect(connectOptions)),
+    ...(servername ? { servername } : {}),
   }, (upstreamResponse) => {
     res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers)
     upstreamResponse.pipe(res)
@@ -143,10 +154,11 @@ async function forwardUpgrade(req, clientSocket, head, options) {
     return
   }
   const secure = target.protocol === 'wss:'
+  const hostName = bareHostname(target.hostname)
   const connectOptions = {
     host: target.lockedIp,
     port: Number(target.port) || (secure ? 443 : 80),
-    ...(secure ? { servername: bareHostname(target.hostname) } : {}),
+    ...(secure && !net.isIP(hostName) ? { servername: hostName } : {}),
   }
   const upstream = secure ? tls.connect(connectOptions) : net.connect(connectOptions)
   upstream.setTimeout(CONNECT_TIMEOUT_MS, () => upstream.destroy(new Error('browser proxy upgrade timeout')))

@@ -29,6 +29,25 @@ const KIND_BY_PORT = new Map([
 ])
 
 export const ENDPOINT_KINDS = ['ollama', 'lmstudio', 'llamacpp', 'vllm', 'anthropic', 'gemini', 'openai-compatible']
+export const LOOP_POLICY_MODES = ['light', 'guided']
+const LOOP_POLICY_MODE_SET = new Set(LOOP_POLICY_MODES)
+
+export function resolveLoopPolicyMode({ isLocal = false, supportsTools = true, env = {}, overrides = {} } = {}) {
+  const fromOverride = String(overrides?.loopPolicyMode ?? '').trim().toLowerCase()
+  if (LOOP_POLICY_MODE_SET.has(fromOverride)) return fromOverride
+  const fromEnv = String(env?.GUGO_LOOP_POLICY ?? '').trim().toLowerCase()
+  if (LOOP_POLICY_MODE_SET.has(fromEnv)) return fromEnv
+  return !isLocal && supportsTools ? 'light' : 'guided'
+}
+
+export function resolveEnvLoopPolicyMode({ env = {}, modelName = '' } = {}) {
+  const safeEnv = env && typeof env === 'object' ? env : {}
+  const explicit = String(safeEnv.GUGO_LOOP_POLICY || '').trim().toLowerCase()
+  if (LOOP_POLICY_MODE_SET.has(explicit)) return explicit
+  const baseUrl = String(safeEnv.MODEL_API_BASE_URL || safeEnv.MODEL_BASE_URL || safeEnv.OPENAI_BASE_URL || '').trim()
+  if (!baseUrl) return undefined
+  return resolveEndpointProfile({ baseUrl, modelName, env: safeEnv }).loopPolicyMode
+}
 const CUSTOM_ENDPOINT_KIND_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const CUSTOM_ENDPOINT_KINDS = new Set()
 
@@ -330,6 +349,7 @@ function resolveProtocolCapabilities({ kind, caps, overrides, supportsTools }) {
     supportsNamedToolChoice: supportsTools && (namedChoiceOverride ?? (caps.supportsNamedToolChoice !== false)),
     supportsMidConversationSystem: middleSystemOverride ?? (caps.supportsMidConversationSystem !== false),
     supportsStreamUsage: tribool(overrides.supportsStreamUsage) ?? caps.supportsStreamUsage ?? null,
+    supportsPromptCacheKey: tribool(overrides.supportsPromptCacheKey) ?? caps.supportsPromptCacheKey ?? null,
     requiresUserMessage: tribool(overrides.requiresUserMessage) ?? (caps.requiresUserMessage === true),
     // Anthropic 1h retention is GA. Only explicitly configured legacy gateways
     // need the historical beta header; truthy strings/numbers never opt in.
@@ -493,6 +513,7 @@ export function resolveEndpointProfile({
     supportsPdf,
     supportsParallelTools,
     ...protocolCapabilities,
+    loopPolicyMode: resolveLoopPolicyMode({ isLocal, supportsTools, env: safeEnv, overrides: effectiveOverrides }),
     failoverEligible,
     keepAlive,
   }

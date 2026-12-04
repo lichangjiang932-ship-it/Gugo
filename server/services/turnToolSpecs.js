@@ -43,19 +43,19 @@ const LOCAL_TASK_TOOL_NAMES = new Set([
   'git_status', 'git_diff', 'git_write', 'git_commit', 'git_push', 'git_rollback',
   'request_directory', 'file_download', 'rewind_files', 'set_deliverables',
   'load_skill', 'manage_todos', 'request_clarification', 'reflect', 'Agent', 'sleep_until',
-  'create_pptx', 'create_docx', 'create_xlsx', 'create_pdf', 'create_html_app', 'render_pdf_pages',
+  'create_pptx', 'create_docx', 'create_xlsx', 'create_pdf', 'create_html_app', 'render_pdf_pages', 'inspect_visual_artifact',
   'generate_image', 'image_info', 'image_transform', 'media_probe', 'media_transform',
   'pdf_info', 'pdf_text', 'pdf_transform', 'archive_create', 'archive_list', 'archive_extract',
   'batch_rename', 'file_hash_manifest',
 ])
 
 const ARTIFACT_KIND_TOOLS = {
-  html: new Set(['create_html_app', 'generate_image', 'image_info', 'image_transform']),
-  presentation: new Set(['create_pptx', 'generate_image', 'image_info', 'image_transform']),
-  document: new Set(['create_docx', 'generate_image', 'image_info', 'image_transform']),
+  html: new Set(['create_html_app', 'generate_image', 'image_info', 'image_transform', 'inspect_visual_artifact']),
+  presentation: new Set(['create_pptx', 'generate_image', 'image_info', 'image_transform', 'inspect_visual_artifact']),
+  document: new Set(['create_docx', 'generate_image', 'image_info', 'image_transform', 'inspect_visual_artifact']),
   spreadsheet: new Set(['create_xlsx']),
-  pdf: new Set(['create_pdf', 'render_pdf_pages', 'pdf_info', 'pdf_text', 'pdf_transform', 'image_info', 'image_transform']),
-  image: new Set(['generate_image', 'render_pdf_pages', 'image_info', 'image_transform']),
+  pdf: new Set(['create_pdf', 'render_pdf_pages', 'pdf_info', 'pdf_text', 'pdf_transform', 'image_info', 'image_transform', 'inspect_visual_artifact']),
+  image: new Set(['generate_image', 'render_pdf_pages', 'image_info', 'image_transform', 'inspect_visual_artifact']),
   media: new Set(['media_probe', 'media_transform', 'image_info', 'image_transform']),
   archive: new Set(['archive_create', 'archive_list', 'archive_extract', 'batch_rename', 'file_hash_manifest']),
 }
@@ -102,11 +102,11 @@ const WORKSPACE_INDEPENDENT_CONTROL_TOOLS = new Set([
 const WORKSPACE_INDEPENDENT_CONNECTOR_TOOLS = new Set(CONNECTOR_TOOL_NAMES)
 const WORKSPACE_INDEPENDENT_WEB_TOOLS = new Set(['web_search', 'fetch_url'])
 const DIRECTORY_READ_TOOLS = new Set([
-  'list_directory', 'grep_code', 'find_symbol', 'list_imports',
+  'list_directory', 'find_files', 'grep_code', 'find_symbol', 'list_imports',
 ])
 const FILE_READ_TOOLS = new Set([
   'read_file', 'image_info', 'media_probe', 'pdf_info', 'pdf_text',
-  'archive_list', 'file_hash_manifest',
+  'archive_list', 'file_hash_manifest', 'inspect_visual_artifact',
 ])
 const FILE_WRITE_TOOLS = new Set([
   'write_file', 'edit_file', 'multi_edit', 'apply_patch', 'patch_file',

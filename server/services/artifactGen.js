@@ -122,6 +122,21 @@ export function createHtmlArtifact({ title = 'Webpage', html, files, assetIds = 
   }
 }
 
+async function runBeforeArtifactWrite(work) {
+  try {
+    return await work()
+  } catch (error) {
+    // Input preparation and in-memory encoding have not published any output.
+    // Keep the actual file writer outside this proof boundary: a write error
+    // can leave an output whose result still requires conservative recovery.
+    throw markSideEffectOutcomeKnownFailed(error, {
+      code: error?.code,
+      message: error?.message,
+      retryable: error?.retryable === true,
+    })
+  }
+}
+
 export async function createPptx({
   title = 'Presentation',
   subtitle = '',
@@ -133,37 +148,27 @@ export async function createPptx({
   userId = null,
   generatedAt = null,
 } = {}) {
-  let officeImages
-  let encoded
-  try {
+  const { officeImages, encoded } = await runBeforeArtifactWrite(async () => {
     if (!Array.isArray(slides) || slides.length === 0) {
       throw new Error('slides 不能为空')
     }
-    officeImages = await prepareOfficeArtifactImages(images, { userId })
-    if (officeImages.some((image) => image.targetIndex && image.targetIndex > slides.length)) {
+    const preparedImages = await prepareOfficeArtifactImages(images, { userId })
+    if (preparedImages.some((image) => image.targetIndex && image.targetIndex > slides.length)) {
       throw new Error(`image target_index exceeds the ${slides.length}-slide deck`)
     }
     const resolvedGeneratedAt = generatedAt == null ? new Date().toISOString() : generatedAt
-    encoded = await buildPptxArtifactBuffer({
+    const built = await buildPptxArtifactBuffer({
       title,
       subtitle,
       theme: themeName,
       design,
       brand,
       slides,
-      preparedImages: officeImages,
+      preparedImages,
       generatedAt: resolvedGeneratedAt,
     })
-  } catch (error) {
-    // Input preparation and in-memory encoding have not published any output.
-    // Keep the actual file writer outside this proof boundary: a write error
-    // can leave an output whose result still requires conservative recovery.
-    throw markSideEffectOutcomeKnownFailed(error, {
-      code: error?.code,
-      message: error?.message,
-      retryable: error?.retryable === true,
-    })
-  }
+    return { officeImages: preparedImages, encoded: built }
+  })
   const {
     buffer,
     themeName: resolvedThemeName,
@@ -190,19 +195,22 @@ export async function createDocx({
   images = [],
   userId = null,
 } = {}) {
-  if (!Array.isArray(paragraphs) || paragraphs.length === 0) {
-    throw new Error('paragraphs 不能为空')
-  }
-  const officeImages = await prepareOfficeArtifactImages(images, { userId })
-  if (officeImages.some((image) => image.targetIndex && image.targetIndex > paragraphs.length)) {
-    throw new Error(`image target_index exceeds the ${paragraphs.length}-paragraph document`)
-  }
-  const buffer = await buildDocxArtifactBuffer({
-    title,
-    paragraphs,
-    preparedImages: officeImages,
+  const { officeImages, buffer } = await runBeforeArtifactWrite(async () => {
+    if (!Array.isArray(paragraphs) || paragraphs.length === 0) {
+      throw new Error('paragraphs 不能为空')
+    }
+    const preparedImages = await prepareOfficeArtifactImages(images, { userId })
+    if (preparedImages.some((image) => image.targetIndex && image.targetIndex > paragraphs.length)) {
+      throw new Error(`image target_index exceeds the ${paragraphs.length}-paragraph document`)
+    }
+    const builtBuffer = await buildDocxArtifactBuffer({
+      title,
+      paragraphs,
+      preparedImages,
+    })
+    return { officeImages: preparedImages, buffer: builtBuffer }
   })
-  const artifactPath = writeNewArtifact(title, 'docx', buffer)
+  const artifactPath = writeNewArtifact(title, 'docx', buffer, null, userId)
   return {
     ...artifactPath,
     type: 'docx',
@@ -219,13 +227,21 @@ export async function createPdf({
   images = [],
   userId = null,
 } = {}) {
-  const pdfInput = normalizePdfArtifactInput({ title, blocks })
-  const officeImages = await prepareOfficeArtifactImages(images, { userId })
-  const { buffer, pageCount } = await buildPdfArtifactBuffer({
-    ...pdfInput,
-    preparedImages: officeImages,
+  const { pdfInput, officeImages, buffer, pageCount } = await runBeforeArtifactWrite(async () => {
+    const normalizedInput = normalizePdfArtifactInput({ title, blocks })
+    const preparedImages = await prepareOfficeArtifactImages(images, { userId })
+    const built = await buildPdfArtifactBuffer({
+      ...normalizedInput,
+      preparedImages,
+    })
+    return {
+      pdfInput: normalizedInput,
+      officeImages: preparedImages,
+      buffer: built.buffer,
+      pageCount: built.pageCount,
+    }
   })
-  const artifactPath = writeNewArtifact(pdfInput.normalizedTitle, 'pdf', buffer)
+  const artifactPath = writeNewArtifact(pdfInput.normalizedTitle, 'pdf', buffer, null, userId)
   return {
     ...artifactPath,
     type: 'pdf',
@@ -242,16 +258,19 @@ export async function createXlsx({
   images = [],
   userId = null,
 } = {}) {
-  const validSheets = snapshotXlsxSheets(sheets)
-  const officeImages = await prepareOfficeArtifactImages(images, { userId })
-  if (officeImages.some((image) => image.targetIndex && image.targetIndex > validSheets.length)) {
-    throw new Error(`image target_index exceeds the ${validSheets.length}-sheet workbook`)
-  }
-  const buffer = await buildXlsxArtifactBuffer({
-    sheets: validSheets,
-    preparedImages: officeImages,
+  const { validSheets, officeImages, buffer } = await runBeforeArtifactWrite(async () => {
+    const validSheets = snapshotXlsxSheets(sheets)
+    const officeImages = await prepareOfficeArtifactImages(images, { userId })
+    if (officeImages.some((image) => image.targetIndex && image.targetIndex > validSheets.length)) {
+      throw new Error(`image target_index exceeds the ${validSheets.length}-sheet workbook`)
+    }
+    const builtBuffer = await buildXlsxArtifactBuffer({
+      sheets: validSheets,
+      preparedImages: officeImages,
+    })
+    return { validSheets, officeImages, buffer: builtBuffer }
   })
-  const artifactPath = writeNewArtifact(title, 'xlsx', buffer)
+  const artifactPath = writeNewArtifact(title, 'xlsx', buffer, null, userId)
   const totalRows = validSheets.reduce((sum, sheet) => sum + sheet.rows.length, 0)
   return {
     ...artifactPath,

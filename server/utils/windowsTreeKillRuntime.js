@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import path from 'node:path'
 import { sanitizeChildEnv } from './sensitiveEnv.js'
 import { createWindowsWorkerStartupDiagnostics } from './windowsTreeKillStartup.js'
 import {
@@ -235,6 +236,7 @@ function spawnWorker(runtime) {
   let child
   try {
     child = runtime.spawnProcess(runtime.workerPath, runtime.workerArgs, {
+      cwd: runtime.workerCwd,
       env: sanitizeChildEnv(),
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -414,6 +416,7 @@ function operateWorkerLease(runtime, operation, lease) {
 
 export function createWindowsTreeKillWorkerManager({
   spawnProcess = spawn,
+  workerCwd = path.dirname(process.execPath),
   workerPath = windowsPowerShellPath(),
   workerArgs = windowsTreeKillWorkerArgs(),
   workerPayload = windowsTreeKillWorkerPayload(),
@@ -421,7 +424,7 @@ export function createWindowsTreeKillWorkerManager({
   requestTimeoutMs = REQUEST_TIMEOUT_MS,
 } = {}) {
   const runtime = {
-    spawnProcess, workerPath, workerArgs, workerPayload, startupTimeoutMs, requestTimeoutMs,
+    spawnProcess, workerPath, workerArgs, workerPayload, workerCwd, startupTimeoutMs, requestTimeoutMs,
     state: { activeWorker: null, lastStartup: null, generation: 0, nextRequestId: 0, nextLeaseId: 0, spawnCount: 0 },
   }
   return {

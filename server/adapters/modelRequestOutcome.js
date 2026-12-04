@@ -15,6 +15,10 @@ const DEFINITELY_NOT_SENT_CODES = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
 ])
 
+const INSUFFICIENT_BALANCE_PATTERN = /\b(?:insufficient\s+(?:account\s+)?balance|insufficient[_ ]quota|payment\s+required|credit\s+balance\s+is\s+too\s+low)\b|余额不足|欠费|额度不足/iu
+const RATE_LIMIT_CODE_PATTERN = /^(?:rate_limit_exceeded|rate_limit_error|too_many_requests|resource_exhausted)$/i
+const RATE_LIMIT_MESSAGE_PATTERN = /\b(?:rate[-_ ]?limit|too many requests|throttl(?:ed|ing)|overloaded|rpm|tpm|concurrency\s+limit)\b|并发|频率|限流|过于频繁/iu
+
 function transportCode(error) {
   return String(error?.code || error?.cause?.code || '').trim().toUpperCase()
 }
@@ -69,9 +73,6 @@ export function modelRequestOutcomeUnknown(error, {
   } else if (requestStarted === false && !responseReceived) {
     return markModelRequestNotSent(error)
   } else if (!responseReceived && isDefinitelyNotSentModelRequestError(error)) {
-    // Connection/DNS failures remain authoritative pre-send outcomes even
-    // though the fetch implementation was entered. No HTTP request reached
-    // the Provider, so existing retry/failover behavior stays safe.
     return markModelRequestNotSent(error)
   }
 
@@ -83,8 +84,23 @@ export function modelRequestOutcomeUnknown(error, {
     error.retryable = false
     return error
   }
-  const rateLimitRejected = error?.fromUpstream === true && status === 429
-    && [error?.code, error?.type].some((value) => /^(?:rate_limit_exceeded|rate_limit_error|too_many_requests|resource_exhausted)$/i.test(String(value || '')))
+  const upstreamMessage = String(error?.message || '').slice(0, 2_000)
+  const balanceExhausted = error?.fromUpstream === true && (
+    status === 402
+    || (status === 429 && INSUFFICIENT_BALANCE_PATTERN.test(upstreamMessage))
+  )
+  if (!cancellationObserved && !contextOverflowHasGeneration(error) && balanceExhausted) {
+    error.modelRequestOutcome = 'failed'
+    error.retryable = false
+    return error
+  }
+  const hasRetryAfter = error?.retryAfter != null || error?.retryAfterMs != null
+    || Boolean(error?.headers?.get?.('retry-after') || error?.headers?.get?.('retry-after-ms'))
+  const rateLimitRejected = error?.fromUpstream === true && status === 429 && (
+    [error?.code, error?.type].some((value) => RATE_LIMIT_CODE_PATTERN.test(String(value || '')))
+    || hasRetryAfter
+    || RATE_LIMIT_MESSAGE_PATTERN.test(upstreamMessage)
+  )
   const definiteClientRejection = Number.isFinite(status) && status >= 400 && status < 500
     && ![408, 409, 425, 429].includes(status)
   if (!cancellationObserved && !contextOverflowHasGeneration(error) && (definiteClientRejection || rateLimitRejected)) {

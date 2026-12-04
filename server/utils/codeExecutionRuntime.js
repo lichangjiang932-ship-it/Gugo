@@ -108,7 +108,7 @@ export function codeExecutionFailureHint(command, {
   }
 
   const unixPipeline = /\|\s*(?:tail|head|grep|sed|awk)\b/i.test(source)
-  const missingUnixCommand = /(?:tail|head|grep|sed|awk).{0,80}(?:not recognized|not found)/i.test(errorText)
+  const missingUnixCommand = /(?:tail|head|grep|sed|awk).{0,80}(?:not recognized|not found|不是内部或外部命令)/i.test(errorText)
   if (unixPipeline || missingUnixCommand) {
     return 'Windows bash_exec runs cmd.exe, so Unix-only pipeline commands such as tail, grep, sed, and awk are not portable. Use a native cmd command or powershell -NoProfile -Command instead.'
   }
@@ -269,6 +269,10 @@ export function buildCodeExecutionEnv(
   { platform = process.platform, runtime = undefined } = {},
 ) {
   const env = { ...(baseEnv || {}) }
+  if (platform === 'win32') {
+    if (!env.PYTHONUTF8) env.PYTHONUTF8 = '1'
+    if (!env.PYTHONIOENCODING) env.PYTHONIOENCODING = 'utf-8'
+  }
   const selected = runtime === undefined ? resolveCachedRuntime(env, platform) : runtime
   if (!selected?.pythonPath || !selected?.pipPath) return env
 

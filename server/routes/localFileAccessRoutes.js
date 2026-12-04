@@ -20,6 +20,7 @@ import {
 import { HTML_ARTIFACT_RESPONSE_CSP } from '../../shared/htmlArtifactPolicy.js'
 import { readJson } from '../utils.js'
 import {
+  getReferencedLocalFile,
   getRetainedLocalFile,
   getVerifiedLocalFile,
 } from '../services/verifiedLocalFileService.js'
@@ -33,6 +34,7 @@ import { selectNativeDirectory } from '../services/nativeDirectoryPickerService.
 import { isLoopbackRequest } from '../utils/loopbackRequest.js'
 import { grantTurnDirectory } from '../services/turnDirectoryInteractionService.js'
 import { resolveDesktopFileTarget } from '../services/desktopFileTargetService.js'
+import { listMentionCandidates } from '../services/mentionCandidatesService.js'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' }
 
@@ -226,13 +228,16 @@ function serveLocalHtmlPreview(req, res, url) {
 
 function receiptFileMatch(req, url) {
   if (!['GET', 'HEAD'].includes(req.method)) return null
-  return url.pathname.match(/^\/api\/local-files\/(verified|retained)\/([^/]+)\/?$/)
+  return url.pathname.match(/^\/api\/local-files\/(verified|retained|referenced)\/([^/]+)\/?$/)
 }
 
 function serveReceiptFile(req, res, url, userId, match) {
   const receiptKind = match[1]
   const fileId = decodeURIComponent(match[2])
-  const file = (receiptKind === 'retained' ? getRetainedLocalFile : getVerifiedLocalFile)({
+  const resolver = receiptKind === 'retained'
+    ? getRetainedLocalFile
+    : receiptKind === 'referenced' ? getReferencedLocalFile : getVerifiedLocalFile
+  const file = resolver({
     userId,
     sessionId: url.searchParams.get('sessionId'),
     turnId: url.searchParams.get('turnId'),
@@ -276,6 +281,17 @@ function serveReceiptFile(req, res, url, userId, match) {
   return streamLocalFile(res, file.fullPath, range)
 }
 
+async function handleMentionCandidatesRequest(req, res, { userId }) {
+  if (!isLoopbackRequest(req)) {
+    return sendJson(res, 403, {
+      ok: false, error: { code: 'LOCAL_ONLY', message: '工作区文件建议只能从运行服务的本机使用' },
+    })
+  }
+  const body = await readJson(req)
+  const result = listMentionCandidates({ userId, rawPath: body.path, limit: body.limit })
+  return sendJson(res, 200, { ok: true, ...result })
+}
+
 async function handleLocalFileManagement(req, res, { url, userId, cwd, env, nativeDirectoryPicker }) {
   if (req.method === 'POST' && url.pathname === '/api/local-files/desktop-target') {
     res.setHeader('Cache-Control', 'no-store')
@@ -295,7 +311,7 @@ async function handleLocalFileManagement(req, res, { url, userId, cwd, env, nati
     return res.end()
   }
   const previewSessionMatch = req.method === 'POST'
-    ? url.pathname.match(/^\/api\/local-files\/(verified|retained)\/([^/]+)\/preview-session\/?$/)
+    ? url.pathname.match(/^\/api\/local-files\/(verified|retained|referenced)\/([^/]+)\/preview-session\/?$/)
     : null
   if (previewSessionMatch) {
     const previewSession = await createLocalHtmlPreviewSession({
@@ -392,6 +408,9 @@ async function handleLocalFileManagement(req, res, { url, userId, cwd, env, nati
     const body = await readJson(req)
     const directory = browseLocalDirectories({ userId, rawPath: body.path })
     return sendJson(res, 200, { ok: true, directory })
+  }
+  if (req.method === 'POST' && url.pathname === '/api/local-files/mention-candidates') {
+    return handleMentionCandidatesRequest(req, res, { userId })
   }
   if (req.method === 'POST' && url.pathname === '/api/local-files/select-directory') {
     if (!isLoopbackRequest(req)) {

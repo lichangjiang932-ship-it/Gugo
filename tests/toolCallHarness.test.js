@@ -309,6 +309,28 @@ test('validateToolCall enforces composed, range, length, pattern, and closed-obj
     assert.match(exclusiveBoundError.issues.join('\n'), expected)
   }
 
+  const formatSpecs = [{
+    type: 'function',
+    function: {
+      name: 'format_tool',
+      parameters: {
+        type: 'object',
+        properties: {
+          endpoint: { type: 'string', format: 'uri' },
+          scheduled_at: { type: 'string', format: 'date-time' },
+        },
+      },
+    },
+  }]
+  const [badFormat] = normalizeToolCalls([{
+    name: 'format_tool',
+    arguments: JSON.stringify({ endpoint: 'not-a-uri', scheduled_at: 'yesterday' }),
+  }])
+  const badFormatError = validateToolCall(badFormat, formatSpecs)
+  assert.equal(badFormatError.code, 'tool_arguments_validation_failed')
+  assert.match(badFormatError.issues.join('\n'), /不符合要求的格式 \(uri\)/)
+  assert.match(badFormatError.issues.join('\n'), /不符合要求的格式 \(date-time\)/)
+
   const [prototypeKey] = normalizeToolCalls([{
     name: 'strict_tool',
     arguments: '{"mode":"okay","count":1,"constructor":true}',

@@ -203,6 +203,19 @@ test('default output directory strips paired quotes, creates missing folders, an
     rawPath: `'${missingDirectory}'`,
   })
   assert.equal(browsed.currentPath, canonicalDirectory)
+  assert.ok(Array.isArray(browsed.drives) && browsed.drives.length > 0)
+  assert.ok(Array.isArray(browsed.quickAccess))
+
+  const thisPc = browseLocalDirectories({
+    userId: 'default-output-user',
+    rawPath: '__THIS_PC__',
+  })
+  assert.equal(thisPc.isComputerRoot, true)
+  assert.equal(thisPc.currentPath, '')
+  assert.deepEqual(
+    thisPc.entries.map((entry) => entry.path),
+    browsed.drives.map((drive) => drive.path),
+  )
 })
 
 test('an unavailable saved default falls back to a managed project without weakening explicit selection', () => {

@@ -1,4 +1,5 @@
 import { observeLoopEvent } from './eventIsolation.js'
+import { hasUnverifiedExternalAppLaunch } from './externalAppEvidence.js'
 import { serializeArtifactFormatRejections } from './artifactFormatRejections.js'
 import { installGoalPlanExecutionGate } from '../goalPlanExecutionPolicy.js'
 import { COMPLETION_POLICY_VERSION } from './completionPolicy.js'
@@ -181,7 +182,13 @@ function restoreExecutionProgress(s) {
   s.failureRecovery = restoreFailureRecovery(s.restoredState?.failureRecovery)
   s.pendingFailureRecoveryPrompt = s.failureRecovery.count >= FAILURE_RECOVERY_THRESHOLD
     && !s.failureRecovery.reflected
-  s.repeatCallGuard = createRepeatCallGuard()
+  s.repeatCallGuard = createRepeatCallGuard({ thresholds: [2, 4, 6] })
+  s.knownReadOrOwnedPaths = new Set(
+    Array.isArray(s.restoredState?.completionGuards?.knownReadOrOwnedPaths)
+      ? s.restoredState.completionGuards.knownReadOrOwnedPaths.filter((entry) => typeof entry === 'string' && entry)
+      : [],
+  )
+  s.pendingRepeatCallReminders = []
   s.pendingRepeatCallReminder = null
   s.emitToolProgress = async (phase, iteration = s.iter + 1) => {
     if (typeof s.onProgress !== 'function') return
@@ -230,6 +237,7 @@ async function restoreTerminalExecution(s) {
   if (!reusable || !(s.restoredFinalIsTerminal || (
     s.hasRequiredArtifacts()
     && s.hasRequiredExecutionEvidence()
+    && !hasUnverifiedExternalAppLaunch(s)
     && !s.hasPendingMutationVerification()
     && (!s.requiresPdfLayoutVerification || s.pdfLayoutVerificationObserved)
     && !s.needsDeliverableSelection()
@@ -328,6 +336,9 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       deliveryArtifactSelectionArtifactIds: [...s.deliveryArtifactSelectionArtifactIds],
       executionEvidenceObserved: s.executionEvidenceObserved,
       mutationExecutionObserved: s.mutationExecutionObserved,
+      ...(s.knownReadOrOwnedPaths?.size > 0
+        ? { knownReadOrOwnedPaths: [...s.knownReadOrOwnedPaths].slice(-500) }
+        : {}),
       requestedMutationContract: s.requestedMutationContract.snapshot(),
       priorOutcomeMutationObserved: s.priorOutcomeMutationObserved,
       dynamicallyMountedToolNames: [...s.dynamicallyMountedToolNames],
@@ -347,6 +358,8 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       mutationContentDigests: s.mutationContentBinding.serialize(),
       mutationVerificationRetries: s.mutationVerificationRetries,
       mutationVerificationRecovery: structuredClone(s.mutationVerificationRecovery),
+      ...(s.workspaceGitBaseline ? { workspaceGitBaseline: s.workspaceGitBaseline } : {}),
+      ...(s.workspaceFsBaseline ? { workspaceFsBaseline: s.workspaceFsBaseline } : {}),
       taskVerificationRepair: serializeTaskVerificationRepair(s.taskVerificationRepair),
       localHtmlDeliveryTargets: [...s.localHtmlDeliveryTargets],
       localHtmlDeliveryRetries: s.localHtmlDeliveryRetries,
@@ -356,6 +369,8 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       pdfLayoutVerificationRetries: s.pdfLayoutVerificationRetries,
       executionConvergence: serializeExecutionConvergence(s.executionConvergence),
       finalAnswerToolEvidence: s.finalAnswerToolEvidence,
+      ...(s.externalAppLaunches?.length ? { externalAppLaunches: s.externalAppLaunches } : {}),
+      ...(s.externalAppLaunchOverflow ? { externalAppLaunchOverflow: true } : {}),
       ...(s.finalAnswerEvidenceReview
         ? { finalAnswerEvidenceReview: { ...s.finalAnswerEvidenceReview } }
         : {}),

@@ -185,3 +185,41 @@ test('semantic summary input is split into bounded batches instead of serializin
     assert.ok(estimatedTokens(request) <= 4096, `batch exceeded budget: ${estimatedTokens(request)}`)
   }
 })
+
+test('compaction preserves leading system prefix purity, drops superseded transient guards, and keeps mid-turn durable system blocks ordered', () => {
+  const messages = [
+    { role: 'system', content: 'STATIC_PREFIX_A' },
+    { role: 'system', content: 'STATIC_PREFIX_B' },
+    { role: 'user', content: 'turn 1 question' },
+    { role: 'assistant', content: 'turn 1 answer' },
+    { role: 'system', content: '[EXECUTION CONVERGENCE REQUIRED] superseded retry nudge from archived turn' },
+    { role: 'system', content: '[DURABLE USER INSTRUCTION] keep output concise' },
+    ...Array.from({ length: 12 }, (_, index) => ([
+      { role: 'user', content: `archived user ${index}` },
+      { role: 'assistant', content: `archived assistant ${index}` },
+    ])).flat(),
+    { role: 'user', content: 'recent user 1' },
+    { role: 'system', content: '[RUNTIME MEMORY] injected before latest turn' },
+    { role: 'user', content: 'recent user 2' },
+    { role: 'assistant', content: 'recent assistant 2' },
+  ]
+  const compacted = buildCompaction({ messages, keepMessages: 4 })
+  assert.equal(compacted.ok, true)
+  const out = compacted.outboundMessages
+  // Leading static prefix stays untouched at index 0..1 (no hoisted mid-conversation guards)
+  assert.equal(out[0].content, 'STATIC_PREFIX_A')
+  assert.equal(out[1].content, 'STATIC_PREFIX_B')
+  assert.match(out[2].content, /会话压缩摘要|Context Compaction|compaction|## 1\./i)
+  // Superseded transient guard is dropped from archived head
+  assert.equal(
+    out.some((m) => String(m.content || '').includes('[EXECUTION CONVERGENCE REQUIRED]')),
+    false,
+  )
+  // Durable mid-conversation system block is retained AFTER the compaction summary
+  const durableIdx = out.findIndex((m) => String(m.content || '').includes('[DURABLE USER INSTRUCTION]'))
+  assert.ok(durableIdx > 2, 'durable mid-turn system block should remain after compaction summary, not hoisted to index 0')
+  // Tail runtime system block stays in its chronological tail position right before recent user 2
+  const tailMemIdx = out.findIndex((m) => String(m.content || '').includes('[RUNTIME MEMORY]'))
+  const recentUser2Idx = out.findIndex((m) => m.content === 'recent user 2')
+  assert.ok(tailMemIdx > durableIdx && tailMemIdx === recentUser2Idx - 1)
+})

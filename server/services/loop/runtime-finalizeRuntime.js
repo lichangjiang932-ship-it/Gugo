@@ -1,5 +1,7 @@
+import { hasUnverifiedExternalAppLaunch } from './externalAppEvidence.js'
 import { localizedTerminalModelText } from './incompleteTerminalPresentation.js'
 import { scheduleMutationVerificationRecovery } from './mutationVerificationRecovery.js'
+import { verifyLightModePendingMutations } from './lightMutationDiskVerifier.js'
 /**
  * Apply the host-owned terminal gates in their canonical priority order.
  *
@@ -12,6 +14,15 @@ export async function finishUnsatisfiedTerminalGate(s, { steeringLeaseId = null 
     return s.finishIncomplete({
       ...s.missingArtifactBlocker(),
       steeringLeaseId,
+    })
+  }
+  if (hasUnverifiedExternalAppLaunch(s)) {
+    return s.finishIncomplete({
+      text: s.locale === 'en'
+        ? 'The launch was submitted, but the target application window has not been verified.'
+        : '启动请求已提交，但尚未核实目标应用窗口，不能确认应用已打开。',
+      reason: 'execution_evidence_missing', code: 'EXTERNAL_APPLICATION_UNVERIFIED',
+      missingRequirements: ['external_application_window'], steeringLeaseId,
     })
   }
   if (!s.hasRequiredExecutionEvidence()) {
@@ -49,6 +60,9 @@ export async function finishUnsatisfiedTerminalGate(s, { steeringLeaseId = null 
       taskVerification: s.taskVerificationRepairDetails?.(),
       steeringLeaseId,
     })
+  }
+  if (s.loopPolicyMode === 'light' && !s.hasPendingTaskVerificationRepair?.()) {
+    await verifyLightModePendingMutations(s)
   }
   if (s.hasPendingMutationVerification()) {
     return s.finishIncomplete({
@@ -131,7 +145,8 @@ export async function finalizeRuntime(s) {
       s.recovery = mergeCompactionRecovery(s.recovery, wrapUpRequest.recovery)
       const wrapUp = wrapUpRequest.response
       s.finalText = localizedTerminalModelText(s.locale, wrapUp?.content, { strictLocale: true })
-    } catch {
+    } catch (error) {
+      if (error?.name === 'AbortError' || s.signal?.aborted) throw error
       writeToolAudit?.({
         userId: s.job?.userId,
         origin: 'loop',

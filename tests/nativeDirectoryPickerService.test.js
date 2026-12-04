@@ -86,6 +86,14 @@ test('Windows native directory picker distinguishes cancel, unavailable runtime,
   })
   assert.deepEqual(unavailable, { supported: false, canceled: false, path: '' })
 
+  const nonInteractiveDesktop = await selectNativeDirectory({}, {
+    platform: 'win32',
+    execFileImpl(_command, _args, _options, callback) {
+      callback(null, JSON.stringify({ supported: false, canceled: false, path: '' }), '')
+    },
+  })
+  assert.deepEqual(nonInteractiveDesktop, { supported: false, canceled: false, path: '' })
+
   await assert.rejects(
     () => selectNativeDirectory({}, {
       platform: 'win32',

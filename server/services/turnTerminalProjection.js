@@ -3,6 +3,7 @@ import {
 } from './turnEventEmitter.js'
 import { normalizePublicFailureCode, normalizePublicModelRequestDiagnostics } from '../../shared/turnEventProjection.js'
 import { modelProviderStopDiagnostic } from '../../shared/modelProviderStopDiagnostic.js'
+import { isContextLengthError } from '../adapters/modelProxyErrors.js'
 
 export const ARTIFACT_DELIVERY_INCOMPLETE_REASON = 'artifact_delivery_not_converged'
 
@@ -187,13 +188,22 @@ export function publicIncompleteText(value, fallback = '') {
 }
 
 function diagnosticFailureCode(error, code, status) {
-  // A known HTTP rejection can carry no upstream code at all (LM Studio does
-  // this after unloading an idle model). Recognize only this bounded signature
-  // for presentation; never copy upstream prose or replace an authority/unknown
-  // code, and never mutate the transport error used by retry policy.
-  if (code !== 'TURN_FAILED' || status !== 400 || typeof error?.message !== 'string') return code
-  return /\bNo models loaded(?:[.!:]|\s|$)/iu.test(error.message.slice(0, 2_000))
-    ? 'MODEL_NOT_LOADED' : code
+  // Known bounded HTTP signatures can carry no upstream code at all (e.g. LM
+  // Studio after unloading an idle model, or HTTP 402 insufficient balance).
+  // Recognize only explicit, unambiguous signatures; never replace generic
+  // 400/401/5xx or protected authority/outcome codes, and never copy upstream prose.
+  if (code === 'CONTEXT_UNRECOVERABLE') return 'MODEL_CONTEXT_LIMIT'
+  if (code !== 'TURN_FAILED') return code
+  const message = typeof error?.message === 'string' ? error.message.slice(0, 2_000) : ''
+  if (status === 402
+    || /\b(?:insufficient\s+(?:account\s+)?balance|insufficient[_ ]quota|payment\s+required|credit\s+balance\s+is\s+too\s+low)\b|余额不足|欠费|额度不足/iu.test(message)) {
+    return 'MODEL_INSUFFICIENT_BALANCE'
+  }
+  if (isContextLengthError(error)) return 'MODEL_CONTEXT_LIMIT'
+  if (status === 400 && /\bNo models loaded(?:[.!:]|\s|$)/iu.test(message)) {
+    return 'MODEL_NOT_LOADED'
+  }
+  return code
 }
 
 export function normalizeTurnFailure(error, {

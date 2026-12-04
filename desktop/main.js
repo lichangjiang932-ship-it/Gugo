@@ -195,7 +195,8 @@ async function startBundledServer() {
     throw error
   }
   const child = spawn(process.execPath, [entry], {
-    cwd: appPath,
+    // ASAR is a virtual file, not a Windows CreateProcess working directory.
+    cwd: app.isPackaged ? path.dirname(process.execPath) : appPath,
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',

@@ -15,6 +15,7 @@ const CODE_MODE_TOOLS = [
   'edit_file',
   'apply_patch',
   'patch_file',
+  'find_files',
   'grep_code',
   'find_symbol',
   'list_imports',

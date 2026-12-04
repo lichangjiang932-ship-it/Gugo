@@ -6,6 +6,11 @@ import { contextUsageObservation, observeContextTextDeltas } from './contextUsag
 import { localizedTerminalModelText } from './incompleteTerminalPresentation.js'
 import { modelAssistantHistoryMessage } from './modelAssistantHistory.js'
 import { MODEL_PROVIDER_STOP_REASON_ERROR_CODE } from '../../../shared/modelProviderStopDiagnostic.js'
+import {
+  MAX_LOCAL_READ_EVIDENCE_RETRIES,
+  buildLocalReadEvidencePrompt,
+  hasLocalReadEvidenceInConversation,
+} from './localReadEvidenceGate.js'
 
 function modelPhaseUsage(result) {
   const usage = result?.usage
@@ -112,10 +117,66 @@ async function requireNativeRepresentativeRead(s, i, returnedToolCalls) {
   return { kind: 'continue' }
 }
 
+async function enforceLocalReadEvidenceGate(s, i, returnedToolCalls) {
+  if (!s.requiresLocalReadEvidence
+    || returnedToolCalls.length > 0
+    || hasLocalReadEvidenceInConversation(s.convo)) {
+    return null
+  }
+  s.modelInvocation = null
+  s.restoredModelInvocation = null
+  const retries = Number(s.localReadEvidenceRetries || 0)
+  if (s.iter + 1 >= s.maxIters || retries >= MAX_LOCAL_READ_EVIDENCE_RETRIES) {
+    const result = await s.finishIncomplete({
+      text: s.locale === 'en'
+        ? 'Could not answer reliably: no referenced local file content was read.'
+        : '尚未读取所提及的本地文件真实内容，已拒绝基于猜测作答。',
+      reason: 'local_read_evidence_missing',
+      code: 'LOCAL_READ_EVIDENCE_MISSING',
+      missingRequirements: ['local_file_read'],
+      steeringLeaseId: i.steeringLeaseId,
+    })
+    return result.deferredForSteering ? { kind: 'continue' } : { kind: 'return', value: result }
+  }
+  s.localReadEvidenceRetries = retries + 1
+  s.convo.push({
+    role: 'system',
+    content: buildLocalReadEvidencePrompt(s.localReadEvidenceTargets, s.locale),
+  })
+  await s.persistTurn({ boundary: 'local-read-evidence-required' })
+  await s.steeringController.acknowledge(i.steeringLeaseId)
+  i.steeringLeaseId = null
+  return { kind: 'continue' }
+}
+
+async function applyReadEvidenceGuards(s, i, returnedToolCalls) {
+  const representativeRead = await requireNativeRepresentativeRead(s, i, returnedToolCalls)
+  if (representativeRead) return representativeRead
+  const localReadGate = await enforceLocalReadEvidenceGate(s, i, returnedToolCalls)
+  if (localReadGate) return localReadGate
+  if (s.requiresRepresentativeRead
+    && !s.hasSuccessfulRepresentativeRead
+    && !s.representativeReadsInjected
+    && returnedToolCalls.length === 0
+    && s.iter + 1 < s.maxIters) {
+    s.representativeReadsInjected = true
+    s.convo.push({
+      role: 'system',
+      content: [
+        s.d.DIRECTORY_REVIEW_GUARD_MARKER,
+        'The previous answer tried to finish from a directory listing alone, so it was discarded.',
+        'The runtime is now reading representative documentation, configuration, and entrypoint files through the authorized read_file tool.',
+        'Base the next answer on the returned file contents and report any concrete read errors truthfully.',
+      ].join(' '),
+    })
+    i.modelResult = { ...i.modelResult, content: '', toolCalls: s.representativeReadCalls }
+  }
+  return null
+}
+
 async function executeModelRequestRound(s, context) {
   const i = s.iteration
   const {
-    DIRECTORY_REVIEW_GUARD_MARKER,
     extractTextToolCalls,
     mergeCompactionRecovery,
     salvageBareJsonToolCall,
@@ -180,9 +241,10 @@ async function executeModelRequestRound(s, context) {
       // held rather than dropped and released when the call starts.
       const answerAllowed = !s.requiresSourceHandoffProtection
         && !(s.requiresRepresentativeRead && !s.hasSuccessfulRepresentativeRead)
+        && !(s.requiresLocalReadEvidence && !hasLocalReadEvidenceInConversation(s.convo))
         && (s.hasRequiredArtifacts() || s.codeSnippetRequested)
         && !(s.requiresExecutionEvidence && !s.hasRequiredExecutionEvidence())
-        && !context.modelMayRequestMutation
+        && (!context.modelMayRequestMutation || (s.loopPolicyMode === 'light' && !s.mutationExecutionRequested))
         && context.hasCurrentAnswerReview()
       if (answerAllowed) return publishText(text, metadata)
       heldNarration.push({ text, metadata })
@@ -204,25 +266,8 @@ async function executeModelRequestRound(s, context) {
     compatibilityToolNameAllowlist(s),
   )
   const returnedToolCalls = Array.isArray(i.modelResult?.toolCalls) ? i.modelResult.toolCalls : []
-  const representativeRead = await requireNativeRepresentativeRead(s, i, returnedToolCalls)
-  if (representativeRead) return representativeRead
-  if (s.requiresRepresentativeRead
-    && !s.hasSuccessfulRepresentativeRead
-    && !s.representativeReadsInjected
-    && returnedToolCalls.length === 0
-    && s.iter + 1 < s.maxIters) {
-    s.representativeReadsInjected = true
-    s.convo.push({
-      role: 'system',
-      content: [
-        DIRECTORY_REVIEW_GUARD_MARKER,
-        'The previous answer tried to finish from a directory listing alone, so it was discarded.',
-        'The runtime is now reading representative documentation, configuration, and entrypoint files through the authorized read_file tool.',
-        'Base the next answer on the returned file contents and report any concrete read errors truthfully.',
-      ].join(' '),
-    })
-    i.modelResult = { ...i.modelResult, content: '', toolCalls: s.representativeReadCalls }
-  }
+  const readEvidenceResult = await applyReadEvidenceGuards(s, i, returnedToolCalls)
+  if (readEvidenceResult) return readEvidenceResult
   if (typeof s.onModelPhase === 'function') {
     await s.onModelPhase({
       phase: 'completed',

@@ -99,9 +99,20 @@ export function requestClarificationTool({
   let normalizedOptions = null
   if (Array.isArray(options)) {
     normalizedOptions = options
-      .filter((o) => typeof o === 'string' && o.trim())
+      .map((option) => {
+        if (typeof option === 'string' && option.trim()) return clampStr(option, 200).trim()
+        if (option && typeof option === 'object' && typeof option.label === 'string' && option.label.trim()) {
+          const label = clampStr(option.label, 120).trim()
+          const desc = typeof option.description === 'string' && option.description.trim()
+            ? clampStr(option.description, 160).trim()
+            : ''
+          const prefix = option.recommended === true ? '(Recommended) ' : ''
+          return clampStr(desc ? `${prefix}${label} — ${desc}` : `${prefix}${label}`, 240)
+        }
+        return ''
+      })
+      .filter(Boolean)
       .slice(0, 8)
-      .map((o) => clampStr(o, 200).trim())
     if (normalizedOptions.length === 0) normalizedOptions = null
   }
   return {
@@ -231,16 +242,16 @@ export const AGENTIC_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'request_clarification',
-      description: '★ 遇到歧义/缺信息/需用户授权/有风险决策时调它,而不是编造或瞎选.调用后当轮 toolsLoop 会停下来,等用户回答了再继续.不要用它问"你想要什么"这种宽泛问题,问具体可决策的细节.options 给 2-5 个选项可显著加速回复.工具列表是当前轮次能力的唯一事实来源:不要用此工具声称已列出的执行、写入或搜索工具不存在;参数校验失败时应修正参数并重试.',
+      description: 'Pause the current turn and ask the user a focused clarifying question ONLY when genuine scope ambiguity, missing external facts, or an irreversible/high-impact trade-off cannot be resolved by inspecting workspace files or picking a reversible default. Provide 2-4 concrete options (prefixing a recommended choice if helpful) to let the user answer in one click. Never use this to ask vague questions ("what do you want?") or claim an exposed tool is missing.',
       parameters: {
         type: 'object',
         properties: {
-          question: { type: 'string', description: '具体问题(一两句话)' },
-          why: { type: 'string', description: '选填:为什么需要这个信息' },
+          question: { type: 'string', description: 'Concise, concrete question (1-2 sentences)' },
+          why: { type: 'string', description: 'Optional brief reason why this choice matters before proceeding' },
           blocker_kind: { type: 'string', enum: VALID_BLOCKER_KINDS },
           options: {
             type: 'array',
-            description: '选填:给用户的候选选项(最多 8 个)',
+            description: 'Optional 2-5 concrete choices for quick one-click reply (strings or { label, description?, recommended? })',
             items: { type: 'string' },
           },
         },
@@ -276,6 +287,23 @@ export const AGENTIC_TOOL_SPECS = [
           reason: { type: 'string', description: 'What to continue or check after waking.' },
         },
         required: ['wake_at'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'inspect_visual_artifact',
+      description: 'Render a page or slide of a local .pptx, .docx, .pdf, or .html file to a PNG image and return it for visual self-inspection (uses native Windows PowerPoint/Word COM, Edge/Chrome headless, or built-in PDF renderer — no LibreOffice required). Call this after generating or editing slides, documents, PDFs, or webpages to visually verify typography, spacing, overlap, and alignment before delivering.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Path to the local .pptx, .docx, .pdf, .html, or image file to inspect visually.' },
+          page: { type: 'integer', minimum: 1, default: 1, description: '1-based slide or page number to render (default 1).' },
+          width: { type: 'integer', minimum: 480, maximum: 1920, default: 1280, description: 'Target viewport/render width in pixels (default 1280).' },
+          height: { type: 'integer', minimum: 360, maximum: 2400, default: 800, description: 'Target viewport height in pixels for HTML screenshots (default 800).' },
+        },
+        required: ['path'],
       },
     },
   },

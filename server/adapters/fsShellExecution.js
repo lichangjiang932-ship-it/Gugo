@@ -289,6 +289,7 @@ async function finalizeShellExecution({
       signal: result.signal,
       error: `命令退出码 ${result.code}${result.signal ? ` (signal=${result.signal})` : ''}`,
       ...common,
+      ...(failureHint ? { hint: failureHint } : {}),
     }
   }
   if (outputVerification?.unverifiedOutputs.length > 0) {

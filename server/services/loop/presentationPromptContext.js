@@ -15,6 +15,7 @@ const LEGACY_HOST_POLICY_HASHES = new Set([
   'e407b37a30228afe96c3fc2ec4c05c710f00640709fac0f122b00ec833523295',
   'd9542735bc22dca2ce627d07e1764499d5cc81572a4795bccc4ac85af0bec566',
   '5c313b0224fcda3f5f3015611d58b565e44feace4083c7eca95b817ade0c73ee',
+  '558386f4b8d3ef840905c0c8c3e1e6cbb9e4675ffc5dbd4d7eadd184ce1a1e28',
 ])
 
 function isOwnedPrompt(message) {

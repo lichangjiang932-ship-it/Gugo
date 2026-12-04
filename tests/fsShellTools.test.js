@@ -805,3 +805,51 @@ test('bash_exec: env_keys rejects missing variables, service credentials, and ru
     else process.env.LD_AUDIT = previousLdAudit
   }
 })
+
+test('read_file: 大文本文件(>5MB)支持 offset+limit 流式分片读取,拒绝大二进制并给无 limit 提供提示', async () => {
+  process.env.WORKSPACE_FS_ENABLED = '1'
+  const bigTextPath = path.join(workspace, 'huge-log.txt')
+  const bigBinPath = path.join(workspace, 'huge-bin.dat')
+  try {
+    // Write ~5.2 MB of numbered text lines (10000 lines * ~550 bytes)
+    const pad = 'x'.repeat(530)
+    const lines = Array.from({ length: 10000 }, (_, i) => `LINE_${i}:${pad}`)
+    fs.writeFileSync(bigTextPath, `${lines.join('\n')}\n`, 'utf8')
+
+    // Without limit, returns 413 with actionable hint
+    await assert.rejects(
+      () => readFileTool({ path: 'huge-log.txt' }),
+      (err) => err?.statusCode === 413 && /offset/i.test(String(err?.hint || err?.message || '')),
+    )
+
+    // With explicit offset + limit, streams exact window without OOM
+    const mid = await readFileTool({ path: 'huge-log.txt', offset: 5000, limit: 3 })
+    assert.equal(mid.ok, true)
+    assert.equal(mid.largeFileSlice, true)
+    assert.equal(mid.offset, 5000)
+    assert.equal(mid.returnedLines, 3)
+    assert.equal(mid.hasMore, true)
+    assert.equal(mid.nextOffset, 5003)
+    const midLines = mid.content.split('\n')
+    assert.ok(midLines[0].startsWith('LINE_5000:'))
+    assert.ok(midLines[2].startsWith('LINE_5002:'))
+
+    // Reading to exact EOF reports no hasMore
+    const tail = await readFileTool({ path: 'huge-log.txt', offset: 9998, limit: 5 })
+    assert.equal(tail.ok, true)
+    assert.equal(tail.returnedLines, 2)
+    assert.equal(tail.hasMore, undefined)
+
+    // >5MB binary file is rejected with 415 BINARY_FILE_UNSUPPORTED even with limit
+    const binBuf = Buffer.alloc(5.1 * 1024 * 1024, 0x41)
+    binBuf[16] = 0x00
+    fs.writeFileSync(bigBinPath, binBuf)
+    await assert.rejects(
+      () => readFileTool({ path: 'huge-bin.dat', offset: 0, limit: 10 }),
+      (err) => err?.statusCode === 415 && err?.code === 'BINARY_FILE_UNSUPPORTED',
+    )
+  } finally {
+    fs.rmSync(bigTextPath, { force: true })
+    fs.rmSync(bigBinPath, { force: true })
+  }
+})

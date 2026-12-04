@@ -3,8 +3,10 @@ import { publicRequestDiagnostics } from '../../shared/publicRequestDiagnostics.
 import { modelAuthoredTurnEvidenceText } from '../../shared/turnEvidenceText.js'
 import {
   canonicalLocalPath,
+  extractReferencedLocalFiles,
   extractRetainedLocalFiles,
   extractVerifiedLocalFiles,
+  normalizedReferencedLocalFiles,
   normalizedRetainedLocalFiles,
   normalizedVerifiedLocalFiles,
   recoverLegacyVerifiedLocalFiles,
@@ -25,6 +27,7 @@ import {
 export {
   TURN_TOOL_CONTEXT_LIMITS,
   collectToolCallIds,
+  extractReferencedLocalFiles,
   extractRetainedLocalFiles,
   extractTurnToolTrace,
   extractVerifiedLocalFiles,
@@ -198,6 +201,21 @@ function storedMessageToWire(message) {
   return wire
 }
 
+function priorTurnFailureChecks(errorValue) {
+  const checks = Array.isArray(errorValue?.taskVerification?.checks)
+    ? errorValue.taskVerification.checks
+    : []
+  return checks
+    .filter((check) => String(check?.status || '').trim().toLowerCase() !== 'passed')
+    .slice(0, 6)
+    .map((check) => ({
+      name: String(check?.name || check?.label || check?.command || '').slice(0, 120),
+      status: String(check?.status || 'failed').slice(0, 32),
+      ...(check?.summary ? { summary: String(check.summary).slice(0, 200) } : {}),
+    }))
+    .filter((check) => check.name)
+}
+
 function priorTurnOutcomeWire(message) {
   const context = message?.modelContext && typeof message.modelContext === 'object'
     ? message.modelContext
@@ -206,12 +224,28 @@ function priorTurnOutcomeWire(message) {
   const state = String(evidence?.evidenceState || '').trim()
   if (!['blocked', 'failed', 'interrupted'].includes(state)) return null
   const errorValue = evidence?.error
+  const incompleteReason = String(errorValue?.incompleteReason || '').trim().slice(0, 96)
+  const missingRequirements = Array.isArray(errorValue?.missingRequirements)
+    ? [...new Set(errorValue.missingRequirements.map((item) => String(item || '').trim().slice(0, 96)).filter(Boolean))].slice(0, 8)
+    : []
+  const nextAction = String(errorValue?.nextAction || '').trim().slice(0, 80)
+  const failedChecks = priorTurnFailureChecks(errorValue)
+  const rawMessage = errorValue && typeof errorValue === 'object'
+    ? String(errorValue.message || errorValue.error || '').slice(0, 1_000)
+    : String(errorValue || '').slice(0, 1_000)
+  const fallbackMessage = !rawMessage && (incompleteReason || missingRequirements.length > 0)
+    ? [incompleteReason, missingRequirements.length > 0 ? `missing: ${missingRequirements.join(', ')}` : ''].filter(Boolean).join('; ')
+    : rawMessage
   const error = errorValue && typeof errorValue === 'object'
     ? {
         code: String(errorValue.code || '').slice(0, 160),
-        message: String(errorValue.message || errorValue.error || '').slice(0, 1_000),
+        message: fallbackMessage,
+        ...(incompleteReason ? { incompleteReason } : {}),
+        ...(missingRequirements.length > 0 ? { missingRequirements } : {}),
+        ...(nextAction ? { nextAction } : {}),
+        ...(failedChecks.length > 0 ? { failedChecks } : {}),
       }
-    : { message: String(errorValue || '').slice(0, 1_000) }
+    : { message: fallbackMessage }
   const verifiedLocalFiles = normalizedVerifiedLocalFiles(context.verifiedLocalFiles)
     .map((file) => ({
       id: file.id,
@@ -236,6 +270,48 @@ function priorTurnOutcomeWire(message) {
       '[PRIOR TURN OUTCOME]',
       JSON.stringify({ state, error, verifiedLocalFiles, retainedLocalFiles, deliveryArtifactIds }),
       'This prior turn did not complete. A status answer must preserve that failure state and its concrete blocker. Do not claim that it completed or had no problem unless this current turn obtains new successful execution and verification evidence. Verified local files may be reused as continuation targets. Retained local files were written successfully but still require verification; they may be inspected or continued from, but must not be described as verified.',
+    ].join('\n'),
+  }
+}
+
+/**
+ * Summarize already-verified or delivered files from earlier turns in the
+ * session so follow-up requests ("make it a PPT", "link the files", "edit the
+ * report") retain exact canonical paths even after tool traces roll off or
+ * history is compacted.
+ */
+export function buildSessionDeliverablesContextBlock(storedMessages = [], { maxItems = 12 } = {}) {
+  const entries = []
+  const seenPaths = new Set()
+  const list = Array.isArray(storedMessages) ? storedMessages : []
+  for (let index = list.length - 1; index >= 0 && entries.length < maxItems; index -= 1) {
+    const message = list[index]
+    if (message?.role !== 'assistant') continue
+    const context = message?.modelContext && typeof message.modelContext === 'object' ? message.modelContext : null
+    if (!context) continue
+    for (const file of normalizedVerifiedLocalFiles(context.verifiedLocalFiles)) {
+      const key = canonicalLocalPath(file.path)
+      if (!key || seenPaths.has(key)) continue
+      seenPaths.add(key)
+      entries.push(`- ${file.filename}: ${file.path} (verified)`)
+      if (entries.length >= maxItems) break
+    }
+    for (const file of normalizedRetainedLocalFiles(context.retainedLocalFiles)) {
+      if (entries.length >= maxItems) break
+      const key = canonicalLocalPath(file.path)
+      if (!key || seenPaths.has(key)) continue
+      seenPaths.add(key)
+      entries.push(`- ${file.filename}: ${file.path} (retained, verification pending)`)
+    }
+  }
+  if (entries.length === 0) return null
+  return {
+    role: 'system',
+    content: [
+      '[SESSION DELIVERABLES]',
+      'Files already produced in earlier turns of this session (newest first):',
+      ...entries,
+      'Reuse these exact paths when the user asks to inspect, update, convert, or link earlier outputs instead of guessing paths or recreating them from scratch unless requested.',
     ].join('\n'),
   }
 }
@@ -322,6 +398,27 @@ export function expandStoredMessages(messages) {
   return expanded
 }
 
+function normalizeReasoningTraceEntries(values) {
+  if (!Array.isArray(values)) return []
+  const result = []
+  let totalChars = 0
+  for (const entry of values) {
+    const text = String(entry?.text || '')
+    if (!text.trim()) continue
+    if (totalChars >= 32_000) break
+    const bounded = text.slice(0, 32_000 - totalChars)
+    totalChars += bounded.length
+    result.push({
+      iteration: Number.isInteger(entry?.iteration) && entry.iteration >= 0 ? entry.iteration : 0,
+      text: bounded,
+      toolCountBefore: Number.isInteger(entry?.toolCountBefore) && entry.toolCountBefore >= 0
+        ? entry.toolCountBefore
+        : 0,
+    })
+  }
+  return result
+}
+
 export function buildAssistantModelContext({
   turnId,
   checkpointMessages,
@@ -329,6 +426,8 @@ export function buildAssistantModelContext({
   userId = null,
   verifiedLocalFiles,
   retainedLocalFiles = [],
+  referencedLocalFiles,
+  assistantText = '',
   artifactIds = [],
   deliveryArtifactIds,
   iterations = 0,
@@ -342,6 +441,7 @@ export function buildAssistantModelContext({
   estimatedPromptTokens = null,
   turnStartedAt = null,
   turnCompletedAt = null,
+  reasoningTrace = null,
 } = {}) {
   const localFileReceipts = normalizedVerifiedLocalFiles(
     verifiedLocalFiles ?? extractVerifiedLocalFiles(checkpointMessages, {
@@ -354,6 +454,17 @@ export function buildAssistantModelContext({
     .filter((retained) => !localFileReceipts.some((verified) => (
       canonicalLocalPath(verified.path) === canonicalLocalPath(retained.path)
     )))
+  const occupiedPaths = new Set([
+    ...localFileReceipts.map((file) => canonicalLocalPath(file.path)),
+    ...retainedFileReceipts.map((file) => canonicalLocalPath(file.path)),
+  ])
+  const referencedFileReceipts = normalizedReferencedLocalFiles(
+    referencedLocalFiles ?? extractReferencedLocalFiles(checkpointMessages, {
+      userId,
+      baselineToolCallIds: baselineToolCallIds || new Set(),
+      assistantText,
+    }),
+  ).filter((referenced) => !occupiedPaths.has(canonicalLocalPath(referenced.path)))
   const normalizedUsage = normalizeModelUsage(usage)
   const normalizedTurnModelUsage = normalizeModelUsage(turnModelUsage)
   const normalizedEstimatedPromptTokens = (
@@ -378,12 +489,14 @@ export function buildAssistantModelContext({
   const latency = normalizedStartedAt !== null && normalizedCompletedAt !== null
     ? Math.max(0, normalizedCompletedAt - normalizedStartedAt)
     : null
+  const normalizedReasoningTrace = normalizeReasoningTraceEntries(reasoningTrace)
   return {
     version: 1,
     turnId: String(turnId || ''),
     toolTrace: extractTurnToolTrace(checkpointMessages, {
       excludedCallIds: baselineToolCallIds || new Set(),
     }),
+    ...(normalizedReasoningTrace.length > 0 ? { reasoningTrace: normalizedReasoningTrace } : {}),
     // Presence is authoritative. Persist an explicit empty list for new turns
     // so restored clients never reinterpret an intentionally unverified write
     // through the legacy tool-trace compatibility path.
@@ -391,6 +504,9 @@ export function buildAssistantModelContext({
     // A retained receipt is authorized and clickable, but explicitly does not
     // satisfy the independent verification gate.
     retainedLocalFiles: retainedFileReceipts,
+    ...(referencedFileReceipts.length > 0
+      ? { referencedLocalFiles: referencedFileReceipts }
+      : {}),
     artifactIds: Array.isArray(artifactIds) ? artifactIds.map(String) : [],
     ...(Array.isArray(deliveryArtifactIds)
       ? { deliveryArtifactIds: deliveryArtifactIds.map(String) }

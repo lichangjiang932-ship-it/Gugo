@@ -23,6 +23,13 @@ const LOCAL_FILE_MUTATION_TOOLS = new Set([
   'run_command',
 ])
 const COMMAND_MUTATION_TOOLS = new Set(['bash_exec', 'run_command'])
+const INSPECTED_LOCAL_FILE_TOOLS = new Set([
+  'read_file',
+  'pdf_info',
+  'pdf_text',
+  'image_info',
+  'media_probe',
+])
 const MAX_VERIFIED_LOCAL_FILES = 64
 export function parsedObject(value) {
   if (value && typeof value === 'object' && !Array.isArray(value)) return value
@@ -235,6 +242,28 @@ export function normalizedRetainedLocalFiles(values) {
   return receipts
 }
 
+export function normalizedReferencedLocalFiles(values) {
+  const receipts = []
+  const seen = new Set()
+  for (const value of Array.isArray(values) ? values : []) {
+    const fullPath = typeof value?.path === 'string' ? path.normalize(value.path.trim()) : ''
+    const id = String(value?.id || '').trim()
+    const filename = String(value?.filename || path.basename(fullPath)).trim()
+    if (!id || !fullPath || !path.isAbsolute(fullPath) || !filename) continue
+    const key = canonicalLocalPath(fullPath)
+    if (seen.has(key)) continue
+    seen.add(key)
+    receipts.push({
+      id,
+      path: fullPath,
+      filename,
+      ...(Number.isFinite(Number(value?.size)) ? { size: Math.max(0, Number(value.size)) } : {}),
+    })
+    if (receipts.length >= MAX_VERIFIED_LOCAL_FILES) break
+  }
+  return receipts
+}
+
 function extractVerifiedLocalFilesWithReadEvidence(messages, {
   userId = null,
   baselineToolCallIds = new Set(),
@@ -393,6 +422,75 @@ export function extractRetainedLocalFiles(messages, {
   }
 
   return normalizedRetainedLocalFiles([...receipts.values()].slice(-MAX_VERIFIED_LOCAL_FILES))
+}
+
+function inspectedToolCandidatePaths(call, result, lowerAssistantText) {
+  if (result?.ok !== true) return []
+  const evidence = retainedToolResultMetadata(result) || result
+  if (INSPECTED_LOCAL_FILE_TOOLS.has(call.name)) {
+    return [evidence.path, call.args?.path].filter((value) => typeof value === 'string' && value.trim())
+  }
+  if (!lowerAssistantText) return []
+  if (call.name === 'list_directory' && Array.isArray(result.entries)) {
+    const baseDir = String(result.path || call.args?.path || '').trim()
+    if (!baseDir) return []
+    return result.entries
+      .filter((entry) => entry?.type === 'file' && typeof entry.name === 'string'
+        && lowerAssistantText.includes(entry.name.toLowerCase()))
+      .map((entry) => path.join(baseDir, entry.name))
+  }
+  if (call.name === 'find_files' && Array.isArray(result.files)) {
+    return result.files
+      .filter((file) => typeof file === 'string' && file.trim()
+        && lowerAssistantText.includes(path.basename(file).toLowerCase()))
+  }
+  return []
+}
+
+/**
+ * Build authorization-safe receipts for existing local files that a turn
+ * inspected via read-only tools (or explicitly listed and cited in the answer)
+ * without mutating them. Used strictly so inline Markdown hyperlinks to real
+ * inspected workspace files remain clickable; never treated as delivery or
+ * mutation verification evidence.
+ */
+export function extractReferencedLocalFiles(messages, {
+  userId = null,
+  baselineToolCallIds = new Set(),
+  assistantText = '',
+  resolvePath = resolveAuthorizedLocalPath,
+  statFile = fs.statSync,
+} = {}) {
+  const calls = new Map()
+  const receipts = new Map()
+  const lowerAssistantText = String(assistantText || '').toLowerCase()
+
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message?.role === 'assistant' && Array.isArray(message.tool_calls)) {
+      for (const rawCall of message.tool_calls) {
+        const call = toolCallParts(rawCall)
+        if (!call || baselineToolCallIds.has(call.id)) continue
+        calls.set(call.id, call)
+      }
+      continue
+    }
+    if (message?.role !== 'tool') continue
+    const toolCallId = String(message.tool_call_id || message.toolCallId || '').trim()
+    const call = calls.get(toolCallId)
+    const result = parsedObject(message.content)
+    if (!call || !result) continue
+    const resultName = String(message.name || '').trim()
+    if (resultName && resultName !== call.name) continue
+
+    for (const rawPath of inspectedToolCandidatePaths(call, result, lowerAssistantText)) {
+      const fullPath = resolveVerifiedLocalPath(rawPath, { userId, resolvePath })
+      if (!fullPath) continue
+      const receipt = localFileReceipt(fullPath, { statFile })
+      if (receipt) receipts.set(canonicalLocalPath(fullPath), receipt)
+    }
+  }
+
+  return normalizedReferencedLocalFiles([...receipts.values()].slice(-MAX_VERIFIED_LOCAL_FILES))
 }
 
 /**

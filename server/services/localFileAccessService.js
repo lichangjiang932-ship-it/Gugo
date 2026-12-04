@@ -15,6 +15,7 @@ import {
   isExistingLocalDirectory,
   resolveAuthorizedLocalPath as resolveAuthorizedLocalPathWithDependencies,
 } from './localFileAccessAuthorization.js'
+import { browseLocalDirectoriesWithDependencies } from './localDirectoryBrowser.js'
 import {
   clearSessionLocalFileGrants,
   getGrantRows,
@@ -46,7 +47,6 @@ export {
   revokeLocalPath,
 }
 
-const MAX_DIRECTORY_BROWSER_ENTRIES = 500
 const MAX_MANAGED_PROJECT_NAME_LENGTH = 80
 const MANAGED_PROJECTS_DIRECTORY = 'Gugo Projects'
 const DEFAULT_MANAGED_PROJECT_DIRECTORY = 'Default'
@@ -57,6 +57,14 @@ export function getScopedTurnProjectDirectory({ userId } = {}) {
   if (typeof userId !== 'string' || !userId.trim()) return null
   const scoped = turnProjectDirectoryContext.getStore()
   return scoped?.userId === userId ? scoped.projectDirectory || null : null
+}
+
+/** Read a host-bound temporary subagent worktree root, if active in this async scope. */
+export function getScopedAuthorizedWorktreeRoot({ userId } = {}) {
+  const scoped = turnProjectDirectoryContext.getStore()
+  if (!scoped?.authorizedWorktreeRoot) return null
+  if (userId && scoped.userId && scoped.userId !== userId) return null
+  return scoped.authorizedWorktreeRoot
 }
 
 export function getProjectDirectory({ userId } = {}) {
@@ -293,16 +301,19 @@ export function withTurnProjectDirectory({
   userId,
   projectDirectory,
   defaultOutputDirectory = projectDirectory,
+  authorizedWorktreeRoot = null,
 } = {}, operation) {
   if (typeof operation !== 'function') throw new TypeError('operation is required')
   const normalizedProjectDirectory = String(projectDirectory || '').trim()
   if (!normalizedProjectDirectory) return operation()
+  const normalizedWorktree = String(authorizedWorktreeRoot || '').trim()
   return turnProjectDirectoryContext.run(Object.freeze({
     userId: userId || null,
     projectDirectory: path.normalize(normalizedProjectDirectory),
     defaultOutputDirectory: path.normalize(
       String(defaultOutputDirectory || normalizedProjectDirectory).trim(),
     ),
+    authorizedWorktreeRoot: normalizedWorktree ? path.normalize(normalizedWorktree) : null,
   }), operation)
 }
 
@@ -510,52 +521,11 @@ export function setDefaultOutputDirectory({ userId, rootPath, now = Date.now() }
   return getLocalFileAccessStatus({ userId })
 }
 
-function nearestExistingDirectory(rawPath) {
-  let candidate = path.resolve(rawPath)
-  while (!fs.existsSync(candidate) && candidate !== path.dirname(candidate)) {
-    candidate = path.dirname(candidate)
-  }
-  if (!fs.existsSync(candidate)) return getProjectDirectory()
-  const stat = fs.statSync(candidate)
-  return stat.isDirectory() ? candidate : path.dirname(candidate)
-}
-
 export function browseLocalDirectories({ userId, rawPath = '' } = {}) {
-  if (!userId) throw serviceError('userId 必填', 400, 'USER_REQUIRED')
-  const requested = resolveDirectoryRequestPath({ userId, rawPath })
-  let currentPath
-  try {
-    currentPath = realPath(nearestExistingDirectory(requested))
-  } catch {
-    throw serviceError('目录不存在或无法访问', 404, 'DIRECTORY_NOT_FOUND')
-  }
-  if (!fs.statSync(currentPath).isDirectory()) {
-    throw serviceError('所选路径不是目录', 400, 'PATH_NOT_DIRECTORY')
-  }
-
-  const entries = []
-  for (const entry of fs.readdirSync(currentPath, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const entryPath = path.join(currentPath, entry.name)
-    try {
-      fs.accessSync(entryPath, fs.constants.R_OK)
-      entries.push({ name: entry.name, path: entryPath })
-    } catch {
-      // Keep inaccessible directories out of the chooser instead of failing
-      // the whole listing.
-    }
-    if (entries.length >= MAX_DIRECTORY_BROWSER_ENTRIES) break
-  }
-  entries.sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }))
-  const rootPath = path.parse(currentPath).root
-  return {
-    currentPath,
-    parentPath: samePath(currentPath, rootPath) ? null : path.dirname(currentPath),
-    projectDirectory: getProjectDirectory({ userId }),
-    defaultOutputDirectory: getDefaultOutputDirectory({ userId }),
-    entries,
-    truncated: entries.length >= MAX_DIRECTORY_BROWSER_ENTRIES,
-  }
+  return browseLocalDirectoriesWithDependencies(
+    { userId, rawPath },
+    { getProjectDirectory, getDefaultOutputDirectory, resolveDirectoryRequestPath },
+  )
 }
 
 export function resolveAuthorizedLocalPath({
@@ -568,6 +538,6 @@ export function resolveAuthorizedLocalPath({
 }) {
   return resolveAuthorizedLocalPathWithDependencies(
     { userId, rawPath, write, allowMissing, allowWorkspace, allowAllFiles },
-    { getProjectDirectory },
+    { getProjectDirectory, getScopedAuthorizedWorktreeRoot },
   )
 }

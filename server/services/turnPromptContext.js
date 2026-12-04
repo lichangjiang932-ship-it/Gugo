@@ -9,6 +9,7 @@ import {
   prepareSkillsForPrompt,
 } from './promptCompiler.js'
 import { prepareMemoryInjectionContext } from './memoryContextService.js'
+import { prepareMentionInjectionContext } from './mentionContextService.js'
 import { buildOutputContractBlock } from './outputContractPrompt.js'
 import { goalToolContextForTurn } from './goalPlanPrompt.js'
 import { resolveMemoryEmbeddingSpace } from './memoryEmbeddingService.js'
@@ -16,6 +17,7 @@ import { fingerprintPromptBlocks } from './promptPrefixFingerprint.js'
 import { logWarn } from '../utils/logger.js'
 import { renderRuntimePromptBlocks } from '../plugins/pluginRegistry.js'
 import { readWorkspaceInstructions } from './workspaceInstructions.js'
+import { buildProjectSnapshotBlock } from './projectSnapshotPrompt.js'
 import { assertPromptContextActive, prepareBackgroundMemoryQuery, promptMemoryDiagnostics } from './backgroundMemoryQuery.js'
 
 function normalizeIds(values, limit = 32) {
@@ -58,9 +60,9 @@ function memoryDiagnosticSummary(diagnostics) {
   return promptMemoryDiagnostics(diagnostics)
 }
 
-function resolvePromptInstructions({ canaryPrompt, readInstructions, userId, env, warn }) {
+function resolvePromptInstructions({ canaryPrompt, readInstructions, userId, env, directory = null, warn }) {
   if (canaryPrompt) return { text: canaryPrompt.promptContent.trim() }
-  return safeStep('workspace instructions failed', null, () => readInstructions({ userId, env }), warn)
+  return safeStep('workspace instructions failed', null, () => readInstructions({ userId, env, ...(directory ? { directory } : {}) }), warn)
 }
 
 /**
@@ -77,6 +79,7 @@ export function prepareBackgroundPromptContext({
   query = '',
   queryVector = null,
   querySpace,
+  includeSkillCatalog = true,
   signal = null,
   env = process.env,
 } = {}, dependencies = {}) {
@@ -90,9 +93,11 @@ export function prepareBackgroundPromptContext({
   const registeredSkills = safeStep('background skill context failed', [], () => (
     prepareSkills({ userId, skillIds: normalizedSkillIds })
   ), warn)
-  const catalogSkills = safeStep('background skill catalog failed', [], () => (
-    prepareSkillCatalog({ userId })
-  ), warn)
+  const catalogSkills = includeSkillCatalog === false
+    ? []
+    : safeStep('background skill catalog failed', [], () => (
+        prepareSkillCatalog({ userId })
+      ), warn)
   const inlineSkills = safeStep('background inline skill context failed', [], () => (
     prepareInlineSkillsForPrompt({ skillIds: normalizedSkillIds, skillDefinitions })
   ), warn)
@@ -103,7 +108,7 @@ export function prepareBackgroundPromptContext({
     userId,
     agentId: effectiveAgentId,
     skills: preparedSkills,
-    catalogSkills: [...catalogSkills, ...preparedSkills],
+    catalogSkills: includeSkillCatalog === false ? [] : [...catalogSkills, ...preparedSkills],
   }), warn)
   const tokenCap = Number(env.MEMORY_INJECT_TOKEN_CAP || 800)
   const memory = safeStep('background memory context failed', { text: '', memoryIds: [], diagnostics: { failed: true } }, () => prepareMemory({
@@ -117,8 +122,8 @@ export function prepareBackgroundPromptContext({
   }), warn)
   const messages = []
   const instructions = safeStep('workspace instructions failed', null, () => readInstructions({ userId, env }), warn)
-  if (instructions?.text) messages.push({ role: 'system', content: instructions.text })
-  if (skills?.text) messages.push({ role: 'system', content: skills.text })
+  if (instructions?.text) messages.push({ role: 'system', content: instructions.text, __gugoPromptStability: 'stable' })
+  if (skills?.text) messages.push({ role: 'system', content: skills.text, __gugoPromptStability: 'stable' })
   if (memory?.text) messages.push({ role: 'system', content: memory.text })
   return {
     messages,
@@ -129,14 +134,15 @@ export function prepareBackgroundPromptContext({
   }
 }
 
-function renderPromptMessages({ identity, ishiki, outputContract, skills, instructions, sessions, memory, goalPlan, runtimePrompts, warn }) {
+function renderPromptMessages({ identity, ishiki, outputContract, skills, instructions, sessions, memory, mentionContext, goalPlan, runtimePrompts, projectSnapshot, warn }) {
   const blocks = []
   for (const block of [identity, ishiki, outputContract, skills, instructions]) {
     if (block?.text) blocks.push({ role: 'system', content: block.text, __gugoPromptStability: 'stable' })
   }
   if (sessions?.text) blocks.push({ role: 'system', content: sessions.text })
-  // Memory and the plan remain in the volatile tail, after stable instructions.
+  // Memory, @mentions, and the plan remain in the volatile tail, after stable instructions.
   if (memory.text) blocks.push({ role: 'system', content: memory.text })
+  if (mentionContext?.text) blocks.push({ role: 'system', content: mentionContext.text })
   if (goalPlan?.promptBlock) blocks.push({ role: 'system', content: goalPlan.promptBlock })
   for (const error of runtimePrompts.errors || []) {
     try {
@@ -147,6 +153,7 @@ function renderPromptMessages({ identity, ishiki, outputContract, skills, instru
     blocks.push({ role: 'system',
       content: `# Runtime Plugin Context: ${block.id}\nSource: ${block.pluginId}\n\n${block.text}` })
   }
+  if (projectSnapshot?.text) blocks.push({ role: 'system', content: projectSnapshot.text })
   return blocks
 }
 
@@ -174,6 +181,8 @@ export function prepareTurnPromptContext({
   query = '',
   canaryAssignment = null,
   memoryQueryVector = null,
+  includeSkillCatalog = true,
+  directory = null,
   signal = null,
   env = process.env,
 } = {}, dependencies = {}) {
@@ -199,9 +208,11 @@ export function prepareTurnPromptContext({
   const registeredSkills = safeStep('skill context failed', [], () => (
     prepareSkills({ userId, skillIds: normalizedSkillIds })
   ), warn)
-  const catalogSkills = safeStep('skill catalog failed', [], () => (
-    prepareSkillCatalog({ userId })
-  ), warn)
+  const catalogSkills = includeSkillCatalog === false
+    ? []
+    : safeStep('skill catalog failed', [], () => (
+        prepareSkillCatalog({ userId })
+      ), warn)
   const inlineSkills = safeStep('inline skill context failed', [], () => (
     prepareInlineSkillsForPrompt({ skillIds: normalizedSkillIds, skillDefinitions })
   ), warn)
@@ -214,7 +225,9 @@ export function prepareTurnPromptContext({
     && canaryAssignment.promptContent.trim()
     ? canaryAssignment
     : null
-  const instructions = resolvePromptInstructions({ canaryPrompt, readInstructions, userId, env, warn })
+  const instructions = resolvePromptInstructions({ canaryPrompt, readInstructions, userId, env, directory, warn })
+  const buildProjectSnapshot = dependencies.buildProjectSnapshotBlock || buildProjectSnapshotBlock
+  const projectSnapshot = safeStep('project snapshot failed', null, () => buildProjectSnapshot({ userId, env }), warn)
   const identity = safeStep('identity block failed', null, () => buildIdentityBlock({ agent }), warn)
   const ishiki = safeStep('ishiki block failed', null, () => buildIshikiBlock({ agent }), warn)
   // The response contract is static and always present, so it is part of the
@@ -224,7 +237,7 @@ export function prepareTurnPromptContext({
     userId,
     agentId: effectiveAgentId,
     skills: preparedSkills,
-    catalogSkills: [...catalogSkills, ...preparedSkills],
+    catalogSkills: includeSkillCatalog === false ? [] : [...catalogSkills, ...preparedSkills],
   }), warn)
   const sessions = safeStep('session block failed', null, () => buildSessions({
     userId,
@@ -255,10 +268,15 @@ export function prepareTurnPromptContext({
     }),
     warn,
   )
+  const mentionContext = safeStep('mention context failed', { text: '', items: [], diagnostics: null }, () => prepareMentionInjectionContext({
+    userId,
+    sessionId,
+    query,
+  }), warn)
   const goalPlan = safeGoalPlan(prepareGoalPlan, { userId, sessionId }, warn)
   const finalize = (resolvedSessions) => {
     const blocks = renderPromptMessages({ identity, ishiki, outputContract, skills, instructions, sessions: resolvedSessions,
-      memory, goalPlan, runtimePrompts, warn })
+      memory, mentionContext, goalPlan, runtimePrompts, projectSnapshot, warn })
     // Stable prefix = identity + ishiki + output contract + skills + instructions (pushed first).
     const promptFingerprints = fingerprintPromptBlocks({ blocks, stableBlocks: [identity, ishiki, outputContract, skills, instructions] })
     return {
@@ -267,6 +285,7 @@ export function prepareTurnPromptContext({
       skillIds: preparedSkills.map((skill) => String(skill.id)),
       memoryIds: memory.memoryIds,
       ...(memory.diagnostics ? { memoryDiagnostics: memoryDiagnosticSummary(memory.diagnostics) } : {}),
+      ...(mentionContext?.diagnostics ? { mentionDiagnostics: mentionContext.diagnostics } : {}),
       promptFingerprints,
       compilerDiagnostics: { version: 1, source: 'turn_preparation', blocks: Object.fromEntries(
         Object.entries({ identity, ishiki, skills, sessions: resolvedSessions }).map(([key, block]) => [key, block?.cacheObservation || 'not_observed'])) },

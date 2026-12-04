@@ -225,6 +225,57 @@ export function extractInlinePythonMutationTargets(call) {
   return targets
 }
 
+function extractUnquotedShellRedirections(command = '') {
+  const source = String(command || '')
+  const outputs = []
+  let quote = ''
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i]
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < source.length) {
+        i += 1
+        continue
+      }
+      if (ch === quote) quote = ''
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      continue
+    }
+    if (ch !== '>') continue
+    let cursor = i + 1
+    if (source[cursor] === '>') cursor += 1
+    while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1
+    if (cursor >= source.length || source[cursor] === '&') {
+      i = cursor
+      continue
+    }
+    const tokenStart = cursor
+    const tokenQuote = source[cursor] === '"' || source[cursor] === "'" ? source[cursor] : ''
+    let token = ''
+    if (tokenQuote) {
+      cursor += 1
+      while (cursor < source.length && source[cursor] !== tokenQuote) {
+        if (source[cursor] === '\\' && tokenQuote === '"' && cursor + 1 < source.length) {
+          cursor += 1
+        }
+        token += source[cursor]
+        cursor += 1
+      }
+      if (source[cursor] === tokenQuote) cursor += 1
+    } else {
+      while (cursor < source.length && !/[\s;&|"']/.test(source[cursor])) {
+        token += source[cursor]
+        cursor += 1
+      }
+    }
+    if (token) outputs.push(token)
+    i = Math.max(tokenStart, cursor - 1)
+  }
+  return outputs
+}
+
 export function extractShellMutationTargets(call, cwd = call?.args?.cwd) {
   const command = String(call?.args?.command || '')
   const targets = new Set()
@@ -232,8 +283,7 @@ export function extractShellMutationTargets(call, cwd = call?.args?.cwd) {
     const target = shellTargetWithCwd(value, cwd)
     if (target) targets.add(target)
   }
-  const redirection = /\d?>{1,2}\s*(?:"([^"]+)"|'([^']+)'|([^\s;&|"']+))/g
-  for (const match of command.matchAll(redirection)) add(match[1] || match[2] || match[3])
+  for (const target of extractUnquotedShellRedirections(command)) add(target)
   const pathArgument = /\b(?:Set-Content|Add-Content|Out-File|New-Item|Remove-Item)\b[^\r\n;|]{0,160}?(?:-(?:Literal)?Path\s+)(?:"([^"]+)"|'([^']+)'|([^\s;|]+))/gi
   for (const match of command.matchAll(pathArgument)) add(match[1] || match[2] || match[3])
   const simpleWriter = /(?:^|[;&|]\s*|\s)(?:touch|mkdir|rm|unlink|tee)\s+(?:-[^\s]+\s+)*(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/gi

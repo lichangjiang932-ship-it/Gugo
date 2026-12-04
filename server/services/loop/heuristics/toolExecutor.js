@@ -46,6 +46,7 @@ import {
 } from './htmlArtifactInput.js'
 import { finalizePreMutationSnapshot, recordPreMutationSnapshot } from './preMutationSnapshot.js'
 import { attachVisionFeedback } from './visionFeedback.js'
+import { inspectVisualArtifact } from '../../windowsVisualRenderer.js'
 
 const UNHANDLED = Symbol('unhandled-tool')
 
@@ -97,7 +98,7 @@ async function executeBoundTool(context, boundTool) {
 }
 
 async function executeProcessOrSourceTool(context) {
-  const { name, args, job, toolCallId } = context
+  const { name, args, job, toolCallId, signal } = context
   if (name === 'bash_background') {
     try {
       const process = startBackgroundProcess({
@@ -108,6 +109,8 @@ async function executeProcessOrSourceTool(context) {
       return {
         ok: true, processId: process.id, pid: process.pid,
         logPath: process.logPath, status: process.status,
+        executionStatus: 'submitted', targetLaunchVerified: false,
+        hint: 'This is a launcher-shell receipt, not target application/window verification. Inspect the target before claiming completion.',
       }
     } catch (error) { return normalizeToolError(error, { fallbackCode: 'bash_background_failed' }) }
   }
@@ -182,6 +185,20 @@ async function executeProcessOrSourceTool(context) {
         userId: job.userId, query: args?.query, maxResults: args?.max_results ?? args?.maxResults,
       })
     } catch (error) { return normalizeToolError(error, { fallbackCode: 'WEB_SEARCH_ERROR' }) }
+  }
+  if (name === 'inspect_visual_artifact') {
+    try {
+      return await inspectVisualArtifact({
+        path: args?.path,
+        page: args?.page,
+        width: args?.width,
+        height: args?.height,
+        userId: job?.userId || null,
+        signal,
+      })
+    } catch (error) {
+      return normalizeToolError(error, { fallbackCode: 'inspect_visual_artifact_failed' })
+    }
   }
   if (name === 'read_artifact_source') {
     if (job?.origin !== 'chat' || !job?.userId || !job?.sessionId) {
@@ -269,9 +286,14 @@ async function executeFileOrMediaTool(context) {
   }
   if (CODING_AGENT_TOOL_NAMES.has(name)) {
     try {
-      return await dispatchCodingAgentTool(name, args || {}, {
+      const snapshot = name === 'patch_file' && !idempotentResume
+        ? await recordPreMutationSnapshot({ name, args, job, toolCallId })
+        : null
+      const result = await dispatchCodingAgentTool(name, args || {}, {
         userId: job?.userId || null, signal, toolCallId, idempotencyKey,
       })
+      finalizePreMutationSnapshot({ snapshot, result })
+      return result
     } catch (error) {
       return {
         ...normalizeToolError(error, { fallbackCode: 'coding_tool_failed' }),
@@ -293,7 +315,14 @@ async function executeFileOrMediaTool(context) {
     return dispatchCodexAppServerTool(name, args || {}, { userId: job?.userId || null, signal })
   }
   if (name === 'apply_patch') {
-    try { return await dispatchApplyPatchTool(name, args || {}, { userId: job?.userId || null }) }
+    try {
+      const snapshot = !idempotentResume
+        ? await recordPreMutationSnapshot({ name, args, job, toolCallId })
+        : null
+      const result = await dispatchApplyPatchTool(name, args || {}, { userId: job?.userId || null })
+      finalizePreMutationSnapshot({ snapshot, result })
+      return result
+    }
     catch (error) {
       return {
         ok: false,
@@ -351,7 +380,7 @@ async function executeAgentOrExternalTool(context, registeredTool) {
     try {
       const result = await dispatchAgenticTool(name, args || {}, { userId: job?.userId || null })
       return result && typeof result === 'object' ? { ok: true, ...result } : { ok: true, result }
-    } catch (error) { return normalizeToolError(error, { fallbackCode: 'fetch_url_failed' }) }
+    } catch (error) { return normalizeToolError(error, { fallbackCode: `${name}_failed` }) }
   }
   if (name === 'Agent') {
     try {
@@ -363,11 +392,15 @@ async function executeAgentOrExternalTool(context, registeredTool) {
           job?.skillDefinitions, job?.modelProviderId, job?.modelConfigRevision,
         ),
         depth: -1,
-        parentSessionId: job?.id || null,
+        parentSessionId: job?.sessionId || job?.id || null,
         parentMessageId: step?.id || null,
         signal,
         budget,
         approvalContext,
+        onProgress: (event) => publishLiveToolOutput(context, {
+          stream: 'subagent',
+          chunk: `${JSON.stringify(event)}\n`,
+        }),
       })
     } catch (error) { return { ok: false, error: error?.message || String(error) } }
   }

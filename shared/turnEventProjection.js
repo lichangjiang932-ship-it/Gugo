@@ -93,6 +93,7 @@ function completedEvidenceFields(payload) {
     'deliveryArtifactIds',
     'verifiedLocalFiles',
     'retainedLocalFiles',
+    'referencedLocalFiles',
     'iterations',
     'usage',
     'turnModelUsage',

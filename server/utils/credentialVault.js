@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -10,6 +10,7 @@ const VAULT_VERSION = 1
 const VAULT_MARKER = '__yma_credential_vault'
 const KEY_BYTES = 32
 const keyCache = new Map()
+const warmupCache = new Map()
 const WINDOWS_ACL_TARGET_ENV = 'GUGO_CREDENTIAL_ACL_TARGET'
 const WINDOWS_ACL_ACCOUNT_ENV = 'GUGO_CREDENTIAL_ACL_ACCOUNT'
 const WINDOWS_ACL_SCRIPT = `
@@ -189,6 +190,78 @@ export function requireSafeCredentialKeyPermissions(permissionResult) {
   )
 }
 
+function ensureKeyFileExists(keyPath) {
+  fs.mkdirSync(path.dirname(keyPath), { recursive: true })
+  if (fs.existsSync(keyPath)) return
+  const generated = crypto.randomBytes(KEY_BYTES).toString('base64')
+  try {
+    fs.writeFileSync(keyPath, `${generated}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
+  } catch (error) {
+    if (error?.code !== 'EEXIST') {
+      throw vaultError('Unable to create the credential encryption key', 'CREDENTIAL_VAULT_KEY_UNAVAILABLE', error)
+    }
+  }
+}
+
+function hardenCredentialKeyFileAsync(keyPath, {
+  platform = process.platform,
+  env = process.env,
+  spawnImpl = spawn,
+  userInfo = () => os.userInfo(),
+  powershellPath = windowsPowerShellPath(),
+} = {}) {
+  const target = String(keyPath || '').trim()
+  if (!target) return Promise.resolve({ ok: false, method: null, code: 'KEY_PATH_REQUIRED' })
+  if (platform !== 'win32') return Promise.resolve(hardenCredentialKeyFile(target, { platform, env }))
+  let account
+  try { account = windowsAccount(env, userInfo) }
+  catch (error) { return Promise.resolve({ ok: false, method: 'powershell-acl', code: error?.code || 'WINDOWS_ACCOUNT_UNAVAILABLE' }) }
+  if (!account) return Promise.resolve({ ok: false, method: 'powershell-acl', code: 'WINDOWS_ACCOUNT_UNAVAILABLE' })
+  return new Promise((resolve) => {
+    try {
+      const child = spawnImpl(powershellPath, [
+        '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', WINDOWS_ACL_ENCODED_SCRIPT,
+      ], {
+        stdio: 'ignore',
+        env: sanitizeChildEnv({ [WINDOWS_ACL_TARGET_ENV]: target, [WINDOWS_ACL_ACCOUNT_ENV]: account }, { sourceEnv: env }),
+        shell: false,
+        windowsHide: true,
+      })
+      child.once('error', (error) => resolve({ ok: false, method: 'powershell-acl', code: error?.code || 'POWERSHELL_ACL_FAILED' }))
+      child.once('close', (status) => resolve(status === 0
+        ? { ok: true, method: 'powershell-acl', code: null }
+        : { ok: false, method: 'powershell-acl', code: `POWERSHELL_ACL_EXIT_${Number.isInteger(status) ? status : 'UNKNOWN'}` }))
+    } catch (error) {
+      resolve({ ok: false, method: 'powershell-acl', code: error?.code || 'POWERSHELL_ACL_FAILED' })
+    }
+  })
+}
+
+/**
+ * Pre-warm the file-backed vault key asynchronously during server startup so
+ * the first Turn request never pays the synchronous Windows PowerShell ACL
+ * spawn penalty (~1-2s) on the hot request path.
+ */
+export function warmCredentialVaultKey(env = process.env) {
+  if (getDiagnosticRuntimeScope()) return Promise.resolve(false)
+  if (String(env.CREDENTIAL_ENCRYPTION_KEY || '').trim()) {
+    try { loadVaultKey(env); return Promise.resolve(true) } catch { return Promise.resolve(false) }
+  }
+  const keyPath = defaultKeyPath(env)
+  const cacheId = `file:${keyPath}`
+  if (keyCache.has(cacheId)) return Promise.resolve(true)
+  if (warmupCache.has(cacheId)) return warmupCache.get(cacheId)
+  const pending = (async () => {
+    ensureKeyFileExists(keyPath)
+    const permissionResult = await hardenCredentialKeyFileAsync(keyPath, { env })
+    if (!permissionResult?.ok) return false
+    keyCache.set(cacheId, readKeyFile(keyPath))
+    return true
+  })().catch(() => false).finally(() => { warmupCache.delete(cacheId) })
+  warmupCache.set(cacheId, pending)
+  return pending
+}
+
 function loadVaultKey(env = process.env) {
   const diagnostic = getDiagnosticRuntimeScope()
   if (diagnostic) env = { ...env, ...diagnostic.env }
@@ -205,17 +278,7 @@ function loadVaultKey(env = process.env) {
   if (diagnostic) return readKeyFile(keyPath)
   const cacheId = `file:${keyPath}`
   if (keyCache.has(cacheId)) return keyCache.get(cacheId)
-  fs.mkdirSync(path.dirname(keyPath), { recursive: true })
-  if (!fs.existsSync(keyPath)) {
-    const generated = crypto.randomBytes(KEY_BYTES).toString('base64')
-    try {
-      fs.writeFileSync(keyPath, `${generated}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
-    } catch (error) {
-      if (error?.code !== 'EEXIST') {
-        throw vaultError('Unable to create the credential encryption key', 'CREDENTIAL_VAULT_KEY_UNAVAILABLE', error)
-      }
-    }
-  }
+  ensureKeyFileExists(keyPath)
   const permissionResult = hardenCredentialKeyFile(keyPath, { env })
   requireSafeCredentialKeyPermissions(permissionResult)
   const key = readKeyFile(keyPath)

@@ -3,6 +3,20 @@ import { blendMemoryScores } from './memoryEmbeddingService.js'
 
 const MAX_QUERY_TERMS = 24
 const BODY_LENGTH_REFERENCE_CHARS = 600
+const QUERY_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'this', 'that', 'from', 'have', 'has', 'had',
+  'are', 'was', 'were', 'been', 'will', 'would', 'could', 'should', 'can',
+  'may', 'might', 'must', 'not', 'but', 'all', 'any', 'some', 'into', 'onto',
+  'about', 'above', 'below', 'over', 'under', 'then', 'than', 'when', 'where',
+  'what', 'which', 'who', 'whom', 'how', 'why', 'you', 'your', 'yours', 'our',
+  'ours', 'they', 'their', 'them', 'there', 'here', 'just', 'only', 'also',
+  'very', 'please', 'help', 'need', 'want', 'make', 'let', 'get', 'got',
+  'does', 'did', 'doing', 'done', 'being', 'its', 'it', 'me', 'my', 'we',
+  '这个', '那个', '这些', '那些', '一下', '一个', '一些', '什么', '怎么', '如何',
+  '可以', '能否', '帮我', '帮忙', '请帮', '没有', '不要', '需要', '现在', '目前',
+  '以及', '或者', '因为', '所以', '但是', '如果', '然后', '已经', '还是', '我们',
+  '你们', '他们', '这里', '那里', '这样', '那样',
+])
 
 export function normalizedSearchText(value) {
   return String(value || '').normalize('NFKC').trim().toLocaleLowerCase().replace(/\s+/g, ' ')
@@ -11,14 +25,25 @@ export function normalizedSearchText(value) {
 export function memoryQueryTerms(query) {
   const normalized = normalizedSearchText(query)
   if (!normalized) return []
-  const terms = new Set([normalized])
+  const terms = new Set()
   const words = normalized.match(/[\p{L}\p{N}_-]+/gu) || []
-  for (const word of words) {
-    if (word.length > 1) terms.add(word)
-    for (const run of word.match(/\p{Script=Han}+/gu) || []) {
-      if (run.length < 3) continue
-      for (let index = 0; index < run.length - 1; index += 1) terms.add(run.slice(index, index + 2))
+  const nonStopWords = words.filter((word) => word.length > 1 && !QUERY_STOPWORDS.has(word))
+  if (nonStopWords.length > 0) {
+    if (!QUERY_STOPWORDS.has(normalized)) terms.add(normalized)
+    for (const word of nonStopWords) {
+      terms.add(word)
+      for (const run of word.match(/\p{Script=Han}+/gu) || []) {
+        if (run.length < 3) continue
+        for (let index = 0; index < run.length - 1; index += 1) {
+          const bigram = run.slice(index, index + 2)
+          if (!QUERY_STOPWORDS.has(bigram)) terms.add(bigram)
+        }
+      }
     }
+  } else if (words.length === 1 && words[0].length > 1 && !QUERY_STOPWORDS.has(words[0])) {
+    terms.add(words[0])
+  } else if (!words.length && normalized.length > 1) {
+    terms.add(normalized)
   }
   return [...terms].filter(Boolean).sort((a, b) => b.length - a.length).slice(0, MAX_QUERY_TERMS)
 }

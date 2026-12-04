@@ -209,3 +209,26 @@ test('goal tool results carry the next actionable step', async () => {
   assert.equal(updated.nextStepId, null)
   assert.deepEqual(updated.openSteps, [])
 })
+
+test('goal_plan_propose creates an unapproved draft plan and refuses duplicate active proposals', () => {
+  upsertSession({ id: 'propose-session', userId, title: 'Propose' })
+  const proposed = dispatchGoalTool('goal_plan_propose', {
+    objective: 'Refactor document pipeline',
+    steps: [
+      { title: 'Audit parser edge cases', acceptance: ['unit test reproduces bug'] },
+      { title: 'Implement fix and verify' },
+    ],
+  }, { userId, sessionId: 'propose-session' })
+  assert.equal(proposed.ok, true)
+  assert.equal(proposed.awaitingApproval, true)
+  assert.equal(proposed.plan.status, 'awaiting_approval')
+  assert.equal(proposed.plan.steps.length, 2)
+
+  // Cannot silently overwrite an existing active plan; must use goal_plan_rewrite instead.
+  const duplicate = dispatchGoalTool('goal_plan_propose', {
+    objective: 'Another plan',
+    steps: [{ title: 'Step 1' }],
+  }, { userId, sessionId: 'propose-session' })
+  assert.equal(duplicate.ok, false)
+  assert.equal(duplicate.code, 'GOAL_PLAN_ALREADY_ACTIVE')
+})

@@ -38,3 +38,24 @@ export function canonicalCheckpointState(value) {
     throw new TypeError('checkpoint state must be JSON-compatible')
   }
 }
+
+/**
+ * Validate and serialize a checkpoint state object in a single JSON.stringify pass
+ * whenever the input is a plain object without a custom top-level toJSON().
+ */
+export function serializeCheckpointState(value, { checkpointVersion = 1 } = {}) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new TypeError('checkpoint state must be JSON-compatible')
+  }
+  try {
+    if (Object.prototype.toString.call(value) !== '[object Object]' || typeof value.toJSON === 'function') {
+      const normalized = canonicalCheckpointState(value)
+      return JSON.stringify({ ...normalized, checkpointVersion })
+    }
+    const serialized = JSON.stringify({ ...value, checkpointVersion })
+    if (typeof serialized !== 'string' || !serialized.startsWith('{')) throw new TypeError()
+    return serialized
+  } catch {
+    throw new TypeError('checkpoint state must be JSON-compatible')
+  }
+}

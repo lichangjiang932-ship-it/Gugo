@@ -24,8 +24,19 @@ export function resetManualRetryVerificationBudget(state) {
     failures: 0,
     lastFailureBatchId: '',
   })) : entries)
+  const guard = state.loopGuard && typeof state.loopGuard === 'object' && !Array.isArray(state.loopGuard)
+    ? state.loopGuard
+    : null
   return {
     ...state,
+    // A manual retry must start with a fresh stuck-loop budget; otherwise a turn
+    // that failed on repeated calls re-fails on its first iteration.
+    ...(guard ? { loopGuard: {
+      ...guard,
+      consecutiveErrors: 0,
+      repeatedCallStreak: 0,
+      failedTools: {},
+    } } : {}),
     completionGuards: {
       ...state.completionGuards,
       mutationVerificationRetries: 0,

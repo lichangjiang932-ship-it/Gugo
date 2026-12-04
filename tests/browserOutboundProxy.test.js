@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import http from 'node:http'
 import net from 'node:net'
+import path from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 import { _browserInternals } from '../server/adapters/browserAutomation.js'
 import { startBrowserOutboundProxy } from '../server/adapters/browserOutboundProxy.js'
@@ -23,6 +26,7 @@ function requestThroughProxy(proxyUrl, targetUrl) {
   const target = new URL(targetUrl)
   return new Promise((resolve, reject) => {
     const request = http.request({
+      agent: false,
       hostname: proxy.hostname,
       port: proxy.port,
       method: 'GET',
@@ -114,6 +118,75 @@ test('browser outbound proxy rejects private CONNECT targets before opening the 
     await proxy.close()
     await closeServer(upstream)
   }
+})
+
+test('browser outbound proxy preserves DNS pinning even when NODE_USE_ENV_PROXY and HTTP_PROXY are set', () => {
+  const proxyModuleUrl = pathToFileURL(path.resolve('server/adapters/browserOutboundProxy.js')).href
+  const script = `
+    import assert from 'node:assert/strict'
+    import http from 'node:http'
+    import { startBrowserOutboundProxy } from ${JSON.stringify(proxyModuleUrl)}
+
+    let lookupCalls = 0
+    let observedHost = ''
+    const upstream = http.createServer((req, res) => {
+      observedHost = req.headers.host || ''
+      res.end('pinned-despite-env-proxy')
+    })
+    await new Promise((resolve, reject) => {
+      upstream.once('error', reject)
+      upstream.listen(0, '127.0.0.1', resolve)
+    })
+    const port = upstream.address().port
+    const proxy = await startBrowserOutboundProxy({
+      allowLocal: true,
+      lookup: async (hostname) => {
+        lookupCalls += 1
+        assert.equal(hostname, 'browser.test')
+        return [{ address: '127.0.0.1', family: 4 }]
+      },
+    })
+    try {
+      const response = await new Promise((resolve, reject) => {
+        const req = http.request({
+          agent: false,
+          hostname: '127.0.0.1',
+          port: proxy.port,
+          method: 'GET',
+          path: 'http://browser.test:' + port + '/env-proxy',
+          headers: { host: 'browser.test:' + port },
+        }, (res) => {
+          const chunks = []
+          res.on('data', (chunk) => chunks.push(chunk))
+          res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }))
+        })
+        req.once('error', reject)
+        req.end()
+      })
+      assert.equal(response.status, 200)
+      assert.equal(response.body, 'pinned-despite-env-proxy')
+      assert.equal(observedHost, 'browser.test:' + port)
+      assert.equal(lookupCalls, 1)
+    } finally {
+      await proxy.close()
+      await new Promise((resolve) => upstream.close(resolve))
+    }
+  `
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    encoding: 'utf8',
+    timeout: 15_000,
+    env: {
+      ...process.env,
+      NODE_USE_ENV_PROXY: '1',
+      HTTP_PROXY: 'http://127.0.0.1:1',
+      HTTPS_PROXY: 'http://127.0.0.1:1',
+      http_proxy: 'http://127.0.0.1:1',
+      https_proxy: 'http://127.0.0.1:1',
+      NO_PROXY: '',
+      no_proxy: '',
+    },
+  })
+  assert.equal(result.status, 0, result.stderr || result.stdout || 'child process failed')
 })
 
 test('Chrome launch arguments force browser traffic through the guarded proxy', () => {

@@ -6,6 +6,7 @@ import { messageTextContent } from './userMessageText.js'
 import { completionPolicyAttempts } from './completionPolicy.js'
 import { createPreviewVerification } from '../previewVerification.js'
 import { createLoopExecutionScope } from './executionScope.js'
+import { resolveLocalReadEvidenceRequirement } from './localReadEvidenceGate.js'
 
 // Exact legacy host records, not a substring/marker match: quoted examples,
 // user content and other system safety instructions must survive recovery.
@@ -89,6 +90,7 @@ function initializeConversationContext(s) {
     : messages)
   s.convo = replaceRuntimeCapabilityBlock(s.convo, {
     toolSpecs: s.activeToolSpecs,
+    deferredToolSpecs: s.eligibleFallbackToolSpecs,
     approvalMode: s.approvalMode,
     ...s.outputDirectoryContext,
   })
@@ -117,6 +119,20 @@ function initializeConversationContext(s) {
   ) || s.convo.some((message) => message?.role === 'system'
     && messageTextContent(message?.content).includes(DIRECTORY_REVIEW_GUARD_MARKER))
   s.hasSuccessfulRepresentativeRead = successfulReadFileInMessages(s.convo)
+  const localReadRequirement = resolveLocalReadEvidenceRequirement({
+    job: s.job,
+    activeToolSpecs: s.activeToolSpecs,
+    explicitToolFree: s.explicitToolFree,
+    requiresExecutionEvidence: s.requiresExecutionEvidence,
+    requiresPersistedArtifact: s.requiresPersistedArtifact,
+    requiresRepresentativeRead: s.requiresRepresentativeRead,
+    projectDirectory: s.verificationProjectDirectory || '',
+    userText: s.artifactAuthorizationText || s.currentUserText,
+    messages: s.convo,
+  })
+  s.requiresLocalReadEvidence = localReadRequirement.required
+  s.localReadEvidenceTargets = localReadRequirement.targets
+  s.localReadEvidenceRetries = 0
 }
 
 function initializeArtifactProvenance(s) {

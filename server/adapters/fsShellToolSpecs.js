@@ -40,12 +40,13 @@ export const FS_SHELL_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'write_file',
-      description: '写整文件(覆盖).不存在则创建,父目录自动 mkdir.单次最多 5MB.',
+      description: '写整文件(覆盖).不存在则创建,父目录自动 mkdir.覆盖已有文件时建议传入 read_file 返回的 expected_sha256 防止静默覆盖并发变更.单次最多 5MB.',
       parameters: {
         type: 'object',
         properties: {
           path: { type: 'string' },
           content: { type: 'string', description: '完整文件内容(UTF-8)' },
+          expected_sha256: { type: 'string', description: '可选乐观锁：传入此前 read_file 返回的 64 位 sha256；若磁盘文件已变更则拒绝写入并返回 FS_STALE_VERSION。' },
         },
         required: ['path', 'content'],
       },
@@ -55,7 +56,7 @@ export const FS_SHELL_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'edit_file',
-      description: '精确字符串替换.old_string 在文件里必须唯一(或传 replace_all:true).返回 replacedCount.',
+      description: '精确字符串替换.old_string 在文件里必须唯一(或传 replace_all:true).建议传入 read_file 返回的 expected_sha256 防止基于过期内容修改.返回 replacedCount 与新 sha256.',
       parameters: {
         type: 'object',
         properties: {
@@ -63,6 +64,7 @@ export const FS_SHELL_TOOL_SPECS = [
           old_string: { type: 'string', description: '要被替换的原字符串(精确,含空白和缩进)' },
           new_string: { type: 'string', description: '替换后的新字符串' },
           replace_all: { type: 'boolean', default: false, description: '为 true 时替换全部出现,默认 false 且要求唯一' },
+          expected_sha256: { type: 'string', description: '可选乐观锁：传入此前 read_file 返回的 64 位 sha256；若文件已变更则返回 FS_STALE_VERSION。' },
         },
         required: ['path', 'old_string', 'new_string'],
       },

@@ -66,6 +66,8 @@ export function selectJobToolSpecs({
   specs = SERVER_TOOL_SPECS,
   origin = '',
   intentMode = 'auto',
+  loopPolicyMode = 'guided',
+  historicalToolNames = [],
   userId = null,
   metadataResolver = undefined,
   onDecision = null,
@@ -117,6 +119,8 @@ export function selectJobToolSpecs({
       previousUserPrompt,
       specs: artifactFiltered,
       intentMode,
+      loopPolicyMode,
+      historicalToolNames,
       // Authorizing an artifact tool is not the same as asking for execution.
       // Passing it as `executionRequired` put every deck/document turn into
       // execute mode, which mounted the writer and shell tier on top of the

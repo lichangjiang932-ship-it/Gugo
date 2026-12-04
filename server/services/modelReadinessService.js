@@ -11,6 +11,8 @@ import {
   resolveUserModelProvider,
 } from './modelProviderStore.js'
 import { credentialScopedFingerprint } from '../utils/credentialVault.js'
+import { resolveModelProviderRuntimeKey } from '../utils/modelProviderRuntimeBinding.js'
+import { findSettingsProviderId, providersFromSettings, readSettings } from '../llm/llmConfigStore.js'
 
 const READINESS_ERRORS = Object.freeze({
   [MODEL_CONFIG_MISSING_CODE]: {
@@ -173,6 +175,8 @@ function environmentConfigRevision({ provider, config, env }) {
  * capability source because they have no provider row on which to persist a probe.
  */
 function resolveRequestedProvider({ userId, requestedProviderId, requestedModel, runtimeEnv }) {
+  const settingsProviders = providersFromSettings(readSettings(runtimeEnv))
+  const resolvedRuntimeProviderId = resolveModelProviderRuntimeKey(requestedProviderId, runtimeEnv)
   let provider
   try {
     provider = resolveUserModelProvider({
@@ -189,8 +193,11 @@ function resolveRequestedProvider({ userId, requestedProviderId, requestedModel,
     }
     throw error
   }
-  const requestedEnvironmentProvider = !provider && requestedProviderId
-    ? getModelProviders(runtimeEnv).find((item) => item.id === requestedProviderId) || null
+  if (provider && findSettingsProviderId(settingsProviders, provider.key)) {
+    provider = null
+  }
+  const requestedEnvironmentProvider = !provider && resolvedRuntimeProviderId
+    ? getModelProviders(runtimeEnv).find((item) => item.id === resolvedRuntimeProviderId) || null
     : null
   const environmentProvider = requestedEnvironmentProvider
     && (!requestedModel || requestedEnvironmentProvider.models.includes(requestedModel))

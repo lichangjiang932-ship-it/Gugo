@@ -3,6 +3,28 @@ import { modelAssistantHistoryMessage } from './modelAssistantHistory.js'
 import { publishContextUsage } from './contextUsageObservation.js'
 import { restoreCompactionCheckpoint } from './compactionCheckpoint.js'
 import { scheduleMutationVerificationRecovery } from './mutationVerificationRecovery.js'
+import { verifyLightModePendingMutations } from './lightMutationDiskVerifier.js'
+import { auditFinalAnswerClaims, buildFinalAnswerClaimAuditCorrection } from './finalAnswerEvidenceReview.js'
+import { getTodoStatuses } from '../todoTracker.js'
+
+/**
+ * One-shot, advisory completion check: if this turn built or updated a
+ * manage_todos checklist and items are still pending/in_progress, ask the model
+ * to finish them or explicitly report what remains before answering.
+ */
+function openTodoReminder(s) {
+  if (s.openTodosReminded === true || !s.job?.sessionId) return ''
+  const statuses = getTodoStatuses(s.job.sessionId)
+  if (JSON.stringify([...statuses]) === s.todoBaselineSignature) return ''
+  const open = [...statuses].filter(([, status]) => status === 'pending' || status === 'in_progress')
+  if (open.length === 0) return ''
+  s.openTodosReminded = true
+  return [
+    'Open checklist reminder:',
+    `Your checklist still has ${open.length} unfinished item(s): ${open.slice(0, 8).map(([content, status]) => `${content} (${status})`).join('; ')}.`,
+    'Complete them now, or mark them completed with evidence, or state plainly in the final answer which items remain undone and why. Do not claim full completion while items are open.',
+  ].join(' ')
+}
 
 async function persistContinuation(s, content, steeringLeaseId, options = {}) {
   if (content) s.convo.push(modelAssistantHistoryMessage(content, s.iteration?.modelResult))
@@ -59,10 +81,13 @@ async function handleDirectoryAndArtifactCompletion(s) {
     s.scheduleForcedArtifactAttempt(s.forcedArtifactToolName)
     return persistContinuation(s, '', i.steeringLeaseId)
   }
+  const artifactRetryLimit = s.loopPolicyMode === 'light'
+    ? Math.min(2, MAX_ARTIFACT_DELIVERY_RETRIES)
+    : MAX_ARTIFACT_DELIVERY_RETRIES
   if (s.forcedArtifactRequestPending()) {
     s.forcedArtifactAttemptPending = false
     s.artifactDeliveryRetries += 1
-    if (s.artifactDeliveryRetries >= MAX_ARTIFACT_DELIVERY_RETRIES) {
+    if (s.artifactDeliveryRetries >= artifactRetryLimit) {
       return incompleteResult(s, { ...s.missingArtifactBlocker(), steeringLeaseId: i.steeringLeaseId })
     }
     if (i.content) s.convo.push(modelAssistantHistoryMessage(i.content, i.modelResult))
@@ -70,7 +95,7 @@ async function handleDirectoryAndArtifactCompletion(s) {
     s.scheduleForcedArtifactAttempt(s.forcedArtifactToolName)
     return persistContinuation(s, '', i.steeringLeaseId)
   }
-  if (s.artifactDeliveryRetries >= MAX_ARTIFACT_DELIVERY_RETRIES) {
+  if (s.artifactDeliveryRetries >= artifactRetryLimit) {
     return incompleteResult(s, { ...s.missingArtifactBlocker(), steeringLeaseId: i.steeringLeaseId })
   }
   s.scheduleForcedArtifactAttempt(missing[0] || '')
@@ -91,7 +116,8 @@ async function handleDirectoryAndArtifactCompletion(s) {
 
 async function handleExecutionVerificationCompletion(s) {
   const i = s.iteration
-  if (await scheduleMutationVerificationRecovery(s, { content: i.content, steeringLeaseId: i.steeringLeaseId })) {
+  if (s.loopPolicyMode !== 'light'
+    && await scheduleMutationVerificationRecovery(s, { content: i.content, steeringLeaseId: i.steeringLeaseId })) {
     return { kind: 'continue' }
   }
   const {
@@ -158,6 +184,10 @@ async function handleExecutionVerificationCompletion(s) {
       systemContent: s.taskVerificationRepairPrompt(),
     })
   }
+  let lightVerification = null
+  if (s.loopPolicyMode === 'light' && !s.hasPendingTaskVerificationRepair?.()) {
+    lightVerification = await verifyLightModePendingMutations(s)
+  }
   if (s.hasPendingMutationVerification()) {
     const canRetry = s.mutationVerificationRetries < MAX_MUTATION_VERIFICATION_RETRIES
       && s.iter + 1 < s.maxIters && s.availableVerificationToolNames.length > 0
@@ -166,6 +196,9 @@ async function handleExecutionVerificationCompletion(s) {
         reason: 'post_mutation_verification_missing', steeringLeaseId: i.steeringLeaseId,
       })
     }
+    const fsBaselineTruncated = Boolean(lightVerification?.failedTargets?.some(
+      (entry) => entry?.reason === 'fs_baseline_truncated' || entry?.reason === 'fs_scan_truncated',
+    ))
     s.mutationVerificationRetries += 1
     return persistContinuation(s, i.content, i.steeringLeaseId, {
       systemContent: [
@@ -173,10 +206,13 @@ async function handleExecutionVerificationCompletion(s) {
         'A local mutation succeeded, but no later verification has succeeded, so the completion claim was discarded.',
         `Pending changed targets: ${[...s.pendingMutationTargets].join(', ')}.`,
         `Pending deleted targets: ${[...s.pendingDeletionTargets].join(', ')}.`,
+        fsBaselineTruncated
+          ? 'Automatic non-Git workspace diff was skipped because the directory exceeded the file/depth scan bound; read back each modified file explicitly or pass expected_outputs when running shell edits.'
+          : '',
         s.taskVerificationRepairPrompt?.() || '',
         `Verify the changed state now with one of these available tools: ${s.availableVerificationToolNames.join(', ')}.`,
         'Read back each matching changed file, inspect the project diff, or run the relevant project check before answering. For deleted targets, list the complete parent directory so absence can be verified. Reading an unrelated file does not verify these targets.',
-      ].join(' '),
+      ].filter(Boolean).join(' '),
     })
   }
   const htmlFailure = await s.validateLocalHtmlDeliveries()
@@ -248,7 +284,8 @@ async function handleDeliveryAndFinalAnswer(s) {
       })
     }
   }
-  if (s.requiresFinalAnswerEvidenceReview()
+  if (s.loopPolicyMode !== 'light'
+    && s.requiresFinalAnswerEvidenceReview()
     && !s.hasCurrentFinalAnswerEvidenceReview(i.finalAnswerEvidenceReviewDigest)) {
     if (!s.prepareFinalAnswerEvidenceReview()) {
       return incompleteResult(s, {
@@ -259,6 +296,37 @@ async function handleDeliveryAndFinalAnswer(s) {
     return persistContinuation(s, '', i.steeringLeaseId, {
       extendWindow: true,
       persistOptions: { boundary: 'final-answer-evidence-review' },
+    })
+  }
+  if (s.job?.origin === 'chat' && !s.explicitToolFree && typeof s.finalAnswerEvidenceSnapshot === 'function') {
+    const claimAudit = auditFinalAnswerClaims(i.content, s.finalAnswerEvidenceSnapshot())
+    if (!claimAudit.ok) {
+      const retries = Number(s.finalAnswerClaimAuditRetries || 0)
+      if (retries < 1 && s.iter + 1 < s.maxIters) {
+        s.finalAnswerClaimAuditRetries = retries + 1
+        return persistContinuation(s, i.content, i.steeringLeaseId, {
+          extendWindow: false,
+          systemContent: buildFinalAnswerClaimAuditCorrection(claimAudit, s.locale),
+        })
+      }
+      if (claimAudit.hardContradiction) {
+        return incompleteResult(s, {
+          text: s.locale === 'en'
+            ? 'Final answer withheld because it contradicted observed tool execution/check receipts.'
+            : '回答断言与本轮真实工具执行/检查回执矛盾，已拒绝作为完成结果输出。',
+          reason: 'final_answer_evidence_contradiction',
+          code: 'FINAL_ANSWER_EVIDENCE_CONTRADICTION',
+          missingRequirements: ['grounded_verification_evidence'],
+          steeringLeaseId: i.steeringLeaseId,
+        })
+      }
+    }
+  }
+  const todoReminder = s.iter + 1 < s.maxIters ? openTodoReminder(s) : ''
+  if (todoReminder) {
+    return persistContinuation(s, i.content, i.steeringLeaseId, {
+      extendWindow: true,
+      systemContent: todoReminder,
     })
   }
   const sourceViolation = s.requiresSourceHandoffProtection ? sourceHandoffViolation(i.content) : null

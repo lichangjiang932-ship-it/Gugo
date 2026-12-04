@@ -36,8 +36,11 @@
  *   - 写阶段任一失败 → 已写的回滚到原始内容
  */
 
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { locateHunkPosition } from './applyPatchMatching.js'
+import { collectPostWriteDiagnostics } from './postWriteDiagnostics.js'
 import { patchLimiter } from './rateLimiter.js'
 import { resolveAuthorizedLocalPath } from '../services/localFileAccessService.js'
 import { assertWorkspaceCapability } from '../services/workspaceTrustService.js'
@@ -150,6 +153,7 @@ function revalidatePlanPath(plan, { userId, mustExist = plan.op !== 'add' } = {}
 /* ─── parser ─── */
 
 const OP_RE = /^\*\*\* (Add File|Update File|Delete File): (.+)$/
+const MOVE_TO_RE = /^\*\*\* Move to: (.+)$/
 
 export function parsePatch(text) {
   if (typeof text !== 'string') throw badReq('patch 必须是字符串')
@@ -173,6 +177,15 @@ export function parsePatch(text) {
     const opPath = m[2].trim()
     if (!opPath) throw badReq(`第 ${i + 1} 行缺少路径`)
     i++
+    let moveTo = ''
+    if (opKind === 'Update File' && i < lines.length - 1) {
+      const moveMatch = MOVE_TO_RE.exec(lines[i])
+      if (moveMatch) {
+        moveTo = moveMatch[1].trim()
+        if (!moveTo) throw badReq(`第 ${i + 1} 行 Move to 缺少目标路径`)
+        i++
+      }
+    }
     // 收集到下一个 *** 头或 End Patch
     const body = []
     while (i < lines.length - 1 && !lines[i].startsWith('*** ')) {
@@ -196,8 +209,10 @@ export function parsePatch(text) {
       if (nonEmpty.length > 0) throw badReq(`Delete File ${opPath}: 不应有正文`)
       ops.push({ kind: 'delete', path: opPath })
     } else if (opKind === 'Update File') {
-      const hunks = parseHunks(body, opPath)
-      ops.push({ kind: 'update', path: opPath, hunks })
+      const hasBody = body.some((line) => line.trim() !== '')
+      const hunks = hasBody ? parseHunks(body, opPath) : []
+      if (!moveTo && hunks.length === 0) throw badReq(`Update File ${opPath}: 没有 hunk`)
+      ops.push({ kind: 'update', path: opPath, ...(moveTo ? { moveTo } : {}), hunks })
     }
   }
   if (ops.length === 0) throw badReq('patch 没有任何操作')
@@ -219,16 +234,18 @@ function parseHunks(body, opPath) {
 
   // 如果第一行不是 @@,自动当作单 hunk(允许省略 @@)
   if (!body[start].startsWith('@@')) {
-    return [parseHunkLines(body.slice(start), opPath)]
+    return [parseHunkLines(body.slice(start), opPath, '')]
   }
-  // 按 @@ 切分
+  // 按 @@ 切分并保留 @@ 后的上下文锚点
   const hunks = []
   let cur = null
+  let curAnchor = ''
   for (let i = start; i < body.length; i++) {
     const ln = body[i]
     if (ln.startsWith('@@')) {
-      if (cur) hunks.push(parseHunkLines(cur, opPath))
+      if (cur) hunks.push(parseHunkLines(cur, opPath, curAnchor))
       cur = []
+      curAnchor = ln.slice(2).trim()
     } else {
       if (cur == null) {
         if (ln.trim() === '') continue
@@ -237,12 +254,12 @@ function parseHunks(body, opPath) {
       cur.push(ln)
     }
   }
-  if (cur) hunks.push(parseHunkLines(cur, opPath))
+  if (cur) hunks.push(parseHunkLines(cur, opPath, curAnchor))
   if (hunks.length === 0) throw badReq(`Update File ${opPath}: hunks 为空`)
   return hunks
 }
 
-function parseHunkLines(rawLines, opPath) {
+function parseHunkLines(rawLines, opPath, anchor = '') {
   // 去掉尾部空行
   const lines = [...rawLines]
   while (lines.length && lines[lines.length - 1] === '') lines.pop()
@@ -275,31 +292,57 @@ function parseHunkLines(rawLines, opPath) {
   if (additions === 0 && deletions === 0) {
     throw badReq(`Update File ${opPath}: hunk 必须至少有一个增/删行`)
   }
-  return { oldLines, newLines, additions, deletions }
+  return { oldLines, newLines, additions, deletions, anchor }
 }
 
 /* ─── 应用 hunk 到文件内容 ─── */
 
+function closestHunkHint(lines, oldLines, fromIdx) {
+  const anchors = oldLines
+    .map((line) => line.trim())
+    .filter((line) => line.length >= 4)
+    .sort((left, right) => right.length - left.length)
+  for (const anchor of anchors) {
+    const lowerAnchor = anchor.toLowerCase()
+    for (let index = Math.max(0, fromIdx); index < lines.length; index += 1) {
+      const trimmed = lines[index].trim()
+      if (!trimmed) continue
+      const lower = trimmed.toLowerCase()
+      if (lower.includes(lowerAnchor) || (trimmed.length >= 4 && lowerAnchor.includes(lower))) {
+        const start = Math.max(0, index - 1)
+        const end = Math.min(lines.length, index + 2)
+        const excerpt = lines
+          .slice(start, end)
+          .map((line, offset) => `L${start + offset + 1}: ${line.slice(0, 120)}`)
+          .join(' | ')
+        return `（最接近位置在第 ${index + 1} 行附近：${excerpt}）`
+      }
+    }
+  }
+  return ''
+}
+
 function applyHunks(original, hunks, opPath) {
-  // 用换行切分,保留末尾空字符串(以便保留尾换行符)
-  const hasTrailingNewline = original.endsWith('\n')
-  const lines = hasTrailingNewline ? original.slice(0, -1).split('\n') : original.split('\n')
+  // 保留原文件换行风格(\r\n 或 \n),匹配时统一按 LF 逐行比对,避免 Windows CRLF 文件 100% 匹配失败
+  const eol = original.includes('\r\n') ? '\r\n' : '\n'
+  const normalized = eol === '\r\n' ? original.replace(/\r\n/g, '\n') : original
+  const hasTrailingNewline = normalized.endsWith('\n')
+  const lines = hasTrailingNewline ? normalized.slice(0, -1).split('\n') : normalized.split('\n')
 
   let cursor = 0
   const out = []
   for (let h = 0; h < hunks.length; h++) {
     const hunk = hunks[h]
     const oldBlock = hunk.oldLines.join('\n')
-    // 在 cursor 之后找 oldBlock 的位置(逐行匹配,避免子串误判)
-    const pos = findHunkPosition(lines, hunk.oldLines, cursor)
-    if (pos === -1) {
-      throw badReq(`Update File ${opPath}: 第 ${h + 1} 个 hunk 在原文中找不到匹配位置,oldText 起头 "${oldBlock.slice(0, 80)}"`)
+    const found = locateHunkPosition(lines, hunk.oldLines, cursor, hunk.anchor)
+    if (found.status === 'not_found') {
+      const hint = closestHunkHint(lines, hunk.oldLines, cursor)
+      throw badReq(`Update File ${opPath}: 第 ${h + 1} 个 hunk 在原文中找不到匹配位置,oldText 起头 "${oldBlock.slice(0, 80)}"${hint}`)
     }
-    // 检查唯一性(同一 cursor 之后只能有一处)
-    const dup = findHunkPosition(lines, hunk.oldLines, pos + 1)
-    if (dup !== -1) {
+    if (found.status === 'ambiguous') {
       throw badReq(`Update File ${opPath}: 第 ${h + 1} 个 hunk 在原文中存在多处匹配,需要更多上下文行`)
     }
+    const pos = found.pos
     // 写 cursor → pos 的未变化行
     for (let i = cursor; i < pos; i++) out.push(lines[i])
     // 写 new lines
@@ -308,18 +351,69 @@ function applyHunks(original, hunks, opPath) {
   }
   // 剩余
   for (let i = cursor; i < lines.length; i++) out.push(lines[i])
-  return out.join('\n') + (hasTrailingNewline ? '\n' : '')
+  return out.join(eol) + (hasTrailingNewline ? eol : '')
 }
 
-function findHunkPosition(lines, oldLines, fromIdx) {
-  if (oldLines.length === 0) return fromIdx
-  outer: for (let i = fromIdx; i <= lines.length - oldLines.length; i++) {
-    for (let j = 0; j < oldLines.length; j++) {
-      if (lines[i + j] !== oldLines[j]) continue outer
-    }
-    return i
+function rollbackPatchUndoStack(undoStack, { userId }) {
+  for (const u of undoStack.reverse()) {
+    try {
+      if (u.op === 'move') {
+        const srcAbs = revalidatePlanPath({ op: 'add', rawPath: u.rawPath, abs: u.abs }, { userId, mustExist: false })
+        const destAbs = revalidatePlanPath({ op: 'update', rawPath: u.destRawPath, abs: u.destAbs }, { userId, mustExist: true })
+        fs.writeFileSync(srcAbs, u.oldContent, 'utf8')
+        fs.unlinkSync(destAbs)
+        continue
+      }
+      const abs = revalidatePlanPath(u, { userId, mustExist: u.op !== 'delete' })
+      if (u.op === 'add') fs.unlinkSync(abs)
+      else fs.writeFileSync(abs, u.oldContent, 'utf8')
+    } catch { /* best-effort rollback */ }
   }
-  return -1
+}
+
+function commitPatchPlans(plans, { userId, changedPaths, changes }) {
+  const undoStack = []
+  try {
+    for (const p of plans) {
+      const abs = revalidatePlanPath(p, { userId })
+      if (p.op === 'add') {
+        fs.mkdirSync(path.dirname(abs), { recursive: true })
+        fs.writeFileSync(abs, p.newContent, 'utf8')
+        undoStack.push({ op: 'add', rawPath: p.rawPath, abs })
+      } else if (p.op === 'delete') {
+        fs.unlinkSync(abs)
+        undoStack.push({ op: 'delete', rawPath: p.rawPath, abs, oldContent: p.oldContent })
+      } else if (p.op === 'update') {
+        if (p.moveDest && !sameResolvedPath(p.moveDest.abs, abs)) {
+          const destAbs = revalidatePlanPath({ op: 'add', rawPath: p.moveDest.rawPath, abs: p.moveDest.abs }, { userId, mustExist: false })
+          fs.mkdirSync(path.dirname(destAbs), { recursive: true })
+          fs.writeFileSync(destAbs, p.newContent, 'utf8')
+          fs.unlinkSync(abs)
+          undoStack.push({ op: 'move', rawPath: p.rawPath, abs, destRawPath: p.moveDest.rawPath, destAbs, oldContent: p.oldContent })
+        } else {
+          fs.writeFileSync(abs, p.newContent, 'utf8')
+          undoStack.push({ op: 'update', rawPath: p.rawPath, abs, oldContent: p.oldContent })
+        }
+      }
+    }
+    const diagnostics = plans.flatMap((p) => {
+      if (p.newContent == null) return []
+      const targetPath = p.moveDest?.path || p.path
+      return collectPostWriteDiagnostics(p.moveDest?.abs || p.abs, p.newContent)
+        .map((entry) => ({ path: targetPath, ...entry }))
+    })
+    return { ok: true, dry_run: false, total: plans.length, changedPaths, changes, ...(diagnostics.length ? { diagnostics } : {}) }
+  } catch (err) {
+    rollbackPatchUndoStack(undoStack, { userId })
+    const wrapped = new Error(`apply_patch 失败,已回滚: ${err.message}`, { cause: err })
+    const denied = ['EACCES', 'EPERM', 'EROFS'].includes(err?.code)
+    wrapped.code = denied ? 'FILESYSTEM_WRITE_DENIED' : (err?.code || 'APPLY_PATCH_WRITE_FAILED')
+    wrapped.statusCode = denied ? 403 : (err?.statusCode || 500)
+    wrapped.retryable = denied ? false : err?.retryable
+    wrapped.path = err?.path
+    if (denied) wrapped.hint = '宿主文件系统拒绝了写入；不要改试同一根目录下的其他子目录，请先修复该目录的读写授权或 Windows ACL。'
+    throw wrapped
+  }
 }
 
 /* ─── 主入口 ─── */
@@ -373,67 +467,50 @@ export async function applyPatchTool({ patch, dry_run = false, userId = null } =
       if (!stat.isFile()) throw badReq(`Update File ${op.path}: 不是文件`)
       if (stat.size > MAX_FILE_BYTES) throw badReq(`Update File ${op.path}: 超过 ${MAX_FILE_BYTES} 字节`, 413)
       const oldContent = fs.readFileSync(abs, 'utf8')
-      const newContent = applyHunks(oldContent, op.hunks, op.path)
+      const newContent = op.hunks.length ? applyHunks(oldContent, op.hunks, op.path) : oldContent
       const additions = op.hunks.reduce((s, h) => s + h.additions, 0)
       const deletions = op.hunks.reduce((s, h) => s + h.deletions, 0)
-      plans.push({ op: 'update', rawPath: op.path, path: resolved.displayPath, abs, oldContent, newContent, additions, deletions })
+      let moveDest = null
+      if (op.moveTo) {
+        const dest = resolveInWorkspace(op.moveTo, { userId })
+        if (!sameResolvedPath(dest.fullPath, abs) && fs.existsSync(dest.fullPath)) {
+          throw badReq(`Move to ${op.moveTo}: 目标文件已存在`, 409)
+        }
+        moveDest = { rawPath: op.moveTo, path: dest.displayPath, abs: dest.fullPath }
+      }
+      plans.push({
+        op: 'update', rawPath: op.path, path: resolved.displayPath, abs,
+        ...(moveDest ? { moveDest } : {}),
+        oldContent, newContent, additions, deletions,
+      })
     }
   }
 
   // 阶段 2:执行(或 dry-run)
-  const changes = plans.map((p) => ({
-    op: p.op,
-    path: p.path,
-    additions: p.additions,
-    deletions: p.deletions,
-    preview: makePreview(p),
-  }))
+  const changes = plans.map((p) => {
+    const targetBuf = p.newContent != null ? Buffer.from(p.newContent, 'utf8') : null
+    return {
+      op: p.op,
+      path: p.path,
+      ...(p.moveDest ? { movedTo: p.moveDest.path } : {}),
+      additions: p.additions,
+      deletions: p.deletions,
+      ...(targetBuf ? {
+        bytes: targetBuf.byteLength,
+        sha256: createHash('sha256').update(targetBuf).digest('hex'),
+      } : {}),
+      preview: makePreview(p),
+    }
+  })
+  const changedPaths = [...new Set(plans.flatMap((p) => (
+    p.moveDest ? [p.path, p.moveDest.path] : [p.path]
+  )))]
 
   if (dry_run) {
-    return { ok: true, dry_run: true, total: plans.length, changes }
+    return { ok: true, dry_run: true, total: plans.length, changedPaths, changes }
   }
 
-  // 真写:成功的入栈,失败回滚
-  const undoStack = []
-  try {
-    for (const p of plans) {
-      const abs = revalidatePlanPath(p, { userId })
-      if (p.op === 'add') {
-        fs.mkdirSync(path.dirname(abs), { recursive: true })
-        fs.writeFileSync(abs, p.newContent, 'utf8')
-        undoStack.push({ op: 'add', rawPath: p.rawPath, abs })
-      } else if (p.op === 'delete') {
-        fs.unlinkSync(abs)
-        undoStack.push({ op: 'delete', rawPath: p.rawPath, abs, oldContent: p.oldContent })
-      } else if (p.op === 'update') {
-        fs.writeFileSync(abs, p.newContent, 'utf8')
-        undoStack.push({ op: 'update', rawPath: p.rawPath, abs, oldContent: p.oldContent })
-      }
-    }
-    return { ok: true, dry_run: false, total: plans.length, changes }
-  } catch (err) {
-    // 回滚
-    for (const u of undoStack.reverse()) {
-      try {
-        const abs = revalidatePlanPath(u, { userId, mustExist: u.op !== 'delete' })
-        if (u.op === 'add') fs.unlinkSync(abs)
-        else if (u.op === 'delete') fs.writeFileSync(abs, u.oldContent, 'utf8')
-        else if (u.op === 'update') fs.writeFileSync(abs, u.oldContent, 'utf8')
-      } catch {
-        // 回滚失败也继续,日志层面无能为力
-      }
-    }
-    const wrapped = new Error(`apply_patch 失败,已回滚: ${err.message}`, { cause: err })
-    const denied = ['EACCES', 'EPERM', 'EROFS'].includes(err?.code)
-    wrapped.code = denied ? 'FILESYSTEM_WRITE_DENIED' : (err?.code || 'APPLY_PATCH_WRITE_FAILED')
-    wrapped.statusCode = denied ? 403 : (err?.statusCode || 500)
-    wrapped.retryable = denied ? false : err?.retryable
-    wrapped.path = err?.path
-    if (denied) {
-      wrapped.hint = '宿主文件系统拒绝了写入；不要改试同一根目录下的其他子目录，请先修复该目录的读写授权或 Windows ACL。'
-    }
-    throw wrapped
-  }
+  return commitPatchPlans(plans, { userId, changedPaths, changes })
 }
 
 function makePreview(plan) {

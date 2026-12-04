@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { normalizeServerSessionSnapshot } from '../src/lib/turnClient/sessionSnapshot.js'
-import { buildModelFailureRetryRequest } from '../src/pages/ChatSplit/modelFailureRetry.js'
+import {
+  buildDriftTurnReplayRequest,
+  buildModelFailureRetryRequest,
+} from '../src/pages/ChatSplit/modelFailureRetry.js'
 
 function modelFailure(overrides = {}) {
   const { serverFailure = { code: 'MODEL_CONFIG_MISSING' }, ...meta } = overrides
@@ -170,4 +173,37 @@ test('snapshot restore preserves safe preflight retry but blocks persisted parti
 
   const partialMessages = restore('The provider already started this answer.')
   assert.equal(buildModelFailureRetryRequest(partialMessages, partialMessages[1]), null)
+})
+
+test('buildDriftTurnReplayRequest replays turns blocked by tool implementation or catalog drift while refusing side-effect unknowns', () => {
+  const history = [
+    { id: 'u1', role: 'user', content: '做成ppt', attachments: [] },
+    {
+      id: 'a1',
+      role: 'assistant',
+      content: '我先把这份实习方案转成可编辑的 PPT。',
+      meta: {
+        serverTurnId: 'turn-drift',
+        serverConnectionState: 'blocked',
+        serverRecoveryBlocked: true,
+        serverFailure: { code: 'TURN_TOOL_IMPLEMENTATION_DRIFT', manualRetryable: true },
+      },
+    },
+  ]
+  assert.deepEqual(buildDriftTurnReplayRequest(history), {
+    content: '做成ppt',
+    attachments: [],
+    historyLimit: 0,
+  })
+  const sideEffectUnknown = [
+    history[0],
+    {
+      ...history[1],
+      meta: {
+        ...history[1].meta,
+        serverRecoveryKind: 'side_effect_outcome_unknown',
+      },
+    },
+  ]
+  assert.equal(buildDriftTurnReplayRequest(sideEffectUnknown), null)
 })

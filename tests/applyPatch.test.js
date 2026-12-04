@@ -346,3 +346,32 @@ test('apply_patch rejects Add File through a workspace symlink', async (t) => {
     fs.rmSync(outside, { recursive: true, force: true })
   }
 })
+
+test('apply_patch: matches and preserves Windows CRLF files and reports closest line on mismatch', async () => {
+  writeFile('crlf.js', 'const alpha = 1\r\nconst beta = 2\r\nconst gamma = 3\r\n')
+  const r = await applyPatchTool({
+    patch: `*** Begin Patch
+*** Update File: crlf.js
+@@
+ const alpha = 1
+-const beta = 2
++const beta = 20
+ const gamma = 3
+*** End Patch`,
+  })
+  assert.equal(r.ok, true)
+  assert.equal(readFile('crlf.js'), 'const alpha = 1\r\nconst beta = 20\r\nconst gamma = 3\r\n')
+
+  await assert.rejects(
+    () => applyPatchTool({
+      patch: `*** Begin Patch
+*** Update File: crlf.js
+@@
+ const beta = 20
+-const missingLine = 999
++const missingLine = 1000
+*** End Patch`,
+    }),
+    /第 2 行附近.*L2: const beta = 20/,
+  )
+})

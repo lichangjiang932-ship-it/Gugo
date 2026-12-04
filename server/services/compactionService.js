@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto'
 import { withCompactionArchivePort } from './compactionArchiveRuntime.js'
-import { inheritedCompactionDirections } from './contextCompactionDirections.js'
+import { extractCompactionState, structuredMechanicalSummary } from './compactionStateSummary.js'
 export { buildCompactionSummaryBatches, DEFAULT_SUMMARY_INPUT_TOKEN_BUDGET } from './compactionSummaryBatches.js'
-
-const COMMAND_EXECUTION_TOOL_NAMES = new Set(['bash_exec', 'run_command'])
+export { extractCompactionState }
 
 const DEFAULT_KEEP_MESSAGES = 160
 export const MAX_OUTBOUND_MESSAGES = 1200
@@ -97,175 +96,78 @@ function textOf(message) {
   return ''
 }
 
-function parseToolArgs(call) {
-  const value = call?.function?.arguments ?? call?.arguments ?? call?.args ?? {}
-  if (value && typeof value === 'object') return value
-  try {
-    return JSON.parse(value || '{}')
-  } catch {
-    return {}
+const TRANSIENT_COMPACTION_GUARD_PREFIXES = Object.freeze([
+  '[TOOL FAILURE RECOVERY REQUIRED]',
+  '[TOOL FAILURE STRATEGY]',
+  '[REPEAT CALL GUARD]',
+  '[POST-MUTATION VERIFICATION REQUIRED]',
+  '[EXECUTION CONVERGENCE REQUIRED]',
+  '[FINAL ANSWER EVIDENCE REVIEW REQUIRED]',
+  '[BOUNDED OUTPUT CONTINUATION]',
+  '[MODEL STREAM TIMEOUT RECOVERY]',
+  '[SOURCE HANDOFF BLOCKED]',
+  '[PRIOR TURN OUTCOME]',
+  '[PERSISTED ARTIFACT DELIVERY REQUIRED]',
+  '[EXECUTION EVIDENCE REQUIRED]',
+  '[FINAL DELIVERABLE SELECTION REQUIRED]',
+  '[ARTIFACT RECOVERY DIAGNOSIS]',
+  '[LOCAL HTML DELIVERY VALIDATION REQUIRED]',
+  '[DIRECT EXECUTION REQUIRED]',
+  '[AVAILABLE TOOL CAPABILITIES]',
+  '[PDF LAYOUT VERIFICATION REQUIRED]',
+  '[TASK VERIFICATION REPAIR REQUIRED]',
+  '[WORKSPACE TARGET GUARD]',
+  'Open checklist reminder:',
+])
+
+function isTransientMidConversationSystemGuard(message) {
+  if (message?.role !== 'system') return false
+  const text = typeof message.content === 'string' ? message.content.trim() : ''
+  return TRANSIENT_COMPACTION_GUARD_PREFIXES.some((prefix) => text.startsWith(prefix))
+}
+
+function partitionCompactionMessages(messages, requestedKeep, maxMessages) {
+  const firstNonSystem = messages.findIndex((message) => message?.role !== 'system')
+  const leadingEnd = firstNonSystem < 0 ? messages.length : firstNonSystem
+  const leadingSystem = messages.slice(0, leadingEnd)
+  const nonSystemIndexed = []
+  for (let index = leadingEnd; index < messages.length; index += 1) {
+    if (messages[index]?.role !== 'system') nonSystemIndexed.push({ index, message: messages[index] })
   }
-}
-
-function toolName(call) {
-  return String(call?.function?.name || call?.name || '').trim()
-}
-
-function parseToolResult(message) {
-  const content = textOf(message)
-  try {
-    return JSON.parse(content)
-  } catch {
-    return { text: content }
-  }
-}
-
-function addPath(paths, value) {
-  const path = String(value || '').trim()
-  if (path) paths.add(path)
-}
-
-export function extractCompactionState(messages = []) {
-  const userMessages = []
-  const assistantProgress = []
-  const files = new Set()
-  const commands = []
-  const commandsByToolCallId = new Map()
-  const toolResults = []
-  const pending = new Map()
-
-  for (const message of messages) {
-    if (message?.role === 'user') {
-      const content = textOf(message)
-      if (content) userMessages.push(content)
-    }
-    if (message?.role === 'assistant') {
-      userMessages.push(...inheritedCompactionDirections(message))
-      const content = textOf(message)
-      if (content) assistantProgress.push(content)
-      for (const call of Array.isArray(message.tool_calls) ? message.tool_calls : []) {
-        const name = toolName(call)
-        const args = parseToolArgs(call)
-        if (call?.id) pending.set(call.id, { id: call.id, name, args })
-        if (['write_file', 'edit_file', 'read_file'].includes(name)) addPath(files, args.path)
-        if (name === 'apply_patch') {
-          for (const change of Array.isArray(args.changes) ? args.changes : []) {
-            addPath(files, change.path || change.file)
-          }
-        }
-        if (COMMAND_EXECUTION_TOOL_NAMES.has(name)) {
-          const command = { command: String(args.command || args.cmd || ''), exitCode: null }
-          commands.push(command)
-          if (call?.id) commandsByToolCallId.set(call.id, command)
-        }
-      }
-    }
-    if (message?.role === 'tool') {
-      const result = parseToolResult(message)
-      const call = pending.get(message.tool_call_id)
-      const name = message.name || call?.name || 'tool'
-      const exitCode = result?.exitCode ?? result?.exit_code ?? result?.statusCode ?? null
-      if (COMMAND_EXECUTION_TOOL_NAMES.has(name)) {
-        const command = commandsByToolCallId.get(message.tool_call_id)
-        if (command) command.exitCode = exitCode
-      }
-      if (result?.path) addPath(files, result.path)
-      if (Array.isArray(result?.files)) {
-        for (const file of result.files) addPath(files, file?.path || file)
-      }
-      toolResults.push({ name, ok: result?.ok !== false, exitCode })
-      if (message.tool_call_id) {
-        pending.delete(message.tool_call_id)
-        commandsByToolCallId.delete(message.tool_call_id)
+  const effectiveKeep = Math.max(1, Math.min(requestedKeep, maxMessages - leadingSystem.length - 2))
+  let tailStartPos = Math.max(0, nonSystemIndexed.length - effectiveKeep)
+  // A parallel tool round is one protocol and evidence unit. Move tail boundary
+  // back to the matching assistant message so every call/result stays paired.
+  const retainedToolCallIds = new Set(
+    nonSystemIndexed
+      .slice(tailStartPos)
+      .filter(({ message }) => message?.role === 'tool' && message.tool_call_id)
+      .map(({ message }) => message.tool_call_id),
+  )
+  if (retainedToolCallIds.size > 0) {
+    for (let pos = 0; pos < tailStartPos; pos += 1) {
+      const message = nonSystemIndexed[pos].message
+      if (message?.role !== 'assistant' || !Array.isArray(message.tool_calls)) continue
+      if (message.tool_calls.some((call) => call?.id && retainedToolCallIds.has(call.id))) {
+        tailStartPos = pos
+        break
       }
     }
   }
-
-  return {
-    userMessages,
-    assistantProgress,
-    files: [...files],
-    commands,
-    toolResults,
-    pendingToolCalls: [...pending.values()],
+  const tailBoundaryIndex = tailStartPos < nonSystemIndexed.length
+    ? nonSystemIndexed[tailStartPos].index
+    : messages.length
+  const head = nonSystemIndexed.slice(0, tailStartPos).map(({ message }) => message)
+  const retainedMidSystem = []
+  let droppedSystemCount = 0
+  for (let index = leadingEnd; index < tailBoundaryIndex; index += 1) {
+    const message = messages[index]
+    if (message?.role !== 'system') continue
+    if (isTransientMidConversationSystemGuard(message)) droppedSystemCount += 1
+    else retainedMidSystem.push(message)
   }
-}
-
-function verbatimUserBlock(messages) {
-  if (!messages.length) return '- No user text was present in the compacted range.'
-  return messages.map((content, index) => [
-    `<user-message index="${index + 1}">`,
-    content,
-    '</user-message>',
-  ].join('\n')).join('\n\n')
-}
-
-function lineList(values, render, empty = '- None recorded.') {
-  return values.length ? values.map((value, index) => `- ${render(value, index)}`).join('\n') : empty
-}
-
-function structuredMechanicalSummary(messages) {
-  const state = extractCompactionState(messages)
-  const progress = state.assistantProgress.slice(-12)
-  const summary = [
-    '# Compacted Session Context',
-    '## 1. User direction (verbatim)',
-    verbatimUserBlock(state.userMessages),
-    '## 2. Objective and success criteria',
-    state.userMessages.length ? '- Continue from the user directions above without weakening their constraints.' : '- No explicit objective was recoverable.',
-    '## 3. Decisions and constraints',
-    '- Canonical history remains authoritative; this is an outbound context view only.',
-    '## 4. Completed work',
-    lineList(progress, (value) => value.replace(/\s+/g, ' ').slice(0, 1200)),
-    '## 5. Current working state',
-    state.pendingToolCalls.length
-      ? `- ${state.pendingToolCalls.length} tool call(s) were still unresolved at the compaction boundary.`
-      : '- No unresolved tool call was detected in the compacted range.',
-    '## 6. Files read or changed',
-    lineList(state.files, (value) => value),
-    '## 7. Commands and tool outcomes',
-    [
-      lineList(state.commands, (item) => `${item.command || '(empty command)'}${item.exitCode == null ? '' : ` (exit ${item.exitCode})`}`),
-      lineList(state.toolResults.slice(-20), (item) => `${item.name}: ${item.ok ? 'ok' : 'failed'}${item.exitCode == null ? '' : `, exit ${item.exitCode}`}`),
-    ].join('\n'),
-    '## 8. Open work, risks, and next actions',
-    state.pendingToolCalls.length
-      ? lineList(state.pendingToolCalls, (item) => `${item.name || 'unknown tool'} (${item.id}) still needs a matching result before continuing.`)
-      : '- Resume from the recent tail and verify remaining user-visible work.',
-  ].join('\n\n')
-  if (summary.length <= MAX_SUMMARY_CHARS) return summary
-
-  // The archive retains every byte. The outbound fallback keeps the newest
-  // complete user messages rather than slicing one in the middle.
-  const keptUsers = []
-  let used = 0
-  for (let index = state.userMessages.length - 1; index >= 0; index -= 1) {
-    const value = state.userMessages[index]
-    if (used + value.length > 30_000 && keptUsers.length) break
-    keptUsers.unshift(value)
-    used += value.length
-  }
-  return [
-    '# Compacted Session Context',
-    '## 1. User direction (verbatim)',
-    state.userMessages.length > keptUsers.length
-      ? `- ${state.userMessages.length - keptUsers.length} older user message(s) remain verbatim in the canonical archive.\n\n${verbatimUserBlock(keptUsers)}`
-      : verbatimUserBlock(keptUsers),
-    '## 2. Objective and success criteria',
-    '- Follow the preserved user direction and the canonical archive.',
-    '## 3. Decisions and constraints',
-    '- This outbound view was force-compacted because the first summary exceeded its hard size limit.',
-    '## 4. Completed work',
-    lineList(progress.slice(-5), (value) => value.replace(/\s+/g, ' ').slice(0, 800)),
-    '## 5. Current working state',
-    `- Pending tool calls: ${state.pendingToolCalls.length}.`,
-    '## 6. Files read or changed',
-    lineList(state.files.slice(-50), (value) => value),
-    '## 7. Commands and tool outcomes',
-    lineList(state.commands.slice(-20), (item) => `${item.command || '(empty command)'}${item.exitCode == null ? '' : ` (exit ${item.exitCode})`}`),
-    '## 8. Open work, risks, and next actions',
-    '- Resume carefully from the recent tail; consult the archive if a detail is missing.',
-  ].join('\n\n').slice(0, MAX_SUMMARY_CHARS)
+  const tail = messages.slice(tailBoundaryIndex)
+  return { leadingSystem, retainedMidSystem, head, tail, droppedSystemCount }
 }
 
 export function buildCompaction({
@@ -274,6 +176,7 @@ export function buildCompaction({
   maxOutboundMessages = MAX_OUTBOUND_MESSAGES,
   summaryText,
   force = false,
+  activeState = null,
 } = {}) {
   const chain = validateToolCallChain(messages)
   if (!chain.ok) return { ok: false, error: chain.error }
@@ -295,43 +198,20 @@ export function buildCompaction({
     return { ok: false, error: `compaction refused: ${sourcePairing.error}` }
   }
 
-  const allSystem = messages.filter((message) => message.role === 'system')
-  const system = allSystem
-  const nonSystem = messages.filter((message) => message.role !== 'system')
-  const effectiveKeep = Math.max(1, Math.min(requestedKeep, maxMessages - system.length - 2))
-  let tailStart = Math.max(0, nonSystem.length - effectiveKeep)
-
-  // A parallel tool round is one protocol and evidence unit. If the requested
-  // tail cuts through its results, move the boundary back to the matching
-  // assistant message so every call and every result from that round remains
-  // visible to the next model request. Filtering the assistant down to only
-  // the last retained result creates a valid-looking but incomplete history.
-  const retainedToolCallIds = new Set(
-    nonSystem
-      .slice(tailStart)
-      .filter((message) => message?.role === 'tool' && message.tool_call_id)
-      .map((message) => message.tool_call_id),
-  )
-  if (retainedToolCallIds.size > 0) {
-    for (let index = 0; index < tailStart; index += 1) {
-      const message = nonSystem[index]
-      if (message?.role !== 'assistant' || !Array.isArray(message.tool_calls)) continue
-      if (message.tool_calls.some((call) => call?.id && retainedToolCallIds.has(call.id))) {
-        tailStart = index
-        break
-      }
-    }
-  }
-
-  const tail = nonSystem.slice(tailStart)
-  const head = nonSystem.slice(0, tailStart)
+  const {
+    leadingSystem,
+    retainedMidSystem,
+    head,
+    tail,
+    droppedSystemCount,
+  } = partitionCompactionMessages(messages, requestedKeep, maxMessages)
 
   const checkpointSource = createCompactCheckpointSource(head)
   if (!checkpointSource.ok) {
     return { ok: false, error: `compaction boundary is not tool-pair balanced: ${checkpointSource.error}` }
   }
 
-  const resolvedSummaryText = String(summaryText || structuredMechanicalSummary(head)).slice(0, MAX_SUMMARY_CHARS)
+  const resolvedSummaryText = String(summaryText || structuredMechanicalSummary(head, activeState)).slice(0, MAX_SUMMARY_CHARS)
   const summaryMessage = {
     role: 'assistant',
     content: resolvedSummaryText,
@@ -341,10 +221,10 @@ export function buildCompaction({
       compressedCount: head.length,
       compactCheckpointSource: checkpointSource.value,
       outboundView: true,
-      forced: messages.length > maxMessages || allSystem.length !== system.length,
+      forced: messages.length > maxMessages || droppedSystemCount > 0,
     },
   }
-  const compactedMessages = [...system, summaryMessage, ...tail]
+  const compactedMessages = [...leadingSystem, summaryMessage, ...retainedMidSystem, ...tail]
   const compactedChain = toolPairingBalanced(compactedMessages)
   if (!compactedChain.ok) {
     return { ok: false, error: compactedChain.error }

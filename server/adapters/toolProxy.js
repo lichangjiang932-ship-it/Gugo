@@ -14,6 +14,7 @@
 import https from 'node:https'
 import http from 'node:http'
 import net from 'node:net'
+import tls from 'node:tls'
 import { randomUUID } from 'node:crypto'
 import { URL as NodeURL } from 'node:url'
 import { readJson } from '../utils.js'
@@ -35,6 +36,7 @@ import {
 import {
   assertSafeOutboundUrl as assertUnifiedOutboundUrl,
   isUnsafeIp as isUnifiedUnsafeIp,
+  pinnedLookup,
 } from '../utils/outboundNetworkGuard.js'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' }
@@ -123,16 +125,20 @@ function safeRequest({ url, method = 'GET', headers = {}, body, timeoutMs = 1200
       opts.headers['Content-Length'] = Buffer.byteLength(body)
     }
     if (lockedIp) {
-      // 用 fake lookup 把 DNS 固定到已审核 IP;TLS 仍按 hostname 校验 (servername=hostname).
-      // ★ batchF P2a: node 18+ 的 net.connect 会传 { all: true },回调期待数组而不是单个 (addr,family).
-      //   原写法 cb(null, lockedIp, family) 在 all 模式下会让内层 emitLookup 把 lockedIp 当成 array,
-      //   从而抛 ERR_INVALID_IP_ADDRESS: undefined.
-      const family = net.isIPv6(lockedIp) ? 6 : 4
-      opts.lookup = (_h, o, cb) => {
-        if (o && o.all) cb(null, [{ address: lockedIp, family }])
-        else cb(null, lockedIp, family)
+      // Bypass globalAgent (Node 24 NODE_USE_ENV_PROXY) and connect directly to the vetted IP,
+      // keeping TLS SNI / certificate verification pinned to the original hostname.
+      const hostName = String(u.hostname || '').replace(/^\[|\]$/g, '')
+      const port = Number(opts.port) || defaultPort
+      const servername = isHttps && !net.isIP(hostName) ? hostName : undefined
+      const connectOptions = {
+        host: lockedIp,
+        port,
+        ...(servername ? { servername } : {}),
       }
-      if (isHttps) opts.servername = u.hostname
+      opts.agent = false
+      opts.lookup = pinnedLookup(lockedIp)
+      opts.createConnection = () => (isHttps ? tls.connect(connectOptions) : net.connect(connectOptions))
+      if (servername) opts.servername = servername
     }
     const req = transport.request(opts, (res) => {
       // follow 1 redirect (重定向后会重新走 assertSafeOutboundUrl,所以仍然安全)
@@ -296,7 +302,16 @@ export async function fetchAndExtract({ url }) {
   const finalUrl = url // fetchSafe 内部已跟随重定向,这里用入参作为展示
   const ct = (resp.headers['content-type'] || '').toString()
   if (!/text\/html|application\/xhtml/.test(ct)) {
-    return { ok: true, url: finalUrl, title: finalUrl, markdown: resp.body.slice(0, 4096), contentType: ct }
+    const bodyText = String(resp.body || '')
+    const truncated = bodyText.length > 4096
+    return {
+      ok: true,
+      url: finalUrl,
+      title: finalUrl,
+      markdown: bodyText.slice(0, 4096),
+      contentType: ct,
+      ...(truncated ? { truncated: true, totalChars: bodyText.length } : {}),
+    }
   }
   let html = resp.body
   if (Buffer.byteLength(html) > MAX_FETCH_BYTES) {

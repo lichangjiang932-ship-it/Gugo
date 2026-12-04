@@ -195,3 +195,109 @@ export function buildFinalAnswerEvidenceReviewPrompt(snapshot, digest) {
     `HOST_EVIDENCE=${JSON.stringify(snapshot)}`,
   ].join(' ')
 }
+
+const CHECK_TOOL_NAMES = new Set(['run_project_check', 'run_test'])
+const SHELL_TOOL_NAMES = new Set(['bash_exec', 'run_command', 'docker_exec'])
+const MUTATION_TOOL_NAMES = new Set([
+  'write_file', 'edit_file', 'patch_file', 'apply_patch', 'multi_edit',
+  'create_docx', 'create_pptx', 'create_xlsx', 'create_pdf', 'create_html_app', 'generate_image',
+])
+const CHECK_COMMAND_RE = /\b(?:npm\s+test|pnpm\s+test|yarn\s+test|node\s+--test|pytest|vitest|jest|mocha|cargo\s+test|go\s+test|mvn\s+test|tsc|eslint|npm\s+run\s+(?:test|build|check|lint|typecheck))\b/iu
+const TEST_PASS_CLAIM_RE = /(?:\b(?:all\s+(?:\d+\s+)?tests?\s+(?:passed|pass|succeeded)|tests?\s+(?:all\s+)?passed|npm\s+test\s+(?:passed|succeeded|exited?\s+0)|build\s+(?:succeeded|passed))\b|(?:所有|全部|单元)?测试(?:已|均)?(?:全部)?通过|构建(?:已|均)?(?:全部)?通过|项目检查(?:已|均)?(?:全部)?通过|断言(?:已|均)?(?:全部)?通过)/iu
+const NEGATED_OR_HYPOTHETICAL_LINE_RE = /(?:\b(?:fail(?:ed|s|ing)?|not\s+pass(?:ed)?|didn't\s+run|did\s+not\s+run|have\s+not\s+run|haven't\s+run|you\s+can\s+run|run\s+`?npm|if\s+tests?)\b|未通过|没有通过|未运行|尚未运行|你可以运行|请运行|失败|报错)/iu
+const FILE_MUTATION_CLAIM_ZH_RE = /(?:已|已经|已完成)(?:修改|更新|修复|创建|写入|保存|生成)\s*[`"'《]?([A-Za-z0-9_./\\-]+\.[A-Za-z0-9]{1,8})[`"'》]?/gu
+const FILE_MUTATION_CLAIM_EN_RE = /\b(?:I(?:'ve|\s+have)?|successfully)\s+(?:updated|modified|edited|repaired|fixed|created|wrote|saved)\s+[`"']?([A-Za-z0-9_./\\-]+\.[A-Za-z0-9]{1,8})[`"']?/giu
+
+function stripFencedCode(text = '') {
+  return String(text || '').replace(/```[\s\S]*?```/gu, ' ')
+}
+
+function isCheckEvidenceEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false
+  if (CHECK_TOOL_NAMES.has(entry.tool)) return true
+  if (SHELL_TOOL_NAMES.has(entry.tool)) {
+    return CHECK_COMMAND_RE.test(String(entry.arguments || ''))
+  }
+  return false
+}
+
+function extractClaimedMutatedFiles(plainText) {
+  const files = new Set()
+  for (const line of plainText.split(/\r?\n/u)) {
+    if (NEGATED_OR_HYPOTHETICAL_LINE_RE.test(line)) continue
+    for (const pattern of [FILE_MUTATION_CLAIM_ZH_RE, FILE_MUTATION_CLAIM_EN_RE]) {
+      pattern.lastIndex = 0
+      for (const match of line.matchAll(pattern)) {
+        const candidate = String(match[1] || '').trim()
+        if (candidate && !/^https?:/iu.test(candidate)) files.add(candidate)
+      }
+    }
+  }
+  return [...files]
+}
+
+/**
+ * Deterministic host-side audit of concrete verifiable claims in the draft
+ * final answer against host-recorded tool receipts (runs in both light and
+ * guided modes with zero extra tokens when clean).
+ */
+export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
+  const plainText = stripFencedCode(answerText)
+  if (!plainText.trim() || !snapshot || typeof snapshot !== 'object') {
+    return { ok: true, violations: [], hardContradiction: false }
+  }
+  const toolEvidence = Array.isArray(snapshot.toolEvidence) ? snapshot.toolEvidence : []
+  const execution = snapshot.execution || {}
+  const violations = []
+  let hardContradiction = false
+
+  const claimsTestPass = plainText
+    .split(/\r?\n/u)
+    .some((line) => TEST_PASS_CLAIM_RE.test(line) && !NEGATED_OR_HYPOTHETICAL_LINE_RE.test(line))
+  if (claimsTestPass) {
+    const checkEntries = toolEvidence.filter(isCheckEvidenceEntry)
+    const latestCheck = checkEntries.at(-1) || null
+    const anyShellSucceeded = toolEvidence.some((entry) => SHELL_TOOL_NAMES.has(entry.tool) && entry.succeeded === true)
+    if (latestCheck && latestCheck.succeeded === false) {
+      hardContradiction = true
+      violations.push({
+        code: 'contradicted_test_pass_claim',
+        detail: `The answer claims tests/checks passed, but the latest check (${latestCheck.tool}) failed.`,
+      })
+    } else if (execution.mutationExecutionObserved === true && checkEntries.length === 0 && !anyShellSucceeded) {
+      violations.push({
+        code: 'unverified_test_pass_claim',
+        detail: 'The answer claims tests/checks passed after modifying files, but no test, build, or check tool succeeded in this turn.',
+      })
+    }
+  }
+
+  const claimedFiles = extractClaimedMutatedFiles(plainText)
+  if (claimedFiles.length > 0) {
+    const anyMutationSucceeded = execution.mutationExecutionObserved === true
+      || toolEvidence.some((entry) => (MUTATION_TOOL_NAMES.has(entry.tool) || SHELL_TOOL_NAMES.has(entry.tool)) && entry.succeeded === true)
+      || (Array.isArray(snapshot.deliverables?.artifacts) && snapshot.deliverables.artifacts.length > 0)
+    if (!anyMutationSucceeded) {
+      hardContradiction = true
+      violations.push({
+        code: 'unverified_file_mutation_claim',
+        files: claimedFiles.slice(0, 6),
+        detail: `The answer claims file modification (${claimedFiles.slice(0, 4).join(', ')}), but no file-write, artifact, or shell mutation succeeded in this turn.`,
+      })
+    }
+  }
+
+  return {
+    ok: violations.length === 0,
+    violations,
+    hardContradiction,
+  }
+}
+
+export function buildFinalAnswerClaimAuditCorrection(audit, locale = 'zh') {
+  const details = (audit?.violations || []).map((item) => item.detail).filter(Boolean).join(' ')
+  if (locale === 'en') {
+    return `Host evidence cross-check rejected the draft answer because it conflicts with observed tool receipts: ${details} Run the missing check/edit now, or retract the unsupported claim and report the exact verified state honestly.`
+  }
+  return `宿主证据核验发现回答草稿与本轮真实工具回执矛盾：${details} 请立即补跑真实检查/修改，或撤回无证据断言并如实说明当前已验证状态。`
+}

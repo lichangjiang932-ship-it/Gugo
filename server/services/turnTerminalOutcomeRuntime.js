@@ -267,6 +267,7 @@ async function settlePausedResult(runtime, context) {
     pausedEventSequence: event.sequence,
     checkpointMessages: state.checkpointMessages,
     publicTimeline: state.publicTimeline,
+    reasoningTrace: state.reasoningTrace,
     baselineToolCallIds: state.baselineToolCallIds,
     verifiedLocalFiles, retainedLocalFiles, artifactIds, deliveryArtifactIds, iterations,
     pluginPromptBlockIds: state.promptContextSnapshot?.pluginPromptBlockIds,
@@ -296,13 +297,19 @@ async function settleCompletedResult(runtime, context) {
   const completedAt = runtime.ports.now()
   const verifiedLocalFiles = evidence.verifiedLocalFilesAt(completedAt)
   const retainedLocalFiles = evidence.retainedLocalFilesAt(completedAt, verifiedLocalFiles)
+  const referencedLocalFiles = typeof evidence.referencedLocalFilesAt === 'function'
+    ? evidence.referencedLocalFilesAt({ assistantText: text, verifiedLocalFiles, retainedLocalFiles })
+    : []
   const iterations = result?.iterations || 0
   const message = createCompletedTurnMessage({
     userId, sessionId, turnId, text,
     checkpointMessages: state.checkpointMessages,
     publicTimeline: state.publicTimeline,
+    reasoningTrace: state.reasoningTrace,
     baselineToolCallIds: state.baselineToolCallIds,
-    verifiedLocalFiles, retainedLocalFiles, artifactIds, deliveryArtifactIds, iterations,
+    verifiedLocalFiles, retainedLocalFiles,
+    ...(referencedLocalFiles.length > 0 ? { referencedLocalFiles } : {}),
+    artifactIds, deliveryArtifactIds, iterations,
     pluginPromptBlockIds: state.promptContextSnapshot?.pluginPromptBlockIds,
     compactionArchiveId: result?.recovery?.archiveId || null,
     compactionRecovery: result?.recovery || state.checkpointRecovery,
@@ -315,7 +322,9 @@ async function settleCompletedResult(runtime, context) {
   })
   await evidence.emitter('turn.completed', {
     text, artifactIds, ...deliveryArtifactFields(deliveryArtifactIds),
-    verifiedLocalFiles, retainedLocalFiles, iterations, ...usageFields(state),
+    verifiedLocalFiles, retainedLocalFiles,
+    ...(referencedLocalFiles.length > 0 ? { referencedLocalFiles } : {}),
+    iterations, ...usageFields(state),
   }, {
     commitEvent: evidence.atomicTurnBoundary
       ? ({ event }) => evidence.commitBoundaryEvent({ event, message })

@@ -12,6 +12,7 @@ function bindRuntimeInputs(s) {
     MAX_ITERS,
     createLoopEvents,
     executeServerTool,
+    normalizeLoopPolicyMode,
     normalizeTurnLocale,
     requestApproval,
     resolveSideEffectExecutionLedger,
@@ -41,6 +42,7 @@ function bindRuntimeInputs(s) {
   s.runtimeBudget = s.context.limits.runtimeBudget ?? null
   s.executionGuardMode = s.context.limits.executionGuardMode ?? 'standard'
   s.intentMode = s.context.limits.intentMode ?? 'auto'
+  s.loopPolicyMode = normalizeLoopPolicyMode(s.context.limits.loopPolicyMode)
   s.modelHeartbeatIntervalMs = s.context.model.heartbeatIntervalMs ?? DEFAULT_MODEL_PHASE_HEARTBEAT_MS
   s.maxIters = s.context.limits.maxIterations ?? MAX_ITERS
   s.activeLoopEvents = s.context.events || createLoopEvents()
@@ -66,6 +68,20 @@ function bindRuntimeInputs(s) {
 // turn asked for, and that narrowing is a delivery guard rather than a size
 // optimisation: the visible list is the execution allow-list, so a generator
 // carried over from an earlier turn would become runnable again.
+function collectHistoricalSessionToolNames(messages, scope) {
+  const names = new Set(
+    scope?.userId && scope?.sessionId ? readSessionToolDisclosures(scope) : [],
+  )
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (message?.role !== 'assistant' || !Array.isArray(message.tool_calls)) continue
+    for (const call of message.tool_calls) {
+      const name = String(call?.function?.name || call?.name || '').trim()
+      if (name) names.add(name)
+    }
+  }
+  return [...names].sort()
+}
+
 function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFileArtifactTool, readOnly, getToolMetadata }) {
   if (!scope.userId || !scope.sessionId || selectedToolSpecs.length === 0) return selectedToolSpecs
   const nameOf = (spec) => String(spec?.function?.name || '').trim()
@@ -86,7 +102,27 @@ function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFile
     byName.set(name, spec)
   }
   writeSessionToolDisclosures({ ...scope, names: merged })
-  return [...byName.values()].filter((spec) => nameOf(spec))
+  return [...byName.values()]
+    .filter((spec) => nameOf(spec))
+    .sort((left, right) => nameOf(left).localeCompare(nameOf(right), 'en'))
+}
+
+function resolveSubstantivePreviousUserPrompt(messages, currentUserIndex, statusInquiryPrompt) {
+  if (!Array.isArray(messages) || currentUserIndex <= 0) return { message: null, text: '' }
+  const priorUsers = []
+  for (let index = currentUserIndex - 1; index >= 0 && priorUsers.length < 4; index -= 1) {
+    if (messages[index]?.role !== 'user') continue
+    const text = userMessageText(messages[index]?.content).trim()
+    if (text) priorUsers.push({ message: messages[index], text })
+  }
+  if (priorUsers.length === 0) return { message: null, text: '' }
+  const transparentFollowUp = /^(?:继续(?:执行|处理|修改|完成|做|下去)?|接着做|重来|重写|不够好|不行|再改一?下|再改改|continue|resume|proceed|try\s+again)[.!?\u3002\uff01\uff1f\s]*$/iu
+  for (const candidate of priorUsers) {
+    if (!statusInquiryPrompt.test(candidate.text) && !transparentFollowUp.test(candidate.text)) {
+      return candidate
+    }
+  }
+  return priorUsers[0]
 }
 
 export async function initializeInputs(s) {
@@ -101,13 +137,14 @@ export async function initializeInputs(s) {
       .findLast((message) => message?.role === 'user')
   s.currentUserText = userMessageText(s.currentUserMessage?.content)
   s.currentUserIndex = Array.isArray(s.messages) ? s.messages.lastIndexOf(s.currentUserMessage) : -1
-  s.previousUserMessage = s.currentUserIndex > 0
-      ? s.messages.slice(0, s.currentUserIndex).findLast((message) => (
-          message?.role === 'user'
-        ))
-      : null
+  const resolvedPreviousUser = resolveSubstantivePreviousUserPrompt(
+    s.messages,
+    s.currentUserIndex,
+    STATUS_INQUIRY_PROMPT,
+  )
+  s.previousUserMessage = resolvedPreviousUser.message
   s.previousUserPrompt = userMessageText(s.job?.previousUserPrompt)
-      || userMessageText(s.previousUserMessage?.content)
+      || resolvedPreviousUser.text
   s.intentText = [
       s.job?.prompt || '',
       s.currentUserText,
@@ -187,6 +224,10 @@ export async function initializeInputs(s) {
   s.stepArtifactTools = s.artifactDeliveryStep ? s.authorizedArtifactTools : new Set()
   s.chatToolSelectionDecision = null
   const toolCatalog = Array.isArray(s.toolSpecs) ? s.toolSpecs : SERVER_TOOL_SPECS
+  const disclosureScope = { userId: s.job?.userId || null, sessionId: s.job?.sessionId || null }
+  const historicalToolNames = s.loopPolicyMode === 'light'
+    ? collectHistoricalSessionToolNames(s.messages, disclosureScope)
+    : []
   s.selectedToolSpecs = selectJobToolSpecs({
       prompt: s.intentText,
       userPrompt: s.artifactAuthorizationText,
@@ -198,15 +239,22 @@ export async function initializeInputs(s) {
       specs: toolCatalog,
       origin: s.job?.origin,
       intentMode: s.intentMode,
+      loopPolicyMode: s.loopPolicyMode,
+      historicalToolNames,
       userId: s.job?.userId || null,
       onDecision: (decision) => { s.chatToolSelectionDecision = decision },
     })
+  const explicitReadOnlyBoundary = typeof s.d.hasEffectiveReadOnlyBoundary === 'function'
+    && s.d.hasEffectiveReadOnlyBoundary(s.artifactAuthorizationText, s.previousUserPrompt)
   s.selectedToolSpecs = applyDisclosedToolUnion({
     selectedToolSpecs: s.selectedToolSpecs,
     toolCatalog,
-    scope: { userId: s.job?.userId || null, sessionId: s.job?.sessionId || null },
+    scope: disclosureScope,
     isFileArtifactTool,
-    readOnly: s.intentMode === 'answer' || s.approvalMode === 'plan' || s.chatToolSelectionDecision?.capabilityMode === 'answer',
+    readOnly: s.intentMode === 'answer'
+      || s.approvalMode === 'plan'
+      || explicitReadOnlyBoundary
+      || (s.loopPolicyMode !== 'light' && s.chatToolSelectionDecision?.capabilityMode === 'answer'),
     getToolMetadata: s.d.getToolMetadata,
   })
   s.restored = typeof s.loadCheckpoint === 'function' ? await s.loadCheckpoint() : null

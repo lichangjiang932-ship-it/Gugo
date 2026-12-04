@@ -34,11 +34,14 @@ const {
 } = await import('../server/utils/toolCallHarness.js')
 const {
   buildAssistantModelContext,
+  extractReferencedLocalFiles,
   extractRetainedLocalFiles,
   extractVerifiedLocalFiles,
   recoverLegacyVerifiedLocalFiles,
   TURN_TOOL_CONTEXT_LIMITS,
 } = await import('../server/services/turnMessageContext.js')
+const { getReferencedLocalFile } = await import('../server/services/verifiedLocalFileService.js')
+const { upsertMessage } = await import('../server/services/sessionStore.js')
 
 const integrationUserId = 'verified-local-files-integration-user'
 const integrationSessionId = 'verified-local-files-integration-session'
@@ -986,4 +989,90 @@ test('TurnEngine restores checkpoint-only retained files when a restarted worker
   assert.deepEqual(assistant.modelContext.verifiedLocalFiles, cancelled.payload.verifiedLocalFiles)
   assert.equal(assistant.modelContext.evidenceState, 'cancelled')
   assert.equal(assistant.modelContext.turnEvidence, true)
+})
+
+test('read-only file inspection and cited directory listings produce referencedLocalFiles without polluting verifiedLocalFiles', () => {
+  const readPath = path.join(workspace, 'docs', 'existing-deck.pptx')
+  const listedCitedPath = path.join(workspace, 'docs', 'existing-guide.docx')
+  const listedUncitedPath = path.join(workspace, 'docs', 'unrelated-note.txt')
+  const outsidePath = path.join(outside, 'secret.txt')
+  fs.mkdirSync(path.dirname(readPath), { recursive: true })
+  fs.writeFileSync(readPath, 'pptx-bytes', 'utf8')
+  fs.writeFileSync(listedCitedPath, 'docx-bytes', 'utf8')
+  fs.writeFileSync(listedUncitedPath, 'note-bytes', 'utf8')
+  fs.writeFileSync(outsidePath, 'secret-bytes', 'utf8')
+
+  const messages = [
+    assistantCall('read-existing', 'read_file', { path: 'docs/existing-deck.pptx' }),
+    toolResult('read-existing', 'read_file', {
+      ok: true,
+      path: readPath,
+      offset: 0,
+      returnedLines: 1,
+      totalLines: 1,
+      content: 'pptx-bytes',
+    }),
+    assistantCall('list-existing', 'list_directory', { path: 'docs' }),
+    toolResult('list-existing', 'list_directory', {
+      ok: true,
+      path: path.join(workspace, 'docs'),
+      entries: [
+        { name: 'existing-guide.docx', type: 'file', size: 10 },
+        { name: 'unrelated-note.txt', type: 'file', size: 10 },
+      ],
+    }),
+    assistantCall('read-outside', 'read_file', { path: '../outside/secret.txt' }),
+    toolResult('read-outside', 'read_file', {
+      ok: true,
+      path: '../outside/secret.txt',
+      content: 'secret-bytes',
+    }),
+  ]
+  const assistantText = '请点击打开 [existing-guide.docx](docs/existing-guide.docx) 与 existing-deck.pptx。'
+  const referenced = extractReferencedLocalFiles(messages, {
+    userId: integrationUserId,
+    assistantText,
+  })
+  assert.deepEqual(referenced.map((file) => file.path), [
+    fs.realpathSync(readPath),
+    fs.realpathSync(listedCitedPath),
+  ])
+  assert.deepEqual(extractVerifiedLocalFiles(messages, { userId: integrationUserId }), [])
+
+  const turnId = 'referenced-only-turn'
+  const context = buildAssistantModelContext({
+    turnId,
+    checkpointMessages: messages,
+    baselineToolCallIds: new Set(),
+    userId: integrationUserId,
+    assistantText,
+  })
+  assert.deepEqual(context.verifiedLocalFiles, [])
+  assert.deepEqual(context.retainedLocalFiles, [])
+  assert.deepEqual(context.referencedLocalFiles, referenced)
+
+  upsertMessage({
+    id: `${turnId}:assistant`,
+    userId: integrationUserId,
+    sessionId: integrationSessionId,
+    role: 'assistant',
+    content: assistantText,
+    modelContext: context,
+  })
+  const served = getReferencedLocalFile({
+    userId: integrationUserId,
+    sessionId: integrationSessionId,
+    turnId,
+    fileId: referenced[0].id,
+  })
+  assert.equal(served.fullPath, fs.realpathSync(readPath))
+  assert.throws(
+    () => getReferencedLocalFile({
+      userId: integrationUserId,
+      sessionId: integrationSessionId,
+      turnId,
+      fileId: 'missing-id',
+    }),
+    (error) => error?.code === 'REFERENCED_FILE_NOT_FOUND' && error?.statusCode === 404,
+  )
 })

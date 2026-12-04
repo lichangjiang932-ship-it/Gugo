@@ -1,5 +1,12 @@
 import { authenticateRequest } from '../middleware.js'
-import { listSnapshots, rewindFromToolCall, restoreSnapshot } from '../services/fileSnapshotStore.js'
+import {
+  getSnapshotById,
+  listSessionSnapshots,
+  listSnapshots,
+  restoreSnapshot,
+  rewindFromToolCall,
+} from '../services/fileSnapshotStore.js'
+import { buildSnapshotDiff } from '../services/fileSnapshotDiff.js'
 import { readJson } from '../utils.js'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' }
@@ -37,20 +44,33 @@ export async function handleFileSnapshotRequest(req, res) {
     if (req.method === 'GET' && url.pathname === '/api/snapshots') {
       const sessionId = String(url.searchParams.get('sessionId') || '').trim()
       const turnId = String(url.searchParams.get('turnId') || '').trim()
-      if (!sessionId || !turnId) {
-        return sendJson(res, 400, { ok: false, error: { code: 'TARGET_REQUIRED', message: 'sessionId 与 turnId 必填' } })
+      if (!sessionId) {
+        return sendJson(res, 400, { ok: false, error: { code: 'TARGET_REQUIRED', message: 'sessionId 必填' } })
       }
-      const snapshots = listSnapshots({ userId, sessionId, turnId })
+      const snapshots = turnId
+        ? listSnapshots({ userId, sessionId, turnId })
+        : listSessionSnapshots({ userId, sessionId })
       return sendJson(res, 200, { ok: true, snapshots })
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/snapshots/diff') {
+      const id = String(url.searchParams.get('id') || '').trim()
+      if (!id) {
+        return sendJson(res, 400, { ok: false, error: { code: 'ID_REQUIRED', message: 'id 必填' } })
+      }
+      const snapshot = getSnapshotById({ userId, id })
+      if (!snapshot) return sendJson(res, 404, { ok: false, error: { code: 'SNAPSHOT_NOT_FOUND', message: '快照不存在' } })
+      const diff = buildSnapshotDiff(snapshot)
+      return sendJson(res, 200, { ok: true, snapshot, diff })
     }
 
     if (req.method === 'POST' && url.pathname === '/api/snapshots/rewind') {
       const body = await readJson(req)
       const sessionId = String(body?.sessionId || '').trim()
       const turnId = String(body?.turnId || '').trim()
-      const toolCallId = String(body?.toolCallId || '').trim()
-      if (!sessionId || !turnId || !toolCallId) {
-        return sendJson(res, 400, { ok: false, error: { code: 'TARGET_REQUIRED', message: 'sessionId、turnId 与 toolCallId 必填' } })
+      const toolCallId = String(body?.toolCallId || '').trim() || null
+      if (!sessionId || !turnId) {
+        return sendJson(res, 400, { ok: false, error: { code: 'TARGET_REQUIRED', message: 'sessionId 与 turnId 必填' } })
       }
       const result = rewindFromToolCall({ userId, sessionId, turnId, toolCallId })
       return sendJson(res, 200, { ok: true, ...result })
