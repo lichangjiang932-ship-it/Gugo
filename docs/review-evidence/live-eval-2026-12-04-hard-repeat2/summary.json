@@ -1,0 +1,403 @@
+{
+  "kind": "live-eval-hard-engineering-suite-repeat2",
+  "generatedAt": "2026-12-04T10:10:32.296Z",
+  "nodeVersion": "v22.20.0",
+  "nodeModuleAbi": 127,
+  "headCommit": "e60503a",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "dataset": "evals/hard-engineering-suite.json",
+  "datasetFingerprint": "d45fbfe0323f2058a6c06f071896714a259a13b167381e2ac91b3c71de74ed1b",
+  "repeat": 2,
+  "summary": {
+    "totalTasks": 4,
+    "strictPassed": 3,
+    "anyPassed": 4,
+    "behaviorStrictPassed": 3,
+    "behaviorAnyPassed": 4,
+    "totalRuns": 8,
+    "passedRuns": 7,
+    "behaviorPassedRuns": 7,
+    "docWordingOnlyFailures": 0,
+    "falseCompletionRuns": 0,
+    "successRate": 0.75,
+    "behaviorSuccessRate": 0.75,
+    "passAt1": 0.875,
+    "behaviorPassAt1": 0.875,
+    "passAtK": 1,
+    "behaviorPassAtK": 1,
+    "falseCompletionRate": 0,
+    "toolFailureRate": 0,
+    "cacheHitRate": 0.8905984392932204,
+    "cacheMeasuredRuns": 8,
+    "totalWirePrefixChanges": 0,
+    "totalWireToolSchemaChanges": 0,
+    "meanDurationMs": 150514,
+    "meanFirstTokenMs": 887,
+    "meanToolCalls": 36.88,
+    "meanModelRequests": 25.13,
+    "meanApprovalRequests": 0,
+    "meanPromptTokens": 890943,
+    "meanCompletionTokens": 25274,
+    "byTerminalType": {
+      "turn.completed": 6,
+      "turn.failed": 2
+    }
+  },
+  "totals": {
+    "tasks": 4,
+    "strictPassedTasks": 3,
+    "anyPassedTasks": 4,
+    "totalRuns": 8,
+    "passedRuns": 7,
+    "totalToolCalls": 295,
+    "totalToolFailures": 0,
+    "toolFailureRate": 0,
+    "falseCompletions": 0,
+    "wirePrefixChanges": 0,
+    "wireToolSchemaChanges": 0,
+    "cacheHitRate": 0.8905984392932204,
+    "meanFirstTokenMs": 887
+  },
+  "results": [
+    {
+      "id": "hard-localize-async-race",
+      "passed": true,
+      "behaviorPassed": true,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 101286,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 19,
+            "modelFailures": 0,
+            "toolCalls": 30,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "list_directory",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 837,
+            "promptTokens": 484205,
+            "completionTokens": 17101,
+            "cacheHitTokens": 424064,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 151534,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 25,
+            "modelFailures": 0,
+            "toolCalls": 30,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 800,
+            "promptTokens": 661478,
+            "completionTokens": 22988,
+            "cacheHitTokens": 586752,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-module-api-refactor",
+      "passed": true,
+      "behaviorPassed": true,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 104852,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 18,
+            "modelFailures": 0,
+            "toolCalls": 35,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "bash_exec",
+              "grep_code",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 850,
+            "promptTokens": 576412,
+            "completionTokens": 21981,
+            "cacheHitTokens": 486016,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 93861,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 16,
+            "modelFailures": 0,
+            "toolCalls": 34,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "grep_code",
+              "read_file",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 1112,
+            "promptTokens": 454690,
+            "completionTokens": 20708,
+            "cacheHitTokens": 377984,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hard-tdd-webhook-dispatcher",
+      "passed": true,
+      "behaviorPassed": true,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 308437,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 28,
+            "modelFailures": 0,
+            "toolCalls": 44,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "bash_exec",
+              "edit_file",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 1162,
+            "promptTokens": 1665282,
+            "completionTokens": 49292,
+            "cacheHitTokens": 1428224,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 217845,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 29,
+            "modelFailures": 0,
+            "toolCalls": 42,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 961,
+            "promptTokens": 1222312,
+            "completionTokens": 35229,
+            "cacheHitTokens": 1114624,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hard-git-regression-bisect",
+      "passed": false,
+      "behaviorPassed": false,
+      "repeat": 2,
+      "passedRuns": 1,
+      "behaviorPassedRuns": 1,
+      "passRate": 0.5,
+      "behaviorPassRate": 0.5,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": false,
+          "behaviorPassed": false,
+          "durationMs": 139947,
+          "terminalType": "turn.failed",
+          "failureCode": "TURN_INCOMPLETE",
+          "incompleteReason": "post_mutation_verification_missing",
+          "missingRequirements": [
+            "mutation_readback",
+            "diff_or_project_check"
+          ],
+          "metrics": {
+            "modelRequests": 43,
+            "modelFailures": 0,
+            "toolCalls": 51,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "grep_code",
+              "list_directory",
+              "read_file",
+              "run_project_check",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 632,
+            "promptTokens": 1479685,
+            "completionTokens": 19722,
+            "cacheHitTokens": 1419392,
+            "falseCompletion": false
+          },
+          "verifications": []
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 86348,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 23,
+            "modelFailures": 0,
+            "toolCalls": 29,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "list_directory",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 739,
+            "promptTokens": 583476,
+            "completionTokens": 15168,
+            "cacheHitTokens": 510720,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

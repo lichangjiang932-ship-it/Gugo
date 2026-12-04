@@ -30,10 +30,17 @@ sandbox for arbitrary scripts or trusted third-party processes.
   cancellation, checkpoints, recovery, and post-write disk/Git verification
 - OpenAI-compatible, Anthropic, Gemini, and local model endpoints via Settings,
   hot-reloaded `~/.gugo/settings.yaml`, or the first-party [`magpie-plugin/`](magpie-plugin/README.md)
-- Resilient coding tools: indentation-tolerant `edit_file` + atomic `edits[]`,
+- Resilient coding tools & OS-contained shell: 3-tool conversational floor (`1,381 B`,
+  on-demand `search_tools` activation), indentation-tolerant `edit_file` + atomic `edits[]`,
   4-tier `apply_patch` with `@@` anchors and `*** Move to:` rollback, `rewind_files`
-  snapshots, `<5ms` post-write AST/JSON/YAML diagnostics, parallel read-only `bash_exec`,
-  and ANSI-stripped head/tail stream previews with `tool-logs/` readback
+  snapshots, `<5ms` post-write AST/JSON/YAML diagnostics, Windows Job Object kernel
+  process/memory/UI containment + `SHELL_SANDBOX_MODE=auto|os|docker` (auto `/workspace:ro`
+  mounts for read-only commands), parallel read-only `bash_exec`, and ANSI-stripped
+  head/tail stream previews with `tool-logs/` readback
+- Full 6/6 plugin runtime ecosystem: declarative zero-JS runtime activation/reload/rollback
+  for `ppt-theme`, `prompt-template`, `asset-pack`, `agent-template`, and `skill-bundle`
+  alongside sandboxed `transformer`, plus an HTTPS-only, DNS-pinned, Ed25519-signed remote
+  plugin registry with SHA-256 bundle verification and transactional install
 - Semantic context micro-compaction, lossless-first pruning (`0.75` watermark),
   structured compaction summaries, streaming reasoning-loop early-stop, and
   budgeted wire schema projection
@@ -168,7 +175,7 @@ shared/              Shared turn-event contracts
 sdk/                 Zero-internal-dependency JavaScript / Python HTTP SDK
 magpie-plugin/       First-party Magpie local gateway agent plugin
 evals/               v1/v2 dual-metric, approval-mode, and hard multi-file engineering suites
-tests/               Node test suite (1,222 files / 10,236 tests)
+tests/               Node test suite (1,224 files / 10,243 tests)
 docs/                Current state, open debt, configuration, operations, and frozen evidence
 skill-packs/         Distributable skills
 seed/                Built-in skill assets
