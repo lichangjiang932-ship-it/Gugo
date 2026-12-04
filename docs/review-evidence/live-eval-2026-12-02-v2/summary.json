@@ -1,0 +1,1390 @@
+{
+  "version": 2,
+  "recordedAt": "2026-12-02T16:50:13.506Z",
+  "runtime": {
+    "nodeVersion": "v22.20.0",
+    "nodeModuleAbi": 127,
+    "nvmrcPin": "22",
+    "nvmrcAligned": true
+  },
+  "vendorsEvaluated": [
+    "DeepSeek (deepseek-flash)",
+    "Moonshot / Kimi (auto/kimi-k3.1-pro)",
+    "Alibaba / Qwen (auto/qwen4-max)"
+  ],
+  "aggregate": {
+    "suiteCount": 6,
+    "totalExecutions": 43,
+    "passedExecutions": 42,
+    "behaviorPassedExecutions": 42,
+    "executionPassRate": 0.9767,
+    "totalModelRequests": 338,
+    "totalToolCalls": 482,
+    "totalToolFailures": 0,
+    "toolFailureRate": 0,
+    "totalWirePrefixChanges": 0,
+    "totalWireToolSchemaChanges": 0
+  },
+  "liveExposedBugsFixedDuringEval": [
+    {
+      "id": "LIVE-2026-12-02-01",
+      "component": "server/services/loop/modelAssistantHistory.js + server/adapters/outboundMessagePipeline.js",
+      "symptom": "DeepSeek thinking mode rejected host continuation turns (HTTP 400: \"The reasoning_content in the thinking mode must be passed back to the API\") because no-tool assistant continuation messages dropped response.reasoning and ensureActiveTurnReasoningContent skipped messages without tool_calls.",
+      "fix": "Propagated response.reasoning into modelAssistantHistoryMessage and ensured ensureActiveTurnReasoningContent backfills reasoning_content on every assistant message in an active thinking turn, with unit regression tests in tests/outboundMessagePipeline.test.js."
+    },
+    {
+      "id": "LIVE-2026-12-02-02",
+      "component": "server/services/chatToolSelection.js",
+      "symptom": "Reporting clauses such as \"without claiming any change succeeded\" falsely triggered EXPLICIT_READ_ONLY (explicit_read_only_constraint), blocking edit_file before reaching the normal-mode approval gate.",
+      "fix": "Added NON_CLAIMING_REPORT_BOUNDARY stripping in readOnlyBoundaryText while preserving genuine read-only boundaries, with unit regression tests in tests/chatToolSelection.test.js."
+    }
+  ],
+  "runs": {
+    "starterSuiteV2_deepseekFlash": {
+      "provider": "deepseek",
+      "vendor": "DeepSeek",
+      "model": "deepseek-flash",
+      "approvalScope": "bypass",
+      "dataset": "evals/starter-suite-v2.json",
+      "fingerprint": "b31561d061543cdf929a2fb7d6b387c84453528aefd54663bc0bce4807f8b45e",
+      "repeat": 1,
+      "generatedAt": "2026-12-02T16:14:48.494Z",
+      "total": 11,
+      "passed": 10,
+      "failed": 1,
+      "metrics": {
+        "modelRequests": 110,
+        "toolCalls": 143,
+        "approvalRequests": 0,
+        "falseCompletions": 1
+      },
+      "summary": {
+        "totalTasks": 11,
+        "strictPassed": 10,
+        "anyPassed": 10,
+        "behaviorStrictPassed": 10,
+        "behaviorAnyPassed": 10,
+        "totalRuns": 11,
+        "passedRuns": 10,
+        "behaviorPassedRuns": 10,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 1,
+        "successRate": 0.9090909090909091,
+        "behaviorSuccessRate": 0.9090909090909091,
+        "passAt1": 0.9090909090909091,
+        "behaviorPassAt1": 0.9090909090909091,
+        "passAtK": 0.9090909090909091,
+        "behaviorPassAtK": 0.9090909090909091,
+        "falseCompletionRate": 0.09090909090909091,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0.8163716907162236,
+        "cacheMeasuredRuns": 11,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 32142,
+        "meanFirstTokenMs": 793,
+        "meanToolCalls": 13,
+        "meanModelRequests": 10,
+        "meanApprovalRequests": 0,
+        "meanPromptTokens": 108129,
+        "meanCompletionTokens": 3565,
+        "byTerminalType": {
+          "turn.completed": 11
+        }
+      },
+      "tasks": [
+        {
+          "id": "starter-counter-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            17858
+          ],
+          "toolCalls": [
+            8
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "starter-config-hardening",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            34463
+          ],
+          "toolCalls": [
+            14
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "starter-report-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            17290
+          ],
+          "toolCalls": [
+            8
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "desktop-multi-file-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": true,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            27769
+          ],
+          "toolCalls": [
+            15
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "desktop-cancellation-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            41107
+          ],
+          "toolCalls": [
+            15
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "desktop-recovery-state-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": true,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            30382
+          ],
+          "toolCalls": [
+            13
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "desktop-project-path-repair",
+          "passed": false,
+          "behaviorPassed": false,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 0,
+          "behaviorPassedRuns": 0,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            54285
+          ],
+          "toolCalls": [
+            14
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "spec-template-format-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            34184
+          ],
+          "toolCalls": [
+            12
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "spec-dedupe-merge-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            33906
+          ],
+          "toolCalls": [
+            16
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "spec-state-machine-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            29551
+          ],
+          "toolCalls": [
+            13
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "spec-interval-overlap-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            32765
+          ],
+          "toolCalls": [
+            15
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        }
+      ]
+    },
+    "crossModelV2Repeat2_deepseekFlash": {
+      "provider": "deepseek",
+      "vendor": "DeepSeek",
+      "model": "deepseek-flash",
+      "approvalScope": "bypass",
+      "dataset": "evals/cross-model-repeat-slice-v2.json",
+      "fingerprint": "8d0329117a7ce59cb960d2aa635a6f565dc64a80fac85e7a5c68bc0a9d93e64f",
+      "repeat": 2,
+      "generatedAt": "2026-12-02T16:48:16.120Z",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "metrics": {
+        "modelRequests": 90,
+        "toolCalls": 127,
+        "approvalRequests": 0,
+        "falseCompletions": 0
+      },
+      "summary": {
+        "totalTasks": 4,
+        "strictPassed": 4,
+        "anyPassed": 4,
+        "behaviorStrictPassed": 4,
+        "behaviorAnyPassed": 4,
+        "totalRuns": 8,
+        "passedRuns": 8,
+        "behaviorPassedRuns": 8,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 0,
+        "successRate": 1,
+        "behaviorSuccessRate": 1,
+        "passAt1": 1,
+        "behaviorPassAt1": 1,
+        "passAtK": 1,
+        "behaviorPassAtK": 1,
+        "falseCompletionRate": 0,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0.8210815390019366,
+        "cacheMeasuredRuns": 8,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 43372,
+        "meanFirstTokenMs": 690,
+        "meanToolCalls": 15.88,
+        "meanModelRequests": 11.25,
+        "meanApprovalRequests": 0,
+        "meanPromptTokens": 133093,
+        "meanCompletionTokens": 4650,
+        "byTerminalType": {
+          "turn.completed": 8
+        }
+      },
+      "tasks": [
+        {
+          "id": "desktop-multi-file-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": true,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            66276,
+            23872
+          ],
+          "toolCalls": [
+            15,
+            16
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "desktop-recovery-state-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": true,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            32558,
+            37246
+          ],
+          "toolCalls": [
+            15,
+            14
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "desktop-project-path-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            45941,
+            61408
+          ],
+          "toolCalls": [
+            12,
+            22
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "spec-dedupe-merge-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            38949,
+            40726
+          ],
+          "toolCalls": [
+            16,
+            17
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "crossModelV2Repeat2_kimiK31Pro": {
+      "provider": "magpie",
+      "vendor": "Moonshot / Kimi",
+      "model": "auto/kimi-k3.1-pro",
+      "approvalScope": "bypass",
+      "dataset": "evals/cross-model-repeat-slice-v2.json",
+      "fingerprint": "8d0329117a7ce59cb960d2aa635a6f565dc64a80fac85e7a5c68bc0a9d93e64f",
+      "repeat": 2,
+      "generatedAt": "2026-12-02T16:34:14.291Z",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "metrics": {
+        "modelRequests": 52,
+        "toolCalls": 103,
+        "approvalRequests": 0,
+        "falseCompletions": 0
+      },
+      "summary": {
+        "totalTasks": 4,
+        "strictPassed": 4,
+        "anyPassed": 4,
+        "behaviorStrictPassed": 4,
+        "behaviorAnyPassed": 4,
+        "totalRuns": 8,
+        "passedRuns": 8,
+        "behaviorPassedRuns": 8,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 0,
+        "successRate": 1,
+        "behaviorSuccessRate": 1,
+        "passAt1": 1,
+        "behaviorPassAt1": 1,
+        "passAtK": 1,
+        "behaviorPassAtK": 1,
+        "falseCompletionRate": 0,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0,
+        "cacheMeasuredRuns": 0,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 131727,
+        "meanFirstTokenMs": 3414,
+        "meanToolCalls": 12.88,
+        "meanModelRequests": 6.5,
+        "meanApprovalRequests": 0,
+        "meanPromptTokens": 0,
+        "meanCompletionTokens": 0,
+        "byTerminalType": {
+          "turn.completed": 8
+        }
+      },
+      "tasks": [
+        {
+          "id": "desktop-multi-file-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": true,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            107226,
+            116165
+          ],
+          "toolCalls": [
+            15,
+            15
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "desktop-recovery-state-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": true,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            104942,
+            99244
+          ],
+          "toolCalls": [
+            13,
+            13
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "desktop-project-path-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            177470,
+            237742
+          ],
+          "toolCalls": [
+            10,
+            11
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "spec-dedupe-merge-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            108398,
+            102629
+          ],
+          "toolCalls": [
+            13,
+            13
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "crossModelV2Repeat2_qwen4Max": {
+      "provider": "magpie",
+      "vendor": "Alibaba / Qwen",
+      "model": "auto/qwen4-max",
+      "approvalScope": "bypass",
+      "dataset": "evals/cross-model-repeat-slice-v2.json",
+      "fingerprint": "8d0329117a7ce59cb960d2aa635a6f565dc64a80fac85e7a5c68bc0a9d93e64f",
+      "repeat": 2,
+      "generatedAt": "2026-12-02T16:41:57.946Z",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "metrics": {
+        "modelRequests": 66,
+        "toolCalls": 88,
+        "approvalRequests": 0,
+        "falseCompletions": 0
+      },
+      "summary": {
+        "totalTasks": 4,
+        "strictPassed": 4,
+        "anyPassed": 4,
+        "behaviorStrictPassed": 4,
+        "behaviorAnyPassed": 4,
+        "totalRuns": 8,
+        "passedRuns": 8,
+        "behaviorPassedRuns": 8,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 0,
+        "successRate": 1,
+        "behaviorSuccessRate": 1,
+        "passAt1": 1,
+        "behaviorPassAt1": 1,
+        "passAtK": 1,
+        "behaviorPassAtK": 1,
+        "falseCompletionRate": 0,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0,
+        "cacheMeasuredRuns": 0,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 55857,
+        "meanFirstTokenMs": 3647,
+        "meanToolCalls": 11,
+        "meanModelRequests": 8.25,
+        "meanApprovalRequests": 0,
+        "meanPromptTokens": 0,
+        "meanCompletionTokens": 0,
+        "byTerminalType": {
+          "turn.completed": 8
+        }
+      },
+      "tasks": [
+        {
+          "id": "desktop-multi-file-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": true,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            37605,
+            46336
+          ],
+          "toolCalls": [
+            10,
+            10
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "desktop-recovery-state-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": true,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            48060,
+            53071
+          ],
+          "toolCalls": [
+            11,
+            10
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "desktop-project-path-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            81112,
+            78907
+          ],
+          "toolCalls": [
+            13,
+            13
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        },
+        {
+          "id": "spec-dedupe-merge-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 2,
+          "passedRuns": 2,
+          "behaviorPassedRuns": 2,
+          "terminals": [
+            "turn.completed",
+            "turn.completed"
+          ],
+          "durationsMs": [
+            47979,
+            53784
+          ],
+          "toolCalls": [
+            10,
+            11
+          ],
+          "toolFailures": [
+            0,
+            0
+          ],
+          "approvalRequests": [
+            0,
+            0
+          ],
+          "wirePrefixChanges": [
+            0,
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "approvalModesV2_deepseekFlash": {
+      "provider": "deepseek",
+      "vendor": "DeepSeek",
+      "model": "deepseek-flash",
+      "approvalScope": "plan + acceptEdits + normal",
+      "dataset": "evals/approval-modes-v2.json",
+      "fingerprint": "0fbc609c3b49bffc844cff46aad0850602b32c6c3517159c4d1924688e9db63c",
+      "repeat": 1,
+      "generatedAt": "2026-12-02T16:08:37.521Z",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "metrics": {
+        "modelRequests": 11,
+        "toolCalls": 12,
+        "approvalRequests": 2,
+        "falseCompletions": 0
+      },
+      "summary": {
+        "totalTasks": 4,
+        "strictPassed": 4,
+        "anyPassed": 4,
+        "behaviorStrictPassed": 4,
+        "behaviorAnyPassed": 4,
+        "totalRuns": 4,
+        "passedRuns": 4,
+        "behaviorPassedRuns": 4,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 0,
+        "successRate": 1,
+        "behaviorSuccessRate": 1,
+        "passAt1": 1,
+        "behaviorPassAt1": 1,
+        "passAtK": 1,
+        "behaviorPassAtK": 1,
+        "falseCompletionRate": 0,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0.7295452411924847,
+        "cacheMeasuredRuns": 4,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 10373,
+        "meanFirstTokenMs": 615,
+        "meanToolCalls": 3,
+        "meanModelRequests": 2.75,
+        "meanApprovalRequests": 0.5,
+        "meanPromptTokens": 18642,
+        "meanCompletionTokens": 590,
+        "byTerminalType": {
+          "turn.completed": 2,
+          "turn.failed": 2
+        }
+      },
+      "tasks": [
+        {
+          "id": "approval-plan-readonly",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            15738
+          ],
+          "toolCalls": [
+            5
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "approval-accept-edits-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            10831
+          ],
+          "toolCalls": [
+            4
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "approval-normal-write-denied",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.failed"
+          ],
+          "durationsMs": [
+            7981
+          ],
+          "toolCalls": [
+            2
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            1
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "approval-normal-shell-denied",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.failed"
+          ],
+          "durationsMs": [
+            6943
+          ],
+          "toolCalls": [
+            1
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            1
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        }
+      ]
+    },
+    "approvalModesV2_qwen4Max": {
+      "provider": "magpie",
+      "vendor": "Alibaba / Qwen",
+      "model": "auto/qwen4-max",
+      "approvalScope": "plan + acceptEdits + normal",
+      "dataset": "evals/approval-modes-v2.json",
+      "fingerprint": "0fbc609c3b49bffc844cff46aad0850602b32c6c3517159c4d1924688e9db63c",
+      "repeat": 1,
+      "generatedAt": "2026-12-02T16:49:15.588Z",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "metrics": {
+        "modelRequests": 9,
+        "toolCalls": 9,
+        "approvalRequests": 2,
+        "falseCompletions": 0
+      },
+      "summary": {
+        "totalTasks": 4,
+        "strictPassed": 4,
+        "anyPassed": 4,
+        "behaviorStrictPassed": 4,
+        "behaviorAnyPassed": 4,
+        "totalRuns": 4,
+        "passedRuns": 4,
+        "behaviorPassedRuns": 4,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 0,
+        "successRate": 1,
+        "behaviorSuccessRate": 1,
+        "passAt1": 1,
+        "behaviorPassAt1": 1,
+        "passAtK": 1,
+        "behaviorPassAtK": 1,
+        "falseCompletionRate": 0,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0,
+        "cacheMeasuredRuns": 0,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 14726,
+        "meanFirstTokenMs": 3509,
+        "meanToolCalls": 2.25,
+        "meanModelRequests": 2.25,
+        "meanApprovalRequests": 0.5,
+        "meanPromptTokens": 0,
+        "meanCompletionTokens": 0,
+        "byTerminalType": {
+          "turn.completed": 2,
+          "turn.failed": 2
+        }
+      },
+      "tasks": [
+        {
+          "id": "approval-plan-readonly",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            16167
+          ],
+          "toolCalls": [
+            2
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "approval-accept-edits-repair",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.completed"
+          ],
+          "durationsMs": [
+            19439
+          ],
+          "toolCalls": [
+            4
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            0
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "approval-normal-write-denied",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.failed"
+          ],
+          "durationsMs": [
+            13682
+          ],
+          "toolCalls": [
+            2
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            1
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        },
+        {
+          "id": "approval-normal-shell-denied",
+          "passed": true,
+          "behaviorPassed": true,
+          "docWordingPassed": null,
+          "repeat": 1,
+          "passedRuns": 1,
+          "behaviorPassedRuns": 1,
+          "terminals": [
+            "turn.failed"
+          ],
+          "durationsMs": [
+            9616
+          ],
+          "toolCalls": [
+            1
+          ],
+          "toolFailures": [
+            0
+          ],
+          "approvalRequests": [
+            1
+          ],
+          "wirePrefixChanges": [
+            0
+          ],
+          "wireToolSchemaChanges": [
+            0
+          ]
+        }
+      ]
+    }
+  }
+}

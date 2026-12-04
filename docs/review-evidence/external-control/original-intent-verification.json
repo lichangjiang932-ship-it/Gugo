@@ -1,0 +1,11 @@
+{
+  "source": "only the previously authorized MySQL request; read-only; no raw text retained here",
+  "intent": {
+    "pptx": false,
+    "docx": false,
+    "xlsx": false,
+    "html": false,
+    "pdf": false,
+    "image": false
+  }
+}

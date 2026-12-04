@@ -1,0 +1,158 @@
+{
+  "kind": "external-execution-and-windows-desktop-mcp",
+  "baseline": {
+    "commit": "9c788643703065a9a9862820bbc9bbcba23931a4",
+    "previousFrozenFilesVerified": 4274,
+    "localOnly": true,
+    "pushed": false
+  },
+  "full": {
+    "testFiles": 1205,
+    "exitCode": 0,
+    "seconds": 2678.519,
+    "hashesUnchanged": true,
+    "frozenFiles": 4278,
+    "testConcurrency": 1,
+    "isolatedConcurrency": 1,
+    "manifest": "frozen-source.json",
+    "scope": "tracked source/config/resources plus task source additions; docs/agent/private runtime data and unrelated untracked screenshots excluded"
+  },
+  "nonfinal": {
+    "location": "local temp nonfinal-before-ledger/",
+    "reason": "intentionally stopped to remove MCP image bytes from durable replay outcomes",
+    "exitCode": 1,
+    "seconds": 936.624,
+    "hashesUnchanged": true,
+    "completeSuite": false
+  },
+  "targeted": {
+    "files": 23,
+    "tests": 343
+  },
+  "offline": {
+    "tests": 71,
+    "realProvider": false
+  },
+  "intent": {
+    "sqlViewNoLongerImage": true,
+    "originalAuthorizedRequestReadonlyRecheck": "original-intent-verification.json",
+    "preFixMinimalProbe": "classification-probe.json",
+    "visualPositiveCasesPreserved": true
+  },
+  "outcomes": {
+    "trustedInitialFailureUsesPrivateProof": true,
+    "ledgerInitialRefusalStatus": "failed",
+    "ledgerInitialRefusalCode": "IMAGE_REQUEST_NOT_SENT",
+    "redirectAfterResponseStillUnknown": true,
+    "generatedButDownloadFailureStillUnknown": true,
+    "resetStillUnknown": true,
+    "missingProviderPreflightKnownFailure": true,
+    "preSendCancellationDoesNotFetch": true,
+    "doesNotReplayUnknownEffects": true
+  },
+  "desktop": {
+    "optionalPreset": "windows-desktop",
+    "package": "windows-mcp==0.8.8",
+    "python": "3.14",
+    "publisher": "CursorTouch",
+    "license": "MIT",
+    "sourceRevision": "479bc7f6a5934190477163d98b994db8f9d76b54",
+    "transport": "stdio",
+    "telemetry": false,
+    "autoApprove": [],
+    "explicitInstallationConsent": true,
+    "realDriverInstalled": false,
+    "realDesktopOperated": false,
+    "toolWhitelistIsNotOsSandbox": true,
+    "requiresUserPrerequisitesAndConfirmation": true
+  },
+  "mcpMedia": {
+    "realIsolatedTransportDispatcherTest": true,
+    "ownerIsolation": true,
+    "denialDoesNotExecute": true,
+    "nextRequestReceivesImages": true,
+    "maxImages": 4,
+    "maxTotalDecodedBytes": 10485760,
+    "durableConversationsCheckpointsEventsAndReplayLedgerCompact": true
+  },
+  "launch": {
+    "launcherRunningDoesNotCompleteTarget": true,
+    "checkpointedWindowVerificationDebt": true,
+    "windowTitleMatchingIsNotProcessIdentityProof": true,
+    "universalGoalAcceptanceStillOpen": true
+  },
+  "native": {
+    "evidence": "native-worker-smoke.json",
+    "windowsPowerShellWorkerReady": true,
+    "ownedChildBoundAndTerminated": true,
+    "electronInstalledPackageValidated": false
+  },
+  "ui": {
+    "evidence": "ui-verification.json",
+    "cases": 12,
+    "languages": [
+      "zh",
+      "en"
+    ],
+    "themes": [
+      "light",
+      "dark",
+      "white"
+    ],
+    "widths": [
+      1440,
+      390
+    ],
+    "nativeConsentDialogs": 3,
+    "cancelledConsentMcpPosts": 0,
+    "configuredNotConnectedIsNotReady": true,
+    "falseConnectionRemainsDisabled": true,
+    "frontendOnly": true,
+    "isolatedBrowserProfile": true,
+    "realBackend": false
+  },
+  "gates": [
+    "lint zero warnings",
+    "function complexity unchanged limits",
+    "typecheck: all 18 invalid fixtures rejected",
+    "debt",
+    "bilingual shape/keys",
+    "dependencies",
+    "production package licenses",
+    "dotenv-disabled isolated Web build",
+    "git diff --check",
+    "documentation checks"
+  ],
+  "privacy": {
+    "authorizedConversationScope": "only previously requested MySQL and Workbench turns",
+    "databaseReadonly": true,
+    "rawConversationNotCommitted": true,
+    "ownedRawTranscriptTempDumpsRemoved": true,
+    "realModelConfigOrCredentialsNotRead": true,
+    "mysqlDatabaseUnchanged": true,
+    "existingAuditHistoryNotErased": true,
+    "newReceiptsOnlyNoHistoryMigration": true
+  },
+  "shortcut": {
+    "path": "D:/DeskBox/应用与快捷方式/Gugo 0.11.75 安装程序.lnk",
+    "type": "installer, not installed-app launcher",
+    "targetExistsRechecked": true,
+    "executed": false,
+    "installerContainsNewFixes": false
+  },
+  "protectedLayoutUnchanged": true,
+  "ownedUiServicesStopped": true,
+  "delivery": {
+    "newFixesCommitted": false,
+    "pushed": false,
+    "packaged": false,
+    "installed": false
+  },
+  "limits": [
+    "No real Windows-MCP driver, external application interaction, or MySQL writes were performed",
+    "No real model quality or native Electron installation acceptance",
+    "Optional driver and screenshots require explicit user consent; no OS window sandbox claim",
+    "Installed 0.11.75 does not automatically include source edits",
+    "Existing unknown recovery records remain unchanged"
+  ]
+}

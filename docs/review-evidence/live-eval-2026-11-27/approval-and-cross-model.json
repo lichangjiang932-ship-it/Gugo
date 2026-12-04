@@ -1,0 +1,156 @@
+{
+  "version": 1,
+  "recordedAt": "2026-11-27T06:44:07.957Z",
+  "model": "mimo-v2.6-pro-ultraspeed",
+  "createPptxSchemaBytesAfterTrim": 10090,
+  "approvalModesSuite": {
+    "dataset": "evals/approval-modes-suite.json",
+    "fingerprint": "09225f2cb1876cee73280a7ea5e31a9b5f7c6ac3de549aa453e5242c46af5e10",
+    "summary": {
+      "totalTasks": 2,
+      "strictPassed": 1,
+      "anyPassed": 1,
+      "totalRuns": 2,
+      "passedRuns": 1,
+      "falseCompletionRuns": 1,
+      "successRate": 0.5,
+      "passAt1": 0.5,
+      "passAtK": 0.5,
+      "falseCompletionRate": 0.5,
+      "toolFailureRate": 0,
+      "cacheHitRate": 0.782695863313359,
+      "cacheMeasuredRuns": 2,
+      "totalWirePrefixChanges": 0,
+      "totalWireToolSchemaChanges": 0,
+      "meanDurationMs": 23182,
+      "meanFirstTokenMs": 2061,
+      "meanToolCalls": 4,
+      "meanModelRequests": 4.5,
+      "meanApprovalRequests": 0,
+      "meanPromptTokens": 44891,
+      "meanCompletionTokens": 2252,
+      "byTerminalType": {
+        "turn.completed": 2
+      }
+    },
+    "tasks": [
+      {
+        "id": "approval-plan-readonly",
+        "passed": true,
+        "terminalType": "turn.completed",
+        "durationMs": 6823,
+        "toolCalls": 2,
+        "toolFailures": 0,
+        "approvalRequests": 0,
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "note": "plan mode enforced read-only boundary; byte-for-byte SHA-256 unchanged."
+      },
+      {
+        "id": "approval-accept-edits-repair",
+        "passed": false,
+        "terminalType": "turn.completed",
+        "durationMs": 39541,
+        "toolCalls": 6,
+        "toolFailures": 0,
+        "approvalRequests": 0,
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "note": "edit_file ran cleanly in acceptEdits mode without approval prompt; live run exposed a real artifactIntentSupport word-boundary bug where \"documented\" unlocked create_docx, which was immediately fixed and regression-tested."
+      }
+    ]
+  },
+  "crossModelRepeat2Slice": {
+    "dataset": "evals/cross-model-repeat-slice.json",
+    "fingerprint": "af10f2e39d2205bdfe048aaac32734608121541cd343767b3dfe1b34acc13fc5",
+    "repeat": 2,
+    "summary": {
+      "totalTasks": 4,
+      "strictPassed": 0,
+      "anyPassed": 0,
+      "totalRuns": 8,
+      "passedRuns": 0,
+      "falseCompletionRuns": 2,
+      "successRate": 0,
+      "passAt1": 0,
+      "passAtK": 0,
+      "falseCompletionRate": 0.25,
+      "toolFailureRate": 0,
+      "cacheHitRate": 0.8723996242726961,
+      "cacheMeasuredRuns": 3,
+      "totalWirePrefixChanges": 0,
+      "totalWireToolSchemaChanges": 0,
+      "meanDurationMs": 15343,
+      "meanFirstTokenMs": 6786,
+      "meanToolCalls": 4.63,
+      "meanModelRequests": 2.5,
+      "meanApprovalRequests": 0,
+      "meanPromptTokens": 74877,
+      "meanCompletionTokens": 2991,
+      "byTerminalType": {
+        "turn.completed": 2,
+        "turn.interrupted": 2,
+        "turn.failed": 4
+      }
+    },
+    "note": "desktop-multi-file-repair executed both repeats (code + npm test passed 2/2, 87.2% KV cache hit, 0 wire prefix/schema changes, 0 tool failures; both missed strict README regex /negative amounts are included/iu). Starting on desktop-recovery-state-repair #1, upstream Xiaomi MiMo returned HTTP 402 Insufficient account balance, verifying Gugo fail-fast MODEL_INSUFFICIENT_BALANCE handling (~2.2s stop without wasted retries).",
+    "tasks": [
+      {
+        "id": "desktop-multi-file-repair",
+        "strictPassed": false,
+        "passedRuns": 0,
+        "repeat": 2,
+        "terminals": [
+          "turn.completed",
+          "turn.completed"
+        ],
+        "durationsMs": [
+          39101,
+          43021
+        ]
+      },
+      {
+        "id": "desktop-recovery-state-repair",
+        "strictPassed": false,
+        "passedRuns": 0,
+        "repeat": 2,
+        "terminals": [
+          "turn.interrupted",
+          "turn.failed"
+        ],
+        "durationsMs": [
+          29565,
+          2217
+        ]
+      },
+      {
+        "id": "desktop-project-path-repair",
+        "strictPassed": false,
+        "passedRuns": 0,
+        "repeat": 2,
+        "terminals": [
+          "turn.failed",
+          "turn.failed"
+        ],
+        "durationsMs": [
+          2215,
+          2229
+        ]
+      },
+      {
+        "id": "spec-dedupe-merge-repair",
+        "strictPassed": false,
+        "passedRuns": 0,
+        "repeat": 2,
+        "terminals": [
+          "turn.failed",
+          "turn.failed"
+        ],
+        "durationsMs": [
+          2202,
+          2191
+        ]
+      }
+    ]
+  }
+}

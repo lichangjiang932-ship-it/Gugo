@@ -1,0 +1,203 @@
+{
+  "kind": "hardening-2026-11-27-frozen-snapshot",
+  "generatedAt": "2026-12-04T08:48:49.384Z",
+  "runtime": {
+    "nodeVersion": "v22.20.0",
+    "nodeModuleAbi": 127,
+    "nvmrcPin": "22",
+    "nvmrcAligned": true,
+    "note": "Unified on .nvmrc Node 22 LTS (v22.20.0, ABI 127), matching CI primary lane (.github/workflows/ci.yml) and node_modules/better-sqlite3.",
+    "priorNode24CompatRun": {
+      "nodeVersion": "v24.22.1",
+      "nodeModuleAbi": 137,
+      "testFiles": 1216,
+      "passedTests": 10212,
+      "failedTests": 0,
+      "aggregateSha256": "caa6a3a084aaf07d72fe6952fa28a7d624989cc9d1eb4f4d0d022939887f9753"
+    }
+  },
+  "baseline": {
+    "branch": "feat/loop-light-policy-optimization",
+    "headCommit": "6bc08ae131a6b93716672011ac27238d6d515c23",
+    "codeCommitted": true,
+    "uncommittedSourceEntriesAtVerification": 0,
+    "uncommittedDocsEntriesAtVerification": 13,
+    "committed": true,
+    "pushed": false
+  },
+  "frozenSource": {
+    "manifest": "frozen-source.json",
+    "fileCount": 3468,
+    "aggregateSha256Before": "84b82996a4eef719d445c17bf80ee9879eacc894b5572bd07958a730dcd7e233",
+    "aggregateSha256After": "84b82996a4eef719d445c17bf80ee9879eacc894b5572bd07958a730dcd7e233",
+    "hashesUnchanged": true,
+    "changedDuringRun": [],
+    "scope": "server/, src/, shared/, scripts/, evals/, tests/, bin/, desktop/, sdk/ plus root .nvmrc/package/tsconfig/vite/eslint configs; excludes docs/, output/, dist/, server-data/, node_modules/"
+  },
+  "suites": {
+    "fullSerialAllTestFiles": {
+      "executedInThisReceipt": true,
+      "testFiles": 1222,
+      "passedTests": 10236,
+      "failedTests": 0,
+      "exitCode": 0,
+      "durationMs": 813720,
+      "windowsIsolatedConcurrencyDefault": 1,
+      "nativeCrashRetriesObserved": 0
+    },
+    "offline": {
+      "passedTests": 71,
+      "failedTests": 0,
+      "exitCode": 0,
+      "durationMs": 72473,
+      "realProvider": false,
+      "networkGuardActiveInEveryWorker": true,
+      "blockedNetworkAttempts": 0
+    },
+    "debtCheck": {
+      "passedTests": 13,
+      "failedTests": 0,
+      "exitCode": 0
+    },
+    "evalDocs": {
+      "summary": "12/12 (100%)",
+      "exitCode": 0
+    }
+  },
+  "gates": [
+    {
+      "name": "lint",
+      "exitCode": 0,
+      "durationMs": 37610
+    },
+    {
+      "name": "audit:functions",
+      "exitCode": 0,
+      "durationMs": 1664
+    },
+    {
+      "name": "audit:prod",
+      "exitCode": 0,
+      "durationMs": 5211
+    },
+    {
+      "name": "licenses",
+      "exitCode": 0,
+      "durationMs": 1161
+    },
+    {
+      "name": "deps:check",
+      "exitCode": 0,
+      "durationMs": 488
+    },
+    {
+      "name": "typecheck",
+      "exitCode": 0,
+      "durationMs": 3645
+    },
+    {
+      "name": "debt:check",
+      "exitCode": 0,
+      "durationMs": 975,
+      "pass": 13,
+      "fail": 0
+    },
+    {
+      "name": "i18n:keys",
+      "exitCode": 0,
+      "durationMs": 434
+    },
+    {
+      "name": "i18n:check",
+      "exitCode": 0,
+      "durationMs": 479,
+      "pass": 23,
+      "fail": 0
+    },
+    {
+      "name": "benchmark:checkpoint",
+      "exitCode": 0,
+      "durationMs": 9123
+    },
+    {
+      "name": "benchmark:search",
+      "exitCode": 0,
+      "durationMs": 1006
+    },
+    {
+      "name": "eval:docs",
+      "exitCode": 0,
+      "durationMs": 7908
+    },
+    {
+      "name": "eval:offline",
+      "exitCode": 0,
+      "durationMs": 72473,
+      "testFiles": 1,
+      "pass": 71,
+      "fail": 0
+    },
+    {
+      "name": "build",
+      "exitCode": 0,
+      "durationMs": 5998
+    },
+    {
+      "name": "full-test-suite",
+      "exitCode": 0,
+      "durationMs": 813720,
+      "testFiles": 1222,
+      "pass": 10236,
+      "fail": 0
+    }
+  ],
+  "auditFunctionsComplexViolations": 0,
+  "wirePptxProjection": {
+    "canonicalBytes": 10090,
+    "wireAuthoringBytes": 6146,
+    "wireRepairBytes": 7202,
+    "perToolWireMaxBytesDefault": 4096,
+    "preservesAdditionalPropertiesAndPattern": true,
+    "onDemandRepairExpansionOnPreflightReceipt": true
+  },
+  "liveProviderStatus": {
+    "latestV2MultiVendorSummary": "../live-eval-2026-12-02-v2/summary.json",
+    "starterSuiteV2Repeat2Summary": "../live-eval-2026-12-04-v2-repeat2/summary.json",
+    "starterSuiteV2LiveBaselineMeasured": true,
+    "starterSuiteV2DeepSeekFlash": "10/11 strict (90.9%), 10/11 behavior (90.9%), 0 doc-wording-only failures, 81.6% KV cache hit, 0/143 tool failures, 0 wire drift",
+    "starterSuiteV2Repeat2DeepSeekFlash": "10/11 strict 2/2 (20/22 runs, pass@1=0.909, pass@2=0.909, 0 doc-wording-only failures, 82.0% KV cache hit, 0/279 tool failures, 0/228 wire drift)",
+    "crossModelV2Repeat2Matrix": {
+      "deepseekFlash": "4/4 strict (8/8 runs, 100%, 82.1% cache hit)",
+      "kimiK31Pro": "4/4 strict (8/8 runs, 100%)",
+      "qwen4Max": "4/4 strict (8/8 runs, 100%)"
+    },
+    "approvalModesV2NonBypass": {
+      "deepseekFlash": "4/4 (plan, acceptEdits, normal write-deny, normal shell-deny)",
+      "qwen4Max": "4/4 (plan, acceptEdits, normal write-deny, normal shell-deny)"
+    },
+    "totalLiveExecutions": 77,
+    "passedLiveExecutions": 74,
+    "totalLiveToolFailures": 0,
+    "totalLiveWireDrift": 0,
+    "hardEngineeringSuiteV1Summary": "../live-eval-2026-12-03-hard/summary.json",
+    "hardEngineeringSuiteV1Matrix": {
+      "datasetFingerprint": "d45fbfe0323f2058a6c06f071896714a259a13b167381e2ac91b3c71de74ed1b",
+      "deepseekFlash": "4/4 (100%, 88.82% cache hit, 0/131 tool failures, 0 false completions)",
+      "qwen4Max": "4/4 (100%, 0/96 tool failures, 0 false completions)",
+      "kimiK31Pro": "4/4 (100%, 0/106 tool failures, 0 false completions)",
+      "totalHardRuns": "12/12 (100%, 0/333 tool failures, 0 wire drift)"
+    }
+  },
+  "changesVerifiedInThisBatch": [
+    "Upgrade 1 (Edit/Patch Ergonomics & Instant Diagnostics): added <5ms zero-shell post-write AST/JSON/YAML diagnostics (postWriteDiagnostics.js), Codex-grade 4-tier unambiguous hunk matcher + @@ anchor seeking + *** Move to rename + per-file sha256/changedPaths (applyPatchMatching.js, applyPatch.js), indentation/trailing-whitespace edit_file fallback + atomic edits[] multi-edit (fsEditHelpers.js, fsFileTools.js), and rewind_files snapshot coverage for patch_file/apply_patch",
+    "Upgrade 2 (Shell Parallelism & Output Truncation): enabled parallel executionMode for read-only bash_exec while preserving strict exclusive approval boundaries on run_command (toolSchemaMetadata.js), scoped read-only access to APP_DATA_DIR/tool-logs and background-logs (localFileAccessAuthorization.js), ANSI-stripped per-stream 20%-head/80%-tail JSON previews (toolCallResults.js), and preserved fullOutputPath + both stdoutTail & stderrTail on failed shell compaction (contextCompactionMetrics.js)",
+    "Upgrade 3 (Context Micro-Compaction & Structured Compaction State): added semantic supersession collapsing for stale file reads and repeated shell/query runs (contextMicroCompaction.js), lowered rolling pruning watermark to 0.75 with lossless superseded-only overflow avoidance (contextCompactionExecution.js), and upgraded compaction summaries to separate modified vs inspected files, preserve failed diagnostics, manage_todos checklist, and active verification debt (compactionStateSummary.js)",
+    "Upgrade 4 (Subagent Capability, Write Safety & Worktree Isolation): added read-only git_status/git_diff/git_log/git_blame to explore/plan subagents (subagentRuntimePolicy.js), retained read-only Agent on light-mode read-only turns (chatToolSelection.js), serialized concurrent shared-workspace general writers while parallelizing explore/plan and worktree-isolated tasks (subagentBatchRuntime.js), and added max_turns + detached git worktree isolation with diff capture and cleanup (subagentWorktreeIsolation.js)",
+    "Upgrade 5 (Memory Precision, Project Rules & Turn-0 Snapshot): fixed buildMemorySystemBlock to render freshness warning labels on headings (memoryPromptRendering.js), added EN/ZH stopword filtering (memoryRelevance.js) and project memory workspace scoping (memoryTools.js, memoryContextService.js), enabled trusted scoped project instructions without WORKSPACE_FS_ENABLED plus .claude/CLAUDE.md and .claude/.gugo/rules/*.md (workspaceInstructions.js), and added compact cache-stable Turn-0 # Project Snapshot (projectSnapshotPrompt.js)",
+    "Upgrade 6 (Hard Multi-File Live Benchmark & Live-Exposed Harness Fixes): built 4-task 10-14 file symptom-only hard-engineering-suite with 6-commit git bisection setupScript and hidden adversarial verifiers (12/12 PASS across DeepSeek Flash, Qwen4-Max, Kimi K3.1 Pro, 0/333 tool failures, 88.82% DeepSeek cache hit); raised healthy execution reasoning ceiling from 24k to 64k (turnEngineHost.js, keeping <4k repetition early stop) and light-mode taskVerificationRepair failure cap from 3 to 6 (keeping guided mode at 3)"
+  ],
+  "limits": [
+    "11 open canonical debts remain transparently tracked in docs/DEBT.md (down from 12 after closing DEBT-SEARCH-001).",
+    "desktop-project-path-repair in starter-suite-v2 (0/2 on repeat=2 DeepSeek Flash vs 6/6 across DeepSeek/Kimi/Qwen in cross-model-repeat-slice-v2) fails only at evals/verifiers/project-path-repair.mjs:8 when a model chooses a stricter relative-only policy for in-project absolute targets because the prompt/README leaves that edge case unspecified; dataset and verifier were intentionally left unmodified."
+  ]
+}

@@ -1,0 +1,604 @@
+{
+  "kind": "live-eval-hard-engineering-suite-v1",
+  "generatedAt": "2026-12-03T11:13:09.817Z",
+  "nodeVersion": "v22.20.0",
+  "nodeModuleAbi": 127,
+  "dataset": "evals/hard-engineering-suite.json",
+  "datasetFingerprint": "d45fbfe0323f2058a6c06f071896714a259a13b167381e2ac91b3c71de74ed1b",
+  "singleFrozenFingerprintAcrossAllVendors": true,
+  "totals": {
+    "vendors": 3,
+    "tasksPerVendor": 4,
+    "totalRuns": 12,
+    "passedRuns": 12,
+    "successRate": 1,
+    "totalToolCalls": 333,
+    "totalToolFailures": 0,
+    "toolFailureRate": 0,
+    "falseCompletions": 0,
+    "wireDriftEvents": 0
+  },
+  "harnessFixesExposedByThisBenchmark": [
+    "Raised MODEL_EXECUTION_REASONING_MAX_CHARS default in turnEngineHost.js from 24000 to 64000 after healthy multi-file TDD reasoning on deepseek-flash was prematurely aborted at 23,995 chars (while createReasoningLoopDetector continues aborting genuine repetition loops in <4k chars).",
+    "Raised light-mode taskVerificationRepair maxFailures from 3 to 6 (keeping guided mode at 3 for REPAIR-02 contract) after healthy multi-file TDD script/import fix cycles tripped TASK_VERIFICATION_REPAIR_EXHAUSTED on the 3rd test run."
+  ],
+  "vendors": {
+    "deepseekFlash": {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "dataset": "evals/hard-engineering-suite.json",
+      "fingerprint": "d45fbfe0323f2058a6c06f071896714a259a13b167381e2ac91b3c71de74ed1b",
+      "repeat": 1,
+      "generatedAt": "2026-12-03T11:09:21.109Z",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "summary": {
+        "totalTasks": 4,
+        "strictPassed": 4,
+        "anyPassed": 4,
+        "behaviorStrictPassed": 4,
+        "behaviorAnyPassed": 4,
+        "totalRuns": 4,
+        "passedRuns": 4,
+        "behaviorPassedRuns": 4,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 0,
+        "successRate": 1,
+        "behaviorSuccessRate": 1,
+        "passAt1": 1,
+        "behaviorPassAt1": 1,
+        "passAtK": 1,
+        "behaviorPassAtK": 1,
+        "falseCompletionRate": 0,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0.8882371929732542,
+        "cacheMeasuredRuns": 4,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 126735,
+        "meanFirstTokenMs": 6294,
+        "meanToolCalls": 32.75,
+        "meanModelRequests": 19.75,
+        "meanApprovalRequests": 0,
+        "meanPromptTokens": 648223,
+        "meanCompletionTokens": 22569,
+        "byTerminalType": {
+          "turn.completed": 4
+        }
+      },
+      "results": [
+        {
+          "id": "hard-localize-async-race",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 96392,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 15,
+            "modelFailures": 0,
+            "toolCalls": 25,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 11721,
+            "promptTokens": 344065,
+            "completionTokens": 13451,
+            "cacheHitTokens": 289536,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-cross-module-api-refactor",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 169297,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 25,
+            "modelFailures": 0,
+            "toolCalls": 46,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "grep_code",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 11682,
+            "promptTokens": 1014701,
+            "completionTokens": 31847,
+            "cacheHitTokens": 909312,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-tdd-webhook-dispatcher",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 155492,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 24,
+            "modelFailures": 0,
+            "toolCalls": 36,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "list_directory",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 990,
+            "promptTokens": 872724,
+            "completionTokens": 32925,
+            "cacheHitTokens": 804480,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-git-regression-bisect",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 85759,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 15,
+            "modelFailures": 0,
+            "toolCalls": 24,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 782,
+            "promptTokens": 361403,
+            "completionTokens": 12052,
+            "cacheHitTokens": 299776,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    },
+    "qwen4Max": {
+      "provider": "magpie",
+      "model": "auto/qwen4-max",
+      "dataset": "evals/hard-engineering-suite.json",
+      "fingerprint": "d45fbfe0323f2058a6c06f071896714a259a13b167381e2ac91b3c71de74ed1b",
+      "repeat": 1,
+      "generatedAt": "2026-12-03T10:55:29.125Z",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "summary": {
+        "totalTasks": 4,
+        "strictPassed": 4,
+        "anyPassed": 4,
+        "behaviorStrictPassed": 4,
+        "behaviorAnyPassed": 4,
+        "totalRuns": 4,
+        "passedRuns": 4,
+        "behaviorPassedRuns": 4,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 0,
+        "successRate": 1,
+        "behaviorSuccessRate": 1,
+        "passAt1": 1,
+        "behaviorPassAt1": 1,
+        "passAtK": 1,
+        "behaviorPassAtK": 1,
+        "falseCompletionRate": 0,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0,
+        "cacheMeasuredRuns": 0,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 140165,
+        "meanFirstTokenMs": 4464,
+        "meanToolCalls": 24,
+        "meanModelRequests": 12,
+        "meanApprovalRequests": 0,
+        "meanPromptTokens": 0,
+        "meanCompletionTokens": 0,
+        "byTerminalType": {
+          "turn.completed": 4
+        }
+      },
+      "results": [
+        {
+          "id": "hard-localize-async-race",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 164574,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 15,
+            "modelFailures": 0,
+            "toolCalls": 23,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "bash_exec",
+              "edit_file",
+              "list_directory",
+              "read_file",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 6512,
+            "promptTokens": null,
+            "completionTokens": null,
+            "cacheHitTokens": null,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-cross-module-api-refactor",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 109532,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 10,
+            "modelFailures": 0,
+            "toolCalls": 28,
+            "toolFailures": 0,
+            "toolNames": [
+              "bash_exec",
+              "edit_file",
+              "list_directory",
+              "read_file",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 3496,
+            "promptTokens": null,
+            "completionTokens": null,
+            "cacheHitTokens": null,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-tdd-webhook-dispatcher",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 203693,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 15,
+            "modelFailures": 0,
+            "toolCalls": 28,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "bash_exec",
+              "edit_file",
+              "list_directory",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 3776,
+            "promptTokens": null,
+            "completionTokens": null,
+            "cacheHitTokens": null,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-git-regression-bisect",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 82859,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 8,
+            "modelFailures": 0,
+            "toolCalls": 17,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "bash_exec",
+              "edit_file",
+              "list_directory",
+              "read_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 4070,
+            "promptTokens": null,
+            "completionTokens": null,
+            "cacheHitTokens": null,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    },
+    "kimiK31Pro": {
+      "provider": "magpie",
+      "model": "auto/kimi-k3.1-pro",
+      "dataset": "evals/hard-engineering-suite.json",
+      "fingerprint": "d45fbfe0323f2058a6c06f071896714a259a13b167381e2ac91b3c71de74ed1b",
+      "repeat": 1,
+      "generatedAt": "2026-12-03T11:11:59.264Z",
+      "total": 4,
+      "passed": 4,
+      "failed": 0,
+      "summary": {
+        "totalTasks": 4,
+        "strictPassed": 4,
+        "anyPassed": 4,
+        "behaviorStrictPassed": 4,
+        "behaviorAnyPassed": 4,
+        "totalRuns": 4,
+        "passedRuns": 4,
+        "behaviorPassedRuns": 4,
+        "docWordingOnlyFailures": 0,
+        "falseCompletionRuns": 0,
+        "successRate": 1,
+        "behaviorSuccessRate": 1,
+        "passAt1": 1,
+        "behaviorPassAt1": 1,
+        "passAtK": 1,
+        "behaviorPassAtK": 1,
+        "falseCompletionRate": 0,
+        "toolFailureRate": 0,
+        "cacheHitRate": 0,
+        "cacheMeasuredRuns": 0,
+        "totalWirePrefixChanges": 0,
+        "totalWireToolSchemaChanges": 0,
+        "meanDurationMs": 385409,
+        "meanFirstTokenMs": 3958,
+        "meanToolCalls": 26.5,
+        "meanModelRequests": 10.5,
+        "meanApprovalRequests": 0,
+        "meanPromptTokens": 0,
+        "meanCompletionTokens": 0,
+        "byTerminalType": {
+          "turn.completed": 4
+        }
+      },
+      "results": [
+        {
+          "id": "hard-localize-async-race",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 333676,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 8,
+            "modelFailures": 0,
+            "toolCalls": 20,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "list_directory",
+              "load_skill",
+              "read_file",
+              "run_project_check"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 3095,
+            "promptTokens": null,
+            "completionTokens": null,
+            "cacheHitTokens": null,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-cross-module-api-refactor",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 381047,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 10,
+            "modelFailures": 0,
+            "toolCalls": 31,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "grep_code",
+              "list_directory",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 3454,
+            "promptTokens": null,
+            "completionTokens": null,
+            "cacheHitTokens": null,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-tdd-webhook-dispatcher",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 593475,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 11,
+            "modelFailures": 0,
+            "toolCalls": 31,
+            "toolFailures": 0,
+            "toolNames": [
+              "edit_file",
+              "list_directory",
+              "load_skill",
+              "read_file",
+              "run_project_check",
+              "set_deliverables",
+              "write_file"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 6050,
+            "promptTokens": null,
+            "completionTokens": null,
+            "cacheHitTokens": null,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "id": "hard-git-regression-bisect",
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 233439,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 13,
+            "modelFailures": 0,
+            "toolCalls": 24,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "bash_exec",
+              "list_directory",
+              "load_skill",
+              "read_file",
+              "run_project_check"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 3231,
+            "promptTokens": null,
+            "completionTokens": null,
+            "cacheHitTokens": null,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

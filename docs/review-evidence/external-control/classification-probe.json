@@ -1,0 +1,60 @@
+[
+  {
+    "prompt": "创建一个学生信息视图 V_Student，写出 CREATE VIEW 语句。",
+    "intent": {
+      "pptx": false,
+      "docx": false,
+      "xlsx": false,
+      "html": false,
+      "pdf": false,
+      "image": true
+    },
+    "targets": {
+      "target": "standalone",
+      "intent": "create_intent",
+      "localFileTargets": [],
+      "workspaceArtifactTypes": [],
+      "managedArtifactTypes": [
+        "image"
+      ]
+    }
+  },
+  {
+    "prompt": "MySQL 基础数据操纵与视图实验，附上关键操作的截图。",
+    "intent": {
+      "pptx": false,
+      "docx": false,
+      "xlsx": false,
+      "html": false,
+      "pdf": false,
+      "image": false
+    },
+    "targets": {
+      "target": "standalone",
+      "intent": "none",
+      "localFileTargets": [],
+      "workspaceArtifactTypes": [],
+      "managedArtifactTypes": []
+    }
+  },
+  {
+    "prompt": "生成一张数据库实验封面图片",
+    "intent": {
+      "pptx": false,
+      "docx": false,
+      "xlsx": false,
+      "html": false,
+      "pdf": false,
+      "image": true
+    },
+    "targets": {
+      "target": "standalone",
+      "intent": "create_intent",
+      "localFileTargets": [],
+      "workspaceArtifactTypes": [],
+      "managedArtifactTypes": [
+        "image"
+      ]
+    }
+  }
+]

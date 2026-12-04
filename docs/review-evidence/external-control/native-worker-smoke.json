@@ -1,0 +1,8 @@
+{
+  "platform": "win32",
+  "realModel": false,
+  "workerReady": true,
+  "ownedChildBound": true,
+  "ownedChildTerminated": true,
+  "childExited": true
+}

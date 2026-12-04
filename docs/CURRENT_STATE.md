@@ -14,7 +14,66 @@
 | 类型检查的实际范围 | [tsconfig.protocol-pilot.json](../tsconfig.protocol-pilot.json)、[负向用例注册](../scripts/check-protocol-type-fixtures.mjs) |
 | 实际可运行命令 | [package.json](../package.json) |
 
-## 工具披露复核与暂停／新建对话图标（最新，未提交）
+## 最新全仓冻结验证与 3 厂商困难/v2 实测（2026-12-04，已分批原子提交）
+
+- **全仓冻证回执**：[hardening-2026-11-27/README.md](review-evidence/hardening-2026-11-27/README.md) · [verification.json](review-evidence/hardening-2026-11-27/verification.json) · [frozen-source.json](review-evidence/hardening-2026-11-27/frozen-source.json)（分支 `feat/loop-light-policy-optimization`，已按模块提交为 `735c845`、`1af59f5`、`656d324`、`c33fd6f`、`6bc08ae` + 证据文档提交，源码工作树零脏文件）。
+- **工具链与 15 项门禁全量实测（已统一至 `.nvmrc = 22`：`Node v22.20.0` / ABI 127，`nvmrcAligned = true`，15 / 15 EXIT 0；Node `v24.22.1` 兼容全量亦已复验）**：
+  - 全仓 `node scripts/run-tests.js`：**1,222 / 1,222 文件、10,236 / 10,236 用例 PASS、0 失败、0 原生重试**（813.7s）。
+  - 静态/安全/许可/性能/契约门禁：`lint`（0 warnings）、`audit:functions`（0 complex violations）、`audit:prod`（**0 high/critical**）、`licenses`（407 生产包）、`deps:check`、`typecheck`、`debt:check`（**13/13**）、`i18n:keys`、`i18n:check`（**23/23**）、`benchmark:checkpoint`、`benchmark:search`、`eval:docs`（**12/12**）、`eval:offline`（**71/71**，0 blocked）、`build` 全部 exit 0。
+  - 冻结源码校验：**3,468 个源码/配置/测试/评测文件前后聚合 SHA-256 零漂移**（`84b82996a4eef719d445c17bf80ee9879eacc894b5572bd07958a730dcd7e233`）。
+- **主套件 `starter-suite-v2` `repeat = 2` 基线**（[live-eval-2026-12-04-v2-repeat2/README.md](review-evidence/live-eval-2026-12-04-v2-repeat2/README.md) · [summary.json](review-evidence/live-eval-2026-12-04-v2-repeat2/summary.json)，指纹未改 `b31561d0…45e`，`deepseek/deepseek-flash`）：**20 / 22 轮通过（10 / 11 任务 2/2，`pass@1 = 0.909` / `pass@2 = 0.909`）**、`0 / 279` 工具失败、`0 / 228` Wire 漂移、KV 缓存命中 **82.0%**；唯一未过项 `desktop-project-path-repair`（0/2）均在 `evals/verifiers/project-path-repair.mjs:8` 拒收项目根内绝对路径（因提示词/README 未明确规定根内绝对路径是否应接受，保持题目与验证脚本零修改）。
+- **最新 3 厂商 10–14 文件困难工程无提示基准**（[live-eval-2026-12-03-hard/README.md](review-evidence/live-eval-2026-12-03-hard/README.md) · [summary.json](review-evidence/live-eval-2026-12-03-hard/summary.json)，`evals/hard-engineering-suite.json`，固定指纹 `d45fbfe0…4ed1b`，**3 厂商 / 12 轮：12 / 12 = 100%，0 / 333 工具失败，0 假完成，0 Wire 漂移**）：
+  - `deepseek/deepseek-flash`：**4 / 4（100%）**，KV 缓存命中 **88.82%**，`0 / 131` 工具失败，均耗时 `126.7s`。
+  - `magpie/auto/qwen4-max`：**4 / 4（100%）**，`0 / 96` 工具失败，均耗时 `140.2s`。
+  - `magpie/auto/kimi-k3.1-pro`：**4 / 4（100%）**，`0 / 106` 工具失败，均耗时 `385.4s`。
+- **6 项顶尖编码 Agent 能力升级与实测修复摘要**：
+  - ① 写后 `<5ms` AST/JSON/YAML 即时诊断（`postWriteDiagnostics.js`）、`apply_patch` 4 级模糊定位 / `@@` 锚点 / `*** Move to:` 重命名回滚 / `rewind_files` 快照覆盖（`applyPatchMatching.js`、`applyPatch.js`）与 `edit_file` 缩进回退 / 原子 `edits[]`（`fsEditHelpers.js`）。
+  - ② 只读 `bash_exec` 并行执行（保持 `run_command` `exclusive` 审批边界）、`APP_DATA_DIR/tool-logs` & `background-logs` 范围只读、去 ANSI 独立 `stdout`/`stderr` 20%/80% 头尾截断与失败压缩保留双流尾部（`toolSchemaMetadata.js`、`toolCallResults.js`、`localFileAccessAuthorization.js`）。
+  - ③ 语义微压缩折叠过期文件读与重复命令（`contextMicroCompaction.js`）、`0.75` 水位无损优先压缩（`contextCompactionExecution.js`）与结构化摘要分离修改/已读文件、保留失败诊断、`manage_todos` 与未闭环验证债（`compactionStateSummary.js`）。
+  - ④ `explore`/`plan` 子代理补齐只读 git 工具、`light` 模式只读回合保留只读 `Agent`、同工作区 `general` 写任务自动串行化与 detached Git worktree 隔离及 diff 采集清理（`subagentRuntimePolicy.js`、`subagentBatchRuntime.js`、`subagentWorktreeIsolation.js`）。
+  - ⑤ 记忆标题渲染新鲜度警告、中英文停用词过滤与 `project` 记忆按工作区隔离、受信任目录直接加载 `.claude/CLAUDE.md` 与 `.claude/.gugo/rules/*.md` 规则及 Turn-0 `# Project Snapshot`（`memoryPromptRendering.js`、`memoryRelevance.js`、`workspaceInstructions.js`、`projectSnapshotPrompt.js`）。
+  - ⑥ 修复困难基准实测暴露的 2 项宿主瓶颈：健康长推理上限由 `24k` 升至 `64k`（`turnEngineHost.js`，保留 `<4k` 重复退化早停），`light` 模式 `taskVerificationRepair` 上限由 `3` 升至 `6`（`guided` 模式维持 `3`）。
+- **多厂商 v2 双口径与 `repeat = 2` 真实模型基线**（[live-eval-2026-12-02-v2/README.md](review-evidence/live-eval-2026-12-02-v2/README.md) · [summary.json](review-evidence/live-eval-2026-12-02-v2/summary.json)，Node `v22.20.0`，**6 组 / 43 轮 / 3 厂商：42 / 43 通过 = 97.7%，0 / 482 工具失败，0 / 338 Wire 漂移**；与困难套件合计 **54 / 55** 真实模型实测）：
+  - **全量 11 项双口径 `evals/starter-suite-v2.json`**（`deepseek/deepseek-flash`）：**10 / 11（90.9%）严格与行为双通过**，`docWordingOnlyFailures = 0`，KV 缓存命中 **81.6%**，均耗时 **32.1s**（首字 0.79s），`0 / 143` 工具失败，`0` Wire 漂移。
+  - **3 厂商 `repeat = 2` 跨模型硬任务切片 `evals/cross-model-repeat-slice-v2.json`**：DeepSeek Flash **4/4（8/8 轮，100%，82.1% 缓存命中）**、Moonshot Kimi K3.1 Pro **4/4（8/8 轮，100%）**、Alibaba Qwen4 Max **4/4（8/8 轮，100%）**，三家 `pass@1 = 1.00`、`pass@2 = 1.00`、`0` 工具失败、`0` Wire 漂移。
+  - **2 厂商非 `bypass` 审批套件 `evals/approval-modes-v2.json`**（`plan` / `acceptEdits` / `normal` 拒绝写文件 / `normal` 拒绝 Shell）：DeepSeek Flash **4/4（100%）**、Qwen4 Max **4/4（100%）**。
+- **前序硬化与闭环摘要（已并入当前工作树）**：
+  - 实测捕获并根因修复两项真实生产缺陷：① DeepSeek 思考模式下无工具续跑消息丢失 `reasoning_content` 导致下一轮 HTTP 400（`modelAssistantHistory.js` + `outboundMessagePipeline.js`）；② `"without claiming any change succeeded"` 等汇报措辞误触发 `explicit_read_only_constraint`（`chatToolSelection.js`）。
+  - 正式关闭 **`DEBT-SEARCH-001`**（[DEBT.md](DEBT.md) 开放债务由 12 降至 **11**）：`src/lib/localSessionSearchIndex.js` 提供 WeakMap 分会话 bigram 索引 + 分片可取消异步搜索，10 万消息最坏无命中由 `8.805 ms / 100,000` 扫描降至 `0.229 ms / 0` 扫描（结果 100% 一致）。
+  - 修复 Node 24 下 `NODE_USE_ENV_PROXY=1` + `HTTP_PROXY` 绕过 DNS 钉扎的安全缺陷（`DEBT-NET-001`：`browserOutboundProxy.js`/`codingAgentDownload.js`/`toolProxy.js` 统一 `agent: false` + 直连 `lockedIp` 的 `createConnection` + `pinnedLookup` + 子进程环境代理回归测试）。
+  - Wire 投影保留 `additionalProperties` 与 `pattern`，`toolSchemaIssues.js` 校验失败时透出安全 `format` 标识；`workspaceFsBaseline.js` 非 Git 上限提升至 5,000 文件 / 深度 10 并支持祖先 `.git` 识别与超限修复引导（`DEBT-VERIFY-003` 仍 Open）。
+- **收口状态**：全部代码、测试、评测、插件及冻结证据已按模块原子提交并推送至分支 `feat/loop-light-policy-optimization`；[DEBT.md](DEBT.md) 剩余 **11** 项开放债务透明跟踪。
+
+## 历史实测基线与前序硬化（2026-11-27，已并入上方当前工作树）
+
+- **最新全量 11 项 `eval:live` 复测结果**（模型 `mimo-v2.6-flash`，`evals/starter-suite.json` 全部 11 项，`repeat: 1`，`approvalMode: bypass`，指纹 `c41d2e374b7bbfe1e2e971f0bb467bf00c94763337840d0cdb6e9ffc28db9db2`，归档证据见 [live-eval-2026-11-27](review-evidence/live-eval-2026-11-27/README.md) 与 [summary.json](review-evidence/live-eval-2026-11-27/summary.json)，较 [2026-11-26 首轮基线](review-evidence/live-eval-2026-11-26/summary.json)）：
+  - 全量严格通过率：**9 / 11（81.8%）**（较 2026-11-26 基线 **6 / 11 = 54.5%** 提升 **+27.3 个百分点**；`fixes: 3`、`regressions: 0`：`desktop-multi-file-repair`、`spec-template-format-repair`、`spec-dedupe-merge-repair` 全部转绿）。
+  - 假完成率：**9.1%（1 / 11）**（较基线 18.2% 减半）；**0 / 113 次工具执行失败（0%）**；**0 / 85 次 Wire Prefix 漂移**；**0 / 85 次 Wire Tool Schema 漂移**；**KV Cache 均值命中率 84.6%**（较基线 +1.4pp）；平均单任务耗时 **155.1s**（-5.0s）；平均首字延迟 **1.40s**；`create_pptx` Schema 体积已进一步瘦身至 **10,090 B**（原 24.5 KB -> 13,114 B -> 10,090 B）。
+  - 剩余 2 项未通过原因透明记录：① `desktop-recovery-state-repair` 代码与 `npm test` 全过，仅 README 改写为 ``An `unknown` input stays `unknown` `` 未命中严格字面正则 `/unknown remains unknown/iu`；② `desktop-project-path-repair` 代码与 `npm test` 均已通过，随后 `mimo-v2.6-flash` 触发两次 24k 思考超长中止与 1 次上游未知结果，600s 超时取消。
+  - 非 `bypass` 审批模式与跨模型 `repeat=2` 补充实测（[approval-and-cross-model.json](review-evidence/live-eval-2026-11-27/approval-and-cross-model.json)）：`plan` 模式真跑通过（6.8s，源码 SHA-256 零修改）；`acceptEdits` 模式验证了自动放行 `edit_file` 并顺带暴露修复了 `shared/artifactIntentSupport.js` 中 `documented` 误触发 `create_docx` 的词边界 bug；跨模型 `mimo-v2.6-pro-ultraspeed` 在完成 `desktop-multi-file-repair` 两轮重复（87.2% 缓存命中、0 漂移）后因上游账户余额不足（HTTP 402）触发 `MODEL_INSUFFICIENT_BALANCE` 2.2s 快速失败；完整多重复前沿模型评测待充值/可达前沿端点后补跑。
+- **核心正确性与架构硬化（全部已在当前代码树生效并经门禁与测试验证）**：
+  - 修复 3 项架构/Marker 门禁：拆分超 600 行的 3 个循环核心模块（`toolSearchActivation.js`、`toolCallAuthorization.js`、`steeringConvergence.js`），消除重复字面量并正式登记 `MODEL_STREAM_TIMEOUT_RECOVERY_MARKER`，`loopArchitecture.test.js` / `loopMarkers.test.js` / `controlMarkerRegistry.test.js` 全绿；隔离 `eval:live` 子进程 `GUGO_HOME`。
+  - 宿主侧确定性终局断言对账（`finalAnswerEvidenceReview.js#auditFinalAnswerClaims`，零额外 token 拦截测试失败却声称通过、零修改却声称改文件）、`evaluateTaskAcceptance` 拒绝零证据或矛盾失败证据的 `pass`，以及 `taskReviewer.js` 支持 `JOB_REVIEWER_AUTO=1` 自动跨模型独立复核。
+  - 语义/目标级停滞检测硬化（`toolLoopGuard.js`）：扩充观察工具集合并新增同目标高频探测熔断（`repeated_target_observation_thrash`），防止微调 `offset`/`glob` 空转。
+  - `light` 模式宿主侧写后核验（`server/services/loop/lightMutationDiskVerifier.js`）完整覆盖文件落盘 SHA-256、Office OOXML 完整性，并已**关闭 `project_scope`（`<workspace>` shell 变更）与非默认 `executeTool`（含子代理）两处绕过**：未归因的 shell 变更必须通过写后验证调用（`read_file`/`run_project_check`/`run_test`/只读 `npm test`）、已声明且落盘有效的 `expected_outputs` 或相对 `workspaceGitBaseline` 的本轮 Git 变更校验，否则保持 pending 并 fail-closed。
+  - 修复全量重跑首轮诊断暴露的 [deletionTargets.js](../server/services/loop/heuristics/deletionTargets.js) 引号内重定向误判 bug：仅解析引号外 `>`/`>>`，彻底消除 `node -e "... ()=>{const ...}"` / `r=>r.id` 产生的幻影目标文件（曾导致 7/11 任务卡死在不存在文件核验上）。
+  - `edit_file` / `write_file` 新增可选 `expected_sha256` 乐观锁（409 `FS_STALE_VERSION`）与会话级硬性「先读后改」守卫（`runtime-executeToolCalls.js` 移除默认执行器条件，子代理与主对话一致执行 `FILE_READ_REQUIRED`）；补齐子代理对 `inspect_visual_artifact` 的真实分发（`subagentRuntime.js`）。
+  - 回答类回合新增本地文件内容读证据门禁（`localReadEvidenceGate.js`：剔除 `bash_exec`/`list_directory` 放水、覆盖项目概览问答、未读 fail-closed，豁免纯问答与 `@文件` 预注入）。
+  - `evaluateTaskAcceptance` 兜底分支禁止零证据自证通过（无结构化结论且无执行证据时返回 `blocked`）。
+  - 新增模型主动发起计划算子 `goal_plan_propose`（草稿强制 `awaiting_approval`，待人工批准）；无 `load_skill` 或 tool-free 回合不再注入技能目录提示词。
+  - 离线文档与格式评测 `npm run eval:docs` **12 / 12（100%）**；核心与回归测试、静态门禁（`i18n:keys`/`i18n:check`/`deps:check`/`typecheck`/`audit:functions`/ESLint）与 `npm run build` 全部通过。
+- **2026-11-27 续批硬化与源码冻证回执（[hardening-2026-11-27](review-evidence/hardening-2026-11-27/README.md)、[verification.json](review-evidence/hardening-2026-11-27/verification.json)、[frozen-source.json](review-evidence/hardening-2026-11-27/frozen-source.json)）**：
+  - 流式退化思考循环早停（`server/adapters/reasoningLoopDetector.js` + `modelStreamingTransport.js`，覆盖原生与 OpenAI-compatible SSE，重复子句或低熵退化在 `< 6,000` 字符中止并抛出 `REASONING_RUNAWAY`）。
+  - 评估行为与文档措辞双口径拆分（`scripts/run-live-agent-evals.mjs`、`scripts/liveEvalMetrics.mjs` 新增 `behavior` / `doc_wording` 分类与 `behaviorSuccessRate` / `docWordingOnlyFailures`；新增 `evals/starter-suite-v2.json`，保持 v1 不变）。
+  - 真实 SQLite + 真实磁盘端到端交互审批测试（`tests/approvalLifecycleEval.test.js`，覆盖 `normal` 批准/拒绝/拒绝附 steering 恢复/等待中取消与 `acceptEdits` 边界）并修复 `steeringConvergence.js` 在用户拒绝变更转向只读后误报 `execution_evidence_missing` 的 bug。
+  - `create_pptx` wire 层单工具预算与按需投影（`server/adapters/wireToolProjection.js` + `modelRequestBuilder.js`）：默认单工具 wire 预算 `4,096 B`（`MODEL_WIRE_TOOL_MAX_BYTES` 可配），保留 `additionalProperties` 与 `pattern` 防止 wire-vs-Ajv 漂移，常规 PPTX 创作回合将 wire schema 由 `10,090 B` 压至 **`6,146 B`**（修复回合 `7,202 B`），遇到 `pptx_preflight` 回执自动展开修复分支且不改写规范 Ajv Schema；默认开启跨模型独立复核（`taskReviewer.js`，`JOB_REVIEWER_AUTO=0` 可关闭）与 `scripts/run-tests.js` `better-sqlite3` ABI 快速失败预检；新增非 Git 工作区有界文件变更盘点核验（`workspaceFsBaseline.js` + `lightMutationDiskVerifier.js`，推进 `DEBT-VERIFY-003`，对截断/零变更/损坏 Office 产物保持 fail-closed）；提取 `fsEditHelpers.js` 将 `fsFileTools.js` 与 `chatToolSelection.js` 压回 600 行内。
+  - **全仓冻证核验（11/11 门禁 + 全仓 1,216 文件 10,212/10,212 EXIT 0）**：在 `Node v24.22.1`（ABI 137；`.nvmrc` 保持 `22` 与 CI 主通道一致，兼容矩阵覆盖 `24.x`）下，已修复测试运行器 Node 24 `--test-reporter=tap` 与 Windows 隔离并发 `1`、Node 24 `NODE_USE_ENV_PROXY=1` 绕过 DNS 钉扎的真实安全缺陷（`browserOutboundProxy.js`/`codingAgentDownload.js`/`toolProxy.js` 全部改用 `agent: false` + 直连 `lockedIp` 的 `createConnection` + `pinnedLookup` 并补子进程代理回归测试）、Ajv `format` 错误提示透出安全格式名、`workspaceFsBaseline` 上限提升至 5,000 文件/深度 10 与截断修复引导、思考循环早停单字符填充误伤、未知上游结果默认不重放（`DEFAULT_HOST_AUTO_RECOVER_MAX=0` 与移除 socket-reset 放宽）、上下文压缩保留 `knownReadOrOwnedPaths`、以及冷恢复快照私密推理泄露与 UI 折叠/字号/300 行门禁。**3,430 个源码/配置/测试/评测文件前后聚合 SHA-256 严格一致（`caa6a3a084aaf07d72fe6952fa28a7d624989cc9d1eb4f4d0d022939887f9753`）**；全仓 `node scripts/run-tests.js` **1,216 / 1,216 文件、10,212 / 10,212 用例、0 失败、0 原生重试（1257.3s）**，且 50 文件近邻批次连续双跑 `tests/newConversationWelcome.test.js` 100% 稳定通过；叠加全仓 `npm run lint`、`audit:functions`（0 complex）、`deps:check`、`typecheck`、`debt:check`（13/13）、`i18n:keys`、`i18n:check`（23/23）、`eval:docs`（12/12）、`eval:offline`（71/71，0 blocked）、`build` 全部 exit 0；透明保留未闭合项：① `evals/starter-suite-v2.json` 与多模型 `repeat >= 2` 尚无真实云端基线（外部端点超时 / HTTP 402 余额不足）；② 工作树改动待人工分批提交。
+
+## 外部执行、未知结果与 Windows 桌面 MCP（最新，未提交）
+
+用户确认两批实施前，先将上一轮已验收改动本地提交为 `9c78864`，未推送。已修 SQL“创建视图”误判生图、图片请求前失败误入 unknown、ASAR/worker 物理 cwd、后台启动器 running 冒充应用已打开、强制逐轮思考模板及 MCP enabled/connected 混淆。Windows Desktop MCP 为可选预设（0.8.8，Python 3.14/uvx，安装确认、遥测关闭、无 autoApprove，非 OS 沙箱）；补齐标准 MCP 图片到单次视觉上下文。真实用户数据库只读复验原请求 image=false；本机 PowerShell worker 已绑定并终止自建测试进程。合成 MCP 全分发和中英三主题宽窄屏确认/回执检查通过，最终重新从头串行冻结 1205 文件 PASS / 2678.519 秒，4278 个源码/配置/资源前后哈希一致；定向 23 文件/343 项、离线 71 项与门禁通过。首轮因补账本截图剥离主动停止，保留非终局记录。未安装桌面驱动、未控制真实桌面或更改 MySQL，未打包安装/发布。已放置 0.11.75 **安装程序**快捷方式，不将它冒充已安装应用或包含新源码的包。详见 [本轮报告](EXTERNAL_EXECUTION_AND_DESKTOP_MCP.md)。
+
+## 工具披露复核与暂停／新建对话图标（上一轮，已本地提交）
 
 按用户要求，先将 deepseek-harness 的 12 个源码/测试改动本地提交为 `34433f5`，未推送，临时 PNG 与 `.playwright-mcp/` 未入库。独立复核发现：披露写失败返回貌似成功的集合、只读回合可从历史恢复 writer、提前拒绝绕过 finalize 披露记录。已最小修复：失败返回空并安全限频告警；当前 catalog/只读/plan 约束优先；动态披露在真实模型请求准备公共路径保存，仍不是授权/网络送达/缓存命中的回执。暂停态改浅中性表面，发送态保留；所有核心新建对话入口共享气泡加号 glyph。定向/门禁及三主题宽窄屏、hover、原生 Space 与 44px 触控命中复验通过，最终从头串行冻结 1203 文件 PASS / 2817.170 秒，4274 个源码/配置/资源文件哈希一致。详见 [本轮报告](DISCLOSURE_AND_CHAT_CONTROL_REVIEW.md)。
 

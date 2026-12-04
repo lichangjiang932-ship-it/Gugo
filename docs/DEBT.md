@@ -19,15 +19,15 @@ to reproducible evidence, and define an observable exit condition.
 
 ## DEBT-SEARCH-001 — Worst-case local history scan cost
 
-**Status:** Open
+**Status:** Closed
 **Priority:** P2
 **Area:** Local session search
 
-**Evidence / reproduction:** Local work now runs inside the cancellable 250ms search debounce, not synchronously on every keystroke or while closed, and still supplements server results with unsynced messages. The getter is read through a ref so streamed session updates no longer restart the debounce; loading is derived from the settled query. A no-match scan can nevertheless visit all local messages; no incremental index, worker or chunked scheduler has been added.
+**Evidence / reproduction:** `src/lib/localSessionSearchIndex.js` replaces full linear rescanning with WeakMap-cached per-session/per-message lowercased text and UTF-16 bigram index sets plus chunked, cancellable async execution (`searchLocalSessionsAsync`), wired through `SessionSearchModal.jsx` and `useSessionSearchResults.js`. Every session index entry is tied strictly to the caller-owned in-memory session object (preserving backend/owner/session isolation and server/local deduplication without a shared global registry), and exact substring verification preserves 1-char, CJK, multi-part content, title, and oldest-slot recall identically to linear search.
 
 **Exit criteria:** Measure agreed synthetic history sizes and implement bounded/cancellable or indexed local search without hiding older results. Preserve backend/owner/session isolation and server/local deduplication, and report latency/work counts rather than unmeasured FPS claims.
 
-**Verification:** `tests/unit/SessionSearchWork.test.jsx`, `tests/unit/SidebarSearchResults.test.jsx`, `tests/unit/SessionSearchModal.test.jsx`; current debounce and stale-query behavior is covered, large-history single-scan cost remains open.
+**Verification:** `npm run benchmark:search` (`scripts/benchmark-local-search.mjs`, 500 sessions × 200 messages = 100,000 messages, 15 rounds, Node `v22.20.0`, identical results): worst-case no-match dropped from `8.805 ms` / `100,000` scanned messages to `0.229 ms` / `0` scanned messages (500/500 filtered); rare oldest-tail CJK hit dropped from `8.427 ms` / `100,000` scanned to `0.133 ms` / `200` scanned (499/500 filtered); sparse multi-session hit dropped from `10.755 ms` / `99,755` scanned to `0.158 ms` / `755` scanned (495/500 filtered). Covered by `tests/localSessionSearchIndex.test.js`, `tests/unit/SessionSearchWork.test.jsx`, `tests/unit/SidebarSearchResults.test.jsx`, and `tests/unit/SessionSearchModal.test.jsx`.
 
 ## DEBT-UI-002 — Agent template keyboard activation and verification
 
@@ -100,6 +100,8 @@ to reproducible evidence, and define an observable exit condition.
 **Evidence / reproduction:** Command recognition and successful tool execution do not prove arbitrary user objectives. Legacy generic-tool acceptance and heuristic verification scope remain.
 
 **Progress:** Explicit contract v1 binds command/cwd, final file digest, artifact ID, scoped host verification and manual confirmation using the existing Goal evidence path. Custom package checks retain distinct families and existing authorization. A task-level invoice evaluator validates actual artifacts.
+
+External-control follow-up: background `start`/`Start-Process` launcher receipts now create checkpointed window-verification debt; successful target-window MCP inspection can satisfy that narrow gate. This is not universal external-action verification, process identity proof or coverage of every launch form; direct arbitrary MCP actions and free-form goals still need stronger target-bound contracts. See EXTERNAL_EXECUTION_AND_DESKTOP_MCP.md and tests/externalControlBoundaries.test.js.
 
 **Exit criteria:** Required workflows declare sufficient independent goal outcomes, cannot weaken requirements or cite stale/foreign/unknown evidence, and representative real-provider tasks demonstrate results. Strict contract support alone does not close natural-language goal coverage or live-evaluation debt.
 

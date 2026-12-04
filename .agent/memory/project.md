@@ -1,5 +1,8 @@
 # Gugo 产品与工程记忆
 
+- Windows Desktop MCP 是可选的真实桌面接入（windows-mcp 0.8.8、uvx/Python3.14、关闭遥测、空 autoApprove），不是内置浏览器也不是窗口沙箱；本轮只接源码入口，未安装驱动。运行安装确认和工具执行审批分开；参考 docs/EXTERNAL_EXECUTION_AND_DESKTOP_MCP.md。
+- 0.11.75 更新安装包在 gugo-updater/pending，已创建 D:/DeskBox/应用与快捷方式/Gugo 0.11.75 安装程序.lnk；这是安装器而非应用启动器，旧二进制不会自动含新修复，不擅自重装或发布。
+
 - 用户要求暂停按钮不要深黑：暂停用 paper-2/ink-soft 中性表面，发送/steering ArrowUp 保留深填充；不能改暂停语义。新建对话不要旧笔＋圆点，统一 NewChatGlyph 气泡加号（主侧栏18px、项目/最近15px），入口与右上角四按钮不重排。工具披露只优化缓存，不覆盖当前 readonly/plan/catalog 或交付格式；详情见 docs/DISCLOSURE_AND_CHAT_CONTROL_REVIEW.md。
 
 - 用户要求会话独立执行、圆环来自实时生产事件、写后验收不误停，以及普通任务失败只显示一条红色摘要。发送锁按 owner/session/draft 分开，迟到 ACK 不抢视图；窗口依据实际主尝试绑定，prepare/流/完成/工具批次均更新。验收不因文件存在而跳过，非 Git 来源不足仍有 DEBT-VERIFY-003。未知结果/取消的安全恢复入口不能被普通错误精简吞掉。本轮未提交，详见 docs/CONVERSATION_RUNTIME_HARDENING_2026-10-17.md。

@@ -1,0 +1,109 @@
+{
+  "metrics": [
+    {
+      "lang": "zh",
+      "theme": "light",
+      "width": 1440,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "zh",
+      "theme": "light",
+      "width": 390,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "zh",
+      "theme": "dark",
+      "width": 1440,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "zh",
+      "theme": "dark",
+      "width": 390,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "zh",
+      "theme": "white",
+      "width": 1440,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "zh",
+      "theme": "white",
+      "width": 390,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "en",
+      "theme": "light",
+      "width": 1440,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "en",
+      "theme": "light",
+      "width": 390,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "en",
+      "theme": "dark",
+      "width": 1440,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "en",
+      "theme": "dark",
+      "width": 390,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "en",
+      "theme": "white",
+      "width": 1440,
+      "overflow": false,
+      "warning": true
+    },
+    {
+      "lang": "en",
+      "theme": "white",
+      "width": 390,
+      "overflow": false,
+      "warning": true
+    }
+  ],
+  "dialogs": [
+    {
+      "message": "仅限 Windows 10/11，需要 uvx 和 Python 3.14；首次点击安装可能下载固定版本 0.8.8。会访问真实桌面，并非窗口沙箱；请关闭敏感窗口。遥测默认关闭，沿用当前审批策略，未设置自动批准。手动操作接管仅为尽力保护，不会撤销已发生动作。",
+      "accept": false
+    },
+    {
+      "message": "仅限 Windows 10/11，需要 uvx 和 Python 3.14；首次点击安装可能下载固定版本 0.8.8。会访问真实桌面，并非窗口沙箱；请关闭敏感窗口。遥测默认关闭，沿用当前审批策略，未设置自动批准。手动操作接管仅为尽力保护，不会撤销已发生动作。",
+      "accept": true
+    },
+    {
+      "message": "仅限 Windows 10/11，需要 uvx 和 Python 3.14；首次点击安装可能下载固定版本 0.8.8。会访问真实桌面，并非窗口沙箱；请关闭敏感窗口。遥测默认关闭，沿用当前审批策略，未设置自动批准。手动操作接管仅为尽力保护，不会撤销已发生动作。",
+      "accept": true
+    }
+  ],
+  "cancelledConsentPosts": 0,
+  "connectedAfterAcknowledgement": true,
+  "falseConnectionRemainsDisabled": true,
+  "error": "服务已配置，但未确认连接成功；已保持禁用，请检查运行环境后重试。",
+  "realDriverInstalled": false,
+  "realDesktopOperated": false,
+  "frontendOnly": true
+}

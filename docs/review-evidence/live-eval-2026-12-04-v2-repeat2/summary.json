@@ -1,0 +1,508 @@
+{
+  "version": 2,
+  "recordedAt": "2026-12-04T08:27:27.181Z",
+  "runtime": {
+    "nodeVersion": "v22.20.0",
+    "nodeModuleAbi": 127,
+    "nvmrcPin": "22",
+    "nvmrcAligned": true
+  },
+  "provider": "deepseek",
+  "vendor": "DeepSeek",
+  "model": "deepseek-flash",
+  "approvalScope": "bypass",
+  "dataset": "evals/starter-suite-v2.json",
+  "fingerprint": "b31561d061543cdf929a2fb7d6b387c84453528aefd54663bc0bce4807f8b45e",
+  "repeat": 2,
+  "total": 11,
+  "passed": 10,
+  "failed": 1,
+  "metrics": {
+    "modelRequests": 228,
+    "toolCalls": 279,
+    "approvalRequests": 0,
+    "falseCompletions": 2
+  },
+  "summary": {
+    "totalTasks": 11,
+    "strictPassed": 10,
+    "anyPassed": 10,
+    "behaviorStrictPassed": 10,
+    "behaviorAnyPassed": 10,
+    "totalRuns": 22,
+    "passedRuns": 20,
+    "behaviorPassedRuns": 20,
+    "docWordingOnlyFailures": 0,
+    "falseCompletionRuns": 2,
+    "successRate": 0.9090909090909091,
+    "behaviorSuccessRate": 0.9090909090909091,
+    "passAt1": 0.9090909090909091,
+    "behaviorPassAt1": 0.9090909090909091,
+    "passAtK": 0.9090909090909091,
+    "behaviorPassAtK": 0.9090909090909091,
+    "falseCompletionRate": 0.09090909090909091,
+    "toolFailureRate": 0,
+    "cacheHitRate": 0.8200001661905834,
+    "cacheMeasuredRuns": 22,
+    "totalWirePrefixChanges": 0,
+    "totalWireToolSchemaChanges": 0,
+    "meanDurationMs": 31554,
+    "meanFirstTokenMs": 1794,
+    "meanToolCalls": 12.68,
+    "meanModelRequests": 10.36,
+    "meanApprovalRequests": 0,
+    "meanPromptTokens": 114874,
+    "meanCompletionTokens": 3499,
+    "byTerminalType": {
+      "turn.completed": 22
+    }
+  },
+  "tasks": [
+    {
+      "id": "starter-counter-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        27293,
+        11956
+      ],
+      "toolCalls": [
+        9,
+        7
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "starter-config-hardening",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        26526,
+        32420
+      ],
+      "toolCalls": [
+        12,
+        13
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "starter-report-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        21919,
+        24468
+      ],
+      "toolCalls": [
+        13,
+        8
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "desktop-multi-file-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": true,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        23007,
+        17794
+      ],
+      "toolCalls": [
+        15,
+        12
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "desktop-cancellation-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        32874,
+        40135
+      ],
+      "toolCalls": [
+        16,
+        16
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "desktop-recovery-state-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": true,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        28184,
+        26399
+      ],
+      "toolCalls": [
+        13,
+        13
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "desktop-project-path-repair",
+      "passed": false,
+      "behaviorPassed": false,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 0,
+      "behaviorPassedRuns": 0,
+      "passRate": 0,
+      "behaviorPassRate": 0,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        72086,
+        59798
+      ],
+      "toolCalls": [
+        21,
+        15
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ],
+      "failureReasons": [
+        [
+          {
+            "category": "behavior",
+            "exitCode": 1,
+            "summary": "RangeError: target escapes the project root: /projects/a/src/main.js"
+          }
+        ],
+        [
+          {
+            "category": "behavior",
+            "exitCode": 1,
+            "summary": "RangeError: target must be relative to projectRoot: /projects/a/src/main.js"
+          }
+        ]
+      ]
+    },
+    {
+      "id": "spec-template-format-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        30989,
+        41137
+      ],
+      "toolCalls": [
+        12,
+        12
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "spec-dedupe-merge-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        36634,
+        45684
+      ],
+      "toolCalls": [
+        15,
+        17
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "spec-state-machine-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        21348,
+        19630
+      ],
+      "toolCalls": [
+        9,
+        11
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "spec-interval-overlap-repair",
+      "passed": true,
+      "behaviorPassed": true,
+      "docWordingPassed": null,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "terminals": [
+        "turn.completed",
+        "turn.completed"
+      ],
+      "durationsMs": [
+        16545,
+        37360
+      ],
+      "toolCalls": [
+        8,
+        12
+      ],
+      "toolFailures": [
+        0,
+        0
+      ],
+      "approvalRequests": [
+        0,
+        0
+      ],
+      "wirePrefixChanges": [
+        0,
+        0
+      ],
+      "wireToolSchemaChanges": [
+        0,
+        0
+      ]
+    }
+  ],
+  "rootCauseNote": "Across 22 runs (11 tasks x repeat=2), 10/11 tasks passed 2/2 (20/20) with 0/279 tool failures, 0/228 wire prefix/schema drift, and 82.0% KV cache hit rate. The only failure was desktop-project-path-repair (0/2), where both attempts rejected in-project absolute target /projects/a/src/main.js at evals/verifiers/project-path-repair.mjs:8 because the task prompt and README do not specify whether absolute targets inside projectRoot should be accepted vs strictly relative-only. The same task passed 6/6 across DeepSeek Flash (2/2), Kimi K3.1 Pro (2/2), and Qwen4 Max (2/2) in cross-model-repeat-slice-v2."
+}
