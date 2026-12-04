@@ -61,7 +61,7 @@ test('search_tools additively activates an authorized hidden tool and persists t
       modelCalls += 1
       const names = tools.map((spec) => spec.function.name)
       if (modelCalls === 1) {
-        assert.deepEqual(names, ['search_tools', 'set_deliverables'])
+        assert.deepEqual(names, ['search_tools'])
         return { content: '', toolCalls: [call('search-slack', 'search_tools', {
           query: 'send a Slack team message', limit: 4,
         })] }
