@@ -3,7 +3,13 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { hostShellRefusal } from '../utils/bashGuard.js'
+import { hostShellRefusal, isReadOnlyShellCommand } from '../utils/bashGuard.js'
+import {
+  canAutoSelectDockerSandbox,
+  isValidShellSandboxMode,
+  resolveShellSandboxMode,
+  resolveShellWorkspaceAccess,
+} from '../utils/shellIsolationProfile.js'
 
 const DOCKER_IMAGE_RE = /^[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?(?::[A-Za-z0-9][A-Za-z0-9._-]{0,127}|@sha256:[a-f0-9]{64})$/u
 const DOCKER_CONTAINER_NAME_RE = /^gugo-shell-[a-z0-9-]{1,48}$/u
@@ -105,12 +111,15 @@ export function resolveDockerShellSandbox({
   inheritedEnvKeys = [],
   env = process.env,
 } = {}) {
-  const mode = String(env.SHELL_SANDBOX_MODE || 'host').trim().toLowerCase()
+  const mode = resolveShellSandboxMode(env)
   const isolationRequired = String(env.SHELL_REQUIRE_OS_ISOLATION || '') === '1'
-  if (!['host', 'docker'].includes(mode)) {
-    throw isolationError('SHELL_SANDBOX_MODE must be host or docker.', 'SHELL_SANDBOX_MODE_INVALID')
+  if (!isValidShellSandboxMode(mode)) {
+    throw isolationError(
+      'SHELL_SANDBOX_MODE must be host, os, auto, or docker.',
+      'SHELL_SANDBOX_MODE_INVALID',
+    )
   }
-  if (mode === 'host') {
+  if (mode === 'host' || mode === 'os' || (mode === 'auto' && !canAutoSelectDockerSandbox(env))) {
     const refusal = hostShellRefusal(env)
     if (refusal) throw isolationError(refusal.message, refusal.code)
     return null
@@ -127,6 +136,9 @@ export function resolveDockerShellSandbox({
   const image = canonicalImage(env.SHELL_SANDBOX_DOCKER_IMAGE, {
     requireDigest: isolationRequired,
   })
+  const workspaceAccess = resolveShellWorkspaceAccess(env, {
+    isReadOnly: isReadOnlyShellCommand(command),
+  })
   const containerName = `gugo-shell-${process.pid}-${randomBytes(8).toString('hex')}`
   const args = [
     '--host', dockerHost,
@@ -134,7 +146,7 @@ export function resolveDockerShellSandbox({
     '--network=none', '--read-only', '--cap-drop=ALL',
     '--security-opt', 'no-new-privileges',
     '--pids-limit', '256', '--memory', '1g', '--cpus', '2',
-    '--volume', `${canonicalRoot}:/workspace:rw`,
+    '--volume', `${canonicalRoot}:/workspace:${workspaceAccess}`,
     '--tmpfs', '/tmp:rw,nosuid,nodev,noexec,size=256m',
     '--env', 'HOME=/tmp', '--env', 'XDG_CACHE_HOME=/tmp/.cache',
     '--workdir', containerWorkdir(canonicalRoot, canonicalCwd),
@@ -154,6 +166,7 @@ export function resolveDockerShellSandbox({
     shellArgs: args,
     windowsVerbatimArguments: false,
     isolation: 'docker',
+    workspaceAccess,
     image,
     dockerHost,
     containerName,

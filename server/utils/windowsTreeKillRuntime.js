@@ -376,10 +376,20 @@ function enqueueWorkerRequest(runtime, worker, line, { signal = null } = {}) {
   })
 }
 
+function formatJobLimitsSuffix(jobLimits) {
+  if (!jobLimits || typeof jobLimits !== 'object') return ''
+  const maxActiveProcesses = Math.max(0, Math.floor(Number(jobLimits.maxActiveProcesses) || 0))
+  const maxMemoryBytes = Math.max(0, Math.floor(Number(jobLimits.maxMemoryBytes) || 0))
+  const restrictUi = jobLimits.restrictUi === true ? 1 : 0
+  if (maxActiveProcesses === 0 && maxMemoryBytes === 0 && restrictUi === 0) return ''
+  return `\t${maxActiveProcesses}\t${maxMemoryBytes}\t${restrictUi}`
+}
+
 async function bindWorkerLease(runtime, rawPid, {
   identityCutoffMs = null,
   signal = null,
   sealedJob = false,
+  jobLimits = null,
 } = {}) {
   const pid = Math.floor(Number(rawPid) || 0)
   const cutoffMs = identityCutoffMs == null
@@ -395,10 +405,11 @@ async function bindWorkerLease(runtime, rawPid, {
   const requestId = `${worker.generation}:${++runtime.state.nextRequestId}`
   const leaseId = `${worker.generation}:lease:${++runtime.state.nextLeaseId}`
   const operation = sealedJob === true ? 'BIND_SEALED' : 'BIND'
+  const limitsSuffix = formatJobLimitsSuffix(jobLimits)
   const bound = await enqueueWorkerRequest(
     runtime,
     worker,
-    `${operation}\t${requestId}\t${leaseId}\t${pid}\t${cutoffMs}`,
+    `${operation}\t${requestId}\t${leaseId}\t${pid}\t${cutoffMs}${limitsSuffix}`,
     { signal },
   )
   return bound ? { generation: worker.generation, leaseId } : null
@@ -473,7 +484,13 @@ export function prepareWindowsTreeKillWorker(options) {
   return manager().ready(options)
 }
 
-export async function bindWindowsProcessTree({ pid, child = null, signal = null, sealedJob = false } = {}) {
+export async function bindWindowsProcessTree({
+  pid,
+  child = null,
+  signal = null,
+  sealedJob = false,
+  jobLimits = null,
+} = {}) {
   if (child) {
     try {
       if (child.kill(0) !== true) return null
@@ -485,7 +502,7 @@ export async function bindWindowsProcessTree({ pid, child = null, signal = null,
       if (child.kill(0) !== true) return null
     } catch { return null }
   }
-  return manager().bind(pid, { identityCutoffMs, signal, sealedJob })
+  return manager().bind(pid, { identityCutoffMs, signal, sealedJob, jobLimits })
 }
 
 export async function terminateWindowsProcessTree({

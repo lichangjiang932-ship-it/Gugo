@@ -19,6 +19,12 @@ import { bashLimiter } from '../utils/rateLimiter.js'
 import { writeToolAudit } from '../utils/audit.js'
 import { checkBashCommandDanger } from '../utils/bashGuard.js'
 import { checkShellNetworkPolicy } from '../utils/shellPolicy.js'
+import {
+  buildPosixRlimitShellArgs,
+  resolvePosixRlimitContainment,
+  resolveShellSandboxMode,
+  resolveWindowsJobContainment,
+} from '../utils/shellIsolationProfile.js'
 import { runShellSessionCommand } from '../services/shellSessionStore.js'
 import {
   SHELL_DEFAULT_TIMEOUT_MS,
@@ -159,6 +165,43 @@ async function applyDockerCleanup(result, sandbox, cleanupDockerShellSandboxFn) 
   }
 }
 
+function buildShellExecutionMetadata({
+  result,
+  sensitiveEnvValues,
+  durationMs,
+  executionCwd,
+  sessionMode,
+  isolation,
+  workspaceAccess,
+  osContainment,
+}) {
+  return {
+    durationMs,
+    // This is the host-validated directory before this command, not the
+    // display-relative path or the persistent shell's location after `cd`.
+    ...(executionCwd ? { executionCwd } : {}),
+    ...(isolation ? { isolation } : {}),
+    ...(workspaceAccess ? { workspaceAccess } : {}),
+    ...(osContainment ? { osContainment } : {}),
+    ...(sessionMode === 'reuse' ? {
+      session: 'reuse',
+      ...(result.sessionRecovered ? { sessionRecovered: true } : {}),
+    } : {}),
+    ...(result.truncated ? {
+      truncated: true,
+      totalOutputBytes: result.totalOutputBytes,
+      ...(result.fullOutputPath ? { fullOutputPath: result.fullOutputPath } : {}),
+      outputNotice: result.fullOutputPath
+        ? '输出过长，已保留尾部；完整日志已写入 fullOutputPath。'
+        : sensitiveEnvValues.length > 0
+          ? '输出过长，已保留并脱敏尾部；为避免凭据写入磁盘，完整日志未落盘。'
+          : '输出过长，已保留尾部；完整日志写入失败。',
+    } : {}),
+    ...(result.sensitiveOutputRedacted ? { sensitiveOutputRedacted: true } : {}),
+    ...(result.outputLogError ? { outputLogError: result.outputLogError } : {}),
+  }
+}
+
 async function finalizeShellExecution({
   rawResult,
   sensitiveEnvValues,
@@ -173,6 +216,8 @@ async function finalizeShellExecution({
   timeout,
   userId,
   isolation = null,
+  workspaceAccess = null,
+  osContainment = null,
 }) {
   const result = redactProcessOutput(rawResult, sensitiveEnvValues)
   const durationMs = Date.now() - startedAt
@@ -202,29 +247,16 @@ async function finalizeShellExecution({
     platform: process.platform,
     stderr: result.stderr,
   })
-  const executionMetadata = {
+  const executionMetadata = buildShellExecutionMetadata({
+    result,
+    sensitiveEnvValues,
     durationMs,
-    // This is the host-validated directory before this command, not the
-    // display-relative path or the persistent shell's location after `cd`.
-    ...(executionCwd ? { executionCwd } : {}),
-    ...(isolation ? { isolation } : {}),
-    ...(sessionMode === 'reuse' ? {
-      session: 'reuse',
-      ...(result.sessionRecovered ? { sessionRecovered: true } : {}),
-    } : {}),
-    ...(result.truncated ? {
-      truncated: true,
-      totalOutputBytes: result.totalOutputBytes,
-      ...(result.fullOutputPath ? { fullOutputPath: result.fullOutputPath } : {}),
-      outputNotice: result.fullOutputPath
-        ? '输出过长，已保留尾部；完整日志已写入 fullOutputPath。'
-        : sensitiveEnvValues.length > 0
-          ? '输出过长，已保留并脱敏尾部；为避免凭据写入磁盘，完整日志未落盘。'
-          : '输出过长，已保留尾部；完整日志写入失败。',
-    } : {}),
-    ...(result.sensitiveOutputRedacted ? { sensitiveOutputRedacted: true } : {}),
-    ...(result.outputLogError ? { outputLogError: result.outputLogError } : {}),
-  }
+    executionCwd,
+    sessionMode,
+    isolation,
+    workspaceAccess,
+    osContainment,
+  })
   const boundaryFailure = processExecutionBoundaryFailure(
     result, { cwd: displayCwd, executionMetadata, verificationFields },
   )
@@ -310,6 +342,28 @@ async function finalizeShellExecution({
   return { ok: true, exitCode: 0, ...common }
 }
 
+function resolveLocalShellInvocation({ sandbox, command, isWin, env = process.env }) {
+  const sandboxMode = resolveShellSandboxMode(env)
+  const windowsJobLimits = !sandbox ? resolveWindowsJobContainment(env) : null
+  const posixRlimits = !sandbox ? resolvePosixRlimitContainment(env) : null
+  const osContainment = windowsJobLimits || posixRlimits || null
+  const effectiveIsolation = sandbox?.isolation
+    || (sandboxMode === 'os' || sandboxMode === 'auto' ? 'os' : null)
+  const shellPath = sandbox?.shellPath || (isWin ? (env.COMSPEC || 'cmd.exe') : '/bin/sh')
+  const shellArgs = sandbox?.shellArgs || (
+    isWin
+      ? ['/d', '/s', '/c', command]
+      : buildPosixRlimitShellArgs(command, posixRlimits)
+  )
+  return {
+    shellPath,
+    shellArgs,
+    windowsJobLimits,
+    osContainment,
+    effectiveIsolation,
+  }
+}
+
 export async function bashExecTool({
   command,
   cwd: rawCwd,
@@ -386,6 +440,7 @@ export async function bashExecTool({
     SHELL_MAX_TIMEOUT_MS,
   )
   const isWin = process.platform === 'win32'
+  const invocation = resolveLocalShellInvocation({ sandbox, command, isWin })
   const startedAt = Date.now()
   const outputLogPath = sensitiveEnvValues.length > 0 ? null : createShellOutputLogPath()
   let rawResult
@@ -411,11 +466,9 @@ export async function bashExecTool({
     if (rawResult.currentCwd) displayCwd = displayShellCwd(resolvedCwd, rawResult.currentCwd)
   } else {
     await prepareExecution(cwd)
-    const shellPath = sandbox?.shellPath || (isWin ? (process.env.COMSPEC || 'cmd.exe') : '/bin/sh')
-    const shellArgs = sandbox?.shellArgs || (isWin ? ['/d', '/s', '/c', command] : ['-c', command])
     rawResult = await runProcessWithGroupFn({
-      shellPath,
-      shellArgs,
+      shellPath: invocation.shellPath,
+      shellArgs: invocation.shellArgs,
       cwd,
       env: buildCodeExecutionEnv(sanitizeChildEnv({}, { inheritKeys: inheritedEnvKeys })),
       inheritEnvKeys: inheritedEnvKeys,
@@ -423,6 +476,7 @@ export async function bashExecTool({
       maxBuffer: SHELL_MAX_OUTPUT,
       windowsHide: true,
       windowsVerbatimArguments: sandbox?.windowsVerbatimArguments ?? isWin,
+      ...(invocation.windowsJobLimits ? { jobLimits: invocation.windowsJobLimits } : {}),
       signal,
       overflowMode: 'tail',
       fullOutputPath: outputLogPath,
@@ -447,6 +501,8 @@ export async function bashExecTool({
     inferredTargets,
     timeout,
     userId,
-    isolation: sandbox?.isolation || null,
+    isolation: invocation.effectiveIsolation,
+    workspaceAccess: sandbox?.workspaceAccess || null,
+    osContainment: sessionMode === 'reuse' ? null : invocation.osContainment,
   })
 }

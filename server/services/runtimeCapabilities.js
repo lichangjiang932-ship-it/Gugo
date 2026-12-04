@@ -57,9 +57,11 @@ export function buildRuntimeCapabilityBlock({
       ? '- Code and automation: unavailable while plan mode is active.'
       : String(shellIsolation).toLowerCase() === 'docker'
         ? '- Code and automation: commands run in a fresh no-network Docker sandbox with a read-only rootfs and only the authorized root mounted at /workspace. Use workspace-relative paths, declare expected outputs, and do not request persistent session reuse.'
-        : String(shellIsolation).toLowerCase() === 'unavailable'
-          ? '- Code and automation: shell commands are refused on this server because host Shell is disabled and no Docker sandbox is configured. Report that blocker instead of retrying the command.'
-          : '- Code and automation: run shell commands for builds, tests, scripts, and specialized local tooling; declare expected output files. Host mode is not an OS sandbox.')
+        : String(shellIsolation).toLowerCase() === 'os'
+          ? '- Code and automation: commands run with OS kernel resource/UI containment (Windows Job Object process, memory, and UI limits or POSIX rlimits); declare expected output files. This does not isolate host filesystem or network like Docker.'
+          : String(shellIsolation).toLowerCase() === 'unavailable'
+            ? '- Code and automation: shell commands are refused on this server because host Shell is disabled and no Docker sandbox is configured. Report that blocker instead of retrying the command.'
+            : '- Code and automation: run shell commands for builds, tests, scripts, and specialized local tooling; declare expected output files. Host mode is not an OS sandbox.')
   add(lines, hasAny(names, ['git_status', 'git_diff', 'git_commit', 'git_push', 'git_rollback', 'git_write']),
     '- Git: inspect repository state and use only the exact Git mutation tools that are exposed.')
   add(lines, names.has('media_probe') || names.has('media_transform'),

@@ -13,9 +13,14 @@ public static class GugoProcessTreeNative {
   private const uint PROCESS_SET_QUOTA = 0x00000100;
   private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x00001000;
   private const uint SYNCHRONIZE = 0x00100000;
+  private const uint JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008;
+  private const uint JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200;
+  private const uint JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION = 0x00000400;
   private const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
   private const int JobObjectBasicAccountingInformation = 1;
+  private const int JobObjectBasicUIRestrictions = 4;
   private const int JobObjectExtendedLimitInformation = 9;
+  private const uint JOB_OBJECT_UILIMIT_CONTAINED = 0x000000DF;
   private const uint WAIT_TIMEOUT = 258;
   private const int ERROR_ACCESS_DENIED = 5;
   private const int ERROR_NO_MORE_FILES = 18;
@@ -112,6 +117,11 @@ public static class GugoProcessTreeNative {
   }
 
   [StructLayout(LayoutKind.Sequential)]
+  private struct JOBOBJECT_BASIC_UI_RESTRICTIONS {
+    public uint UIRestrictionsClass;
+  }
+
+  [StructLayout(LayoutKind.Sequential)]
   private struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION {
     public long TotalUserTime;
     public long TotalKernelTime;
@@ -152,6 +162,13 @@ public static class GugoProcessTreeNative {
     IntPtr job,
     int informationClass,
     ref JOBOBJECT_EXTENDED_LIMIT_INFORMATION information,
+    uint informationLength
+  );
+  [DllImport("kernel32.dll", SetLastError = true)]
+  private static extern bool SetInformationJobObject(
+    IntPtr job,
+    int informationClass,
+    ref JOBOBJECT_BASIC_UI_RESTRICTIONS information,
     uint informationLength
   );
   [DllImport("kernel32.dll", SetLastError = true)]
@@ -211,15 +228,33 @@ public static class GugoProcessTreeNative {
     return false;
   }
 
-  private static IntPtr CreateKillOnCloseJob() {
+  private static IntPtr CreateKillOnCloseJob(uint activeProcessLimit, ulong jobMemoryBytes, bool restrictUi) {
     IntPtr job = CreateJobObject(IntPtr.Zero, null);
     if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
     try {
       var limits = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
-      limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+      uint flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+      if (activeProcessLimit > 0) {
+        flags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        limits.BasicLimitInformation.ActiveProcessLimit = activeProcessLimit;
+      }
+      if (jobMemoryBytes > 0) {
+        ulong bounded = IntPtr.Size == 4 && jobMemoryBytes > UInt32.MaxValue ? (ulong)UInt32.MaxValue : jobMemoryBytes;
+        flags |= JOB_OBJECT_LIMIT_JOB_MEMORY;
+        limits.JobMemoryLimit = new UIntPtr(bounded);
+      }
+      limits.BasicLimitInformation.LimitFlags = flags;
       uint size = (uint)Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
       if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, ref limits, size)) {
         throw new Win32Exception(Marshal.GetLastWin32Error());
+      }
+      if (restrictUi) {
+        var ui = new JOBOBJECT_BASIC_UI_RESTRICTIONS();
+        ui.UIRestrictionsClass = JOB_OBJECT_UILIMIT_CONTAINED;
+        uint uiSize = (uint)Marshal.SizeOf(typeof(JOBOBJECT_BASIC_UI_RESTRICTIONS));
+        if (!SetInformationJobObject(job, JobObjectBasicUIRestrictions, ref ui, uiSize)) {
+          throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
       }
       return job;
     } catch {
@@ -286,6 +321,18 @@ public static class GugoProcessTreeNative {
   }
 
   public static bool Bind(string leaseId, int rootPid, long identityCutoffUnixMs, bool jobContainsTree) {
+    return Bind(leaseId, rootPid, identityCutoffUnixMs, jobContainsTree, 0, 0, false);
+  }
+
+  public static bool Bind(
+    string leaseId,
+    int rootPid,
+    long identityCutoffUnixMs,
+    bool jobContainsTree,
+    uint activeProcessLimit,
+    ulong jobMemoryBytes,
+    bool restrictUi
+  ) {
     if (String.IsNullOrWhiteSpace(leaseId) || rootPid <= 0 || identityCutoffUnixMs <= 0) {
       return false;
     }
@@ -301,7 +348,7 @@ public static class GugoProcessTreeNative {
         return false;
       }
       if (root.CreatedAt > cutoffFileTime || !IsAlive(root)) return false;
-      job = CreateKillOnCloseJob();
+      job = CreateKillOnCloseJob(activeProcessLimit, jobMemoryBytes, restrictUi);
       if (!AssignProcessToJobObject(job, root.Handle)) return false;
       lock (LeaseLock) {
         if (Leases.ContainsKey(leaseId)) return false;

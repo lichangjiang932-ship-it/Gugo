@@ -22,6 +22,11 @@
  *     变量拼接等间接绕过依旧不设防——本文件不是沙箱。
  */
 
+import {
+  canAutoSelectDockerSandbox,
+  resolveShellSandboxMode,
+} from './shellIsolationProfile.js'
+
 const FORK_BOMB_RE = /:\(\)\s*\{[^}]*:\|:[^}]*\}[^}]*:/  // :(){:|:&};:
 // rm -rf 加 原子路径:`/` 只有 后接空白/行末/管道 才算 "根目录"，避免误伤 /tmp/...
 const RM_ROOT_RE = /\brm\s+(-[a-zA-Z]*r[a-zA-Z]*f?|-[a-zA-Z]*f[a-zA-Z]*r?|--recursive\b[^|;&]*--force\b|--force\b[^|;&]*--recursive\b)\s+(\/(?:\s|$|\*|\||;|&)|~(?:\s|$|\/)|\$HOME\b|\/etc\b|\/usr\b|\/var\b|\/bin\b|\/sbin\b|\/boot\b|\/root\b|\/home(?:\s|$|\/\s|\/\*))/
@@ -256,10 +261,17 @@ export function hostShellRefusal(env = process.env) {
   return null
 }
 
-/** Isolation a Shell command actually gets: docker, host, or unavailable (host refused). */
+/** Isolation a Shell command actually gets: docker, os, host, or unavailable (host refused). */
 export function effectiveShellIsolation(env = process.env) {
-  const mode = String(env.SHELL_SANDBOX_MODE || 'host').trim().toLowerCase()
+  const mode = resolveShellSandboxMode(env)
   if (mode === 'docker') return 'docker'
+  if (mode === 'auto') {
+    if (canAutoSelectDockerSandbox(env)) return 'docker'
+    return hostShellRefusal(env) ? 'unavailable' : 'os'
+  }
+  if (mode === 'os') {
+    return hostShellRefusal(env) ? 'unavailable' : 'os'
+  }
   if (mode !== 'host') return 'unavailable'
   return hostShellRefusal(env) ? 'unavailable' : 'host'
 }
@@ -276,6 +288,14 @@ export function shellTrustWarning(env = process.env) {
       'WORKSPACE_SHELL_ENABLED=1: bash_exec 已开启 Docker 隔离模式。' +
       '每次命令禁网、禁 pull、使用只读 rootfs、降权和资源限制；' +
       '安全仍依赖受审计镜像、Docker daemon 与宿主内核。'
+    )
+  }
+  if (isolation === 'os') {
+    return (
+      'WORKSPACE_SHELL_ENABLED=1: bash_exec 已开启 OS 内核约束模式' +
+      '(Windows Job Object 进程/内存/UI 隔离或 POSIX rlimit)。' +
+      '该模式可防止进程炸弹、内存失控和剪贴板/桌面逃逸，但仍不隔离宿主文件系统与网络——' +
+      '多用户或不可信负载请配置 SHELL_SANDBOX_MODE=docker 并设置 SHELL_REQUIRE_OS_ISOLATION=1。'
     )
   }
   if (isolation === 'unavailable') {

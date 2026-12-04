@@ -166,6 +166,7 @@ function configureWindowsProcessGate(runtime) {
       child,
       signal: state.windowsBindController.signal,
       sealedJob: true,
+      jobLimits: runtime.jobLimits || null,
     })
   }).catch((error) => {
     if (!hasTerminalIntent(runtime)) state.windowsBindError = error
@@ -518,6 +519,7 @@ function runProcessWithGroupStarted({
   cleanupWindowsTreeOnExit = false,
   controlPipe = false,
   controlMaxBuffer = 256 * 1024,
+  jobLimits = null,
 }, { spawnProcessFn = spawn } = {}) {
   if (signal?.aborted) {
     return Promise.resolve(processExecutionNotStartedResult({
@@ -530,7 +532,7 @@ function runProcessWithGroupStarted({
       shellPath, shellArgs, cwd, env, inheritEnvKeys, timeout, maxBuffer,
       windowsHide, windowsVerbatimArguments, signal, overflowMode,
       fullOutputPath, onOutput, stdinInput, onSpawn, cleanupWindowsTreeOnExit,
-      controlPipe, controlMaxBuffer,
+      controlPipe, controlMaxBuffer, jobLimits,
     }, spawnProcessFn, resolve)
     runtime.controlStream = runtime.hasControlPipe ? runtime.child.stdio?.[3] : null
     configureWindowsProcessGate(runtime)

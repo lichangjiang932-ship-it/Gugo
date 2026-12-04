@@ -49,11 +49,19 @@ while ($true) {
   if ($parts.Length -lt 3 -or [string]::IsNullOrWhiteSpace($parts[1])) { continue }
   $operation = $parts[0]
   $requestId = $parts[1]
-  if (($operation -eq 'BIND' -or $operation -eq 'BIND_SEALED') -and $parts.Length -eq 5) {
+  if (($operation -eq 'BIND' -or $operation -eq 'BIND_SEALED') -and ($parts.Length -eq 5 -or $parts.Length -eq 8)) {
     $rootPid = 0
     $identityCutoffUnixMs = 0L
     $valid = [int]::TryParse($parts[3], [ref]$rootPid) -and [long]::TryParse($parts[4], [ref]$identityCutoffUnixMs)
-    $bound = $valid -and [GugoProcessTreeNative]::Bind($parts[2], $rootPid, $identityCutoffUnixMs, $operation -eq 'BIND_SEALED')
+    $activeProcessLimit = [uint32]0
+    $jobMemoryBytes = [uint64]0
+    $restrictUi = $false
+    if ($valid -and $parts.Length -eq 8) {
+      $restrictUiFlag = 0
+      $valid = [uint32]::TryParse($parts[5], [ref]$activeProcessLimit) -and [uint64]::TryParse($parts[6], [ref]$jobMemoryBytes) -and [int]::TryParse($parts[7], [ref]$restrictUiFlag) -and ($restrictUiFlag -eq 0 -or $restrictUiFlag -eq 1)
+      $restrictUi = $restrictUiFlag -eq 1
+    }
+    $bound = $valid -and [GugoProcessTreeNative]::Bind($parts[2], $rootPid, $identityCutoffUnixMs, $operation -eq 'BIND_SEALED', $activeProcessLimit, $jobMemoryBytes, $restrictUi)
     [GugoProcessTreeNative]::WriteResponse($requestId, $bound)
     continue
   }

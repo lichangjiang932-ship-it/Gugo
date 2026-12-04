@@ -16,6 +16,7 @@
  */
 
 import { isPureLocalModeEnabled } from './outboundNetworkGuard.js'
+export { describeShellIsolationProfile } from './shellIsolationProfile.js'
 
 const NETWORK_COMMANDS = new Set([
   'curl', 'wget', 'nc', 'ncat', 'netcat', 'socat',
