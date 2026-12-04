@@ -1,0 +1,21 @@
+{
+  "name": "gugo-magpie-agent",
+  "version": "0.1.0",
+  "description": "Gugo as a Magpie agent: pick any Magpie model or routing group for Gugo from Magpie's Agents page and CLI",
+  "type": "module",
+  "files": [
+    "gugo.agent.js",
+    "README.md"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-agent",
+    "gugo",
+    "llm-gateway"
+  ],
+  "license": "MIT",
+  "magpie": {
+    "agent": "./gugo.agent.js",
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCIgZmlsbD0ibm9uZSI+IDxyZWN0IHg9IjMiIHk9IjMiIHdpZHRoPSI0MiIgaGVpZ2h0PSI0MiIgcng9IjE0IiBmaWxsPSIjZDg1ZjM2Ii8+IDxwYXRoIGQ9Ik0zMS44IDE3LjNhMTEgMTEgMCAxIDAgMS4yIDEyLjloLTguNCIgc3Ryb2tlPSIjZmZmYWYyIiBzdHJva2Utd2lkdGg9IjQuMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+IDxwYXRoIGQ9Im0zNC4yIDkuOC45IDIuOCAyLjguOS0yLjguOS0uOSAyLjgtLjktMi44LTIuOC0uOSAyLjgtLjkuOS0yLjhaIiBmaWxsPSIjZjdiMjY3Ii8+IDwvc3ZnPg=="
+  }
+}
