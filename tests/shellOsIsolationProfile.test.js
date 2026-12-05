@@ -12,10 +12,16 @@ import { grantLocalPath } from '../server/services/localFileAccessService.js'
 import { buildRuntimeCapabilityBlock } from '../server/services/runtimeCapabilities.js'
 import { effectiveShellIsolation, shellTrustWarning } from '../server/utils/bashGuard.js'
 import {
+  buildLinuxBubblewrapShellArgs,
+  buildMacOsSeatbeltProfile,
+  buildMacOsSeatbeltShellArgs,
   buildPosixRlimitShellArgs,
   canAutoSelectDockerSandbox,
   describeShellIsolationProfile,
+  resolveLinuxBubblewrapContainment,
+  resolveMacOsSeatbeltContainment,
   resolvePosixRlimitContainment,
+  resolveShellSandboxMode,
   resolveShellWorkspaceAccess,
   resolveWindowsJobContainment,
 } from '../server/utils/shellIsolationProfile.js'
@@ -155,7 +161,11 @@ test('OS kernel containment profile honestly describes Windows Job Objects and P
   assert.equal(winDefault.maxActiveProcesses, 64)
   assert.equal(winDefault.maxMemoryMb, 2048)
   assert.equal(winDefault.restrictUi, true)
+  assert.equal(winDefault.filesystemIsolated, false)
+  assert.equal(winDefault.networkIsolated, false)
   assert.equal(resolveWindowsJobContainment({ SHELL_JOB_LIMITS: '0' }, { platform: 'win32' }), null)
+  assert.equal(resolveShellSandboxMode({}), 'auto')
+  assert.equal(resolveShellSandboxMode({ SHELL_SANDBOX_MODE: 'host' }), 'host')
 
   const posixOs = resolvePosixRlimitContainment({
     SHELL_SANDBOX_MODE: 'os',
@@ -215,6 +225,8 @@ test('bash_exec executes under a real Windows Job Object with process, memory, a
     maxMemoryMb: 512,
     maxMemoryBytes: 512 * 1024 * 1024,
     restrictUi: true,
+    filesystemIsolated: false,
+    networkIsolated: false,
   })
 
   // Verify the Windows kernel actually enforces ActiveProcessLimit (gate + cmd + node = 3 active processes,
@@ -227,4 +239,83 @@ test('bash_exec executes under a real Windows Job Object with process, memory, a
   })
   assert.equal(bombCheck.ok, true, bombCheck.error || bombCheck.stderr)
   assert.notEqual(bombCheck.stdout.trim(), '0', 'Windows Job Object ActiveProcessLimit=3 must block spawning a 4th process')
+})
+
+test('macOS Seatbelt and Linux Bubblewrap OS sandboxes confine writes and deny network by default under auto mode', () => {
+  const fakeBin = dockerBin
+  const darwinContainment = resolveMacOsSeatbeltContainment(
+    { SHELL_SANDBOX_SEATBELT_BIN: fakeBin },
+    { platform: 'darwin', workspaceAccess: 'rw' },
+  )
+  assert.equal(darwinContainment.backend, 'macos-seatbelt')
+  assert.equal(darwinContainment.filesystemIsolated, true)
+  assert.equal(darwinContainment.networkIsolated, true)
+  const sbplRw = buildMacOsSeatbeltProfile({
+    workspaceRoot: '/Users/dev/project',
+    tempDir: '/tmp/gugo',
+    workspaceAccess: 'rw',
+    allowNetwork: false,
+  })
+  assert.match(sbplRw, /\(deny default\)/u)
+  assert.match(sbplRw, /\(deny file-write\*\)/u)
+  assert.match(sbplRw, /\(allow file-write\* \(subpath "\/Users\/dev\/project"\)\)/u)
+  assert.match(sbplRw, /\(deny network\*\)/u)
+  const sbplRo = buildMacOsSeatbeltProfile({
+    workspaceRoot: '/Users/dev/project',
+    tempDir: '/tmp/gugo',
+    workspaceAccess: 'ro',
+    allowNetwork: false,
+  })
+  assert.doesNotMatch(sbplRo, /\/Users\/dev\/project/u)
+  const darwinArgs = buildMacOsSeatbeltShellArgs({
+    command: 'ls -la',
+    workspaceRoot: '/Users/dev/project',
+    containment: darwinContainment,
+    posixRlimits: resolvePosixRlimitContainment({}, { platform: 'darwin' }),
+  })
+  assert.equal(darwinArgs[0], '-p')
+  assert.equal(darwinArgs[2], '/bin/sh')
+  assert.equal(darwinArgs.at(-1), 'ls -la')
+
+  const linuxRo = resolveLinuxBubblewrapContainment(
+    { SHELL_SANDBOX_BWRAP_BIN: fakeBin },
+    { platform: 'linux', workspaceAccess: 'ro' },
+  )
+  assert.equal(linuxRo.backend, 'linux-bubblewrap')
+  assert.equal(linuxRo.filesystemIsolated, true)
+  assert.equal(linuxRo.networkIsolated, true)
+  const bwrapRoArgs = buildLinuxBubblewrapShellArgs({
+    command: 'git status',
+    cwd: '/srv/app/sub',
+    workspaceRoot: '/srv/app',
+    containment: linuxRo,
+    posixRlimits: resolvePosixRlimitContainment({}, { platform: 'linux' }),
+  })
+  assert.ok(bwrapRoArgs.includes('--unshare-net'))
+  assert.ok(bwrapRoArgs.includes('--ro-bind'))
+  assert.equal(bwrapRoArgs.includes('--bind'), false)
+  assert.equal(bwrapRoArgs.at(-1), 'git status')
+
+  const linuxNetAllow = resolveLinuxBubblewrapContainment(
+    { SHELL_SANDBOX_BWRAP_BIN: fakeBin, SHELL_SANDBOX_NETWORK: 'allow' },
+    { platform: 'linux', workspaceAccess: 'rw' },
+  )
+  assert.equal(linuxNetAllow.networkIsolated, false)
+  const bwrapRwArgs = buildLinuxBubblewrapShellArgs({
+    command: 'npm test',
+    cwd: '/srv/app',
+    workspaceRoot: '/srv/app',
+    containment: linuxNetAllow,
+  })
+  assert.equal(bwrapRwArgs.includes('--unshare-net'), false)
+  assert.ok(bwrapRwArgs.includes('--bind'))
+
+  const darwinProfile = describeShellIsolationProfile(
+    { SHELL_SANDBOX_SEATBELT_BIN: fakeBin },
+    { platform: 'darwin' },
+  )
+  assert.equal(darwinProfile.configuredMode, 'auto')
+  assert.equal(darwinProfile.filesystemIsolated, true)
+  assert.equal(darwinProfile.networkIsolated, true)
+  assert.equal(darwinProfile.kernelContainment.backend, 'macos-seatbelt')
 })

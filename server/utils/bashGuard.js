@@ -293,8 +293,8 @@ export function shellTrustWarning(env = process.env) {
   if (isolation === 'os') {
     return (
       'WORKSPACE_SHELL_ENABLED=1: bash_exec 已开启 OS 内核约束模式' +
-      '(Windows Job Object 进程/内存/UI 隔离或 POSIX rlimit)。' +
-      '该模式可防止进程炸弹、内存失控和剪贴板/桌面逃逸，但仍不隔离宿主文件系统与网络——' +
+      '(macOS Seatbelt / Linux Bubblewrap 写根与断网隔离，或 Windows Job Object 进程/内存/UI 隔离与 POSIX rlimit)。' +
+      '非 Docker 的 Windows 宿主仍不隔离文件系统与网络，开启 shell 需信任本地操作者——' +
       '多用户或不可信负载请配置 SHELL_SANDBOX_MODE=docker 并设置 SHELL_REQUIRE_OS_ISOLATION=1。'
     )
   }

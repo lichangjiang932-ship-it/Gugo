@@ -17,12 +17,17 @@ import {
 import { runProcessWithGroup } from '../utils/processGroup.js'
 import { bashLimiter } from '../utils/rateLimiter.js'
 import { writeToolAudit } from '../utils/audit.js'
-import { checkBashCommandDanger } from '../utils/bashGuard.js'
+import { checkBashCommandDanger, isReadOnlyShellCommand } from '../utils/bashGuard.js'
 import { checkShellNetworkPolicy } from '../utils/shellPolicy.js'
 import {
+  buildLinuxBubblewrapShellArgs,
+  buildMacOsSeatbeltShellArgs,
   buildPosixRlimitShellArgs,
+  resolveLinuxBubblewrapContainment,
+  resolveMacOsSeatbeltContainment,
   resolvePosixRlimitContainment,
   resolveShellSandboxMode,
+  resolveShellWorkspaceAccess,
   resolveWindowsJobContainment,
 } from '../utils/shellIsolationProfile.js'
 import { runShellSessionCommand } from '../services/shellSessionStore.js'
@@ -342,25 +347,76 @@ async function finalizeShellExecution({
   return { ok: true, exitCode: 0, ...common }
 }
 
-function resolveLocalShellInvocation({ sandbox, command, isWin, env = process.env }) {
+function resolveLocalShellInvocation({
+  sandbox,
+  command,
+  cwd,
+  rootPath,
+  isWin,
+  env = process.env,
+}) {
   const sandboxMode = resolveShellSandboxMode(env)
   const windowsJobLimits = !sandbox ? resolveWindowsJobContainment(env) : null
   const posixRlimits = !sandbox ? resolvePosixRlimitContainment(env) : null
-  const osContainment = windowsJobLimits || posixRlimits || null
+  const workspaceAccess = sandbox?.workspaceAccess
+    || (!sandbox && !isWin && (sandboxMode === 'os' || sandboxMode === 'auto')
+      ? resolveShellWorkspaceAccess(env, { isReadOnly: isReadOnlyShellCommand(command) })
+      : null)
+  const seatbelt = !sandbox ? resolveMacOsSeatbeltContainment(env, { workspaceAccess }) : null
+  const bwrap = !sandbox && !seatbelt ? resolveLinuxBubblewrapContainment(env, { workspaceAccess }) : null
+  const osContainment = seatbelt || bwrap || windowsJobLimits || posixRlimits || null
   const effectiveIsolation = sandbox?.isolation
     || (sandboxMode === 'os' || sandboxMode === 'auto' ? 'os' : null)
-  const shellPath = sandbox?.shellPath || (isWin ? (env.COMSPEC || 'cmd.exe') : '/bin/sh')
-  const shellArgs = sandbox?.shellArgs || (
-    isWin
-      ? ['/d', '/s', '/c', command]
-      : buildPosixRlimitShellArgs(command, posixRlimits)
-  )
+  if (sandbox) {
+    return {
+      shellPath: sandbox.shellPath,
+      shellArgs: sandbox.shellArgs,
+      windowsJobLimits: null,
+      osContainment: null,
+      effectiveIsolation,
+      workspaceAccess: sandbox.workspaceAccess || null,
+    }
+  }
+  if (seatbelt) {
+    return {
+      shellPath: seatbelt.binary,
+      shellArgs: buildMacOsSeatbeltShellArgs({
+        command,
+        workspaceRoot: rootPath || cwd,
+        containment: seatbelt,
+        posixRlimits,
+      }),
+      windowsJobLimits: null,
+      osContainment: seatbelt,
+      effectiveIsolation,
+      workspaceAccess: seatbelt.workspaceAccess,
+    }
+  }
+  if (bwrap) {
+    return {
+      shellPath: bwrap.binary,
+      shellArgs: buildLinuxBubblewrapShellArgs({
+        command,
+        cwd,
+        workspaceRoot: rootPath || cwd,
+        containment: bwrap,
+        posixRlimits,
+      }),
+      windowsJobLimits: null,
+      osContainment: bwrap,
+      effectiveIsolation,
+      workspaceAccess: bwrap.workspaceAccess,
+    }
+  }
   return {
-    shellPath,
-    shellArgs,
+    shellPath: isWin ? (env.COMSPEC || 'cmd.exe') : '/bin/sh',
+    shellArgs: isWin
+      ? ['/d', '/s', '/c', command]
+      : buildPosixRlimitShellArgs(command, posixRlimits),
     windowsJobLimits,
     osContainment,
     effectiveIsolation,
+    workspaceAccess: null,
   }
 }
 
@@ -440,7 +496,13 @@ export async function bashExecTool({
     SHELL_MAX_TIMEOUT_MS,
   )
   const isWin = process.platform === 'win32'
-  const invocation = resolveLocalShellInvocation({ sandbox, command, isWin })
+  const invocation = resolveLocalShellInvocation({
+    sandbox,
+    command,
+    cwd,
+    rootPath: resolvedCwd.rootPath || cwd,
+    isWin,
+  })
   const startedAt = Date.now()
   const outputLogPath = sensitiveEnvValues.length > 0 ? null : createShellOutputLogPath()
   let rawResult
@@ -502,7 +564,7 @@ export async function bashExecTool({
     timeout,
     userId,
     isolation: invocation.effectiveIsolation,
-    workspaceAccess: sandbox?.workspaceAccess || null,
+    workspaceAccess: invocation.workspaceAccess || sandbox?.workspaceAccess || null,
     osContainment: sessionMode === 'reuse' ? null : invocation.osContainment,
   })
 }

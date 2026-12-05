@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 const DOCKER_IMAGE_RE = /^[a-z0-9](?:[a-z0-9._/-]*[a-z0-9])?(?::[A-Za-z0-9][A-Za-z0-9._-]{0,127}|@sha256:[a-f0-9]{64})$/u
@@ -16,18 +17,42 @@ function clampInteger(raw, fallback, min, max) {
   return Math.min(max, Math.max(min, parsed))
 }
 
+function resolveExecutableFile(candidates, fsModule = fs) {
+  for (const candidate of candidates) {
+    const configured = String(candidate || '').trim()
+    if (!configured || !path.isAbsolute(configured)) continue
+    try {
+      const resolved = fsModule.realpathSync(configured)
+      if (!fsModule.statSync(resolved).isFile()) continue
+      fsModule.accessSync(resolved, fsModule.constants.X_OK)
+      return resolved
+    } catch { /* try next candidate */ }
+  }
+  return null
+}
+
+/**
+ * Default to 'auto' so local shell execution automatically selects Docker when
+ * pinned, or native OS containment (macOS Seatbelt, Linux Bubblewrap, Windows
+ * Job Objects, or POSIX rlimits) without requiring manual opt-in.
+ */
 export function resolveShellSandboxMode(env = process.env) {
-  return String(env.SHELL_SANDBOX_MODE || 'host').trim().toLowerCase()
+  return String(env.SHELL_SANDBOX_MODE || 'auto').trim().toLowerCase()
 }
 
 export function isValidShellSandboxMode(mode) {
   return VALID_MODES.has(String(mode || '').trim().toLowerCase())
 }
 
+export function resolveShellNetworkAllowed(env = process.env) {
+  const configured = String(env.SHELL_SANDBOX_NETWORK || 'deny').trim().toLowerCase()
+  return configured === 'allow' || configured === '1' || configured === 'true'
+}
+
 /**
- * Determine whether Docker should mount /workspace read-only (:ro) or
- * read-write (:rw). Defaults to 'auto', which mounts :ro when the caller's
- * conservative command classifier marks the command read-only, and :rw otherwise.
+ * Determine whether the sandbox mounts the workspace read-only (:ro) or
+ * read-write (:rw). Defaults to 'auto', which mounts :ro when the conservative
+ * command classifier marks the command read-only, and :rw otherwise.
  */
 export function resolveShellWorkspaceAccess(env = process.env, { isReadOnly = false } = {}) {
   const configured = String(env.SHELL_SANDBOX_WORKSPACE_ACCESS || 'auto').trim().toLowerCase()
@@ -48,14 +73,7 @@ export function canAutoSelectDockerSandbox(env = process.env, { fsModule = fs } 
   const requireDigest = String(env.SHELL_REQUIRE_OS_ISOLATION || '') === '1'
   if (!DOCKER_IMAGE_RE.test(configuredImage) || /:latest$/iu.test(configuredImage)) return false
   if (requireDigest && !/@sha256:[a-f0-9]{64}$/u.test(configuredImage)) return false
-  try {
-    const resolved = fsModule.realpathSync(configuredBin)
-    if (!fsModule.statSync(resolved).isFile()) return false
-    fsModule.accessSync(resolved, fsModule.constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
+  return Boolean(resolveExecutableFile([configuredBin], fsModule))
 }
 
 /**
@@ -84,13 +102,15 @@ export function resolveWindowsJobContainment(env = process.env, { platform = pro
     maxMemoryMb,
     maxMemoryBytes: maxMemoryMb * 1024 * 1024,
     restrictUi,
+    filesystemIsolated: false,
+    networkIsolated: false,
   })
 }
 
 /**
  * Kernel-enforced POSIX rlimit containment (core dump disable + bounded file
  * size / address space) used when running non-Docker shells in 'os' or 'auto'
- * fallback mode on Linux/macOS (or when SHELL_POSIX_RLIMITS=1).
+ * mode on Linux/macOS (or when SHELL_POSIX_RLIMITS=1).
  */
 export function resolvePosixRlimitContainment(env = process.env, { platform = process.platform } = {}) {
   if (platform === 'win32') return null
@@ -135,15 +155,150 @@ export function buildPosixRlimitShellArgs(command, limits) {
   return ['-c', preamble, 'gugo-os-sandbox', String(command)]
 }
 
-export function describeShellIsolationProfile(env = process.env, { platform = process.platform } = {}) {
+function escapeSbplPath(value) {
+  return String(value || '')
+    .replace(/[\r\n\0]/gu, '')
+    .replace(/\\/gu, '\\\\')
+    .replace(/"/gu, '\\"')
+}
+
+/**
+ * Native macOS Apple Seatbelt (`sandbox-exec`) containment confining writes to
+ * workspaceRoot + tempDir (or tempDir only in :ro mode) and denying network
+ * access unless SHELL_SANDBOX_NETWORK=allow.
+ */
+export function resolveMacOsSeatbeltContainment(env = process.env, {
+  platform = process.platform,
+  fsModule = fs,
+  workspaceAccess = 'rw',
+} = {}) {
+  if (platform !== 'darwin') return null
   const mode = resolveShellSandboxMode(env)
-  const dockerAutoReady = mode === 'auto' ? canAutoSelectDockerSandbox(env) : false
+  if (mode !== 'os' && mode !== 'auto') return null
+  if (String(env.SHELL_OS_SANDBOX ?? '1').trim() === '0') return null
+  const binary = resolveExecutableFile(
+    [env.SHELL_SANDBOX_SEATBELT_BIN, '/usr/bin/sandbox-exec'],
+    fsModule,
+  )
+  if (!binary) return null
+  const allowNetwork = resolveShellNetworkAllowed(env)
+  return Object.freeze({
+    backend: 'macos-seatbelt',
+    binary,
+    workspaceAccess: workspaceAccess === 'ro' ? 'ro' : 'rw',
+    filesystemIsolated: true,
+    networkIsolated: !allowNetwork,
+  })
+}
+
+export function buildMacOsSeatbeltProfile({
+  workspaceRoot,
+  tempDir = os.tmpdir(),
+  workspaceAccess = 'rw',
+  allowNetwork = false,
+} = {}) {
+  const safeRoot = escapeSbplPath(workspaceRoot)
+  const safeTmp = escapeSbplPath(tempDir || '/tmp')
+  const rules = [
+    '(version 1)',
+    '(deny default)',
+    '(allow process-exec process-fork signal sysctl-read mach-lookup ipc-posix-shm)',
+    '(allow file-read*)',
+    '(deny file-write*)',
+    `(allow file-write* (subpath "${safeTmp}") (subpath "/private/tmp") (literal "/dev/null") (literal "/dev/tty"))`,
+  ]
+  if (workspaceAccess === 'rw' && safeRoot) {
+    rules.push(`(allow file-write* (subpath "${safeRoot}"))`)
+  }
+  rules.push(allowNetwork ? '(allow network*)' : '(deny network*)')
+  return rules.join('\n')
+}
+
+export function buildMacOsSeatbeltShellArgs({
+  command,
+  workspaceRoot,
+  tempDir = os.tmpdir(),
+  containment,
+  posixRlimits = null,
+} = {}) {
+  const profile = buildMacOsSeatbeltProfile({
+    workspaceRoot,
+    tempDir,
+    workspaceAccess: containment?.workspaceAccess || 'rw',
+    allowNetwork: containment?.networkIsolated === false,
+  })
+  return ['-p', profile, '/bin/sh', ...buildPosixRlimitShellArgs(command, posixRlimits)]
+}
+
+/**
+ * Native Linux Bubblewrap (`bwrap`) containment with read-only host root,
+ * workspace bind (:ro for read-only commands, :rw otherwise), private /tmp,
+ * and network namespace isolation (`--unshare-net`) by default.
+ */
+export function resolveLinuxBubblewrapContainment(env = process.env, {
+  platform = process.platform,
+  fsModule = fs,
+  workspaceAccess = 'rw',
+} = {}) {
+  if (platform !== 'linux') return null
+  const mode = resolveShellSandboxMode(env)
+  if (mode !== 'os' && mode !== 'auto') return null
+  if (String(env.SHELL_OS_SANDBOX ?? '1').trim() === '0') return null
+  const binary = resolveExecutableFile(
+    [env.SHELL_SANDBOX_BWRAP_BIN, '/usr/bin/bwrap', '/bin/bwrap'],
+    fsModule,
+  )
+  if (!binary) return null
+  const allowNetwork = resolveShellNetworkAllowed(env)
+  return Object.freeze({
+    backend: 'linux-bubblewrap',
+    binary,
+    workspaceAccess: workspaceAccess === 'ro' ? 'ro' : 'rw',
+    filesystemIsolated: true,
+    networkIsolated: !allowNetwork,
+  })
+}
+
+export function buildLinuxBubblewrapShellArgs({
+  command,
+  cwd,
+  workspaceRoot,
+  containment,
+  posixRlimits = null,
+} = {}) {
+  const root = String(workspaceRoot || cwd || '').trim()
+  const workdir = String(cwd || root || '/').trim()
+  const bindFlag = containment?.workspaceAccess === 'ro' ? '--ro-bind' : '--bind'
+  const args = [
+    '--die-with-parent',
+    '--new-session',
+    '--unshare-ipc',
+    '--unshare-uts',
+  ]
+  if (containment?.networkIsolated !== false) args.push('--unshare-net')
+  args.push('--ro-bind', '/', '/', '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp')
+  if (root) args.push(bindFlag, root, root)
+  args.push('--chdir', workdir, '--', '/bin/sh', ...buildPosixRlimitShellArgs(command, posixRlimits))
+  return args
+}
+
+export function describeShellIsolationProfile(env = process.env, {
+  platform = process.platform,
+  fsModule = fs,
+} = {}) {
+  const mode = resolveShellSandboxMode(env)
+  const dockerAutoReady = mode === 'auto' ? canAutoSelectDockerSandbox(env, { fsModule }) : false
   const windowsJob = resolveWindowsJobContainment(env, { platform })
+  const seatbelt = resolveMacOsSeatbeltContainment(env, { platform, fsModule })
+  const bwrap = resolveLinuxBubblewrapContainment(env, { platform, fsModule })
   const posixRlimit = resolvePosixRlimitContainment(env, { platform })
+  const kernelContainment = seatbelt || bwrap || windowsJob || posixRlimit || null
   return Object.freeze({
     configuredMode: mode,
     dockerAutoReady,
     workspaceAccessPolicy: String(env.SHELL_SANDBOX_WORKSPACE_ACCESS || 'auto').trim().toLowerCase(),
-    kernelContainment: windowsJob || posixRlimit || null,
+    filesystemIsolated: Boolean(dockerAutoReady || mode === 'docker' || kernelContainment?.filesystemIsolated),
+    networkIsolated: Boolean(dockerAutoReady || mode === 'docker' || kernelContainment?.networkIsolated),
+    kernelContainment,
   })
 }

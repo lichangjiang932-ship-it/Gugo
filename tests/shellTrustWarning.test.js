@@ -8,12 +8,18 @@ test('shellTrustWarning returns a message when WORKSPACE_SHELL_ENABLED=1', () =>
   assert.match(msg, /信任|trust/i)
 })
 
-test('shellTrustWarning distinguishes host execution from Docker isolation', () => {
-  const host = shellTrustWarning({ WORKSPACE_SHELL_ENABLED: '1' })
+test('shellTrustWarning distinguishes default OS containment, explicit host execution, and Docker isolation', () => {
+  const defaultAuto = shellTrustWarning({ WORKSPACE_SHELL_ENABLED: '1' })
+  const host = shellTrustWarning({
+    WORKSPACE_SHELL_ENABLED: '1',
+    SHELL_SANDBOX_MODE: 'host',
+  })
   const docker = shellTrustWarning({
     WORKSPACE_SHELL_ENABLED: '1',
     SHELL_SANDBOX_MODE: 'docker',
   })
+  assert.match(defaultAuto, /OS 内核约束模式/iu)
+  assert.match(defaultAuto, /SHELL_REQUIRE_OS_ISOLATION/)
   assert.match(host, /host.*完全信任/iu)
   assert.match(host, /SHELL_REQUIRE_OS_ISOLATION/)
   assert.match(docker, /Docker.*禁网/iu)
@@ -25,10 +31,17 @@ test('shellTrustWarning reports refused host Shell in multi-user mode instead of
   assert.match(refused, /SHELL_HOST_MULTI_USER_DISABLED/)
   assert.match(refused, /SHELL_ALLOW_HOST_IN_MULTI_USER=1/)
   assert.doesNotMatch(refused, /已开启 host 模式/)
-  const optedIn = shellTrustWarning({
+  const optedInAuto = shellTrustWarning({
     WORKSPACE_SHELL_ENABLED: '1', AUTH_MODE: 'multi_user', SHELL_ALLOW_HOST_IN_MULTI_USER: '1',
   })
-  assert.match(optedIn, /host.*完全信任/iu)
+  assert.match(optedInAuto, /OS 内核约束模式/iu)
+  const optedInHost = shellTrustWarning({
+    WORKSPACE_SHELL_ENABLED: '1',
+    AUTH_MODE: 'multi_user',
+    SHELL_ALLOW_HOST_IN_MULTI_USER: '1',
+    SHELL_SANDBOX_MODE: 'host',
+  })
+  assert.match(optedInHost, /host.*完全信任/iu)
   const docker = shellTrustWarning({ WORKSPACE_SHELL_ENABLED: '1', AUTH_MODE: 'multi_user', SHELL_SANDBOX_MODE: 'docker' })
   assert.match(docker, /Docker.*禁网/iu)
 })

@@ -843,6 +843,15 @@ controls lifecycle and cancellation, not network access. Renderer image proxy
 and CSP enforcement close application-controlled resource bypasses but do not
 make arbitrary external code air-gapped.
 
+**Progress:** `SHELL_SANDBOX_MODE` now defaults to `auto` (explicit `host` opt-out),
+auto-selecting pinned Docker (`--network=none`, read-only rootfs, auto `:ro` workspace
+mounts for read-only commands) when configured, and otherwise activating native OS
+containment: macOS Apple Seatbelt (`sandbox-exec`, write-root confinement + `(deny network*)`),
+Linux Bubblewrap (`bwrap`, `--ro-bind / /`, auto `:ro`/`:rw` workspace bind + `--unshare-net`),
+Windows Job Objects (default-on process/memory/UI containment), or POSIX `rlimit`.
+Non-Docker Windows and stdio/plugin subprocesses still lack OS-level TCP/IP air-gapping,
+so this debt remains honestly open.
+
 **Exit criteria:** A supported, explicitly selected execution backend enforces
 and verifies OS/container network isolation for every relevant process and
 plugin boundary, with clear unsupported-platform behavior and preserved local

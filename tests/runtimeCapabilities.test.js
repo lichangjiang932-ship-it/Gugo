@@ -55,11 +55,13 @@ test('capability block identifies Docker isolation and its workspace-relative co
   assert.doesNotMatch(host, /fresh no-network Docker sandbox/i)
 })
 
-test('reported shell isolation follows the multi-user host refusal', () => {
-  assert.equal(effectiveShellIsolation({}), 'host')
+test('reported shell isolation follows default auto OS containment and multi-user host refusal', () => {
+  assert.equal(effectiveShellIsolation({}), 'os')
+  assert.equal(effectiveShellIsolation({ SHELL_SANDBOX_MODE: 'host' }), 'host')
   assert.equal(effectiveShellIsolation({ AUTH_MODE: 'multi_user' }), 'unavailable')
   assert.equal(effectiveShellIsolation({ AUTH_MODE: 'multiuser', SHELL_SANDBOX_MODE: 'host' }), 'unavailable')
-  assert.equal(effectiveShellIsolation({ AUTH_MODE: 'multi-user', SHELL_ALLOW_HOST_IN_MULTI_USER: '1' }), 'host')
+  assert.equal(effectiveShellIsolation({ AUTH_MODE: 'multi-user', SHELL_ALLOW_HOST_IN_MULTI_USER: '1' }), 'os')
+  assert.equal(effectiveShellIsolation({ AUTH_MODE: 'multi-user', SHELL_ALLOW_HOST_IN_MULTI_USER: '1', SHELL_SANDBOX_MODE: 'host' }), 'host')
   assert.equal(effectiveShellIsolation({ AUTH_MODE: 'multi_user', SHELL_SANDBOX_MODE: 'docker' }), 'docker')
   assert.equal(effectiveShellIsolation({ SHELL_REQUIRE_OS_ISOLATION: '1' }), 'unavailable')
 
