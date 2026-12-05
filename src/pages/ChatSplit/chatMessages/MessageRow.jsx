@@ -91,6 +91,7 @@ function deriveMessageReferences({
     currentReferences: artifactReferences,
     priorReferences: priorArtifactReferences,
     referencedLocalFileReferences,
+    currentMessage: msg,
   })
   return {
     deliveryArtifacts,

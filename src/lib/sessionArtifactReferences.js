@@ -1,25 +1,11 @@
 import {
-  buildMessageArtifactPreview,
-  buildServerArtifactReferences,
-  normalizeArtifactLocalPath,
-  resolveDeliveryArtifacts,
-} from './artifactReferences.js'
-import {
-  buildReferencedLocalFileReferences,
-  buildRetainedLocalFileReferences,
-  buildVerifiedLocalFileReferences,
-  mergeArtifactReferences,
-} from './localFileReferences.js'
+  EMPTY_TRUSTED_SESSION_REFERENCES,
+  createTrustedSessionFileIndex,
+  extractDeletedLocalPathsFromMessage,
+  referenceCanonicalLocalPath,
+} from './trustedSessionFileIndex.js'
 
-export const EMPTY_SESSION_ARTIFACT_REFERENCES = Object.freeze([])
-
-function referenceCanonicalLocalPath(reference) {
-  for (const field of ['path', 'fullPath', 'sourcePath', 'outputPath', 'localPath']) {
-    const normalized = normalizeArtifactLocalPath(reference?.[field])
-    if (normalized) return normalized
-  }
-  return ''
-}
+export const EMPTY_SESSION_ARTIFACT_REFERENCES = EMPTY_TRUSTED_SESSION_REFERENCES
 
 function supersededManagedArtifactIds(references) {
   const ids = new Set()
@@ -60,15 +46,24 @@ function deduplicateOrderedReferences(ordered) {
  * Combine current-turn and earlier-turn trusted references for inline Markdown
  * hyperlinks only. Verified/delivered files always take precedence over
  * read-only `referencedLocalFile` entries for the same canonical path, and
- * newer turns take precedence over older turns.
+ * newer turns take precedence over older turns. Any path authoritatively
+ * deleted in the current turn is excluded from inherited prior references.
  */
 export function mergeInlineArtifactReferences({
   currentReferences = [],
   priorReferences = [],
   referencedLocalFileReferences = [],
+  currentMessage = null,
 } = {}) {
   const current = Array.isArray(currentReferences) ? currentReferences : []
-  const prior = Array.isArray(priorReferences) ? priorReferences : []
+  const rawPrior = Array.isArray(priorReferences) ? priorReferences : []
+  const deletedInCurrent = currentMessage ? extractDeletedLocalPathsFromMessage(currentMessage) : null
+  const prior = deletedInCurrent && deletedInCurrent.size > 0
+    ? rawPrior.filter((reference) => {
+        const localPath = referenceCanonicalLocalPath(reference)
+        return !localPath || !deletedInCurrent.has(localPath)
+      })
+    : rawPrior
   const currentReferenced = Array.isArray(referencedLocalFileReferences) ? referencedLocalFileReferences : []
   if (prior.length === 0 && currentReferenced.length === 0) return current
   const priorDelivered = prior.filter((reference) => reference?.referencedLocalFile !== true)
@@ -81,121 +76,33 @@ export function mergeInlineArtifactReferences({
   ])
 }
 
-function extractMessageInlineReferences(msg) {
-  if (msg?.role !== 'assistant') return { delivered: [], referenced: [] }
-  const isStreaming = msg.meta?.streaming === true
-  const isSuspended = msg.meta?.interrupted === true || msg.meta?.paused === true
-  const isFailed = msg.meta?.failed === true
-  const canPresentManaged = !isStreaming && !isFailed && !isSuspended
-  const canPresentLocal = !isStreaming || isSuspended || isFailed
-  const deliveryArtifacts = canPresentManaged ? resolveDeliveryArtifacts(msg.meta) : []
-  const preview = deliveryArtifacts.length > 0 ? buildMessageArtifactPreview(msg) : null
-  const serverReferences = canPresentManaged
-    ? buildServerArtifactReferences({
-        artifacts: deliveryArtifacts,
-        content: String(msg.meta?.artifactSource || msg.content || ''),
-        messageId: msg.id,
-        preview,
-      }).map((reference) => ({ ...reference, sourceMessageId: msg.id }))
-    : []
-  const verifiedLocalFileReferences = canPresentLocal
-    ? buildVerifiedLocalFileReferences({
-        toolCalls: msg.meta?.toolCalls,
-        verifiedLocalFiles: msg.meta?.verifiedLocalFiles,
-        messageId: msg.id,
-        turnId: msg.meta?.serverTurnId,
-      })
-    : []
-  const retainedLocalFileReferences = canPresentLocal
-    ? buildRetainedLocalFileReferences({
-        toolCalls: msg.meta?.toolCalls,
-        retainedLocalFiles: msg.meta?.retainedLocalFiles,
-        messageId: msg.id,
-        turnId: msg.meta?.serverTurnId,
-      })
-    : []
-  const delivered = mergeArtifactReferences({
-    serverReferences,
-    verifiedLocalFileReferences,
-    retainedLocalFileReferences,
-  })
-  const referenced = canPresentLocal
-    ? buildReferencedLocalFileReferences({
-        referencedLocalFiles: msg.meta?.referencedLocalFiles,
-        messageId: msg.id,
-        turnId: msg.meta?.serverTurnId,
-      })
-    : []
-  return { delivered, referenced }
-}
-
 /**
  * Precompute the trusted references accumulated strictly before each message
- * index in a session so follow-up replies can resolve hyperlinks to files
- * created, edited, or inspected in earlier turns — even when older turns are
- * outside the windowed message slice.
+ * index in a session via the scoped trusted session file index. When an
+ * explicit `(backend, owner, session)` scope is provided, receipts are bound
+ * strictly to that scope and fail closed on scope mismatch or missing session.
  */
-const messageExtractCache = new WeakMap()
-const transitionCache = new WeakMap()
-
-function cachedExtractMessageInlineReferences(msg) {
-  if (!msg || typeof msg !== 'object') return extractMessageInlineReferences(msg)
-  const hit = messageExtractCache.get(msg)
-  if (hit) return hit
-  const computed = extractMessageInlineReferences(msg)
-  messageExtractCache.set(msg, computed)
-  return computed
-}
-
-function advanceReferenceState(prevState, msg) {
-  if (msg && typeof msg === 'object') {
-    const byMsg = transitionCache.get(prevState)
-    const cachedNext = byMsg?.get(msg)
-    if (cachedNext) return cachedNext
-  }
-  const { delivered, referenced } = cachedExtractMessageInlineReferences(msg)
-  const nextState = delivered.length === 0 && referenced.length === 0
-    ? prevState
-    : {
-        deliveredNewestFirst: delivered.length > 0
-          ? [...delivered, ...prevState.deliveredNewestFirst]
-          : prevState.deliveredNewestFirst,
-        referencedNewestFirst: referenced.length > 0
-          ? [...referenced, ...prevState.referencedNewestFirst]
-          : prevState.referencedNewestFirst,
-        snapshot: null,
-      }
-  if (nextState !== prevState) {
-    nextState.snapshot = Object.freeze(deduplicateOrderedReferences([
-      ...nextState.deliveredNewestFirst,
-      ...nextState.referencedNewestFirst,
-    ]))
-  }
-  if (msg && typeof msg === 'object') {
-    let byMsg = transitionCache.get(prevState)
-    if (!byMsg) {
-      byMsg = new WeakMap()
-      transitionCache.set(prevState, byMsg)
-    }
-    byMsg.set(msg, nextState)
-  }
-  return nextState
-}
-
-const INITIAL_REFERENCE_STATE = Object.freeze({
-  deliveredNewestFirst: Object.freeze([]),
-  referencedNewestFirst: Object.freeze([]),
-  snapshot: EMPTY_SESSION_ARTIFACT_REFERENCES,
-})
-
-export function buildPriorSessionArtifactReferences(messages = []) {
+export function buildPriorSessionArtifactReferences(messages = [], options = {}) {
   const list = Array.isArray(messages) ? messages : []
-  const byIndex = new Array(list.length)
-  let state = INITIAL_REFERENCE_STATE
-
-  for (let index = 0; index < list.length; index += 1) {
-    byIndex[index] = state.snapshot
-    state = advanceReferenceState(state, list[index])
-  }
-  return byIndex
+  const hasExplicitOwnerScope = options && (
+    Object.hasOwn(options, 'ownerScope')
+    || Object.hasOwn(options, 'backendId')
+    || Object.hasOwn(options, 'ownerId')
+  ) && (
+    options.ownerScope !== undefined
+    || options.backendId !== undefined
+    || options.ownerId !== undefined
+  )
+  const requireExplicitScope = options?.requireExplicitScope === true || hasExplicitOwnerScope
+  const index = createTrustedSessionFileIndex({
+    ownerScope: options?.ownerScope,
+    backendId: options?.backendId,
+    ownerId: options?.ownerId,
+    sessionId: options?.sessionId,
+    revision: options?.revision ?? 0,
+    messages: list,
+    revocations: options?.revocations,
+    allowEphemeralScope: !requireExplicitScope,
+  })
+  return index.byIndex
 }

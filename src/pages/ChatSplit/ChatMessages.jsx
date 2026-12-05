@@ -60,8 +60,11 @@ export default function ChatMessages({
     ? [...messages].reverse().find((message) => message?.role === 'assistant')?.id
     : null
   const priorArtifactReferencesByIndex = useMemo(
-    () => buildPriorSessionArtifactReferences(messages),
-    [messages],
+    () => buildPriorSessionArtifactReferences(messages, {
+      ownerScope: recoveryOwnerScope,
+      sessionId,
+    }),
+    [messages, recoveryOwnerScope, sessionId],
   )
 
   return (

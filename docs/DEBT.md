@@ -7,15 +7,15 @@ to reproducible evidence, and define an observable exit condition.
 
 ## DEBT-LINK-001 — Cross-turn trusted file references
 
-**Status:** Open
+**Status:** Closed
 **Priority:** P2
 **Area:** File delivery / message rendering
 
-**Evidence / reproduction:** A later assistant message containing `docs/guide.html` but carrying no current `verifiedLocalFiles` or `serverArtifacts` has no trusted reference to resolve. The current per-message renderer intentionally does not infer filesystem access from prose. Hosted-only references within their own delivery turn and external-URL origin confusion are addressed by `tests/artifactReferenceBoundary.test.js`; that fix does not authorize cross-turn lookup.
+**Evidence / reproduction:** `src/lib/trustedSessionFileIndex.js` implements a deterministic session-level trusted file index (`createTrustedSessionFileIndex`) and stateful revision-fenced registry (`createScopedSessionFileIndexStore`) keyed strictly by canonical `(backendId, ownerId, sessionId)` scope and durable receipt identity (`durableReceiptId = id|turnId|canonicalPath`). `src/lib/sessionArtifactReferences.js`, `src/pages/ChatSplit/ChatMessages.jsx`, and `src/pages/ChatSplit/chatMessages/MessageRow.jsx` resolve cross-turn links strictly from persisted structured receipts (`serverDeliveryArtifactIds`, `verifiedLocalFiles`, `retainedLocalFiles`, `referencedLocalFiles`) without scanning arbitrary prose or touching the filesystem during render. Replacement supersedes older receipt identities, authoritative deletions (`delete_file` / `deletedLocalFiles` / `apply_patch` delete) evict prior links in the deleting and subsequent turns until re-verified, revocations (`revokedReceiptIds`, `revokedTurnIds`, `revokedPaths`, `revokedRoots`) fail closed, ambiguous bare basenames fail closed while disambiguated relative paths resolve, stale/out-of-order revisions are rejected, and cross-owner/cross-backend/cross-session lookups or poisoned foreign-scope message receipts fail closed.
 
-**Exit criteria:** Define a trusted session-level file index keyed by backend/owner/session and durable receipt identity. Cover reload, file replacement/deletion, revocation, ambiguous names, stale responses and cross-owner/session negative tests. Resolve only persisted, authorized deliveries; never scan arbitrary message text or read unknown paths during render. Obtain a separate scope decision before implementing this index.
+**Exit criteria:** Met. Trusted session-level file index is keyed by backend/owner/session and durable receipt identity; covers cold reload, replacement, deletion, revocation, ambiguous names, stale responses, and cross-owner/backend/session negative boundaries; resolves only persisted authorized receipts without prose scanning or filesystem I/O.
 
-**Verification:** Add dedicated index and real-component tests before closing. Current report: `review-evidence/review-boundary-fixes/README.md`.
+**Verification:** `tests/trustedSessionFileIndex.test.js`, `tests/unit/TrustedSessionFileLinks.test.jsx`, `tests/artifactReferenceBoundary.test.js`, and `tests/artifactReferenceLinks.test.jsx`. Historical boundary report: `review-evidence/review-boundary-fixes/README.md`.
 
 ## DEBT-SEARCH-001 — Worst-case local history scan cost
 
