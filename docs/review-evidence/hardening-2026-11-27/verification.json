@@ -1,6 +1,6 @@
 {
   "kind": "hardening-2026-11-27-frozen-snapshot",
-  "generatedAt": "2026-12-05T10:25:24.446Z",
+  "generatedAt": "2026-12-05T12:53:14.167Z",
   "runtime": {
     "nodeVersion": "v22.20.0",
     "nodeModuleAbi": 127,
@@ -18,18 +18,18 @@
   },
   "baseline": {
     "branch": "feat/loop-light-policy-optimization",
-    "headCommit": "4208ff7da4391aa563bd8006bab83608d15e2ca1",
+    "headCommit": "8c68a5db6f0ce99bd169b7147e4e48d2f6f4949f",
     "codeCommitted": true,
     "uncommittedSourceEntriesAtVerification": 0,
-    "uncommittedDocsEntriesAtVerification": 1,
+    "uncommittedDocsEntriesAtVerification": 0,
     "committed": true,
     "pushed": false
   },
   "frozenSource": {
     "manifest": "frozen-source.json",
     "fileCount": 3474,
-    "aggregateSha256Before": "0581109768258f09e499eb390e1758760e0bab57ef932f840cbae209f14d8f08",
-    "aggregateSha256After": "0581109768258f09e499eb390e1758760e0bab57ef932f840cbae209f14d8f08",
+    "aggregateSha256Before": "c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be",
+    "aggregateSha256After": "c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be",
     "hashesUnchanged": true,
     "changedDuringRun": [],
     "scope": "server/, src/, shared/, scripts/, evals/, tests/, bin/, desktop/, sdk/, extensions/ plus root .nvmrc/package/tsconfig/vite/eslint configs; excludes docs/, output/, dist/, server-data/, node_modules/"
@@ -37,19 +37,30 @@
   "suites": {
     "fullSerialAllTestFiles": {
       "executedInThisReceipt": true,
+      "consecutiveFullRuns": 2,
+      "windowsDefaultBatchSize": 50,
+      "perBatchIsolatedTempRoots": true,
       "testFiles": 1226,
-      "passedTests": 10249,
+      "passedTests": 10251,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 1635943,
+      "durationMs": 1684433,
       "windowsIsolatedConcurrencyDefault": 1,
-      "nativeCrashRetriesObserved": 0
+      "nativeCrashRetriesObserved": 0,
+      "repeatRun": {
+        "testFiles": 1226,
+        "passedTests": 10251,
+        "failedTests": 0,
+        "exitCode": 0,
+        "durationMs": 1665846,
+        "nativeCrashRetriesObserved": 0
+      }
     },
     "offline": {
       "passedTests": 71,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 164728,
+      "durationMs": 155038,
       "realProvider": false,
       "networkGuardActiveInEveryWorker": true,
       "blockedNetworkAttempts": 0
@@ -68,71 +79,71 @@
     {
       "name": "lint",
       "exitCode": 0,
-      "durationMs": 78787
+      "durationMs": 70985
     },
     {
       "name": "audit:functions",
       "exitCode": 0,
-      "durationMs": 3730
+      "durationMs": 3441
     },
     {
       "name": "audit:prod",
       "exitCode": 0,
-      "durationMs": 2574
+      "durationMs": 2626
     },
     {
       "name": "licenses",
       "exitCode": 0,
-      "durationMs": 718
+      "durationMs": 703
     },
     {
       "name": "deps:check",
       "exitCode": 0,
-      "durationMs": 975
+      "durationMs": 945
     },
     {
       "name": "typecheck",
       "exitCode": 0,
-      "durationMs": 7759
+      "durationMs": 7437
     },
     {
       "name": "debt:check",
       "exitCode": 0,
-      "durationMs": 2193,
+      "durationMs": 2122,
       "pass": 13,
       "fail": 0
     },
     {
       "name": "i18n:keys",
       "exitCode": 0,
-      "durationMs": 896
+      "durationMs": 818
     },
     {
       "name": "i18n:check",
       "exitCode": 0,
-      "durationMs": 973,
+      "durationMs": 930,
       "pass": 23,
       "fail": 0
     },
     {
       "name": "benchmark:checkpoint",
       "exitCode": 0,
-      "durationMs": 19171
+      "durationMs": 23350
     },
     {
       "name": "benchmark:search",
       "exitCode": 0,
-      "durationMs": 1862
+      "durationMs": 1790
     },
     {
       "name": "eval:docs",
       "exitCode": 0,
-      "durationMs": 13327
+      "durationMs": 11084
     },
     {
       "name": "eval:offline",
       "exitCode": 0,
-      "durationMs": 164728,
+      "durationMs": 155038,
       "testFiles": 1,
       "pass": 71,
       "fail": 0
@@ -140,14 +151,22 @@
     {
       "name": "build",
       "exitCode": 0,
-      "durationMs": 6366
+      "durationMs": 5946
     },
     {
       "name": "full-test-suite",
       "exitCode": 0,
-      "durationMs": 1635943,
+      "durationMs": 1684433,
       "testFiles": 1226,
-      "pass": 10249,
+      "pass": 10251,
+      "fail": 0
+    },
+    {
+      "name": "full-test-suite-repeat",
+      "exitCode": 0,
+      "durationMs": 1665846,
+      "testFiles": 1226,
+      "pass": 10251,
       "fail": 0
     }
   ],
@@ -194,8 +213,9 @@
     "Upgrade 7 (Compact Default & Artifact Tool Floors): reduced conversational turn floor from 9 tools / 6,201 B down to 3 tools / 1,381 B (-77.7%) and artifact-only deck turns (Create a PowerPoint about Q3) from 14 tools / 20,689 B down to 7 focused tools / 13,977 B canonical / 10,033 B wire (-51.5%), keeping search_tools recovery and light-mode KV cache stability (chatToolSelection.js)",
     "Upgrade 8 (6/6 Plugin Types Runtime Activation & Signed Remote Registry): unlocked declarative zero-JS-execution runtime enable/reload/disable/rollback/restore for ppt-theme, prompt-template, asset-pack, agent-template, and skill-bundle alongside sandboxed transformer (runtimePluginResourceActivation.js, runtimePluginControlService.js, runtimePluginRestoreService.js), plus HTTPS-only DNS-pinned Ed25519-signed remote plugin registry with SHA-256 bundle verification and transactional install (remotePluginRegistry.js, remotePluginRegistryService.js, remotePluginRegistryRoutes.js)",
     "Upgrade 9 (OS-Level Shell Isolation Profile & Kernel Limits): enforced Windows Job Object ActiveProcessLimit, JobMemoryLimit, DieOnUnhandledException, and JobObjectBasicUIRestrictions by default on bash_exec (windowsTreeKillNativeSource.js, windowsTreeKillWorkerSource.js, windowsTreeKillRuntime.js, processGroup.js), added SHELL_SANDBOX_MODE=auto|os, POSIX ulimit containment, and automatic Docker /workspace:ro mounts for read-only commands (shellIsolationProfile.js, shellDockerSandbox.js, fsShellExecution.js, bashGuard.js, runtimeCapabilities.js)",
-    "Upgrade 10 (Zero False-Negative Deleted-Scratch Verification & Loop Subtraction): cleared descendants of deleted directories and post-write deleted ephemeral scratch files while preserving strict fail-closed rejection on missing deliverables/required targets (mutationClassification.js, mutationVerification.js, runtime-createOutcomeRecorder.js, lightMutationDiskVerifier.js, postMutationDeletedScratch.test.js); consolidated 9 micro-files in server/services/loop/ (105 -> 96 files), eliminated 2 genuinely unread write-only control markers (CONTROL_MARKER_COUNT_BASELINE 38 -> 36 while preserving compaction-consumed guard prefixes), and shrank the shared dependency bag (243 -> 242)",
-    "Upgrade 11 (Eval Spec Precision & Local-First VS Code Extension): clarified in-root absolute target acceptance in evals/starter-suite-v2.json, evals/cross-model-repeat-slice-v2.json, and evals/fixtures/project-path-repair/README.md (keeping v1 untouched); built zero-dependency local-first VS Code extension under extensions/gugo-vscode/ with strict CSP-nonce SSE chat sidebar, editor context commands, workspace root forwarding, and automated HTTP+SSE E2E tests (tests/vscodeExtension.test.js)"
+    "Upgrade 10 (Zero False-Negative Deleted-Scratch Verification & Real Loop Subtraction): cleared descendants of deleted directories and post-write deleted ephemeral scratch files while preserving strict fail-closed rejection on missing deliverables/required targets (mutationClassification.js, mutationVerification.js, runtime-createOutcomeRecorder.js, lightMutationDiskVerifier.js, postMutationDeletedScratch.test.js); consolidated 9 micro-files in server/services/loop/ (105 -> 96 files), eliminated 2 genuinely unread write-only control markers (CONTROL_MARKER_COUNT_BASELINE 38 -> 36 while preserving compaction-consumed guard prefixes), and decoupled 201 pure static imports out of the shared s.d dependency bag (243 -> 41 entries, -83.1%, delivering a net -933 non-empty / -1,022 total line reduction in server/services/loop/ from 21,517 -> 20,584 non-empty lines)",
+    "Upgrade 11 (Eval Spec Precision & Local-First VS Code Extension): clarified in-root absolute target acceptance in evals/starter-suite-v2.json, evals/cross-model-repeat-slice-v2.json, and evals/fixtures/project-path-repair/README.md (keeping v1 untouched); built zero-dependency local-first VS Code extension under extensions/gugo-vscode/ with strict CSP-nonce SSE chat sidebar, editor context commands, workspace root forwarding, and automated HTTP+SSE E2E tests (tests/vscodeExtension.test.js)",
+    "Upgrade 12 (Reproducible Test Harness Isolation & Runaway Detector Calibration): halved Windows default batch size (100 -> 50) with per-batch isolated temp roots cleaned between batches, expanded TAP failure summaries (up to 10 failures + failedFiles extraction), isolated WORKSPACE_ROOT + closeDb() in taskVerificationRepair.test.js, and proved 2 consecutive back-to-back 1,226-file full runs exit 0 on identical frozen source; fixed reasoningLoopDetector.js false aborts on healthy multi-file code design (sentence splitting preserves file paths, repeated_clause requires entropy drop <=0.72 or coverage >=0.22; replayed 14,809 live deltas / 59,406 chars from hard-cross-module-api-refactor Run 2 with 0 false hits) and raised the high-entropy safety ceiling in turnEngineHost.js from 64k -> 96k chars"
   ],
   "limits": [
     "11 open canonical debts remain transparently tracked in docs/DEBT.md (including DEBT-ACCEPT-001 P1 and Windows code signing RELEASE-001/002).",

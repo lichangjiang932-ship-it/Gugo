@@ -83,9 +83,9 @@ to reproducible evidence, and define an observable exit condition.
 **Priority:** P2
 **Area:** Loop architecture
 
-**Evidence / reproduction:** The bundled runtime still declares 241 dependencies and most phases consume shared mutable state. File-size compliance does not prove capability isolation.
+**Evidence / reproduction:** The bundled runtime originally declared 241+ dependencies (shrunk to 41 on 2026-12-05 by decoupling 201 static imports out of `s.d`), and most phases still consume shared mutable state `s`. File-size compliance does not prove capability isolation.
 
-**Progress:** Verification observation now plans immutable effects through four declared ports and a strictly checked production consumer. The compatibility wrapper still owns state application/PDF handling; other phases remain unmigrated.
+**Progress:** Verification observation now plans immutable effects through four declared ports and a strictly checked production consumer; 201 static imports were decoupled from `s.d` (`243 -> 41`, `-83.1%`) alongside 9 micro-file consolidations (`-932` net non-empty lines in `server/services/loop/`). The compatibility wrapper still owns state application/PDF handling and phases still share mutable `s`, so this debt stays Open.
 
 **Exit criteria:** Phase-specific ports and writable-state surfaces replace unrestricted bag access, production consumers are checked, and independent phase tests plus complete recovery/permission regression demonstrate preserved behavior. No whole-kernel rewrite or lower call budget can substitute.
 

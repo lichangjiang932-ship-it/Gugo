@@ -1,48 +1,51 @@
-# 2026-11-27 / 2026-12-05 硬化与全仓冻证回执（15/15 门禁 + 1,226 文件全量 10,249/10,249 通过）
+# 2026-11-27 / 2026-12-05 硬化与全仓双跑冻证回执（16/16 门禁 + 连续两次 1,226 文件全量 10,251/10,251 零重试通过）
 
-本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `4208ff7`（在 `e91fd20` 基础上新增 5 笔原子提交：`f72dbe0` 明确 `desktop-project-path-repair` v2 规范边界、`b78e7f9` 重产物轮次 7 工具精简底盘、`4359b5f` 已删除临时草稿目录子文件后验核验修复 + 循环 9 个微文件减法合并、`2001f7a` 零依赖本地优先 VS Code 扩展、`4208ff7` 恢复压缩消费的 2 个控制 marker 使基线收口为 36；源码工作树 `uncommittedSourceEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及完整 **1,226 文件全仓测试套件** 前后的 SHA-256 冻结清单与实测回执。
+本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `8c68a5d`（在 `e91fd20` 基础上新增 9 笔源码/测试提交：`f72dbe0` 明确 `desktop-project-path-repair` v2 规范边界、`b78e7f9` 重产物轮次 7 工具精简底盘、`4359b5f` 已删除临时草稿目录子文件后验核验修复 + 循环 9 个微文件合并、`2001f7a` 零依赖本地优先 VS Code 扩展、`4208ff7` 恢复压缩消费的 2 个控制 marker（基线 36）、`35a4fca` 修复多文件重构健康长推理早停误杀并放宽安全硬顶至 `96k`、`dc3c4be` 50 文件按批隔离临时根 + 失败文件名诊断 + `taskVerificationRepair.test.js` 工作区隔离、`435ab0c` & `8c68a5d` 将 201 项静态依赖迁出 `s.d` 依赖袋使依赖袋由 `243 → 41`（`-83.1%`）且 `server/services/loop/` 净减 `-932` 非空行；验证时源码与文档工作树均零脏文件 `uncommittedSourceEntriesAtVerification = 0`、`uncommittedDocsEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及**连续两遍完整 1,226 文件全仓测试套件（合计 2,452 次文件执行 / 20,502 次用例）**前后的 SHA-256 冻结清单与实测回执。
 
 ## 运行环境与工具链说明
 
 - 验证运行时：**`Node v22.20.0`（`NODE_MODULE_VERSION 127`）**，与 `.nvmrc = 22`、`.github/workflows/ci.yml` 主通道及本地已重编的 `node_modules/better-sqlite3/build/Release/better_sqlite3.node` **完全一致（`nvmrcAligned: true`）**。
 - 此前同系列快照（聚合 SHA-256 `caa6a3a084aaf07d72fe6952fa28a7d624989cc9d1eb4f4d0d022939887f9753`）亦已在 `Node v24.22.1`（ABI 137）上完成全量 11 门禁 + 1,216 文件 / 10,212 用例零失败兼容复验。
-- 本轮已将 `scripts/run-tests.js` 适配 Node 22/24：批量与隔离执行均强制注入 `--test-reporter=tap`，Windows 隔离 JSX 池默认并发降为 `1`，并补齐 Windows V8 原生崩溃退出码重试（`134`、`0x80000003`、`0xC0000409`）。本次 Node `v22.20.0` 全仓 1,226 文件实测 **`nativeCrashRetriesObserved = 0`**（一次零重试全过）。
+- 本轮进一步加固了 `scripts/run-tests.js`：Windows 默认批次由 `100` 减半至 **`50` 文件**，每批分配独立临时 `YMA_TEST_DATA_ROOT` 并在批末即时回收，避免长跑句柄/临时库堆积；失败摘要由 3 条扩至 10 条并从 TAP `location:` 透出 `failedFiles=`；同时保留 `--test-reporter=tap`、Windows 隔离 JSX 并发 `1` 与原生崩溃重试。本次连续两遍 Node `v22.20.0` 全仓 1,226 文件实测均达到 **`nativeCrashRetriesObserved = 0`**（两次零重试全绿）。
 
 ## 冻结源码快照
 
 - 清单文件：[frozen-source.json](frozen-source.json)
 - 覆盖范围：`server/`、`src/`、`shared/`、`scripts/`、`evals/`、`tests/`、`bin/`、`desktop/`、`sdk/`、`extensions/` 及根级 `.nvmrc`、`package.json`、`package-lock.json`、`tsconfig*.json`、`vite.config.js`、`eslint.config.js`（排除 `docs/`、`output/`、`dist/`、`server-data/`、`node_modules/`）
 - 文件总数：**3,474**
-- 运行前汇总 SHA-256：`0581109768258f09e499eb390e1758760e0bab57ef932f840cbae209f14d8f08`
-- 运行后汇总 SHA-256：`0581109768258f09e499eb390e1758760e0bab57ef932f840cbae209f14d8f08`
+- 运行前汇总 SHA-256：`c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be`
+- 运行后汇总 SHA-256：`c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be`
 - 运行期间零修改：`hashesUnchanged = true`（`changedDuringRun = []`）
 
-## 全部 15 项门禁与全仓测试实测结果（15 / 15 EXIT 0）
+## 全部 16 项门禁与连续双跑全仓测试实测结果（16 / 16 EXIT 0）
 
 | 门禁 / 套件 | 结果 | 耗时 |
 |---|---|---|
-| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 78.8s |
-| `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.7s |
+| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 71.0s |
+| `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.4s |
 | `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 2.6s |
 | `npm run licenses`（407 生产包许可核验） | **PASS**（exit 0） | 0.7s |
-| `npm run deps:check` | **PASS**（exit 0） | 1.0s |
-| `npm run typecheck` | **PASS**（exit 0，18/18 负向夹具拒绝） | 7.8s |
-| `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.2s |
-| `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 0.9s |
-| `npm run i18n:check` | **PASS**（exit 0，**23 / 23**） | 1.0s |
-| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 19.2s |
-| `npm run benchmark:search`（`DEBT-SEARCH-001` 10 万消息基准） | **PASS**（exit 0） | 1.9s |
-| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 13.3s |
-| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 164.7s |
-| `npm run build` | **PASS**（exit 0） | 6.4s |
-| **全仓完整回归 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,226 / 1,226 文件，10,249 / 10,249 用例，0 失败，0 原生重试**） | 1635.9s |
+| `npm run deps:check` | **PASS**（exit 0，**`required=41 declared=41`**） | 0.9s |
+| `npm run typecheck` | **PASS**（exit 0，18/18 负向夹具拒绝） | 7.4s |
+| `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.1s |
+| `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 0.8s |
+| `npm run i18n:check` | **PASS**（exit 0，**23 / 23**） | 0.9s |
+| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 23.4s |
+| `npm run benchmark:search`（`DEBT-SEARCH-001` 10 万消息基准） | **PASS**（exit 0） | 1.8s |
+| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 11.1s |
+| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 155.0s |
+| `npm run build` | **PASS**（exit 0） | 5.9s |
+| **全仓回归 Run 1 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,226 / 1,226 文件，10,251 / 10,251 用例，0 失败，0 原生重试**） | 1684.4s |
+| **全仓回归 Run 2 `node scripts/run-tests.js`（同哈希连续复跑）** | **PASS**（exit 0，**1,226 / 1,226 文件，10,251 / 10,251 用例，0 失败，0 原生重试**） | 1665.8s |
 
-## 2026-12-05 假阴性清零、重产物工具瘦身、循环减法与 VS Code 扩展（`f72dbe0`..`4208ff7`）
+## 2026-12-05 可复现全绿、早停校准、循环净减千行、重产物瘦身与 VS Code 扩展（`f72dbe0`..`8c68a5d`）
 
 10. **已删除临时草稿目录后验核验假阴性清零（0% 假完成 / 0% 假阴性）**：定位 `hard-git-regression-bisect` 12.5% 假阴性的根因（模型写入 `.tmp-bisect/package.json` 后经复合命令 `rmdir /s /q .tmp-bisect && git status --short` 清理临时目录，该子文件滞留 `pendingMutationTargets` 触发 `post_mutation_verification_missing`），在 `mutationClassification.js`、`mutationVerification.js`、`runtime-createOutcomeRecorder.js` 与 `lightMutationDiskVerifier.js` 中补齐已删目录子路径清理、完整祖先目录 `list_directory` 缺席证明及非必需临时草稿删除对账（对显式交付目标与 `requestedMutationContract` 严格维持 fail-closed，新增 `tests/postMutationDeletedScratch.test.js`）。真实模型复测 `hard-git-regression-bisect` 达到 **2/2 PASS（`85.2s` / `82.8s`）**、`post_mutation_verification_missing` 假阴性降至 **0/8**。
 11. **重产物轮次 7 工具精简底盘（`-51.5%` PPT Wire 字节）**：收窄 `server/services/chatToolSelection.js` 在未引用本地源码的纯产物创作轮次挂载集——`"Create a PowerPoint about Q3"` 由 14 工具 / `20,689 B`（未过滤 20 工具 / `29,757 B`）压降至 **7 工具 / `13,977 B` canonical / `10,033 B` wire（-51.5%）**（Word 文档 7 工具 / `5,219 B`，Excel 7 工具 / `5,531 B`），同时保持 `search_tools` 增量恢复与 `light` 模式缓存稳定。
-12. **`server/services/loop/` 真实减法重构**：合并删除 9 个过细循环微文件（**105 → 96 文件**），移除 2 个真正只写未读的控制 marker（`DIRECTORY_AUTHORIZATION_REFRESH_MARKER`、`SKILL_TRUNCATION_MARKER`，`CONTROL_MARKER_COUNT_BASELINE` **38 → 36**，完整保留 `compactionService.js` 消费的瞬态护栏前缀），共享依赖袋由 **243 → 242**。
-13. **v2 评测规范边界澄清与零依赖本地优先 VS Code 扩展**：在 `evals/starter-suite-v2.json`、`evals/cross-model-repeat-slice-v2.json` 与 `evals/fixtures/project-path-repair/README.md` 中明确 `desktop-project-path-repair` 需规范化接受项目根内绝对路径并拒绝根外越界路径（保持 v1 `evals/starter-suite.json` 零修改）；新建零运行依赖本地优先 VS Code 扩展 `extensions/gugo-vscode/`（严格 CSP nonce SSE 侧栏、当前文件/选区编辑器命令、工作区根透传、取消回合与 HTTP+SSE E2E 自动化测试 `tests/vscodeExtension.test.js`）。
+12. **`server/services/loop/` 真实减法重构与依赖袋大幅解耦**：合并删除 9 个过细循环微文件（**105 → 96 文件**），移除 2 个真正只写未读的控制 marker（`CONTROL_MARKER_COUNT_BASELINE` **38 → 36**，完整保留 `compactionService.js` 消费的瞬态护栏前缀），并将 **201 项静态模块导入从共享 `s.d` 依赖袋迁出为直接 ES 导入**——共享依赖袋由 **243 → 41 项（`-83.1%`）**，`server/services/loop/` 净行数由 `21,517` 非空行降至 **`20,585` 非空行（净减 `-932` 非空行 / `-1,021` 总行，`runtime.js` 从 587 行降至 308 行）**，显著推进 `DEBT-COUPLING-001`（该债务因阶段共享可变状态 `s` 仍诚实保持 Open）。
+13. **早停误杀根因修复与高熵长推理校准（`35a4fca`）**：逐字回放 `hard-cross-module-api-refactor` Run 2 原始 14,809 条流式推理事件（`59,406` 字），定位误杀根因：`detectRepeatingClause` 先折叠换行再按裸点号 `.` 切分，将多文件重构中跨 4 个文件出现的 `ledger.js: \`\`\`js import { billingError } from './errors.js'` 拆成 40 字片段误判 `repeated_clause`，而该窗口真实 shingle 唯一率高达 **`1.000`（131/131）**。修复分句边界（仅在句末空白处按 `.` 切分，不撕裂文件名与成员访问）并要求 `repeated_clause` 伴随真实熵降（`uniqueRatio <= 0.72`）或窗口覆盖率 `>= 22%`；回放全部 14,809 条 Run 2 真实事件 **`0` 误杀**，同时保留中英文单句与多句退化循环 `< 4,500` 字早停，并将 `turnEngineHost.js` 高熵安全上限由 `64k` 升至 `96k` 字。
+14. **测试运行器按批隔离与连续双跑可复现全绿（`dc3c4be`）**：将 Windows 默认批次由 `100` 减半至 **`50` 文件**、每批使用独立 `YMA_TEST_DATA_ROOT` 并在批末清理、失败摘要扩至 10 项并输出 `failedFiles=`；为 `tests/taskVerificationRepair.test.js` 补齐独立临时 `WORKSPACE_ROOT` 与 `closeDb()`。在干净冻结快照 `8c68a5d` 上连续完成 **2 遍 1,226 文件全量回归（20,502 / 20,502 用例全部通过，0 失败，0 原生重试）**，并在 Batch 10 三连压测中取得 `3/3 PASS`。
+15. **v2 评测规范边界澄清与零依赖本地优先 VS Code 扩展**：在 `evals/starter-suite-v2.json`、`evals/cross-model-repeat-slice-v2.json` 与 `evals/fixtures/project-path-repair/README.md` 中明确 `desktop-project-path-repair` 需规范化接受项目根内绝对路径并拒绝根外越界路径（保持 v1 `evals/starter-suite.json` 零修改）；新建零运行依赖本地优先 VS Code 扩展 `extensions/gugo-vscode/`（严格 CSP nonce SSE 侧栏、当前文件/选区编辑器命令、工作区根透传与 HTTP+SSE E2E 测试 `tests/vscodeExtension.test.js`）。
 
 ## 2026-12-04 顶尖 Agent 三项结构短板收口（工具面 / 插件生态 / OS 内核隔离）
 
@@ -83,7 +86,7 @@
   - 2026-12-04 修复前复测：[live-eval-2026-12-04-hard-repeat2/README.md](../live-eval-2026-12-04-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-04-hard-repeat2/summary.json)（7/8 通过，KV 缓存命中 89.06%，平均首字 887 ms，1/8 假阴性已于 12-05 闭环）。
 - **主套件 `starter-suite-v2` 规范澄清后复测说明**：澄清 `desktop-project-path-repair` 后在 2026-12-05 启动重跑时，前 4 项正常执行（`starter-counter-repair` 2/2、`starter-config-hardening` 2/2、`starter-report-repair` 1/2、`desktop-multi-file-repair` 1/2），随后本机 DeepSeek API Key 返回 HTTP 401 `AUTHENTICATION_ERROR` 中止；待更换有效 Key 后补跑完整 `starter-suite-v2 --repeat 2`。
 - **多厂商真实模型 v2 基线**：详见 [live-eval-2026-12-02-v2/README.md](../live-eval-2026-12-02-v2/README.md) 与 [summary.json](../live-eval-2026-12-02-v2/summary.json)（6 组 / 43 轮 / 3 厂商：DeepSeek Flash + Kimi K3.1 Pro + Qwen4 Max，总计 **42/43 = 97.7%** 通过、`0/482` 工具失败、`0/338` Wire 漂移；全部五批合计 **87/93** 次真实模型实测、**0 次工具失败**、**0 次 Wire 漂移**）。
-- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`e91fd20` + 本轮 `f72dbe0`、`b78e7f9`、`4359b5f`、`2001f7a`、`4208ff7` + 本回执文档提交）。
+- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`e91fd20` + 本轮 `f72dbe0`、`b78e7f9`、`4359b5f`、`2001f7a`、`4208ff7`、`a5e29cf`、`35a4fca`、`dc3c4be`、`435ab0c`、`8c68a5d` + 本回执文档提交）。
 - **开放债务**：[docs/DEBT.md](../../DEBT.md) 剩余 **11** 项开放债务（含 `DEBT-ACCEPT-001` P1 与 Windows 代码签名 `RELEASE-001/002`，透明保留不虚标关闭）。
 
 完整机器可读回执见 [verification.json](verification.json)。

@@ -181,7 +181,7 @@ sdk/                 Zero-internal-dependency JavaScript / Python HTTP SDK
 magpie-plugin/       First-party Magpie local gateway agent plugin
 extensions/          Zero-dependency local-first VS Code extension (SSE sidebar + editor commands)
 evals/               v1/v2 dual-metric, approval-mode, and hard multi-file engineering suites
-tests/               Node test suite (1,226 files / 10,249 tests)
+tests/               Node test suite (1,226 files / 10,251 tests, back-to-back frozen green)
 docs/                Current state, open debt, configuration, operations, and frozen evidence
 skill-packs/         Distributable skills
 seed/                Built-in skill assets

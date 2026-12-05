@@ -138,7 +138,7 @@ Windows 安装包与自动更新元数据见 [GitHub Releases](https://github.co
 
 技术栈：React 19 · Vite 8 · Tailwind CSS 3 · Framer Motion · Node.js 22 LTS（`.nvmrc = 22`，兼容 20.19+ / 24.x）· better-sqlite3 · JSDOM · JSZip · Zod · PPTXGenJS · @e965/xlsx
 
-验证规模：1,226 个自动化测试文件（10,249 用例）· 71 项离线契约评测 · 12 项文档工作流评测 · 多厂商 v2 与困难多文件实测套件（详见 [CURRENT_STATE.md](docs/CURRENT_STATE.md)）· Windows/Linux CI · 零后端框架依赖
+验证规模：1,226 个自动化测试文件（10,251 用例，连续双跑零失败冻证）· 71 项离线契约评测 · 12 项文档工作流评测 · 多厂商 v2 与困难多文件实测套件（详见 [CURRENT_STATE.md](docs/CURRENT_STATE.md)）· Windows/Linux CI · 零后端框架依赖
 
 ---
 

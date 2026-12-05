@@ -16,15 +16,17 @@
 
 ## 最新全仓冻结验证与 3 厂商困难/v2 实测（2026-12-05，已分批原子提交）
 
-- **全仓冻证回执**：[hardening-2026-11-27/README.md](review-evidence/hardening-2026-11-27/README.md) · [verification.json](review-evidence/hardening-2026-11-27/verification.json) · [frozen-source.json](review-evidence/hardening-2026-11-27/frozen-source.json)（分支 `feat/loop-light-policy-optimization`，源码提交 `4208ff7`，在 `e91fd20` 之上新增 5 笔原子提交 `f72dbe0`、`b78e7f9`、`4359b5f`、`2001f7a`、`4208ff7`，源码工作树零脏文件）。
-- **工具链与 15 项门禁全量实测（已统一至 `.nvmrc = 22`：`Node v22.20.0` / ABI 127，`nvmrcAligned = true`，15 / 15 EXIT 0；Node `v24.22.1` 兼容全量亦已复验）**：
-  - 全仓 `node scripts/run-tests.js`：**1,226 / 1,226 文件、10,249 / 10,249 用例 PASS、0 失败、0 原生重试**（1635.9s）。
-  - 静态/安全/许可/性能/契约门禁：`lint`（0 warnings）、`audit:functions`（0 complex violations）、`audit:prod`（**0 high/critical**）、`licenses`（407 生产包）、`deps:check`、`typecheck`、`debt:check`（**13/13**）、`i18n:keys`、`i18n:check`（**23/23**）、`benchmark:checkpoint`、`benchmark:search`、`eval:docs`（**12/12**）、`eval:offline`（**71/71**，0 blocked）、`build` 全部 exit 0。
-  - 冻结源码校验：**3,474 个源码/配置/测试/评测/扩展文件（新增覆盖 `extensions/gugo-vscode/`）前后聚合 SHA-256 零漂移**（`0581109768258f09e499eb390e1758760e0bab57ef932f840cbae209f14d8f08`）。
-- **最新五项收口与真实减法（2026-12-05，`f72dbe0`..`4208ff7`）**：
+- **全仓冻证回执**：[hardening-2026-11-27/README.md](review-evidence/hardening-2026-11-27/README.md) · [verification.json](review-evidence/hardening-2026-11-27/verification.json) · [frozen-source.json](review-evidence/hardening-2026-11-27/frozen-source.json)（分支 `feat/loop-light-policy-optimization`，源码提交 `8c68a5d`，验证时源码与文档工作树均零脏文件）。
+- **工具链与 16 项门禁连续双跑实测（已统一至 `.nvmrc = 22`：`Node v22.20.0` / ABI 127，`nvmrcAligned = true`，16 / 16 EXIT 0；Node `v24.22.1` 兼容全量亦已复验）**：
+  - 全仓 `node scripts/run-tests.js` **连续两遍同哈希实测**：Run 1 **1,226 / 1,226 文件、10,251 / 10,251 用例 PASS、0 失败、0 原生重试**（1684.4s）；Run 2 **1,226 / 1,226 文件、10,251 / 10,251 用例 PASS、0 失败、0 原生重试**（1665.8s）。
+  - 静态/安全/许可/性能/契约门禁：`lint`（0 warnings）、`audit:functions`（0 complex violations）、`audit:prod`（**0 high/critical**）、`licenses`（407 生产包）、`deps:check`（**`required=41 declared=41`**）、`typecheck`、`debt:check`（**13/13**）、`i18n:keys`、`i18n:check`（**23/23**）、`benchmark:checkpoint`、`benchmark:search`、`eval:docs`（**12/12**）、`eval:offline`（**71/71**，0 blocked）、`build` 全部 exit 0。
+  - 冻结源码校验：**3,474 个源码/配置/测试/评测/扩展文件（含 `extensions/gugo-vscode/`）跨越全部 16 门禁与双跑全量前后聚合 SHA-256 零漂移**（`c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be`）。
+- **最新七项收口、校准与真实减法（2026-12-05，`f72dbe0`..`8c68a5d`）**：
+  - **测试运行器隔离与可复现全绿（`dc3c4be`）**：Windows 默认批次由 100 减半至 **50 文件**、每批独立临时 `YMA_TEST_DATA_ROOT` 并在批末清理、TAP 失败摘要扩至 10 项并透出 `failedFiles=`；`tests/taskVerificationRepair.test.js` 补齐独立临时 `WORKSPACE_ROOT` 与 `closeDb()`，Batch 10 三连压测 3/3 PASS，全仓连续双跑 20,502 / 20,502 用例零失败。
+  - **`REASONING_RUNAWAY` 多文件重构误杀根因修复（`35a4fca`）**：修正 `reasoningLoopDetector.js` 按裸点号切割文件名（`ledger.js`/`./errors.js`）的问题，并要求 `repeated_clause` 伴随真实熵降（`uniqueRatio <= 0.72`）或窗口覆盖率 `>= 22%`；回放 `hard-cross-module-api-refactor` Run 2 全部 14,809 条真实流事件（`59,406` 字）**`0` 误杀**，真退化循环仍 `< 4,500` 字早停，`turnEngineHost.js` 高熵安全上限提至 `96k` 字。
+  - **`server/services/loop/` 真实净减千行与依赖袋解耦（`4359b5f` / `435ab0c` / `8c68a5d`）**：合并 9 个循环微文件（**105 → 96 文件**）、移除 2 个真正只写未读的控制 marker（`CONTROL_MARKER_COUNT_BASELINE` **38 → 36**，保留 `compactionService.js` 消费的瞬态护栏前缀）、将 201 项静态导入迁出 `s.d` 共享依赖袋（**243 → 41 项，`-83.1%`**），`server/services/loop/` 由 `21,517` 非空行净降至 **`20,585` 非空行（`-932` 非空行 / `-1,021` 总行）**。
   - **已删除临时草稿目录后验核验假阴性清零（0% 假阴性 / 0% 假完成）**：支持已删目录子路径清理、完整祖先目录 `list_directory` 缺席证明与非必需临时草稿删除对账（`mutationClassification.js`、`mutationVerification.js`、`runtime-createOutcomeRecorder.js`、`lightMutationDiskVerifier.js`，新增 `tests/postMutationDeletedScratch.test.js`），严守显式交付物与 `requestedMutationContract` fail-closed 边界。
   - **重产物轮次 7 工具精简底盘（`-51.5%` PPT Wire 字节）**：`"Create a PowerPoint about Q3"` 由 14 工具 / `20,689 B` 降至 **7 工具 / `13,977 B` canonical / `10,033 B` wire**（Word `5,219 B` / Excel `5,531 B`，`chatToolSelection.js`），保留 `search_tools` 与 `light` 缓存稳定。
-  - **`server/services/loop/` 真实减法重构**：合并删除 9 个过细循环微文件（**105 → 96 文件**）、移除 2 个真正只写未读的控制 marker（`CONTROL_MARKER_COUNT_BASELINE` **38 → 36**，保留 `compactionService.js` 消费的瞬态护栏前缀）、共享依赖袋 **243 → 242**。
   - **v2 评测边界澄清与本地优先 VS Code 扩展**：澄清 `evals/starter-suite-v2.json`、`evals/cross-model-repeat-slice-v2.json` 与 `evals/fixtures/project-path-repair/README.md` 根内绝对路径契约（v1 不动）；新增零依赖本地优先 VS Code 扩展 [extensions/gugo-vscode/](../extensions/gugo-vscode/README.md)（严格 CSP nonce SSE 侧栏、选区/文件命令、工作区透传与 HTTP+SSE E2E 测试 `tests/vscodeExtension.test.js`）。
 - **困难工程基准 `repeat = 2` 假阴性修复后复测**（[live-eval-2026-12-05-hard-repeat2/README.md](review-evidence/live-eval-2026-12-05-hard-repeat2/README.md) · [summary.json](review-evidence/live-eval-2026-12-05-hard-repeat2/summary.json)，`deepseek/deepseek-flash`，提交 `2001f7a`）：**`hard-git-regression-bisect` 2/2 PASS（`85.2s` / `82.8s`），`post_mutation_verification_missing` 假阴性 0 / 8（0.0%）**；总体 **6 / 8 通过**（`4 / 4` anyPassed，`pass@2 = 1.000`）、**0 / 229** 工具失败、**0** 假完成、**0 / 136** Wire 漂移、KV 缓存命中 **86.70%**（其余 2 次非通过为外部上游 `REASONING_RUNAWAY` 与 `MODEL_REQUEST_OUTCOME_UNKNOWN`；12-04 历史复测 7/8 见 [live-eval-2026-12-04-hard-repeat2](review-evidence/live-eval-2026-12-04-hard-repeat2/README.md)）。
 - **前序三项结构短板收口（2026-12-04，`cac159a` / `610f61d` / `e60503a`）**：
@@ -163,7 +165,7 @@
 
 ## 仍开放，不应误读
 
-- 依赖袋仍有 241 项；本轮是阶段能力面试点，不是全仓解耦完成。
+- 依赖袋已于 2026-12-05 由 243 项解耦收敛至 **41 项**（`-83.1%`），但各阶段仍共享可变状态对象 `s`，`DEBT-COUPLING-001` 仍保持 Open，不冒称全仓解耦完成。
 - 自然语言目标不会自动变成可靠判定器；严格 contract 必须显式声明，不能证明的审美/外部行为需人工或独立验证。
 - 旧记录/旧验收数组保持兼容，不等于旧的通用 tool 条件升级成强目标证据。
 - OS 网络隔离、签名/原生桌面验收及真实模型成功率不能用离线通过代替。
