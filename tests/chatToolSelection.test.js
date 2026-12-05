@@ -138,7 +138,12 @@ test('production chat uses a compact recoverable initial catalog', () => {
   // it granted write authority the request did not ask for.
   const deck = selectProduction('Create a PowerPoint presentation about our Q3 results.')
   assert.ok(deck.names.includes('create_pptx'), 'the generator is mounted')
-  for (const name of ['write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_command', 'run_project_check']) {
+  assert.ok(deck.names.length <= 8, `artifact-only deck turn should stay compact (<=8 tools), got ${deck.names.length}: ${deck.names.join(', ')}`)
+  for (const name of [
+    'write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_command', 'run_project_check',
+    'grep_code', 'list_directory', 'image_info', 'image_transform', 'read_artifact_source',
+    'request_clarification', 'read_skill_resource',
+  ]) {
     assert.equal(deck.names.includes(name), false, `${name} must not ride along on an artifact-only turn`)
   }
   assert.ok(deck.names.includes('read_file'), 'inspection stays available')

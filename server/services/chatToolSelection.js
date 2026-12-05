@@ -51,55 +51,17 @@ const CODE_EXECUTION_INTENT = new RegExp(
   'i',
 )
 
-// Keep the conversational discovery floor minimal (3 small schemas: search_tools,
-// load_skill, web_search — ~1.4 KB total). File/codebase inspection tools join
-// automatically whenever the turn references local files, repo docs (README,
-// package.json, etc.), workspace context, read-only boundaries, or mutations;
-// every other authorized tool stays discoverable on demand via `search_tools`.
-const BASE_DISCOVERY_TOOL_NAMES = new Set([
-  'load_skill',
-  'search_tools',
-  'web_search',
-])
-const LOCAL_READ_AMBIENT_TOOL_NAMES = new Set([
-  ...BASE_DISCOVERY_TOOL_NAMES,
-  'read_file',
-  'list_directory',
-  'grep_code',
-])
-const LOCAL_READ_CORE_TOOL_NAMES = new Set([
-  ...LOCAL_READ_AMBIENT_TOOL_NAMES,
-  'request_directory',
-  'git_diff',
-  'request_clarification',
-  'set_deliverables',
-])
-const LOCAL_MUTATION_REQUIRED_TOOL_NAMES = new Set([
-  ...LOCAL_READ_CORE_TOOL_NAMES,
-  'write_file',
-  'edit_file',
-  'apply_patch',
-  'bash_exec',
-  'run_command',
-  'run_project_check',
-])
-// Stable, orthogonal core toolset for frontier models in `light` loop policy
-// mode: keeps the provider-visible tool prefix constant across turns for
-// prompt caching while avoiding redundant overlapping aliases (run_command,
-// run_test, patch_file). Read-only, directory, and approval gates still apply.
+// Compact discovery floor (3 small schemas: search_tools, load_skill, web_search).
+// File/codebase tools join on local/doc/workspace intent; all other authorized tools stay in search_tools.
+const BASE_DISCOVERY_TOOL_NAMES = new Set(['load_skill', 'search_tools', 'web_search'])
+const LOCAL_READ_AMBIENT_TOOL_NAMES = new Set([...BASE_DISCOVERY_TOOL_NAMES, 'read_file', 'list_directory', 'grep_code'])
+const LOCAL_READ_CORE_TOOL_NAMES = new Set([...LOCAL_READ_AMBIENT_TOOL_NAMES, 'request_directory', 'git_diff', 'request_clarification', 'set_deliverables'])
+const LOCAL_MUTATION_REQUIRED_TOOL_NAMES = new Set([...LOCAL_READ_CORE_TOOL_NAMES, 'write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_command', 'run_project_check'])
+// Stable orthogonal core toolset for frontier models in `light` loop policy mode (constant KV cache prefix).
 export const STABLE_LIGHT_CORE_TOOL_NAMES = Object.freeze(new Set([
   ...LOCAL_READ_CORE_TOOL_NAMES,
-  'find_files',
-  'write_file',
-  'edit_file',
-  'apply_patch',
-  'bash_exec',
-  'git_status',
-  'lsp',
-  'Agent',
-  'manage_todos',
-  'fetch_url',
-  'inspect_visual_artifact',
+  'find_files', 'write_file', 'edit_file', 'apply_patch', 'bash_exec',
+  'git_status', 'lsp', 'Agent', 'manage_todos', 'fetch_url', 'inspect_visual_artifact',
 ]))
 const CONNECTOR_TOOL_NAME_SET = new Set(CONNECTOR_TOOL_NAMES)
 const GENERATOR_TOOL_NAMES = new Set([
@@ -136,6 +98,15 @@ function uncoveredLanguageFileRequest(text) {
   return UNCOVERED_LANGUAGE_SCRIPT.test(prompt) || ROMANCE_WORK_VERB.test(prompt)
 }
 const ARTIFACT_SOURCE_REFERENCE = /(?:当前|已有|先前|之前).{0,24}(?:产物|文档|文件)|\b(?:current|existing|previous|prior|generated)\b.{0,24}\b(?:artifact|document|file|output)\b/i
+const IMAGE_TOOL_INTENT = /(?:图片|图像|照片|插图|配图|背景图|抠图|裁剪|缩放|旋转|水印)|\b(?:image|photo|picture|illustration|background|crop|resize|rotate|png|jpe?g|webp|svg)\b/i
+const ARTIFACT_KIND_PRIMARY_GENERATORS = {
+  presentation: 'create_pptx',
+  document: 'create_docx',
+  spreadsheet: 'create_xlsx',
+  pdf: 'create_pdf',
+  html: 'create_html_app',
+  image: 'generate_image',
+}
 const MCP_INTENT = /(?:模型上下文协议)|\bmcp\b/i
 const RUNTIME_PLUGIN_INTENT = /(?:运行时插件|插件工具)|\b(?:runtime plugin|plugin tool)s?\b/i
 const CONNECTOR_PROVIDERS = [
@@ -286,7 +257,7 @@ export function resolveRequiredChatToolNames({
   const artifactOnly = isArtifactOnlyRequest(userPrompt)
   const required = new Set(
     artifactOnly
-      ? [...LOCAL_READ_AMBIENT_TOOL_NAMES, 'request_clarification', 'set_deliverables']
+      ? [...BASE_DISCOVERY_TOOL_NAMES, 'read_file', 'set_deliverables']
       : LOCAL_MUTATION_REQUIRED_TOOL_NAMES,
   )
   if (artifactOnly || /\.(?:pptx?|docx?|pdf|html?)\b/i.test(source)) {
@@ -466,19 +437,31 @@ function compactSelectedToolNames({
     CONNECTOR_TOOL_NAME_SET.has(name)
       && connectorProviders.has(connectorProviderForTool(name))
   ))
+  const artifactOnlyTurn = isArtifactOnlyRequest(current)
   const artifactRequested = stableSpecs.some((spec) => GENERATOR_TOOL_NAMES.has(toolName(spec)))
-  const skillResourceNeeded = artifactRequested
-    || priorNonGeneratorTools.includes('load_skill')
+  const imageToolIntent = IMAGE_TOOL_INTENT.test(sourceText)
+  const requestedKinds = artifactOnlyTurn ? resolveTurnToolPolicy({ prompt: sourceText }).artifactKinds : null
+  const primaryArtifactGenerators = requestedKinds?.size
+    ? new Set([...requestedKinds].map((kind) => ARTIFACT_KIND_PRIMARY_GENERATORS[kind]).filter(Boolean))
+    : null
+  const skillResourceNeeded = priorNonGeneratorTools.includes('load_skill')
     || SKILL_RESOURCE_INTENT.test(sourceText)
+    || (artifactRequested && !artifactOnlyTurn)
   if (artifactRequested) {
     selected.add('set_deliverables')
-    selected.add('request_clarification')
+    if (!artifactOnlyTurn) selected.add('request_clarification')
   }
-  addMatchingNames(selected, stableSpecs, (name) => (
-    GENERATOR_TOOL_NAMES.has(name)
-      || (skillResourceNeeded && name === 'read_skill_resource')
-      || (artifactRequested && ['image_info', 'image_transform', 'read_artifact_source'].includes(name))
-  ))
+  addMatchingNames(selected, stableSpecs, (name) => {
+    if (GENERATOR_TOOL_NAMES.has(name)) {
+      if (!artifactOnlyTurn || !primaryArtifactGenerators?.size) return true
+      return name === 'generate_image'
+        ? (imageToolIntent || primaryArtifactGenerators.has('generate_image'))
+        : primaryArtifactGenerators.has(name)
+    }
+    return (skillResourceNeeded && name === 'read_skill_resource')
+      || (artifactRequested && (!artifactOnlyTurn || imageToolIntent) && (name === 'image_info' || name === 'image_transform'))
+      || (artifactRequested && (!artifactOnlyTurn || ARTIFACT_SOURCE_REFERENCE.test(sourceText)) && name === 'read_artifact_source')
+  })
   for (const name of specializedControlNames(sourceText)) selected.add(name)
   return selected
 }
