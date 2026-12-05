@@ -11,6 +11,7 @@ import {
   buildLocalReadEvidencePrompt,
   hasLocalReadEvidenceInConversation,
 } from './localReadEvidenceGate.js'
+import { isFileArtifactTool } from '../artifactIntent.js'
 
 const recordedDisclosuresByRuntime = new WeakMap()
 
@@ -32,7 +33,7 @@ function recordDisclosedDynamicTools(s) {
   const sessionId = s.job?.sessionId
   if (!userId || !sessionId) return
   const names = [...(s.dynamicallyMountedToolNames || [])].map(String)
-    .filter((name) => name && !s.d.isFileArtifactTool(name))
+    .filter((name) => name && !isFileArtifactTool(name))
   const recorded = recordedDisclosuresByRuntime.get(s) || new Set()
   if (!names.some((name) => !recorded.has(name))) return
   const written = writeSessionToolDisclosures({

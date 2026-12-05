@@ -1,8 +1,17 @@
-import { isToolFreeResponseRequest, normalizeChatTurnIntentMode } from '../../utils/executionIntent.js'
+import { hasMutationExecutionIntent, isExecutionCapabilityChallenge, isTextDeliverableRequest, isToolFreeResponseRequest, normalizeChatTurnIntentMode, shouldRequireExecution } from '../../utils/executionIntent.js'
 import { restoreCompletionPolicyState } from './completionPolicy.js'
 import { restoreArtifactFormatRejections } from './artifactFormatRejections.js'
 import { userMessageText } from './userMessageText.js'
 import { getSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
+import { allowedArtifactTools, isFileArtifactTool, resolveArtifactDeliveryTargets } from '../artifactIntent.js'
+import { hasEffectiveReadOnlyBoundary, resolveChatCapabilityMode, shouldInheritExecutionIntent } from '../chatToolSelection.js'
+import { createPartialResultFallback } from '../partialResultFallback.js'
+import { MAX_DYNAMIC_SKILLS_PER_TURN, hasRuntimeSkillActivationBlock } from '../runtimeSkillActivation.js'
+import { EXPLICIT_LOCAL_DIRECTORY_CONTEXT, FILE_WRITE_TOOL_NAMES, PROJECT_SCOPE_TARGET, SERVER_TOOL_SPECS, VERIFICATION_TOOLS, hasCommandExecutionTool, shouldRequirePdfLayoutVerification } from '../toolLoopHeuristics.js'
+import { normalizeDirectoryAuthorizationResolutions } from '../turnResolutionRuntime.js'
+import { restoreDirectoryAuthorizationToolSpecs } from '../turnToolSpecs.js'
+import { createDisabledToolGuard, createExplicitReadOnlyGuard, createRedundantImageGuard, createWorkspaceTargetGuard } from './guards.js'
+import { isExplicitLocalMutationRetryRequest, isLocalMutationContinuationRequest, recoverPriorLocalMutationTargets, restoreNamedToolSpecs } from './runtimeState.js'
 
 export function initializeGoalToolVisibility(s) {
   const { goalToolContextForTurn, toolNameFromSpec } = s.d
@@ -27,15 +36,6 @@ export function initializeGoalToolVisibility(s) {
 }
 
 function initializeArtifactContracts(s) {
-  const {
-    SERVER_TOOL_SPECS,
-    allowedArtifactTools,
-    createDisabledToolGuard,
-    createPartialResultFallback,
-    createRedundantImageGuard,
-    isFileArtifactTool,
-    normalizeDirectoryAuthorizationResolutions,
-  } = s.d
   s.restoredState = s.restored?.state && typeof s.restored.state === 'object'
     ? s.restored.state
     : s.restored && typeof s.restored === 'object' ? s.restored : null
@@ -125,12 +125,6 @@ function initializeArtifactContracts(s) {
 }
 
 function initializeArtifactToolVisibility(s) {
-  const {
-    EXPLICIT_LOCAL_DIRECTORY_CONTEXT,
-    SERVER_TOOL_SPECS,
-    isFileArtifactTool,
-    restoreDirectoryAuthorizationToolSpecs,
-  } = s.d
   s.activeToolSpecs = restoreDirectoryAuthorizationToolSpecs(
     s.selectedToolSpecs.filter((spec) => {
       const name = spec?.function?.name
@@ -166,21 +160,6 @@ function initializeArtifactToolVisibility(s) {
 }
 
 function initializeExecutionIntent(s) {
-  const {
-    PROJECT_SCOPE_TARGET,
-    createExplicitReadOnlyGuard,
-    createWorkspaceTargetGuard,
-    hasEffectiveReadOnlyBoundary,
-    hasMutationExecutionIntent,
-    isExecutionCapabilityChallenge,
-    isExplicitLocalMutationRetryRequest,
-    isLocalMutationContinuationRequest,
-    isTextDeliverableRequest,
-    recoverPriorLocalMutationTargets,
-    resolveArtifactDeliveryTargets,
-    shouldInheritExecutionIntent,
-    shouldRequireExecution,
-  } = s.d
   s.generatedWorkflowStep = ['plan', 'verify', 'finalize'].includes(String(s.step?.kind || ''))
   s.executionIntentText = userMessageText(s.job?.userPrompt)
     || (s.generatedWorkflowStep ? userMessageText(s.job?.prompt) : s.currentUserText)
@@ -278,21 +257,15 @@ function restoreDynamicSkills(s) {
     : [])
     .map((id) => String(id || '').trim())
     .filter((id) => id && id.length <= 128
-      && s.d.hasRuntimeSkillActivationBlock(s.restoredState?.messages, id))
-    .slice(0, s.d.MAX_DYNAMIC_SKILLS_PER_TURN)
+      && hasRuntimeSkillActivationBlock(s.restoredState?.messages, id))
+    .slice(0, MAX_DYNAMIC_SKILLS_PER_TURN)
   s.dynamicallyLoadedSkillIds = new Set(restoredSkillIds)
   s.loadedSkillIds = new Set([...initialSkillIds, ...restoredSkillIds])
   s.job = { ...s.job, skillIds: [...s.loadedSkillIds] }
 }
 
 function restoreDynamicExecutionTools(s) {
-  const {
-    DYNAMIC_EXECUTION_TOOL_NAMES,
-    DYNAMIC_MUTATION_TOOL_NAMES,
-    resolveChatCapabilityMode,
-    restoreNamedToolSpecs,
-    toolNameFromSpec,
-  } = s.d
+  const { DYNAMIC_EXECUTION_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, toolNameFromSpec } = s.d
   const priorMessages = s.messages.slice(
     Math.max(0, s.messages.slice(0, s.currentUserIndex)
       .findLastIndex((message) => message?.role === 'user')),
@@ -334,7 +307,7 @@ function restoreDynamicExecutionTools(s) {
     s.mutationExecutionRequested
     || s.revisesAdjacentArtifact
     || (s.capabilityMode === 'execute' && (
-      s.d.hasMutationExecutionIntent(s.previousUserPrompt)
+      hasMutationExecutionIntent(s.previousUserPrompt)
       || s.priorTurnMutationToolObserved
       || s.restoredDynamicToolNames.size > 0
     ))
@@ -356,20 +329,7 @@ function restoreDynamicExecutionTools(s) {
 }
 
 function installCapabilityDecision(s) {
-  const {
-    CAPABILITY_CONTROL_TOOL_NAMES,
-    DYNAMIC_MUTATION_TOOL_NAMES,
-    FILE_WRITE_TOOL_NAMES,
-    MAX_CAPABILITY_TOOL_NAMES,
-    SERVER_TOOL_SPECS,
-    VERIFICATION_TOOLS,
-    getToolMetadata,
-    hasCommandExecutionTool,
-    isCommandExecutionTool,
-    isFileArtifactTool,
-    shouldRequirePdfLayoutVerification,
-    toolNameFromSpec,
-  } = s.d
+  const { CAPABILITY_CONTROL_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, MAX_CAPABILITY_TOOL_NAMES, getToolMetadata, isCommandExecutionTool, toolNameFromSpec } = s.d
   s.executionConvergenceEnabled = s.enforceExecutionIntent && s.mutationExecutionRequested
   s.requiresPdfLayoutVerification = s.mutationExecutionRequested
     && s.pdfLayoutDeliveryEligible
@@ -466,7 +426,7 @@ function installCapabilityDecision(s) {
       dynamicallyMountedTools: [...s.dynamicallyMountedToolNames]
         .sort().slice(0, MAX_CAPABILITY_TOOL_NAMES),
       dynamicallyLoadedSkills: [...s.dynamicallyLoadedSkillIds]
-        .sort().slice(0, s.d.MAX_DYNAMIC_SKILLS_PER_TURN),
+        .sort().slice(0, MAX_DYNAMIC_SKILLS_PER_TURN),
       excludedTools,
       discoveryIssues: Array.isArray(s.toolResolutionDecision?.discoveryIssues)
         ? s.toolResolutionDecision.discoveryIssues

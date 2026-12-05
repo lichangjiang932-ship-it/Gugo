@@ -1,4 +1,4 @@
-import { FINAL_ANSWER_EVIDENCE_REVIEW_MARKER } from './finalAnswerEvidenceReview.js'
+import { buildFinalAnswerEvidenceReviewPrompt, buildFinalAnswerEvidenceSnapshot, collectFinalAnswerToolEvidence, FINAL_ANSWER_EVIDENCE_REVIEW_MARKER, finalAnswerEvidenceDigest, normalizeFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
 import { normalizeExternalAppLaunches } from './externalAppEvidence.js'
 import { createMutationContentBinding } from './mutationContentBinding.js'
 import { ARTIFACT_DELIVERY_INCOMPLETE_REASON } from '../turnTerminalProjection.js'
@@ -15,6 +15,13 @@ import {
   captureWorkspaceFsBaseline,
   restoreWorkspaceFsBaseline,
 } from './workspaceFsBaseline.js'
+import { isFileArtifactTool } from '../artifactIntent.js'
+import { getProjectDirectory } from '../localFileAccessService.js'
+import { validateLocalHtmlDelivery } from '../localHtmlDeliveryValidation.js'
+import { ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, FILE_WRITE_TOOL_NAMES, GENERATED_ARTIFACT_TYPE, MANAGED_ATTACHMENT_EXECUTION_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PROJECT_SCOPE_TARGET, buildPdfLayoutExecutionContract, executeServerTool, hasSuccessfulLocalPreflightRead, normalizeMutationTarget, restoreExecutionConvergence, shellTargetWithCwd, targetsMatch } from '../toolLoopHeuristics.js'
+import { priorOutcomeStatusCopy } from './incompleteTerminalPresentation.js'
+import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, shouldRepairLegacyWorkspaceMutationCheckpoint } from './runtimeState.js'
+import { buildTaskVerificationRepairPrompt, hasPendingTaskVerificationRepair, observeTaskVerificationMutation, observeTaskVerificationRepair, restoreTaskVerificationRepair, taskVerificationRepairBlockerText, taskVerificationRepairDetails, taskVerificationRepairExhausted } from './taskVerificationRepair.js'
 
 /** Restored completion-policy counters, memoized on the loop state when present. */
 function completionPolicyCounters(s) {
@@ -45,14 +52,7 @@ export function missingArtifactBlocker(missingArtifactTools = []) {
 }
 
 function initializeArtifactCompletionState(s) {
-  const {
-    ARTIFACT_RECOVERY_PHASE_DIAGNOSE,
-    ARTIFACT_RECOVERY_PHASE_FORCE,
-    GENERATED_ARTIFACT_TYPE,
-    MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS,
-    hasSuccessfulLocalPreflightRead,
-    isCommandExecutionTool,
-  } = s.d
+  const { ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, isCommandExecutionTool } = s.d
   s.artifactDeliveryRetries = completionPolicyCounters(s).artifactDeliveryRetries || 0
   s.forcedArtifactToolName = s.expectedArtifactTools.has(
     String(s.restoredState?.completionGuards?.forcedArtifactToolName || '').trim(),
@@ -134,14 +134,6 @@ function initializeArtifactCompletionState(s) {
 }
 
 function initializeMutationVerification(s) {
-  const {
-    FALSE_SUCCESS_STATUS,
-    INCOMPLETE_STATUS,
-    PROJECT_SCOPE_TARGET,
-    normalizeMutationTarget,
-    priorOutcomeStatusCopy,
-    shouldRepairLegacyWorkspaceMutationCheckpoint,
-  } = s.d
   s.guardPriorOutcomeStatusText = (value) => {
     const text = String(value || '')
     if (!s.isPriorOutcomeStatusInquiry
@@ -210,7 +202,7 @@ function initializeMutationVerification(s) {
     || s.executionScope?.projectDirectory
     || s.outputDirectoryContext?.projectDirectory
     || ''
-  const shouldCaptureWorkspaceBaseline = s.executeTool === s.d.executeServerTool
+  const shouldCaptureWorkspaceBaseline = s.executeTool === executeServerTool
     && (s.mutationExecutionRequested || s.requiresExecutionEvidence)
   s.workspaceGitBaseline = Object.hasOwn(s.restoredState?.completionGuards || {}, 'workspaceGitBaseline')
     ? restoreWorkspaceGitBaseline(s.restoredState.completionGuards.workspaceGitBaseline)
@@ -230,9 +222,7 @@ function initializeMutationVerification(s) {
 }
 
 function installLocalHtmlVerification(s) {
-  const { LOCAL_HTML_DELIVERY_GUARD_MARKER, PROJECT_SCOPE_TARGET,
-    getProjectDirectory, normalizeMutationTarget, path, targetsMatch,
-    validateLocalHtmlDelivery } = s.d
+  const { LOCAL_HTML_DELIVERY_GUARD_MARKER, path } = s.d
   s.isLocalHtmlTarget = (value) => {
     const target = normalizeMutationTarget(value)
     if (target === PROJECT_SCOPE_TARGET || !/\.html?$/i.test(target)) return false
@@ -297,21 +287,7 @@ function installLocalHtmlVerification(s) {
 }
 
 function installTaskVerification(s) {
-  const {
-    buildTaskVerificationRepairPrompt,
-    hasPendingTaskVerificationRepair,
-    isCommandExecutionTool,
-    normalizeMutationTarget,
-    observeTaskVerificationMutation,
-    observeTaskVerificationRepair,
-    restoreExecutionConvergence,
-    restoreTaskVerificationRepair,
-    shellTargetWithCwd,
-    targetsMatch,
-    taskVerificationRepairBlockerText,
-    taskVerificationRepairDetails,
-    taskVerificationRepairExhausted,
-  } = s.d
+  const { isCommandExecutionTool } = s.d
   s.auxiliaryScriptTarget = (target) => /(?:^|\/)[._-]?(?:run|generate|render|verify|validate|inspect|probe|cleanup|tmp|temp)(?:[-_.][^/]*)?\.(?:py|m?js|cjs|ts|ps1|sh|cmd|bat)$/i
     .test(normalizeMutationTarget(target))
   s.commandReferencesTarget = (call, target) => {
@@ -368,19 +344,7 @@ function installTaskVerification(s) {
 }
 
 function installCompletionPrompts(s) {
-  const {
-    AVAILABLE_TOOL_CAPABILITIES_MARKER,
-    ADJACENT_ARTIFACT_REVISION_MARKER,
-    ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER,
-    DIRECT_EXECUTION_REQUIRED_MARKER,
-    FILE_WRITE_TOOL_NAMES,
-    MANAGED_ATTACHMENT_EXECUTION_MARKER,
-    PDF_LAYOUT_EXECUTION_CONTRACT_MARKER,
-    buildPdfLayoutExecutionContract,
-    isCommandExecutionTool,
-    isFileArtifactTool,
-    toolNameFromSpec,
-  } = s.d
+  const { isCommandExecutionTool, toolNameFromSpec } = s.d
   if (s.hasManagedAttachments && !s.hasRuntimeMarker(MANAGED_ATTACHMENT_EXECUTION_MARKER)) {
     const uris = (s.job?.managedAttachments || []).map((item) => String(item?.uri || '').trim())
       .filter(Boolean).slice(0, 16)
@@ -444,13 +408,6 @@ function installCompletionPrompts(s) {
 }
 
 function installFinalAnswerEvidence(s) {
-  const {
-    buildFinalAnswerEvidenceReviewPrompt,
-    buildFinalAnswerEvidenceSnapshot,
-    collectFinalAnswerToolEvidence,
-    finalAnswerEvidenceDigest,
-    normalizeFinalAnswerToolEvidence,
-  } = s.d
   s.requestedMutationContract = createRequestedMutationContract({
     text: s.executionIntentText,
     scope: s.executionScope,

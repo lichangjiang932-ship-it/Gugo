@@ -1,4 +1,5 @@
 import { classifyGeneratedArtifactFormatCode } from '../generatedArtifactFormatValidationError.js'
+import { normalizeMutationTarget, targetsMatch } from '../toolLoopHeuristics.js'
 
 const CHECKPOINT_VERSION = 1
 
@@ -73,12 +74,12 @@ export function trackPolicyBlockedArtifactRejection(state, result, call) {
   // Only a requested generator or a path with actual mutation debt is a delivery attempt.
   const generator = state.expectedArtifactTools?.has(call?.name) === true
   const changedOutput = [...(state.pendingMutationTargets || [])].some((target) => (
-    state.d.targetsMatch(target, rejection.target, state.executionScope)
+    targetsMatch(target, rejection.target, state.executionScope)
   ))
   if (!generator && !changedOutput) return null
   const rejections = state.artifactFormatRejections
     || (state.artifactFormatRejections = new Map())
-  const normalized = state.d.normalizeMutationTarget(rejection.target)
+  const normalized = normalizeMutationTarget(rejection.target)
   if (!normalized) return null
   const targetKey = process.platform === 'win32' ? normalized.toLowerCase() : normalized
   const key = `${targetKey}::${rejection.code}`

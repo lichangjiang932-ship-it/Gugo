@@ -6,6 +6,9 @@ import { modelAssistantHistoryMessage } from './modelAssistantHistory.js'
 import { getDynamicToolRegistrationId } from '../../utils/toolSchemaDynamicRegistry.js'
 import { getBoundRuntimeTool } from '../../core/runtimeCapabilityState.js'
 import { getBuiltinSpec, getToolMetadata } from '../../utils/toolSchemaCatalog.js'
+import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
+import { observeToolCalls } from '../../utils/toolProgress.js'
+import { PROJECT_SCOPE_TARGET, buildJobToolIdempotencyKey, normalizeMutationTarget, targetsMatch } from '../toolLoopHeuristics.js'
 
 export const MAX_AUTOMATIC_VERIFICATION_CALLS = 24
 const MAX_TARGET_ATTEMPTS = 2
@@ -94,7 +97,7 @@ function remainingCallBudget(s) {
 function targetEpoch(s, target) {
   let epoch = 0
   for (const [candidate, value] of s.taskVerificationRepair?.mutationTargets || []) {
-    if (candidate === s.d.PROJECT_SCOPE_TARGET || s.d.targetsMatch(candidate, target)) epoch = Math.max(epoch, value)
+    if (candidate === PROJECT_SCOPE_TARGET || targetsMatch(candidate, target)) epoch = Math.max(epoch, value)
   }
   return epoch
 }
@@ -135,10 +138,10 @@ function unknownCommandsBelongToProject(s, root) {
     let result
     try { result = JSON.parse(message.content) } catch { return false }
     if (result?.ok !== true) return false
-    if (!extractMutationTargets(call, result).has(s.d.PROJECT_SCOPE_TARGET)) continue
+    if (!extractMutationTargets(call, result).has(PROJECT_SCOPE_TARGET)) continue
     witnessed = true
     const cwd = result.executionCwd || result.cwd || call.args?.cwd
-    if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !s.d.targetsMatch(cwd, root)) return false
+    if (typeof cwd !== 'string' || !path.isAbsolute(cwd) || !targetsMatch(cwd, root)) return false
   }
   return witnessed
 }
@@ -155,17 +158,17 @@ function recoveryPlan(s, state, limit) {
     proposed.set(fingerprint, { name, args, fingerprint })
   }
   for (const value of s.pendingMutationTargets || []) {
-    const target = s.d.normalizeMutationTarget(value)
+    const target = normalizeMutationTarget(value)
     if (!target) continue
-    if (target === s.d.PROJECT_SCOPE_TARGET) {
+    if (target === PROJECT_SCOPE_TARGET) {
       const cwd = s.verificationProjectDirectory || s.executionScope?.projectDirectory || s.outputDirectoryContext?.projectDirectory
       if (typeof cwd === 'string' && path.isAbsolute(cwd) && unknownCommandsBelongToProject(s, cwd)) add('git_status', target, { cwd })
     } else add('read_file', target, { path: target })
     if (proposed.size >= ceiling) return [...proposed.values()]
   }
   for (const value of s.pendingDeletionTargets || []) {
-    const target = s.d.normalizeMutationTarget(value)
-    if (!target || target === s.d.PROJECT_SCOPE_TARGET || target.endsWith('/')) continue
+    const target = normalizeMutationTarget(value)
+    if (!target || target === PROJECT_SCOPE_TARGET || target.endsWith('/')) continue
     const separator = target.lastIndexOf('/')
     const parent = separator < 0 ? '.' : separator === 0 ? '/'
       : separator === 2 && /^[a-z]:\//iu.test(target) ? target.slice(0, 3) : target.slice(0, separator)
@@ -201,10 +204,10 @@ export async function scheduleMutationVerificationRecovery(s, {
     ])).digest('hex').slice(0, 32)
     return { id, type: 'function', function: { name, arguments: JSON.stringify(args) }, verificationRecoveryKey: fingerprint }
   })
-  s.checkpointCalls = s.d.normalizeToolCalls(calls, { toolSpecs: s.activeToolSpecs }).map((call, index) => ({
+  s.checkpointCalls = normalizeToolCalls(calls, { toolSpecs: s.activeToolSpecs }).map((call, index) => ({
     ...call,
     verificationRecoveryKey: calls[index].verificationRecoveryKey,
-    idempotencyKey: s.d.buildJobToolIdempotencyKey({ jobId: s.job?.id, stepId: s.step?.id, toolCallId: call.id }),
+    idempotencyKey: buildJobToolIdempotencyKey({ jobId: s.job?.id, stepId: s.step?.id, toolCallId: call.id }),
     checkpointStatus: 'pending', checkpointApprovalId: null,
     checkpointPolicyProvenance: null, checkpointHookAuthorizationProvenance: null,
   }))
@@ -218,8 +221,8 @@ export async function scheduleMutationVerificationRecovery(s, {
   s.finalCheckpointPersisted = false
   if (content) s.convo.push(modelAssistantHistoryMessage(content, s.iteration?.modelResult))
   s.convo.push({ role: 'system', content: '[POST-MUTATION VERIFICATION REQUIRED] [HOST POST-MUTATION READBACK] The host is checking the exact pending paths with authorized read-only tools. These are verification requests, not proof of success. Read failures, incomplete directory listings and format-validation failures remain pending; do not rerun generation scripts merely to verify an existing file. Pending readback request data: ' + JSON.stringify(plan.map(({ name, args }) => ({ name, args }))) })
-  s.convo.push(s.d.buildAssistantToolCallsMessage(s.checkpointCalls, ''))
-  s.d.observeToolCalls(s.progressState, s.checkpointCalls)
+  s.convo.push(buildAssistantToolCallsMessage(s.checkpointCalls, ''))
+  observeToolCalls(s.progressState, s.checkpointCalls)
   // The planned calls and consumed recovery allowance are one durable fence.
   await s.persistTurn({ boundary: 'mutation-verification-scheduled' })
   if (steeringLeaseId) await s.steeringController.acknowledge(steeringLeaseId)
@@ -245,8 +248,8 @@ export function recordMutationVerificationRecoveryOutcome(s, call, result) {
     || (result?.extractionStatus && result.extractionStatus !== 'text'))
   if (call?.name === 'read_file' && blockedRead) {
     for (const target of s.pendingMutationTargets || []) {
-      if (!s.d.targetsMatch(target, call.args?.path)) continue
-      const fingerprint = requestFingerprint(s, 'read_file', { path: s.d.normalizeMutationTarget(target) }, target)
+      if (!targetsMatch(target, call.args?.path)) continue
+      const fingerprint = requestFingerprint(s, 'read_file', { path: normalizeMutationTarget(target) }, target)
       if (!state.blockedFingerprints.includes(fingerprint) && state.blockedFingerprints.length < MAX_AUTOMATIC_VERIFICATION_CALLS) {
         state.blockedFingerprints.push(fingerprint)
       }

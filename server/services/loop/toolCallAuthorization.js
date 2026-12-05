@@ -1,11 +1,16 @@
 import { localizeForState as localize } from './incompleteTerminalPresentation.js'
+import { requiresPerCallApproval } from '../../utils/approvalPolicy.js'
+import { validateToolCall } from '../../utils/toolCallHarness.js'
+import { resumePersistedApproval, revalidateHookAuthorization, revalidateToolPermission } from '../approvalGate.js'
+import { executeServerTool } from '../toolLoopHeuristics.js'
+import { TOOL_HOOK_RESULT } from './executeToolCalls.js'
 
 export async function resolveResumedAuthorization(s, context, authorization) {
   const { call, name } = context
   const effectiveArgs = call.checkpointExecutionArgs ?? context.args
   let gate
   if (call.checkpointApprovalId) {
-    gate = await s.d.resumePersistedApproval({
+    gate = await resumePersistedApproval({
       approvalId: call.checkpointApprovalId,
       signal: s.signal,
       requireTerminal: true,
@@ -29,7 +34,7 @@ export async function resolveResumedAuthorization(s, context, authorization) {
   } else if (authorization.trustedInternalExecution) {
     gate = { proceed: true, args: effectiveArgs, trustedInternal: true }
   } else if (authorization.checkpointHookAuthorizationProvenance) {
-    const hook = s.d.revalidateHookAuthorization({
+    const hook = revalidateHookAuthorization({
       provenance: authorization.checkpointHookAuthorizationProvenance,
       userId: s.job?.userId || null,
       origin: s.approvalOrigin,
@@ -45,14 +50,14 @@ export async function resolveResumedAuthorization(s, context, authorization) {
     })
     if (!hook.proceed) gate = hook
     else {
-      const policy = s.d.revalidateToolPermission({
+      const policy = revalidateToolPermission({
         userId: s.job?.userId || null,
         origin: s.approvalOrigin,
         toolName: name,
         args: effectiveArgs,
         taskGrants: s.job?.sourceType === 'cron' ? s.job.grants : [],
         expectedPolicyProvenance: authorization.checkpointPolicyProvenance,
-        allowAsk: !s.d.requiresPerCallApproval(name),
+        allowAsk: !requiresPerCallApproval(name),
         locale: s.locale,
       })
       gate = policy.proceed
@@ -60,7 +65,7 @@ export async function resolveResumedAuthorization(s, context, authorization) {
         : policy
     }
   } else {
-    gate = s.d.revalidateToolPermission({
+    gate = revalidateToolPermission({
       userId: s.job?.userId || null,
       origin: s.approvalOrigin,
       toolName: name,
@@ -85,7 +90,7 @@ export async function resolveFreshAuthorization(s, i, context, authorization) {
   let hookRequiresApproval = false
   let hookApprovalReason = null
   if (call.checkpointStatus === 'awaiting_approval' && call.checkpointApprovalId) {
-    gate = await s.d.resumePersistedApproval({
+    gate = await resumePersistedApproval({
       approvalId: call.checkpointApprovalId,
       signal: s.signal,
       expectedApprovalContext: authorization.expectedApprovalContext(),
@@ -95,7 +100,7 @@ export async function resolveFreshAuthorization(s, i, context, authorization) {
     return { effectiveArgs, gate }
   }
   if (s.enableToolHooks && s.job?.userId) {
-    const preHook = call[s.d.TOOL_HOOK_RESULT]
+    const preHook = call[TOOL_HOOK_RESULT]
     if (preHook && !preHook.allow) {
       context.result = {
         ok: false, denied: true, code: 'hook_denied',
@@ -115,17 +120,17 @@ export async function resolveFreshAuthorization(s, i, context, authorization) {
     }
   }
   if (!context.result && effectiveArgs !== args) {
-    context.result = s.d.validateToolCall(
+    context.result = validateToolCall(
       { ...call, args: effectiveArgs },
       s.activeToolSpecs,
-      { allowUnknown: s.executeTool !== s.d.executeServerTool },
+      { allowUnknown: s.executeTool !== executeServerTool },
     ) || s.explicitReadOnlyValidationError(name, effectiveArgs)
   }
   if (!context.result) {
     gate = authorization.trustedInternalExecution
       ? { proceed: true, args: effectiveArgs, trustedInternal: true }
       : !authorization.hasApprovalSubject
-        ? s.d.revalidateToolPermission({
+        ? revalidateToolPermission({
             userId: s.job?.userId || null,
             origin: s.approvalOrigin,
             toolName: name,
@@ -172,7 +177,7 @@ export function revalidateAuthorization(s, context, authorization, effectiveArgs
   }
   let verifiedHookAuthorization = false
   if (gate.hookAuthorized) {
-    const hook = s.d.revalidateHookAuthorization({
+    const hook = revalidateHookAuthorization({
       provenance: gate.hookAuthorizationProvenance,
       userId: s.job?.userId || null,
       origin: s.approvalOrigin,
@@ -189,7 +194,7 @@ export function revalidateAuthorization(s, context, authorization, effectiveArgs
     if (!hook.proceed) return { ...hook, policyProvenance: gate.policyProvenance }
     verifiedHookAuthorization = true
   }
-  const policy = s.d.revalidateToolPermission({
+  const policy = revalidateToolPermission({
     userId: s.job?.userId || null,
     origin: s.approvalOrigin,
     toolName: context.name,
@@ -197,7 +202,7 @@ export function revalidateAuthorization(s, context, authorization, effectiveArgs
     taskGrants: s.job?.sourceType === 'cron' ? s.job.grants : [],
     expectedPolicyProvenance: Object.hasOwn(gate, 'policyProvenance') ? gate.policyProvenance : null,
     allowAsk: Boolean(gate.approvalId
-      || (verifiedHookAuthorization && !s.d.requiresPerCallApproval(context.name))),
+      || (verifiedHookAuthorization && !requiresPerCallApproval(context.name))),
     locale: s.locale,
   })
   return policy.proceed

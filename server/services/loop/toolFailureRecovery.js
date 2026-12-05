@@ -1,15 +1,8 @@
+import { isSubstantiveToolCall } from '../../utils/toolCallHarness.js'
+import { FAILURE_RECOVERY_MARKER, FAILURE_RECOVERY_THRESHOLD, isSuccessfulToolResult, restoreFailureRecovery, shouldReflectOnFailure } from '../toolLoopHeuristics.js'
 /** Install per-iteration failure observation and reflection prompt handlers. */
 export function installToolFailureRecovery(s, iteration) {
-  const {
-    FAILURE_RECOVERY_MARKER,
-    FAILURE_RECOVERY_THRESHOLD,
-    isCommandExecutionTool,
-    isSubstantiveToolCall,
-    isSuccessfulToolResult,
-    restoreFailureRecovery,
-    shouldReflectOnFailure,
-    toolNameFromSpec,
-  } = s.d
+  const { isCommandExecutionTool, toolNameFromSpec } = s.d
 
   iteration.observeFailureRecovery = (call, result) => {
     if (isSuccessfulToolResult(result)) {

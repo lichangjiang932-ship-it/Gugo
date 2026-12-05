@@ -1,5 +1,8 @@
 import { assertRuntimeStage } from './runtimeContract.js'
 import { publishContextUsage } from './contextUsageObservation.js'
+import { buildToolResultMessage, mapWithConcurrency, resolveToolResultMaxChars } from '../../utils/toolCallHarness.js'
+import { recordToolProgress } from '../../utils/toolProgress.js'
+import { EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD, EXECUTION_CONVERGENCE_MARKER, EXECUTION_CONVERGENCE_ROUND_THRESHOLD, JOB_READ_CONCURRENCY, REPEAT_CALL_GUARD_MARKER, TOOL_FAILURE_STRATEGY_MARKER } from '../toolLoopHeuristics.js'
 
 /** A call that will not run still gets its completed row, like every other call. */
 async function reportUnrunCall(s, call, result) {
@@ -9,13 +12,7 @@ async function reportUnrunCall(s, call, result) {
 }
 
 async function initializeToolBatch(s, i) {
-  const {
-    buildToolResultMessage,
-    getToolMetadata,
-    isCommandExecutionTool,
-    recordToolProgress,
-    resolveToolResultMaxChars,
-  } = s.d
+  const { getToolMetadata, isCommandExecutionTool } = s.d
   i.pendingToolResultCount = Math.max(
     1,
     i.toolCalls.filter((call) => call.checkpointStatus !== 'completed').length,
@@ -119,13 +116,6 @@ async function initializeToolBatch(s, i) {
 }
 
 function collectBatchAdvisories(s, i) {
-  const {
-    EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD,
-    EXECUTION_CONVERGENCE_MARKER,
-    EXECUTION_CONVERGENCE_ROUND_THRESHOLD,
-    REPEAT_CALL_GUARD_MARKER,
-    TOOL_FAILURE_STRATEGY_MARKER,
-  } = s.d
   const batchAdvisories = []
   i.failureStrategyAdvisories = s.loopGuard.pendingAdvisories?.() || []
   for (const advisory of i.failureStrategyAdvisories) {
@@ -179,11 +169,7 @@ function collectBatchAdvisories(s, i) {
 export async function completeToolBatch(s) {
   assertRuntimeStage(s, 'complete-tool-batch')
   const i = s.iteration
-  const {
-    JOB_READ_CONCURRENCY,
-    getToolMetadata,
-    mapWithConcurrency,
-  } = s.d
+  const { getToolMetadata } = s.d
   await initializeToolBatch(s, i)
   while (!i.batchSupersededBySteering && i.callIndex < i.toolCalls.length) {
         if (i.toolStop || i.goalPlanBlocked) {

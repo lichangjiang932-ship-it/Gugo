@@ -11,6 +11,14 @@ import { resolveArtifactToolForSkillId } from '../../../shared/artifactIntent.js
 import { toolStopBoundary } from './runtimeToolStop.js'
 import { activateSearchedTools } from './toolSearchActivation.js'
 import { targetIsWithinDirectory } from './heuristics/mutationClassification.js'
+import { buildToolResultMessageBundle, isSubstantiveToolCall, normalizeToolResult } from '../../utils/toolCallHarness.js'
+import { recordToolProgress } from '../../utils/toolProgress.js'
+import { isFileArtifactTool } from '../artifactIntent.js'
+import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
+import { MAX_DYNAMIC_SKILLS_PER_TURN, prepareRuntimeSkillActivation } from '../runtimeSkillActivation.js'
+import { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES, PROJECT_SCOPE_TARGET, SCHEDULED_WAIT_INTENT, VERIFICATION_TOOLS, clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets, hasCommandExecutionTool, installAttemptSignature, isExplorationOnlyCall, isLocalMutationCall, isProductiveExecutionOutcome, isSuccessfulToolResult, isVerificationCall, looksLikeDeletionCommand, normalizeMutationTarget, persistLocalToolArtifactsAsync, progressChangesFor, shouldRequirePdfLayoutVerification, staticDeletionTargets, targetsMatch } from '../toolLoopHeuristics.js'
+import { appendFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
+import { normalizeArtifactIdList } from './runtimeState.js'
 
 function activateRequestedSkill(s, outcome, executedCall) {
   if (executedCall?.name !== 'load_skill' || outcome.result?.ok !== true) return
@@ -19,18 +27,18 @@ function activateRequestedSkill(s, outcome, executedCall) {
     outcome.result = { ok: true, skillId, activated: false, alreadyLoaded: true }
     return
   }
-  if (s.dynamicallyLoadedSkillIds.size >= s.d.MAX_DYNAMIC_SKILLS_PER_TURN) {
+  if (s.dynamicallyLoadedSkillIds.size >= MAX_DYNAMIC_SKILLS_PER_TURN) {
     outcome.result = {
       ok: false,
       code: 'dynamic_skill_limit_reached',
-      error: `At most ${s.d.MAX_DYNAMIC_SKILLS_PER_TURN} skills may be loaded dynamically in one turn.`,
+      error: `At most ${MAX_DYNAMIC_SKILLS_PER_TURN} skills may be loaded dynamically in one turn.`,
       retryable: false,
     }
     return
   }
   let activation
   try {
-    activation = s.d.prepareRuntimeSkillActivation({
+    activation = prepareRuntimeSkillActivation({
       userId: s.job?.userId || null,
       skillId,
     })
@@ -89,7 +97,7 @@ function activateRequestedSkill(s, outcome, executedCall) {
 }
 
 async function publishLocalArtifacts(s, outcome, executedCall, succeeded) {
-  const { isCommandExecutionTool, persistLocalToolArtifactsAsync } = s.d
+  const { isCommandExecutionTool } = s.d
   const declaredOutput = isCommandExecutionTool(executedCall?.name)
     && Array.isArray(outcome.result?.verifiedOutputs)
     && outcome.result.verifiedOutputs.some((output) => (
@@ -154,8 +162,6 @@ async function publishLocalArtifacts(s, outcome, executedCall, succeeded) {
 
 function recordExecutionProgress(s, outcome, executedCall, succeeded) {
   const i = s.iteration
-  const { installAttemptSignature, isExplorationOnlyCall,
-    isProductiveExecutionOutcome, progressChangesFor, recordToolProgress } = s.d
   s.partialResultFallback.record(executedCall, outcome.result)
   const progressChanges = progressChangesFor(executedCall, outcome.result, s.executionScope)
   const semanticControlCall = executedCall?.name === 'set_deliverables'
@@ -215,11 +221,10 @@ function isRequiredRequestedTarget(s, target) {
     ...(s.requestedMutationContract?.snapshot?.()?.required || []),
     ...(s.exactWorkspaceTargetPaths || []),
   ]
-  return required.some((candidate) => s.d.targetsMatch(target, candidate, s.executionScope))
+  return required.some((candidate) => targetsMatch(target, candidate, s.executionScope))
 }
 
 function applyStaticDeletionTargets(s, deletions) {
-  const { PROJECT_SCOPE_TARGET, targetsMatch } = s.d
   const matchesOrInside = (pending, target) => (
     targetsMatch(pending, target, s.executionScope)
     || targetIsWithinDirectory(pending, target, s.executionScope)
@@ -252,11 +257,11 @@ function applyStaticDeletionTargets(s, deletions) {
 function clearAbsentDeletedMutationTargets(s, executedCall, result) {
   if (!s.unattributedDeletionObserved || !s.pendingMutationTargets.size) return false
   const candidates = new Set([...s.pendingMutationTargets].filter((target) => (
-    target !== s.d.PROJECT_SCOPE_TARGET && !isRequiredRequestedTarget(s, target)
+    target !== PROJECT_SCOPE_TARGET && !isRequiredRequestedTarget(s, target)
   )))
   if (!candidates.size) return false
   const before = new Set(candidates)
-  const cleared = s.d.clearVerifiedDeletionTargets(candidates, executedCall, result, s.executionScope)
+  const cleared = clearVerifiedDeletionTargets(candidates, executedCall, result, s.executionScope)
   if (!cleared) return false
   for (const target of before) {
     if (!candidates.has(target)) s.pendingMutationTargets.delete(target)
@@ -265,20 +270,7 @@ function clearAbsentDeletedMutationTargets(s, executedCall, result) {
 }
 
 function recordMutationExecution(s, outcome, executedCall, succeeded, execution) {
-  const {
-    PATCH_WRITE_TOOL_NAMES,
-    PROJECT_SCOPE_TARGET,
-    clearArtifactValidatedMutationTargets,
-    clearVerifiedDeletionTargets,
-    clearVerifiedMutationTargets,
-    extractMutationTargets,
-    isLocalMutationCall,
-    isVerificationCall,
-    looksLikeDeletionCommand,
-    normalizeMutationTarget,
-    staticDeletionTargets,
-    targetsMatch,
-  } = s.d
+  const { PATCH_WRITE_TOOL_NAMES, extractMutationTargets } = s.d
   const mutationSucceeded = recordMutationEvidence(s, outcome, executedCall, succeeded, execution)
   if (succeeded && s.patchOnlyWorkspaceIntent
     && PATCH_WRITE_TOOL_NAMES.has(String(executedCall?.name || ''))) {
@@ -391,7 +383,6 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
 }
 
 function recordArtifactOutcome(s, outcome, succeeded) {
-  const { isFileArtifactTool, normalizeArtifactIdList } = s.d
   const deliverySatisfied = !s.requiresLocalArtifactDelivery
     || outcome.result?.deliveryStatus !== 'managed_only'
   const artifactVerified = succeeded && deliverySatisfied && isFileArtifactTool(outcome.call?.name)
@@ -430,10 +421,7 @@ function recordArtifactOutcome(s, outcome, succeeded) {
 
 function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
   const i = s.iteration
-  const { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES,
-    VERIFICATION_TOOLS, buildToolResultMessageBundle, hasCommandExecutionTool,
-    isCommandExecutionTool, replaceRuntimeCapabilityBlock,
-    shouldRequirePdfLayoutVerification, toolNameFromSpec } = s.d
+  const { isCommandExecutionTool, toolNameFromSpec } = s.d
   if (executedCall?.name === 'read_file' && succeeded) s.hasSuccessfulRepresentativeRead = true
   const visibleResult = withProviderExecutionArguments(s.convo, executedCall, outcome.result)
   const bundle = buildToolResultMessageBundle(outcome.call, visibleResult, {
@@ -445,7 +433,7 @@ function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
     delete compactImage.data
     outcome.result = { ...outcome.result, image: { ...compactImage, captured: true } }
   }
-  s.finalAnswerToolEvidence = s.d.appendFinalAnswerToolEvidence(
+  s.finalAnswerToolEvidence = appendFinalAnswerToolEvidence(
     s.finalAnswerToolEvidence, executedCall, outcome.result,
   )
   s.convo.push(...bundle.durableMessages)
@@ -534,8 +522,7 @@ function recordNoProgressAndSignals(s, outcome, executedCall) {
 
 async function recordOutcome(s, outcome, { persist = true } = {}) {
   const i = s.iteration
-  const { isSuccessfulToolResult } = s.d
-  outcome.result = s.d.normalizeToolResult(outcome.result)
+  outcome.result = normalizeToolResult(outcome.result)
   const executedCall = outcome.executionArgs === outcome.call?.args
     ? outcome.call
     : { ...outcome.call, args: outcome.executionArgs }
@@ -552,9 +539,9 @@ async function recordOutcome(s, outcome, { persist = true } = {}) {
     && outcome.result?.paused === true
     && outcome.result?.clarification?.blocker_kind === 'scheduled_wake'
     && Number.isFinite(Number(outcome.result?.clarification?.wakeAt))
-    && s.d.SCHEDULED_WAIT_INTENT.test(s.executionIntentText)
+    && SCHEDULED_WAIT_INTENT.test(s.executionIntentText)
   if (!execution.semanticControlCall && succeeded
-    && (s.d.isSubstantiveToolCall(executedCall) || scheduledWait)) {
+    && (isSubstantiveToolCall(executedCall) || scheduledWait)) {
     s.executionEvidenceObserved = true
   }
   recordMutationExecution(s, outcome, executedCall, succeeded, execution)

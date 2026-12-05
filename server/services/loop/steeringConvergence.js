@@ -1,10 +1,13 @@
 import { discardContinuedAnswer } from './outputContinuation.js'
+import { hasMutationExecutionIntent } from '../../utils/executionIntent.js'
+import { attachJobBudget, createJobBudget, getJobBudget } from '../../utils/jobBudget.js'
+import { createToolLoopGuard } from '../../utils/toolCallHarness.js'
+import { createSubagentApprovalContext } from '../subagentApprovalContext.js'
+import { LIVE_STEERING_GUARD_MARKER, MAX_INSTALL_ATTEMPT_SIGNATURES, installAttemptSignature, requestedArtifactOutputDirective } from '../toolLoopHeuristics.js'
 
 const CANCEL_MUTATION_STEERING = /(?:^|[;；。，,\r\n])\s*(?:please\s+|请\s*)?(?:(?:skip|cancel|stop|avoid|drop|do\s+not|don't|no\s+longer)\s+(?:the\s+|that\s+|this\s+)?(?:shell|command|script|deploy|deployment|edit|write|mutation|modify|change|delete|run|executing|running)\b|(?:跳过|取消|停止|不要|别|不用|不再)(?:执行|运行|部署|修改|编辑|写入|改动|删除|跑))/iu
 
 export function installSteeringMessageRuntime(s) {
-  const { LIVE_STEERING_GUARD_MARKER, hasMutationExecutionIntent,
-    requestedArtifactOutputDirective } = s.d
   s.appendSteeringMessages = (messages = []) => {
     if (!messages.length) return 0
     discardContinuedAnswer(s)
@@ -41,7 +44,6 @@ export function installSteeringMessageRuntime(s) {
 }
 
 export function initializeExecutionBudget(s, resolveExecutionBudgetOptions) {
-  const { attachJobBudget, createJobBudget, getJobBudget } = s.d
   s.restoredBudget = s.restoredState?.budget && typeof s.restoredState.budget === 'object'
     ? {
         maxTotalCalls: s.restoredState.budget.maxTotalCalls,
@@ -66,8 +68,7 @@ export function initializeExecutionBudget(s, resolveExecutionBudgetOptions) {
 }
 
 export function installConvergenceRuntime(s) {
-  const { MAX_INSTALL_ATTEMPT_SIGNATURES, createSubagentApprovalContext,
-    createToolLoopGuard, installAttemptSignature, isProbeLikeCall } = s.d
+  const { isProbeLikeCall } = s.d
   s.subagentApprovalContext = s.approvalContext || createSubagentApprovalContext()
   s.loopGuard = createToolLoopGuard({
     maxRepeatedCalls: 2,

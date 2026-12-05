@@ -1,3 +1,4 @@
+import { SIDE_EFFECT_OUTCOME_UNKNOWN, sideEffectRecoveryBlock } from '../sideEffectExecutionLedger.js'
 /** Current-user tool prohibitions do not erase already confirmed or unknown effects. */
 export function toolFreeResponseError(state, context) {
   if (!state.explicitToolFree) return null
@@ -108,7 +109,7 @@ export async function finishToolStop(state) {
   const stop = state.iteration.toolStop
   await state.persistTurn()
   if (stop.kind === 'unknown') {
-    throw state.d.sideEffectRecoveryBlock(state.d.SIDE_EFFECT_OUTCOME_UNKNOWN,
+    throw sideEffectRecoveryBlock(SIDE_EFFECT_OUTCOME_UNKNOWN,
       stop.error || 'Verify the previous operation before continuing.', { toolCallId: stop.toolCallId })
   }
   if (stop.kind === 'cancelled') {

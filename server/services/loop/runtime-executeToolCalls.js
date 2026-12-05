@@ -18,6 +18,22 @@ import {
   finalizeToolCallOutcome,
   truncatedToolOutcome,
 } from './runtime-toolCallExecution.js'
+import { isLoopPauseResult } from '../../utils/agenticTools.js'
+import { executeToolWithRetry, normalizeToolError, validateToolCall } from '../../utils/toolCallHarness.js'
+import { createToolAbortScope } from '../../utils/toolCancellation.js'
+import { formatDeniedToolResult, revalidateHookAuthorization } from '../approvalGate.js'
+import { isFileArtifactTool } from '../artifactIntent.js'
+import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
+import { SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN, createSideEffectScope, sideEffectRecoveryBlock } from '../sideEffectExecutionLedger.js'
+import { rememberApprovedSubagentCall } from '../subagentApprovalContext.js'
+import { VERIFICATION_TOOLS, contradictedCapabilityClarification, executeServerTool, isSuccessfulToolResult, supportsIdempotentResume } from '../toolLoopHeuristics.js'
+import { matchesDynamicToolRegistration } from '../toolRegistry.js'
+import { CHECKPOINT_FLUSH_ERROR_CODE } from './checkpoint.js'
+import { runPostTool, runPreTool } from './executeToolCalls.js'
+import { isTrustedInternalLoopPrincipal } from './internalExecutionPrincipal.js'
+import { normalizeArtifactIdList, restoreNamedToolSpecs } from './runtimeState.js'
+import { createSideEffectExecution } from './sideEffectExecution.js'
+import { installToolFailureRecovery } from './toolFailureRecovery.js'
 
 async function prepareToolCallExecution(s, call) {
   if (s.signal?.aborted) {
@@ -28,7 +44,7 @@ async function prepareToolCallExecution(s, call) {
   const inputResolutionError = call.parseError || (s.explicitToolFree ? null : preparePptxRepairToolInput(s, call))
   const automaticVerification = Boolean(call.verificationRecoveryKey)
   const verificationIntentError = captureMutationVerificationIntent(call, s)
-  const preparedCall = inputResolutionError || s.explicitToolFree ? call : await s.d.runPreTool({
+  const preparedCall = inputResolutionError || s.explicitToolFree ? call : await runPreTool({
     loopEvents: s.activeLoopEvents,
     call,
     context: s.loopEventContext({ phase: 'pre-tool' }),
@@ -52,7 +68,7 @@ async function prepareToolCallExecution(s, call) {
   const dynamicGuard = createDynamicRegistrationGuard({
     state: s, call, toolName: name, args,
     getToolMetadata: s.d.getToolMetadata,
-    matchesDynamicToolRegistration: s.d.matchesDynamicToolRegistration,
+    matchesDynamicToolRegistration: matchesDynamicToolRegistration,
   })
   const validateRegistrationAndIntent = (validationArgs = args) => verificationIntentError(call.name, validationArgs)
     || dynamicGuard.validate(validationArgs)
@@ -62,14 +78,14 @@ async function prepareToolCallExecution(s, call) {
     call,
     toolName: name,
     getToolMetadata: s.d.getToolMetadata,
-    createSideEffectExecution: s.d.createSideEffectExecution,
-    createSideEffectScope: s.d.createSideEffectScope,
-    sideEffectRecoveryBlock: s.d.sideEffectRecoveryBlock,
-    conflictCode: s.d.SIDE_EFFECT_LEDGER_CONFLICT,
-    unknownCode: s.d.SIDE_EFFECT_OUTCOME_UNKNOWN,
+    createSideEffectExecution: createSideEffectExecution,
+    createSideEffectScope: createSideEffectScope,
+    sideEffectRecoveryBlock: sideEffectRecoveryBlock,
+    conflictCode: SIDE_EFFECT_LEDGER_CONFLICT,
+    unknownCode: SIDE_EFFECT_OUTCOME_UNKNOWN,
   })
   const idempotentResume = call.checkpointStatus === 'executing'
-    && s.d.supportsIdempotentResume(s.executeTool, {
+    && supportsIdempotentResume(s.executeTool, {
       name,
       args: checkpointExecutionArgs,
       job: s.job,
@@ -128,9 +144,7 @@ async function prepareToolCallExecution(s, call) {
 }
 
 function refreshDynamicExecutionTools(s, context) {
-  const { DYNAMIC_EXECUTION_TOOL_NAMES, VERIFICATION_TOOLS,
-    isCommandExecutionTool, replaceRuntimeCapabilityBlock,
-    restoreNamedToolSpecs, toolNameFromSpec } = s.d
+  const { DYNAMIC_EXECUTION_TOOL_NAMES, isCommandExecutionTool, toolNameFromSpec } = s.d
   if (!DYNAMIC_EXECUTION_TOOL_NAMES.has(context.name)
     || s.capabilityMode !== 'execute'
     || s.approvalMode !== 'bypass'
@@ -218,7 +232,7 @@ function applyToolExecutionGuards(s, context) {
     }
   }
   if (!context.result) context.result = s.redundantImageGenerationGuard(name)
-  if (!context.result && s.d.isFileArtifactTool(name) && !s.stepArtifactTools.has(name)) {
+  if (!context.result && isFileArtifactTool(name) && !s.stepArtifactTools.has(name)) {
     context.result = {
       ok: false,
       code: 'artifact_tool_not_requested',
@@ -235,8 +249,8 @@ function applyToolExecutionGuards(s, context) {
   if (!context.result) {
     // Scope/intent denial and original JSON errors take precedence over the
     // specialized authoring schema. Full PPT validation still precedes approval.
-    const validationError = pptxExecutionInputError(name, args, s.locale) || s.d.validateToolCall(call, s.activeToolSpecs, {
-      allowUnknown: s.executeTool !== s.d.executeServerTool,
+    const validationError = pptxExecutionInputError(name, args, s.locale) || validateToolCall(call, s.activeToolSpecs, {
+      allowUnknown: s.executeTool !== executeServerTool,
     })
     context.result = withDeferredToolActivationHint(s, name, validationError)
   }
@@ -251,7 +265,7 @@ function applyToolExecutionGuards(s, context) {
     }
   }
   if (!context.result && name === 'request_clarification') {
-    context.result = s.d.contradictedCapabilityClarification(args, s.activeToolSpecs, s.convo)
+    context.result = contradictedCapabilityClarification(args, s.activeToolSpecs, s.convo)
   }
   if (!context.result && name === 'set_deliverables') {
     try {
@@ -260,7 +274,7 @@ function applyToolExecutionGuards(s, context) {
         s.deliverableSelectionRetries += 1
       }
     } catch (error) {
-      context.result = s.d.normalizeToolError(error)
+      context.result = normalizeToolError(error)
       if (s.deliveryContractReadyForSelection()) s.deliverableSelectionRetries += 1
     }
   }
@@ -279,7 +293,7 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
     state: s,
     call: context.call,
     toolName: context.name,
-    isTrustedInternalLoopPrincipal: s.d.isTrustedInternalLoopPrincipal,
+    isTrustedInternalLoopPrincipal: isTrustedInternalLoopPrincipal,
   })
   const resumed = context.idempotentResume || context.resumedPreparedSideEffect
   const resolved = resumed
@@ -289,7 +303,7 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
   if (context.result) return
   gate = revalidateAuthorization(s, context, authorization, effectiveArgs, gate)
   if (gate && !gate.proceed) {
-    context.result = s.d.formatDeniedToolResult(gate, s.locale)
+    context.result = formatDeniedToolResult(gate, s.locale)
     context.auditTerminalStage = 'denied'
     context.audit.auditStage('denied', {
       auditArgs: gate.args ?? effectiveArgs,
@@ -311,10 +325,10 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
     const finalValidationError = context.dynamicRegistrationValidationError(executionArgs)
       || pptxExecutionInputError(context.name, executionArgs, s.locale)
       || s.redundantImageGenerationGuard(context.name)
-      || s.d.validateToolCall(
+      || validateToolCall(
         { ...context.call, args: executionArgs },
         s.activeToolSpecs,
-        { allowUnknown: s.executeTool !== s.d.executeServerTool },
+        { allowUnknown: s.executeTool !== executeServerTool },
       )
       || s.explicitReadOnlyValidationError(context.name, executionArgs)
       || s.artifactReplacementValidationError(context.name, executionArgs)
@@ -347,7 +361,7 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
         finalAuthorizationCheck: context.automaticVerification || gate.hookAuthorized ? () => {
           const violation = context.verificationIntentError(executionArgs)
           if (violation) return { proceed: false, code: violation.code, reason: violation.error }
-          return gate.hookAuthorized ? s.d.revalidateHookAuthorization({
+          return gate.hookAuthorized ? revalidateHookAuthorization({
               provenance: gate.hookAuthorizationProvenance,
               userId: s.job?.userId || null,
               origin: s.approvalOrigin,
@@ -364,14 +378,14 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
         } : null,
         finalVerificationCheck: context.automaticVerification ? () => context.verificationIntentError(executionArgs) : null,
         dependencies: {
-          CHECKPOINT_FLUSH_ERROR_CODE: s.d.CHECKPOINT_FLUSH_ERROR_CODE,
-          createToolAbortScope: s.d.createToolAbortScope,
-          executeToolWithRetry: s.d.executeToolWithRetry,
+          CHECKPOINT_FLUSH_ERROR_CODE: CHECKPOINT_FLUSH_ERROR_CODE,
+          createToolAbortScope: createToolAbortScope,
+          executeToolWithRetry: executeToolWithRetry,
           getToolMetadata: s.d.getToolMetadata,
-          isLoopPauseResult: s.d.isLoopPauseResult,
-          isSuccessfulToolResult: s.d.isSuccessfulToolResult,
-          normalizeArtifactIdList: s.d.normalizeArtifactIdList,
-          rememberApprovedSubagentCall: s.d.rememberApprovedSubagentCall,
+          isLoopPauseResult: isLoopPauseResult,
+          isSuccessfulToolResult: isSuccessfulToolResult,
+          normalizeArtifactIdList: normalizeArtifactIdList,
+          rememberApprovedSubagentCall: rememberApprovedSubagentCall,
         },
       })
       Object.assign(context, execution)
@@ -397,8 +411,8 @@ async function executeOneToolCall(s, call, { durableExecution = true } = {}) {
       await authorizeAndExecuteTool(s, s.iteration, context, durableExecution)
     } catch (error) {
       if (s.signal?.aborted || error?.name === 'AbortError') throw error
-      if (error?.code === s.d.CHECKPOINT_FLUSH_ERROR_CODE || error?.unsafeToReplay === true) throw error
-      context.result = withNativePptxPreflightReceipt(error, s.d.normalizeToolError(error))
+      if (error?.code === CHECKPOINT_FLUSH_ERROR_CODE || error?.unsafeToReplay === true) throw error
+      context.result = withNativePptxPreflightReceipt(error, normalizeToolError(error))
     }
   }
   const finalized = await finalizeToolCallOutcome({
@@ -412,7 +426,7 @@ async function executeOneToolCall(s, call, { durableExecution = true } = {}) {
     auditOutcomeStatus: context.audit.auditOutcomeStatus,
     resumedExecutingSideEffect: context.resumedExecutingSideEffect,
     sideEffectExecution: context.sideEffectExecution,
-    runPostTool: s.d.runPostTool,
+    runPostTool: runPostTool,
     artifactId: context.artifactId,
     artifactIds: context.artifactIds,
     clarification: context.clarification,
@@ -447,7 +461,7 @@ export async function executeToolCalls(s) {
     Object.assign(call, updates)
     if (persist) await s.persistTurn()
   }
-  s.d.installToolFailureRecovery(s, i)
+  installToolFailureRecovery(s, i)
   i.executeOne = (call, options) => executeOneToolCall(s, call, options)
   return { kind: 'next' }
 }

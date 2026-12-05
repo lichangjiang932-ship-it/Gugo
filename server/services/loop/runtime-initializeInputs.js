@@ -5,18 +5,19 @@ import {
   unionDisclosedToolNames,
   writeSessionToolDisclosures,
 } from '../sessionToolDisclosureStore.js'
+import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
+import { requestApproval } from '../approvalGate.js'
+import { allowedArtifactTools, findAdjacentDeliveredArtifacts, findContinuableArtifactTargets, findExplicitlyReferencedDeliveredArtifacts, isArtifactRevisionRequest, isExplicitCodeSnippetRequest, isFileArtifactTool, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets, resolveArtifactRevisionMode } from '../artifactIntent.js'
+import { hasEffectiveReadOnlyBoundary } from '../chatToolSelection.js'
+import { DEFAULT_MODEL_PHASE_HEARTBEAT_MS } from '../modelPhaseHeartbeat.js'
+import { getSideEffectExecutionLedger, resolveSideEffectExecutionLedger } from '../sideEffectExecutionLedger.js'
+import { MANAGED_ATTACHMENT_MARKER, SERVER_TOOL_SPECS, executeServerTool, normalizeLoopPolicyMode, selectJobToolSpecs } from '../toolLoopHeuristics.js'
+import { createLoopEvents } from './events.js'
+import { createArtifactReplacementGuard } from './guards.js'
+import { STATUS_INQUIRY_PROMPT, latestPriorTurnOutcome } from './runtimeState.js'
 
 function bindRuntimeInputs(s) {
-  const {
-    DEFAULT_MODEL_PHASE_HEARTBEAT_MS,
-    MAX_ITERS,
-    createLoopEvents,
-    executeServerTool,
-    normalizeLoopPolicyMode,
-    normalizeTurnLocale,
-    requestApproval,
-    resolveSideEffectExecutionLedger,
-  } = s.d
+  const { MAX_ITERS } = s.d
   ;({ job: s.job, step: s.step, messages: s.messages, signal: s.signal } = s.context.input)
   s.executionScope = createLoopExecutionScope({ job: s.job, step: s.step })
   s.locale = normalizeTurnLocale(s.job?.locale)
@@ -26,7 +27,7 @@ function bindRuntimeInputs(s) {
   s.sideEffectLedger = resolveSideEffectExecutionLedger({
     configuredLedger: s.context.tools.sideEffectLedger,
     usesDefaultExecutor: s.context.tools.execute === undefined,
-    getDefaultLedger: s.d.getSideEffectExecutionLedger,
+    getDefaultLedger: getSideEffectExecutionLedger,
   })
   s.enableToolHooks = s.context.tools.enableHooks === undefined ? true : s.context.tools.enableHooks
   s.toolRetryMaxAttempts = s.context.tools.retryMaxAttempts === undefined ? 3 : s.context.tools.retryMaxAttempts
@@ -126,7 +127,6 @@ function resolveSubstantivePreviousUserPrompt(messages, currentUserIndex, status
 }
 
 export async function initializeInputs(s) {
-  const { MANAGED_ATTACHMENT_MARKER, SERVER_TOOL_SPECS, STATUS_INQUIRY_PROMPT, allowedArtifactTools, createArtifactReplacementGuard, findAdjacentDeliveredArtifacts, findContinuableArtifactTargets, findExplicitlyReferencedDeliveredArtifacts, isArtifactRevisionRequest, isExplicitCodeSnippetRequest, isFileArtifactTool, latestPriorTurnOutcome, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets, resolveArtifactRevisionMode, selectJobToolSpecs } = s.d
   bindRuntimeInputs(s)
   s.eligibleFallbackToolSpecs = Array.isArray(s.fallbackToolSpecs)
       ? s.fallbackToolSpecs
@@ -244,8 +244,8 @@ export async function initializeInputs(s) {
       userId: s.job?.userId || null,
       onDecision: (decision) => { s.chatToolSelectionDecision = decision },
     })
-  const explicitReadOnlyBoundary = typeof s.d.hasEffectiveReadOnlyBoundary === 'function'
-    && s.d.hasEffectiveReadOnlyBoundary(s.artifactAuthorizationText, s.previousUserPrompt)
+  const explicitReadOnlyBoundary = typeof hasEffectiveReadOnlyBoundary === 'function'
+    && hasEffectiveReadOnlyBoundary(s.artifactAuthorizationText, s.previousUserPrompt)
   s.selectedToolSpecs = applyDisclosedToolUnion({
     selectedToolSpecs: s.selectedToolSpecs,
     toolCatalog,

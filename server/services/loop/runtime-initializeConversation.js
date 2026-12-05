@@ -1,4 +1,4 @@
-import { localizedTerminalModelText } from './incompleteTerminalPresentation.js'
+import { localizedTerminalModelText, terminalProtectionCopy } from './incompleteTerminalPresentation.js'
 import { resolveSemanticSummaryPolicy } from '../contextSemanticSummaryPolicy.js'
 import { synchronizePresentationPromptContext } from './presentationPromptContext.js'
 import { withAssistantCommunicationPolicy } from '../../../shared/assistantCommunicationPolicy.js'
@@ -7,6 +7,14 @@ import { completionPolicyAttempts } from './completionPolicy.js'
 import { createPreviewVerification } from '../previewVerification.js'
 import { createLoopExecutionScope } from './executionScope.js'
 import { resolveLocalReadEvidenceRequirement } from './localReadEvidenceGate.js'
+import { stripEphemeralToolMediaMessages } from '../../utils/toolCallHarness.js'
+import { isFileArtifactTool } from '../artifactIntent.js'
+import { getDefaultOutputDirectory, getProjectDirectory } from '../localFileAccessService.js'
+import { ensureSafetySystemMessages } from '../promptCompiler.js'
+import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
+import { DIRECTORY_REVIEW_INTENT, buildRepresentativeReadCalls, successfulReadFileInMessages } from '../toolLoopHeuristics.js'
+import { listTurnArtifacts } from '../turnArtifactStore.js'
+import { normalizeArtifactIdList, sameArtifactIdList, sanitizeIncompleteTerminalText } from './runtimeState.js'
 
 // Exact legacy host records, not a substring/marker match: quoted examples,
 // user content and other system safety instructions must survive recovery.
@@ -16,19 +24,7 @@ const LEGACY_EXECUTION_SYSTEM_RECORDS = new Set([
 ])
 
 function initializeConversationContext(s) {
-  const {
-    DIRECTORY_REVIEW_GUARD_MARKER,
-    DIRECTORY_REVIEW_INTENT,
-    DYNAMIC_EXECUTION_TARGET_MARKER,
-    buildRepresentativeReadCalls,
-    ensureSafetySystemMessages,
-    getDefaultOutputDirectory,
-    getProjectDirectory,
-    path,
-    replaceRuntimeCapabilityBlock,
-    stripEphemeralToolMediaMessages,
-    successfulReadFileInMessages,
-  } = s.d
+  const { DIRECTORY_REVIEW_GUARD_MARKER, DYNAMIC_EXECUTION_TARGET_MARKER, path } = s.d
   s.representativeReadCalls = buildRepresentativeReadCalls(s.job?.prompt, s.job?.id)
   s.requiresRepresentativeRead = s.job?.origin === 'chat'
     && DIRECTORY_REVIEW_INTENT.test(String(s.job?.userPrompt || ''))
@@ -136,7 +132,6 @@ function initializeConversationContext(s) {
 }
 
 function initializeArtifactProvenance(s) {
-  const { normalizeArtifactIdList } = s.d
   s.artifactIds = normalizeArtifactIdList(s.restoredState?.artifactIds)
   s.artifactProvenance = new Map(
     (Array.isArray(s.restoredState?.completionGuards?.artifactProvenance)
@@ -160,7 +155,7 @@ function initializeArtifactProvenance(s) {
 }
 
 function installTerminalProtection(s) {
-  const { sanitizeIncompleteTerminalText, sourceHandoffViolation, terminalProtectionCopy } = s.d
+  const { sourceHandoffViolation } = s.d
   const terminalCopy = terminalProtectionCopy(s.locale)
   s.protectTerminalText = (text, { incomplete = false } = {}) => {
     const value = incomplete
@@ -231,7 +226,6 @@ function installTerminalProtection(s) {
 }
 
 function initializeDeliverableSelection(s) {
-  const { normalizeArtifactIdList, sameArtifactIdList } = s.d
   s.deliveryArtifactSelectionExplicit = Object.hasOwn(s.restoredState || {}, 'deliveryArtifactIds')
   s.deliveryArtifactIds = s.deliveryArtifactSelectionExplicit
     ? normalizeArtifactIdList(s.restoredState.deliveryArtifactIds)
@@ -274,7 +268,6 @@ function initializeDeliverableSelection(s) {
 }
 
 function installArtifactRecording(s) {
-  const { isFileArtifactTool, listTurnArtifacts, normalizeArtifactIdList } = s.d
   s.recordArtifactIds = (ids, provenance = null) => {
     let added = false
     let selectedArtifactInvalidated = false

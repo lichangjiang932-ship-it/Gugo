@@ -471,7 +471,7 @@ export async function verifyLightModePendingMutations(s) {
 
   const userId = s.job?.userId || null
   const projectDirectory = s.verificationProjectDirectory || ''
-  const projectScopeTarget = s.d?.PROJECT_SCOPE_TARGET || PROJECT_SCOPE_TARGET
+  const projectScopeTarget = PROJECT_SCOPE_TARGET || PROJECT_SCOPE_TARGET
   const workspaceGitBaseline = s.workspaceGitBaseline || null
   const workspaceFsBaseline = s.workspaceFsBaseline || null
   const expectedDigests = collectExpectedMutationDigests(s.convo, { userId, projectDirectory })

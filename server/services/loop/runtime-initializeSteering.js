@@ -23,6 +23,13 @@ import { isContextOverflowWithoutGeneration } from '../../adapters/modelContextO
 import { assertCompactionRequestSettled, assertMainRequestSettled, cachedCompactionResponse, cacheCompactionResponse, compactionInvocationState, createCompactionRecoveryCheckpoint, restoreCompactionCheckpoint } from './compactionCheckpoint.js'
 import { buildStreamTimeoutRecoveryGuidance, MODEL_STREAM_TIMEOUT_RECOVERY_MARKER } from '../turnStreamTimeoutRecovery.js'
 import { getTodoStatuses } from '../todoTracker.js'
+import { isContextLengthError } from '../../adapters/modelProxy.js'
+import { recordRecoveredModelResult, runWithModelBudget } from '../../utils/jobBudget.js'
+import { stripEphemeralToolMediaMessages } from '../../utils/toolCallHarness.js'
+import { callModelWithContextRecovery } from '../contextCompactionRuntime.js'
+import { createModelPhaseHeartbeat } from '../modelPhaseHeartbeat.js'
+import { isForcedToolChoiceCompatibilityError } from './runtimeState.js'
+import { runModelStep } from './step.js'
 
 function snapshotActiveCompactionState(s) {
   const pendingMutations = s?.pendingMutationTargets instanceof Set ? [...s.pendingMutationTargets] : []
@@ -81,7 +88,6 @@ function applyTimeoutRecoveryHintToRequest(s, request, fingerprint, resolution, 
 }
 
 async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
-  const { recordRecoveredModelResult } = s.d
   context.assertActive()
   const requestFingerprint = fingerprintModelRequest(preparedRequest, {
     jobId: s.job?.id,
@@ -210,7 +216,6 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
 }
 
 async function executeTrackedInvocation(s, context, preparedRequest) {
-  const { runWithModelBudget } = s.d
   context.assertActive()
   if (context.preparedInvocation?.cached) {
     if (context.preparedInvocation.budgetError) throw context.preparedInvocation.budgetError
@@ -333,7 +338,6 @@ async function executeTrackedInvocation(s, context, preparedRequest) {
 }
 
 async function invokeModelWithCompatibilityFallback(s, context, modelRequest) {
-  const { isForcedToolChoiceCompatibilityError, runModelStep } = s.d
   const invoke = (requestPayload) => runModelStep({
     request: requestPayload,
     loopEvents: s.activeLoopEvents,
@@ -367,12 +371,6 @@ async function invokeModelWithCompatibilityFallback(s, context, modelRequest) {
 }
 
 async function callTrackedModel(s, options) {
-  const {
-    callModelWithContextRecovery,
-    createModelPhaseHeartbeat,
-    isContextLengthError,
-    stripEphemeralToolMediaMessages,
-  } = s.d
   const {
     messages,
     tools = [],

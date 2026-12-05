@@ -1,4 +1,5 @@
 import { bindSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
+import { createTruncatedToolCallResult } from '../../core/toolLoopAdapter.js'
 
 export function createToolAuditLifecycle({
   state,
@@ -42,7 +43,7 @@ export function createToolAuditLifecycle({
 /** A truncated proposal has an audited outcome but must never reach execution. */
 export function truncatedToolOutcome(s, call) {
   const { name, args } = call
-  const result = s.d.createTruncatedToolCallResult(call, {
+  const result = createTruncatedToolCallResult(call, {
     reason: call.modelOutputTruncationReason,
   })
   const { auditStage, auditOutcomeStatus } = createToolAuditLifecycle({

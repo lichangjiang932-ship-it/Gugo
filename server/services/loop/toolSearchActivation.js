@@ -1,3 +1,5 @@
+import { isFileArtifactTool } from '../artifactIntent.js'
+import { VERIFICATION_TOOLS } from '../toolLoopHeuristics.js'
 const TOOL_SEARCH_BILINGUAL_ALIASES = Object.freeze([
   ['pdf', ['pdf', '文档', '合并', '拆分', '水印', '加密']],
   ['pptx', ['ppt', 'pptx', '幻灯片', '演示', '演示文稿', 'presentation', 'deck', '课件']],
@@ -72,8 +74,7 @@ export function toolSearchScore(spec, query) {
 
 export function activateSearchedTools(s, outcome, executedCall) {
   if (executedCall?.name !== 'search_tools' || outcome.result?.ok !== true) return
-  const { VERIFICATION_TOOLS, isCommandExecutionTool, isFileArtifactTool,
-    toolNameFromSpec } = s.d
+  const { isCommandExecutionTool, toolNameFromSpec } = s.d
   const query = String(executedCall.args?.query || '').trim()
   const limit = Math.max(1, Math.min(20, Math.floor(Number(executedCall.args?.limit) || 8)))
   const activeNames = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))

@@ -1,5 +1,6 @@
 import { isTrustedPdfLayoutReceipt } from '../../utils/pdfLayoutReceipt.js'
 import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
+import { isSuccessfulPdfLayoutVerification, requestedPdfSectionLabel } from '../toolLoopHeuristics.js'
 
 function binding(s) {
   return {
@@ -7,7 +8,7 @@ function binding(s) {
     sessionId: s.executionScope?.sessionId || s.job?.sessionId || null,
     executionId: s.executionScope?.jobId || s.job?.id || null,
     projectDirectory: s.executionScope?.projectDirectory || s.verificationProjectDirectory || null,
-    sectionLabel: s.d.requestedPdfSectionLabel(s.executionIntentText),
+    sectionLabel: requestedPdfSectionLabel(s.executionIntentText),
   }
 }
 
@@ -39,7 +40,7 @@ export function recordPdfLayoutMutation(s, targets) {
 }
 
 export function recordPdfLayoutReceipt(s, call, result) {
-  if (!s.d.isSuccessfulPdfLayoutVerification(call, result, {
+  if (!isSuccessfulPdfLayoutVerification(call, result, {
     ...binding(s), targets: [...s.pdfLayoutTargets],
   })) return false
   const receipt = result.pdfLayoutVerification

@@ -3,6 +3,7 @@ import { PPTX_FULL_AUTHORING_PARAMETERS } from '../builtinArtifactToolSpecs.js'
 import { PPTX_ELEMENT_SCHEMA } from '../pptxArtifactContract.js'
 import { validateToolCall } from '../../utils/toolCallArguments.js'
 import { knownFailedSideEffectOutcome } from './sideEffectExecution.js'
+import { normalizeToolError } from '../../utils/toolCallHarness.js'
 
 export function preparePptxRepairToolInput(s, call) {
   try {
@@ -17,7 +18,7 @@ export function preparePptxRepairToolInput(s, call) {
     return null
   } catch (error) {
     if (error?.unsafeToReplay) throw error
-    return s.d.normalizeToolError(error)
+    return normalizeToolError(error)
   }
 }
 

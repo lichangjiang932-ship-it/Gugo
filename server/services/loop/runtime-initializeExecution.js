@@ -5,12 +5,19 @@ import { installGoalPlanExecutionGate } from '../goalPlanExecutionPolicy.js'
 import { COMPLETION_POLICY_VERSION } from './completionPolicy.js'
 import { assertRuntimeStage } from './runtimeContract.js'
 import { restoreModelInvocationCheckpoint } from './modelInvocationCheckpoint.js'
-import { MUTATION_VERIFICATION_CHECKPOINT_VERSION } from './runtimeState.js'
+import { MUTATION_VERIFICATION_CHECKPOINT_VERSION, normalizeCompactionRecovery, synchronizeCheckpointToolCallMessages } from './runtimeState.js'
 import { restoreOutputContinuation } from './outputContinuation.js'
 import { restoreCompactionCheckpoint, snapshotCompactionCheckpoint } from './compactionCheckpoint.js'
+import { createRepeatCallGuard } from '../../utils/repeatCallGuard.js'
+import { normalizeToolResult } from '../../utils/toolCallHarness.js'
+import { observeToolCalls, recordToolProgress, restoreToolProgress, serializeToolProgress, toolProgressPayload } from '../../utils/toolProgress.js'
+import { FAILURE_RECOVERY_THRESHOLD, buildJobToolIdempotencyKey, isSuccessfulToolResult, progressChangesFor, restoreFailureRecovery, serializeExecutionConvergence, serializeFailureRecovery } from '../toolLoopHeuristics.js'
+import { resolveIterationWindow } from './guards.js'
+import { createSteeringController } from './steering.js'
+import { serializeTaskVerificationRepair } from './taskVerificationRepair.js'
 
 function initializeExecutionState(s) {
-  const { MAX_ITERS, normalizeCompactionRecovery, resolveIterationWindow } = s.d
+  const { MAX_ITERS } = s.d
   s.recovery = normalizeCompactionRecovery(s.restoredState?.recovery)
   s.appliedSteeringIds = new Set(
     Array.isArray(s.restoredState?.appliedSteeringIds)
@@ -140,20 +147,6 @@ function installArtifactRecoveryRuntime(s) {
 }
 
 function restoreExecutionProgress(s) {
-  const {
-    FAILURE_RECOVERY_THRESHOLD,
-    buildJobToolIdempotencyKey,
-    createRepeatCallGuard,
-    isSuccessfulToolResult,
-    normalizeToolResult,
-    observeToolCalls,
-    progressChangesFor,
-    recordToolProgress,
-    restoreFailureRecovery,
-    restoreToolProgress,
-    synchronizeCheckpointToolCallMessages,
-    toolProgressPayload,
-  } = s.d
   s.modelBudgetExceededAfterResponse = null
   s.checkpointCalls = Array.isArray(s.restoredState?.toolCalls)
     ? s.restoredState.toolCalls.map((call) => ({
@@ -275,12 +268,6 @@ async function restoreTerminalExecution(s) {
 }
 
 function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequence = null } = {}) {
-  const {
-    serializeExecutionConvergence,
-    serializeFailureRecovery,
-    serializeTaskVerificationRepair,
-    serializeToolProgress,
-  } = s.d
   assertRuntimeStage(s, 'checkpoint-state')
   return {
     ...(Number.isSafeInteger(checkpointWriteSequence) && checkpointWriteSequence > 0
@@ -380,7 +367,7 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
 }
 
 function installCheckpointRuntime(s) {
-  const { createCheckpointBarrier, createSteeringController } = s.d
+  const { createCheckpointBarrier } = s.d
   s.injectRepresentativeReadsBeforeModel = s.requiresRepresentativeRead
     && !s.hasSuccessfulRepresentativeRead
     && !s.representativeReadsInjected

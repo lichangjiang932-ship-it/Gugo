@@ -1,54 +1,11 @@
 import path from 'node:path'
-import {
-  createTruncatedToolCallResult,
-  inspectToolLoopModelResponse,
-} from '../../core/toolLoopAdapter.js'
-import { isLoopPauseResult } from '../../utils/agenticTools.js'
+import { getToolMetadata, filterCurrentDynamicToolSpecs, snapshotDynamicToolSpecRegistrations } from '../toolRegistry.js'
 import { goalToolContextForTurn } from '../goalPlanPrompt.js'
-import { requiresPerCallApproval } from '../../utils/approvalPolicy.js'
-import {
-  filterCurrentDynamicToolSpecs,
-  getToolMetadata,
-  matchesDynamicToolRegistration,
-  snapshotDynamicToolSpecRegistrations,
-} from '../toolRegistry.js'
-import { createToolAbortScope } from '../../utils/toolCancellation.js'
-import { attachJobBudget, getJobBudget, createJobBudget, recordRecoveredModelResult, runWithModelBudget } from '../../utils/jobBudget.js'
-import { formatDeniedToolResult, requestApproval, resumePersistedApproval, revalidateHookAuthorization, revalidateToolPermission } from '../approvalGate.js'
 import { writeToolAudit } from '../../utils/audit.js'
-import { isContextLengthError } from '../../adapters/modelProxy.js'
-import { callModelWithContextRecovery } from '../contextCompactionRuntime.js'
-import { ensureSafetySystemMessages } from '../promptCompiler.js'
-import {
-  hasRuntimeSkillActivationBlock,
-  MAX_DYNAMIC_SKILLS_PER_TURN,
-  prepareRuntimeSkillActivation,
-} from '../runtimeSkillActivation.js'
-import { allowedArtifactTools, findAdjacentDeliveredArtifacts, findContinuableArtifactTargets, findExplicitlyReferencedDeliveredArtifacts, isArtifactRevisionRequest, isExplicitCodeSnippetRequest, isFileArtifactTool, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets, resolveArtifactRevisionMode } from '../artifactIntent.js'
-import { restoreDirectoryAuthorizationToolSpecs } from '../turnToolSpecs.js'
-import { createSubagentApprovalContext, rememberApprovedSubagentCall } from '../subagentApprovalContext.js'
-import { buildAssistantToolCallsMessage, buildToolResultMessage, buildToolResultMessageBundle, createToolLoopGuard, executeToolWithRetry, isSubstantiveToolCall, mapWithConcurrency, normalizeToolError, normalizeToolResult, normalizeToolCalls, resolveToolResultMaxChars, stripEphemeralToolMediaMessages, validateToolCall } from '../../utils/toolCallHarness.js'
 import { extractTextToolCalls, salvageBareJsonToolCall } from '../../utils/textToolCalls.js'
-import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
-import { hasMutationExecutionIntent, isExecutionCapabilityChallenge, isTextDeliverableRequest, shouldRequireExecution } from '../../utils/executionIntent.js'
-import { observeToolCalls, recordToolProgress, restoreToolProgress, serializeToolProgress, toolProgressPayload } from '../../utils/toolProgress.js'
-import { listTurnArtifacts } from '../turnArtifactStore.js'
-import { createModelPhaseHeartbeat, DEFAULT_MODEL_PHASE_HEARTBEAT_MS } from '../modelPhaseHeartbeat.js'
-import { getDefaultOutputDirectory, getProjectDirectory } from '../localFileAccessService.js'
-import { normalizeDirectoryAuthorizationResolutions } from '../turnResolutionRuntime.js'
-import { createPartialResultFallback } from '../partialResultFallback.js'
-import { validateLocalHtmlDelivery } from '../localHtmlDeliveryValidation.js'
-import { CHECKPOINT_FLUSH_ERROR_CODE, createCheckpointBarrier } from './checkpoint.js'
-import { createLoopEvents } from './events.js'
-import { runPostTool, runPreTool, TOOL_HOOK_RESULT } from './executeToolCalls.js'
-import { runPreStep } from './preStep.js'
-import { runModelStep } from './step.js'
-import { createSteeringController } from './steering.js'
-import { createArtifactReplacementGuard, createDisabledToolGuard, createExplicitReadOnlyGuard, createRedundantImageGuard, createWorkspaceTargetGuard, resolveIterationWindow } from './guards.js'
-import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, STATUS_INQUIRY_PROMPT, isExplicitLocalMutationRetryRequest, isForcedToolChoiceCompatibilityError, isLocalMutationContinuationRequest, latestPriorTurnOutcome, mergeCompactionRecovery, normalizeArtifactIdList, normalizeCompactionRecovery, recoverPriorLocalMutationTargets, restoreNamedToolSpecs, shouldRepairLegacyWorkspaceMutationCheckpoint, sameArtifactIdList, sanitizeIncompleteTerminalText, sourceHandoffViolation, synchronizeCheckpointToolCallMessages } from './runtimeState.js'
-import { hasEffectiveReadOnlyBoundary, resolveChatCapabilityMode, shouldInheritExecutionIntent } from '../chatToolSelection.js'
-import { createRepeatCallGuard } from '../../utils/repeatCallGuard.js'
-import { COMMAND_EXECUTION_TOOL_NAMES, GENERATED_ARTIFACT_TYPE, MAX_ITERS, JOB_READ_CONCURRENCY, normalizeLoopPolicyMode, ARTIFACT_DELIVERY_GUARD_MARKER, MAX_ARTIFACT_DELIVERY_RETRIES, EXECUTION_EVIDENCE_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, POST_MUTATION_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PDF_LAYOUT_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_VERIFICATION_OK, MAX_EXECUTION_EVIDENCE_RETRIES, MAX_DIRECTORY_RESUME_RETRIES, MAX_MUTATION_VERIFICATION_RETRIES, MAX_PDF_LAYOUT_VERIFICATION_RETRIES, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, EXPLICIT_LOCAL_DIRECTORY_CONTEXT, MANAGED_ATTACHMENT_MARKER, MANAGED_ATTACHMENT_EXECUTION_MARKER, PROJECT_SCOPE_TARGET, VERIFICATION_TOOLS, SCHEDULED_WAIT_INTENT, FILE_WRITE_TOOL_NAMES, FAILURE_RECOVERY_MARKER, FAILURE_RECOVERY_THRESHOLD, EXECUTION_CONVERGENCE_MARKER, REPEAT_CALL_GUARD_MARKER, TOOL_FAILURE_STRATEGY_MARKER, EXECUTION_CONVERGENCE_ROUND_THRESHOLD, EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD, MAX_INSTALL_ATTEMPT_SIGNATURES, MAX_DELIVERABLE_SELECTION_RETRIES, MAX_SOURCE_HANDOFF_RETRIES, MAX_LOCAL_HTML_DELIVERY_RETRIES, ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, toolNameFromSpec, isCommandExecutionTool, hasCommandExecutionTool, commandExecutionToolLabel, contradictedCapabilityClarification, isSuccessfulToolResult, requestedPdfSectionLabel, shouldRequirePdfLayoutVerification, buildPdfLayoutExecutionContract, isSuccessfulPdfLayoutVerification, restoreFailureRecovery, serializeFailureRecovery, installAttemptSignature, isProbeLikeCall, isExplorationOnlyCall, restoreExecutionConvergence, serializeExecutionConvergence, isProductiveExecutionOutcome, shouldReflectOnFailure, progressChangesFor, isLocalMutationCall, isVerificationCall, isMutationExecutionCall, normalizeMutationTarget, targetsMatch, shellTargetWithCwd, looksLikeDeletionCommand, staticDeletionTargets, extractMutationTargets, clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets, persistLocalToolArtifactsAsync, DIRECTORY_REVIEW_GUARD_MARKER, LIVE_STEERING_GUARD_MARKER, DIRECTORY_REVIEW_INTENT, buildRepresentativeReadCalls, hasSuccessfulLocalPreflightRead, successfulReadFileInMessages, requestedArtifactOutputDirective, executeServerTool, supportsIdempotentResume, SERVER_TOOL_SPECS, selectJobToolSpecs, buildJobToolIdempotencyKey, scopeTextToolCallIds } from '../toolLoopHeuristics.js'
+import { createCheckpointBarrier } from './checkpoint.js'
+import { mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
+import { MAX_ITERS, MAX_ARTIFACT_DELIVERY_RETRIES, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_DELIVERABLE_SELECTION_RETRIES, toolNameFromSpec, isCommandExecutionTool, isProbeLikeCall, isMutationExecutionCall, extractMutationTargets, DIRECTORY_REVIEW_GUARD_MARKER } from '../toolLoopHeuristics.js'
 import { initializeInputs } from './runtime-initializeInputs.js'
 import { initializeArtifacts } from './runtime-initializeArtifacts.js'
 import { initializeConversation } from './runtime-initializeConversation.js'
@@ -57,19 +14,6 @@ import { initializeExecution } from './runtime-initializeExecution.js'
 import { initializeSteering } from './runtime-initializeSteering.js'
 import { prepareIteration } from './runtime-prepareIteration.js'
 import { executeToolCalls } from './runtime-executeToolCalls.js'
-import { createSideEffectExecution } from './sideEffectExecution.js'
-import { installToolFailureRecovery } from './toolFailureRecovery.js'
-import {
-  buildTaskVerificationRepairPrompt,
-  hasPendingTaskVerificationRepair,
-  observeTaskVerificationMutation,
-  observeTaskVerificationRepair,
-  restoreTaskVerificationRepair,
-  serializeTaskVerificationRepair,
-  taskVerificationRepairBlockerText,
-  taskVerificationRepairDetails,
-  taskVerificationRepairExhausted,
-} from './taskVerificationRepair.js'
 import { createOutcomeRecorder } from './runtime-createOutcomeRecorder.js'
 import { completeToolBatch } from './runtime-completeToolBatch.js'
 import { completeIteration } from './runtime-completeIteration.js'
@@ -78,30 +22,7 @@ import { processModelResult } from './runtime-processModelResult.js'
 import { finalizeRuntime } from './runtime-finalizeRuntime.js'
 import { assertLoopExecutionScope } from './executionScope.js'
 import { assertRuntimeDependencies, assertRuntimeStage } from './runtimeContract.js'
-import { isTrustedInternalLoopPrincipal } from './internalExecutionPrincipal.js'
-import {
-  budgetExceededCopy,
-  formatIncompleteTerminalText,
-  priorOutcomeStatusCopy,
-  terminalProtectionCopy,
-} from './incompleteTerminalPresentation.js'
-import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
-import {
-  appendFinalAnswerToolEvidence,
-  buildFinalAnswerEvidenceReviewPrompt,
-  buildFinalAnswerEvidenceSnapshot,
-  collectFinalAnswerToolEvidence,
-  finalAnswerEvidenceDigest,
-  normalizeFinalAnswerToolEvidence,
-} from './finalAnswerEvidenceReview.js'
-import {
-  createSideEffectScope,
-  getSideEffectExecutionLedger,
-  resolveSideEffectExecutionLedger,
-  SIDE_EFFECT_LEDGER_CONFLICT,
-  SIDE_EFFECT_OUTCOME_UNKNOWN,
-  sideEffectRecoveryBlock,
-} from '../sideEffectExecutionLedger.js'
+import { budgetExceededCopy, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 
 const DELIVERABLE_SELECTION_GUARD_MARKER = '[FINAL DELIVERABLE SELECTION REQUIRED]'
 const DELIVERABLE_SELECTION_FALLBACK_MARKER = '[FINAL DELIVERABLE SAFE FALLBACK]'
@@ -158,247 +79,45 @@ const CAPABILITY_CONTROL_TOOL_NAMES = new Set([
 const MAX_CAPABILITY_TOOL_NAMES = 256
 
 const runtimeDependencies = {
-  ADJACENT_ARTIFACT_REVISION_MARKER,
-  allowedArtifactTools,
-  appendFinalAnswerToolEvidence,
-  ARTIFACT_DELIVERY_GUARD_MARKER,
   ARTIFACT_RECOVERY_DIAGNOSIS_MARKER,
   ARTIFACT_RECOVERY_FORCE_MARKER,
   ARTIFACT_RECOVERY_PHASE_DIAGNOSE,
   ARTIFACT_RECOVERY_PHASE_FORCE,
-  ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER,
-  attachJobBudget,
-  AVAILABLE_TOOL_CAPABILITIES_MARKER,
   budgetExceededCopy,
-  buildAssistantToolCallsMessage,
-  buildFinalAnswerEvidenceReviewPrompt,
-  buildFinalAnswerEvidenceSnapshot,
-  buildJobToolIdempotencyKey,
-  buildPdfLayoutExecutionContract,
-  buildRepresentativeReadCalls,
-  buildTaskVerificationRepairPrompt,
-  buildToolResultMessage,
-  buildToolResultMessageBundle,
-  callModelWithContextRecovery,
   CAPABILITY_CONTROL_TOOL_NAMES,
-  CHECKPOINT_FLUSH_ERROR_CODE,
-  clearArtifactValidatedMutationTargets,
-  clearVerifiedDeletionTargets,
-  clearVerifiedMutationTargets,
-  collectFinalAnswerToolEvidence,
-  COMMAND_EXECUTION_TOOL_NAMES,
-  commandExecutionToolLabel,
-  contradictedCapabilityClarification,
-  createArtifactReplacementGuard,
   createCheckpointBarrier,
-  createDisabledToolGuard,
-  createExplicitReadOnlyGuard,
-  createJobBudget,
-  createLoopEvents,
-  createModelPhaseHeartbeat,
-  createPartialResultFallback,
-  createRedundantImageGuard,
-  createRepeatCallGuard,
-  createSideEffectExecution,
-  createSideEffectScope,
-  createSteeringController,
-  createSubagentApprovalContext,
-  createToolAbortScope,
-  createToolLoopGuard,
-  createTruncatedToolCallResult,
-  createWorkspaceTargetGuard,
-  DEFAULT_MODEL_PHASE_HEARTBEAT_MS,
   DELIVERABLE_SELECTION_FALLBACK_MARKER,
   DELIVERABLE_SELECTION_GUARD_MARKER,
-  DIRECT_EXECUTION_REQUIRED_MARKER,
   DIRECTORY_AUTHORIZATION_WAIT_CLAIM,
-  DIRECTORY_RESUME_GUARD_MARKER,
   DIRECTORY_REVIEW_GUARD_MARKER,
-  DIRECTORY_REVIEW_INTENT,
   DYNAMIC_EXECUTION_TARGET_MARKER,
   DYNAMIC_EXECUTION_TOOL_NAMES,
   DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER,
   DYNAMIC_MUTATION_TOOL_NAMES,
-  ensureSafetySystemMessages,
-  executeServerTool,
-  executeToolWithRetry,
-  EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD,
-  EXECUTION_CONVERGENCE_MARKER,
-  EXECUTION_CONVERGENCE_ROUND_THRESHOLD,
-  EXECUTION_EVIDENCE_GUARD_MARKER,
-  EXPLICIT_LOCAL_DIRECTORY_CONTEXT,
   extractMutationTargets,
   extractTextToolCalls,
-  FAILURE_RECOVERY_MARKER,
-  FAILURE_RECOVERY_THRESHOLD,
-  FALSE_SUCCESS_STATUS,
-  FILE_WRITE_TOOL_NAMES,
   filterCurrentDynamicToolSpecs,
-  finalAnswerEvidenceDigest,
-  findAdjacentDeliveredArtifacts,
-  findContinuableArtifactTargets,
-  findExplicitlyReferencedDeliveredArtifacts,
-  formatDeniedToolResult,
   formatIncompleteTerminalText,
-  GENERATED_ARTIFACT_TYPE,
-  getDefaultOutputDirectory,
-  getJobBudget,
-  getProjectDirectory,
-  getSideEffectExecutionLedger,
   getToolMetadata,
   goalToolContextForTurn,
-  hasCommandExecutionTool,
-  hasEffectiveReadOnlyBoundary,
-  hasMutationExecutionIntent,
-  hasPendingTaskVerificationRepair,
-  hasRuntimeSkillActivationBlock,
-  hasSuccessfulLocalPreflightRead,
-  INCOMPLETE_STATUS,
-  inspectToolLoopModelResponse,
-  installAttemptSignature,
-  installToolFailureRecovery,
-  isArtifactRevisionRequest,
   isCommandExecutionTool,
-  isContextLengthError,
-  isExecutionCapabilityChallenge,
-  isExplicitCodeSnippetRequest,
-  isExplicitLocalMutationRetryRequest,
-  isExplorationOnlyCall,
-  isFileArtifactTool,
-  isForcedToolChoiceCompatibilityError,
-  isLocalMutationCall,
-  isLocalMutationContinuationRequest,
-  isLoopPauseResult,
   isMutationExecutionCall,
   isProbeLikeCall,
-  isProductiveExecutionOutcome,
-  isSubstantiveToolCall,
-  isSuccessfulPdfLayoutVerification,
-  isSuccessfulToolResult,
-  isTextDeliverableRequest,
-  isTrustedInternalLoopPrincipal,
-  isVerificationCall,
-  JOB_READ_CONCURRENCY,
-  latestPriorTurnOutcome,
-  listTurnArtifacts,
   LIVE_ARTIFACT_CONTRACT_MARKER,
-  LIVE_STEERING_GUARD_MARKER,
   LOCAL_HTML_DELIVERY_GUARD_MARKER,
-  looksLikeDeletionCommand,
-  MANAGED_ATTACHMENT_EXECUTION_MARKER,
-  MANAGED_ATTACHMENT_MARKER,
-  mapWithConcurrency,
-  matchesDynamicToolRegistration,
   MAX_ARTIFACT_DELIVERY_RETRIES,
   MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS,
   MAX_CAPABILITY_TOOL_NAMES,
   MAX_DELIVERABLE_SELECTION_RETRIES,
-  MAX_DIRECTORY_RESUME_RETRIES,
-  MAX_DYNAMIC_SKILLS_PER_TURN,
-  MAX_EXECUTION_EVIDENCE_RETRIES,
-  MAX_INSTALL_ATTEMPT_SIGNATURES,
   MAX_ITERS,
-  MAX_LOCAL_HTML_DELIVERY_RETRIES,
-  MAX_MUTATION_VERIFICATION_RETRIES,
-  MAX_PDF_LAYOUT_VERIFICATION_RETRIES,
-  MAX_SOURCE_HANDOFF_RETRIES,
   mergeCompactionRecovery,
-  normalizeArtifactIdList,
-  normalizeCompactionRecovery,
-  normalizeDirectoryAuthorizationResolutions,
-  normalizeFinalAnswerToolEvidence,
-  normalizeLoopPolicyMode,
-  normalizeMutationTarget,
-  normalizeToolCalls,
-  normalizeToolError,
-  normalizeToolResult,
-  normalizeTurnLocale,
-  observeTaskVerificationMutation,
-  observeTaskVerificationRepair,
-  observeToolCalls,
-  parseSkillIdFromPrompt,
   PATCH_WRITE_TOOL_NAMES,
   path,
-  PDF_LAYOUT_EXECUTION_CONTRACT_MARKER,
-  PDF_LAYOUT_VERIFICATION_GUARD_MARKER,
-  PDF_LAYOUT_VERIFICATION_OK,
-  persistLocalToolArtifactsAsync,
-  POST_MUTATION_VERIFICATION_GUARD_MARKER,
-  prepareRuntimeSkillActivation,
-  priorOutcomeStatusCopy,
-  progressChangesFor,
-  PROJECT_SCOPE_TARGET,
-  recordRecoveredModelResult,
-  recordToolProgress,
-  recoverPriorLocalMutationTargets,
-  rememberApprovedSubagentCall,
-  REPEAT_CALL_GUARD_MARKER,
-  replaceRuntimeCapabilityBlock,
-  requestApproval,
-  requestedArtifactOutputDirective,
-  requestedPdfSectionLabel,
-  requiresPerCallApproval,
-  resolveArtifactDeliveryTargets,
-  resolveArtifactRevisionMode,
-  resolveChatCapabilityMode,
-  resolveIterationWindow,
-  resolveSideEffectExecutionLedger,
-  resolveToolResultMaxChars,
-  restoreDirectoryAuthorizationToolSpecs,
-  restoreExecutionConvergence,
-  restoreFailureRecovery,
-  restoreNamedToolSpecs,
-  restoreTaskVerificationRepair,
-  restoreToolProgress,
-  resumePersistedApproval,
-  revalidateHookAuthorization,
-  revalidateToolPermission,
-  runModelStep,
-  runPostTool,
-  runPreStep,
-  runPreTool,
-  runWithModelBudget,
   salvageBareJsonToolCall,
-  sameArtifactIdList,
-  sanitizeIncompleteTerminalText,
-  SCHEDULED_WAIT_INTENT,
-  scopeTextToolCallIds,
-  selectJobToolSpecs,
-  serializeExecutionConvergence,
-  serializeFailureRecovery,
-  serializeTaskVerificationRepair,
-  serializeToolProgress,
-  SERVER_TOOL_SPECS,
-  shellTargetWithCwd,
-  shouldInheritExecutionIntent,
-  shouldReflectOnFailure,
-  shouldRepairLegacyWorkspaceMutationCheckpoint,
-  shouldRequireExecution,
-  shouldRequirePdfLayoutVerification,
-  SIDE_EFFECT_LEDGER_CONFLICT,
-  SIDE_EFFECT_OUTCOME_UNKNOWN,
-  sideEffectRecoveryBlock,
   snapshotDynamicToolSpecRegistrations,
   SOURCE_HANDOFF_GUARD_MARKER,
   sourceHandoffViolation,
-  staticDeletionTargets,
-  STATUS_INQUIRY_PROMPT,
-  stripEphemeralToolMediaMessages,
-  successfulReadFileInMessages,
-  supportsIdempotentResume,
-  synchronizeCheckpointToolCallMessages,
-  targetsMatch,
-  taskVerificationRepairBlockerText,
-  taskVerificationRepairDetails,
-  taskVerificationRepairExhausted,
-  terminalProtectionCopy,
-  TOOL_FAILURE_STRATEGY_MARKER,
-  TOOL_HOOK_RESULT,
   toolNameFromSpec,
-  toolProgressPayload,
-  validateLocalHtmlDelivery,
-  validateToolCall,
-  VERIFICATION_TOOLS,
   writeToolAudit,
 }
 

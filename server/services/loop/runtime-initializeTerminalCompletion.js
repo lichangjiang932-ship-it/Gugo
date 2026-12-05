@@ -3,6 +3,7 @@ import {
   normalizeIncompleteReason,
 } from '../turnTerminalProjection.js'
 import { completionPolicyDiagnostics } from './completionPolicy.js'
+import { MAX_LOCAL_HTML_DELIVERY_RETRIES } from '../toolLoopHeuristics.js'
 
 /** Structured completion-policy diagnostics for an incomplete terminal. */
 function completionPolicyMetadata(s) {
@@ -206,11 +207,7 @@ function createFinishTerminalResult(s, { formatIncompleteTerminalText, sourceHan
 }
 
 export function installTerminalCompletion(s) {
-  const {
-    MAX_LOCAL_HTML_DELIVERY_RETRIES,
-    formatIncompleteTerminalText,
-    sourceHandoffViolation,
-  } = s.d
+  const { formatIncompleteTerminalText, sourceHandoffViolation } = s.d
   s.finishIncomplete = createFinishIncomplete(s, formatIncompleteTerminalText)
   const localHtmlRetryLimit = s.loopPolicyMode === 'light'
     ? Math.min(2, MAX_LOCAL_HTML_DELIVERY_RETRIES)
