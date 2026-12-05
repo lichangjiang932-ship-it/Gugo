@@ -640,6 +640,35 @@ test('normal batch failures retain their TAP subtest in the final summary', () =
   assert.match(output, /final result: FAIL \(1 final failure\(s\)\)/u)
 })
 
+test('batch failure summaries report more than three failures and surface TAP file locations', () => {
+  const tapOutput = [
+    'TAP version 13',
+    'not ok 1 - first failure',
+    '  ---',
+    "  location: 'D:\\\\repo\\\\tests\\\\alpha.test.js:12:1'",
+    '  ...',
+    'not ok 2 - second failure',
+    '  ---',
+    "  location: 'D:\\\\repo\\\\tests\\\\beta.test.js:34:1'",
+    '  ...',
+    'not ok 3 - third failure',
+    'not ok 4 - fourth failure',
+    '1..4',
+    '# tests 4',
+    '# pass 0',
+    '# fail 4',
+    '',
+  ].join('\n')
+  const result = runRunner(['tests/codeDebt.test.js'], {
+    preloadSource: fakeSpawnPreload({ status: 1, output: tapOutput }),
+  })
+  const output = combinedOutput(result)
+
+  assert.equal(result.status, 1)
+  assert.match(output, /tapFailures=first failure \| second failure \| third failure \| fourth failure/u)
+  assert.match(output, /failedFiles=tests\/alpha\.test\.js, tests\/beta\.test\.js/u)
+})
+
 test('coverage test failures identify their TAP subtests in the final summary', () => {
   const result = runRunner([
     '--coverage',

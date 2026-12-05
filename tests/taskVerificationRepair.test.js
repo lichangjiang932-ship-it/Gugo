@@ -1,10 +1,25 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 
+const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-task-verification-repair-'))
+const previousWorkspaceRoot = process.env.WORKSPACE_ROOT
+process.env.WORKSPACE_ROOT = workspace
+
+const { closeDb } = await import('../server/db.js')
 const {
   runToolsLoop: runToolsLoopRuntime,
   SERVER_TOOL_SPECS,
 } = await import('../server/services/jobTools.js')
+
+test.after(() => {
+  closeDb()
+  if (previousWorkspaceRoot === undefined) delete process.env.WORKSPACE_ROOT
+  else process.env.WORKSPACE_ROOT = previousWorkspaceRoot
+  fs.rmSync(workspace, { recursive: true, force: true })
+})
 const {
   buildTaskVerificationRepairPrompt,
   observeTaskVerificationMutation,

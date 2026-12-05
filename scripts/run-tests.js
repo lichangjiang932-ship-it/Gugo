@@ -194,7 +194,7 @@ function requiresNativeTransform(file) {
 const batchFiles = files.filter((file) => !requiresNativeTransform(file))
 const isolatedFiles = files.filter(requiresNativeTransform)
 const defaultBatchSize = process.platform === 'win32'
-  ? 100
+  ? 50
   : Math.max(1, batchFiles.length)
 // Node evaluates coverage thresholds per process. Keep the normal Windows
 // batching, but give coverage one complete test process so the gate represents
@@ -284,7 +284,7 @@ function killProcessTree(child, signal = 'SIGTERM') {
   }
 }
 
-function runTestProcess(args, { captureOutput = false, streamOutput = false, timeoutMs }) {
+function runTestProcess(args, { captureOutput = false, streamOutput = false, timeoutMs, env = testEnv }) {
   return new Promise((resolve) => {
     const stdout = []
     const stderr = []
@@ -311,7 +311,7 @@ function runTestProcess(args, { captureOutput = false, streamOutput = false, tim
     try {
       child = spawn(process.execPath, args, {
         stdio: captureOutput || streamOutput ? ['inherit', 'pipe', 'pipe'] : 'inherit',
-        env: testEnv,
+        env,
         windowsHide: true,
         // A dedicated process group lets POSIX runners terminate workers and
         // tool subprocesses along with the direct node:test process.
@@ -379,7 +379,11 @@ function reportFailedProcess(result, label) {
   const tapDetails = tapFailures.length
     ? `; tapFailures=${tapFailures.join(' | ')}`
     : ''
-  const summary = `${label}; ${processOutcome(result)}${tapDetails}`
+  const failedFiles = tapFailureFiles(result)
+  const fileDetails = failedFiles.length
+    ? `; failedFiles=${failedFiles.join(', ')}`
+    : ''
+  const summary = `${label}; ${processOutcome(result)}${tapDetails}${fileDetails}`
   console.error(`[run-tests] failed ${summary}`)
   return summary
 }
@@ -403,18 +407,28 @@ if (batchFiles.length) {
     const label = `batch ${index + 1}/${batches.length} (${batch.length} files)`
     const startedAt = Date.now()
     console.log(`[run-tests] starting ${label}; timeout=${batchTimeoutMs}ms`)
-    const result = await runTestProcess([
-      ...testSetupArgs,
-      '--test',
-      ...reporterArgs,
-      ...coverageArgs,
-      ...batchNodeArgs,
-      ...batch,
-    ], {
-      captureOutput: true,
-      streamOutput: true,
-      timeoutMs: batchTimeoutMs,
-    })
+    const batchDataRoot = offlineEvalMode ? null : mkdtempSync(join(tmpdir(), 'yma-test-batch-'))
+    const batchEnv = batchDataRoot ? { ...testEnv, YMA_TEST_DATA_ROOT: batchDataRoot } : testEnv
+    let result
+    try {
+      result = await runTestProcess([
+        ...testSetupArgs,
+        '--test',
+        ...reporterArgs,
+        ...coverageArgs,
+        ...batchNodeArgs,
+        ...batch,
+      ], {
+        captureOutput: true,
+        streamOutput: true,
+        timeoutMs: batchTimeoutMs,
+        env: batchEnv,
+      })
+    } finally {
+      if (batchDataRoot) {
+        try { rmSync(batchDataRoot, { recursive: true, force: true }) } catch { /* best-effort */ }
+      }
+    }
     reportProcessError(result, label, batchTimeoutMs)
     console.log(`[run-tests] finished ${label} in ${Date.now() - startedAt}ms; status=${result.status ?? 'none'}`)
     if (result.error || result.signal || (result.status ?? 1) !== 0 || hasTapFailure(result)
@@ -462,15 +476,32 @@ function capturedOutput(result) {
 
 function tapFailureSummaries(result) {
   const failures = []
+  let omitted = 0
   for (const match of capturedOutput(result).matchAll(
     /^\s*not ok\s+\d+\s+-\s+([^\r\n]+)/gmu,
   )) {
     const summary = match[1].trim().slice(0, 200)
     if (!summary || failures.includes(summary)) continue
-    failures.push(summary)
-    if (failures.length === 3) break
+    if (failures.length < 10) failures.push(summary)
+    else omitted += 1
   }
+  if (omitted > 0) failures.push(`(+${omitted} more)`)
   return failures
+}
+
+function tapFailureFiles(result) {
+  const files = []
+  for (const match of capturedOutput(result).matchAll(
+    /^\s*location:\s*['"]?([^'":\r\n]+(?::[^'":\r\n]+)?)(?::\d+:\d+)['"]?\s*$/gmu,
+  )) {
+    const normalized = match[1].replaceAll('\\\\', '/').replaceAll('\\', '/')
+    const shortName = normalized.includes('/tests/') ? normalized.slice(normalized.indexOf('/tests/') + 1) : normalized
+    if (shortName && !files.includes(shortName)) {
+      files.push(shortName)
+      if (files.length === 10) break
+    }
+  }
+  return files
 }
 
 function coverageThresholdFailures(result) {
