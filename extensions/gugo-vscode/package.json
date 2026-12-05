@@ -1,0 +1,122 @@
+{
+  "name": "gugo-vscode",
+  "displayName": "Gugo Agent",
+  "description": "Local-first AI engineering agent sidebar and editor commands powered by your local Gugo runtime.",
+  "version": "0.1.0",
+  "publisher": "gugo",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "AI",
+    "Chat",
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onView:gugo.chatView",
+    "onCommand:gugo.openChat",
+    "onCommand:gugo.explainSelection",
+    "onCommand:gugo.fixSelection",
+    "onCommand:gugo.reviewActiveFile"
+  ],
+  "main": "./src/extension.cjs",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "gugo-agent",
+          "title": "Gugo Agent",
+          "icon": "resources/gugo-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "gugo-agent": [
+        {
+          "type": "webview",
+          "id": "gugo.chatView",
+          "name": "Gugo Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "gugo.openChat",
+        "title": "Gugo: Open Agent Sidebar"
+      },
+      {
+        "command": "gugo.explainSelection",
+        "title": "Gugo: Explain Selection"
+      },
+      {
+        "command": "gugo.fixSelection",
+        "title": "Gugo: Fix Selection"
+      },
+      {
+        "command": "gugo.reviewActiveFile",
+        "title": "Gugo: Review Active File"
+      },
+      {
+        "command": "gugo.cancelTurn",
+        "title": "Gugo: Cancel Active Turn"
+      },
+      {
+        "command": "gugo.openWebWorkspace",
+        "title": "Gugo: Open Web Workspace"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "gugo.explainSelection",
+          "when": "editorHasSelection",
+          "group": "gugo@1"
+        },
+        {
+          "command": "gugo.fixSelection",
+          "when": "editorHasSelection",
+          "group": "gugo@2"
+        },
+        {
+          "command": "gugo.reviewActiveFile",
+          "when": "editorTextFocus",
+          "group": "gugo@3"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "gugo.openChat",
+        "key": "ctrl+alt+g",
+        "mac": "cmd+alt+g"
+      },
+      {
+        "command": "gugo.fixSelection",
+        "key": "ctrl+alt+f",
+        "mac": "cmd+alt+f",
+        "when": "editorHasSelection"
+      }
+    ],
+    "configuration": {
+      "title": "Gugo Agent",
+      "properties": {
+        "gugo.serverUrl": {
+          "type": "string",
+          "default": "http://127.0.0.1:5173",
+          "description": "Base HTTP(S) URL of your local or self-hosted Gugo server."
+        },
+        "gugo.accessToken": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Bearer token (e.g. ymak_...) for authenticated or multi-user Gugo servers."
+        },
+        "gugo.includeWorkspacePath": {
+          "type": "boolean",
+          "default": true,
+          "description": "Attach the active VS Code workspace folder path to turns sent to Gugo."
+        }
+      }
+    }
+  }
+}
