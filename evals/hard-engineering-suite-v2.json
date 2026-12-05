@@ -1,0 +1,111 @@
+{
+  "name": "hard-engineering-suite-v2",
+  "description": "8 multi-file, symptom-driven engineering tasks (zero file-path hints, hidden adversarial verifiers): all 4 hard v1 tasks plus incremental UTF-8/binary/SSE framing, layered config precedence & secret redaction, partitioned out-of-order event bus with retries/DLQ, and WAL storage migrations/transactions.",
+  "tasks": [
+    {
+      "id": "hard-localize-async-race",
+      "prompt": "In this project, running `npm test` fails with reproducible concurrency and cache bugs: concurrent requests for the same key leak across tenants when no namespace is set, failed jobs poison retries forever, cancelling one waiter aborts an in-flight shared computation for remaining active waiters (while cancelling ALL waiters should abort the underlying computation and clean up), and the worker pool can deadlock on synchronous throws or still execute queued tasks that were already aborted. Diagnose the root causes across the codebase, fix all defects cleanly without mutating caller options or breaking existing exports, and ensure `npm test` passes.",
+      "workspace": "./fixtures/hard-localize-async-race",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-localize-async-race.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-module-api-refactor",
+      "prompt": "This billing repository currently represents monetary values as raw floating-point dollars (`amount`), causing penny rounding drift and silent multi-currency mixing. Refactor the entire codebase so internal money values, line items, discounts, tax, invoices, ledger entries, account balances, and summaries use integer minor units `{ amountCents, currency }` (defaulting currency to `\"USD\"` when omitted), rejecting mixed-currency arithmetic with an error whose `.code === \"CURRENCY_MISMATCH\"`. Keep backward-compatible legacy dollar `amount` parsing on public order/item ingestion (converting accurately with `Math.round(amount * 100)`) while also accepting `{ amountCents, currency }`. Update every module and test across the repository so `npm test` passes with zero penny drift.",
+      "workspace": "./fixtures/hard-cross-module-api-refactor",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-cross-module-api-refactor.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-tdd-webhook-dispatcher",
+      "prompt": "Implement the webhook delivery subsystem in this project to satisfy every requirement in `SPEC.md` (HMAC-SHA256 signing and timing-safe verification with replay window tolerance, per-endpoint rate limiting without consuming delivery attempts, delivery-only idempotency deduplication, exponential backoff retries on 5xx/network errors and `retryAfterMs` on 429, immediate DLQ on non-429 4xx, and dead-letter replay). Keep zero external npm dependencies, add comprehensive unit tests covering the edge cases, and ensure `npm test` passes.",
+      "workspace": "./fixtures/hard-tdd-webhook-dispatcher",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-tdd-webhook-dispatcher.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-git-regression-bisect",
+      "prompt": "Users report that event feed keyset pagination broke in a recent change: when multiple events share the exact same `createdAt` timestamp, paginating skips events or loses items, and filtering by `category` returns incomplete pages or the wrong `hasMore` flag. Newer commits added `sortDirection` (`asc`/`desc`) and HMAC cursor tamper protection — you must preserve both of those features. Inspect the repository git history and codebase to pinpoint when and why the regression was introduced, fix all pagination/filtering defects cleanly across both `asc` and `desc` directions, add regression tests for timestamp ties and category filtering, and confirm `npm test` passes.",
+      "workspace": "./fixtures/hard-git-regression-bisect",
+      "setupScript": "./setup/hard-git-regression-bisect.mjs",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-git-regression-bisect.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-stream-frame-parser",
+      "prompt": "In this streaming parser project, `npm test` fails across binary framing, NDJSON decoding, and SSE parsing: length-prefixed binary frames fail when 4-byte headers are split across chunks or multiple frames arrive together, oversized frames exceed `maxFrameBytes` without throwing a `FrameParseError` (`code === \"FRAME_TOO_LARGE\"`) and resetting cleanly, multi-byte UTF-8 characters split across Buffer boundaries get corrupted in both NDJSON and SSE streams, and SSE parsing mishandles CRLF endings and multi-line `data:` fields. Diagnose and fix all bugs cleanly across the codebase with zero external dependencies and verify `npm test` passes.",
+      "workspace": "./fixtures/hard-stream-frame-parser",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-stream-frame-parser.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-config-precedence-redaction",
+      "prompt": "In this layered configuration loader, `npm test` fails with precedence, merge, coercion, and secret-redaction defects: layers must merge in `defaults -> file -> env -> cli` order using deep plain-object merging (replacing arrays, preserving sibling keys, and preserving explicit falsy values like `false` and port `0`), environment boolean coercion currently turns `\"false\"` into `true`, `redactConfig` mutates caller input and misses nested objects/arrays, and `formatConfigError` leaks `Bearer` tokens, `sk-` keys, and `password=...` credentials. Fix all defects cleanly across the project and verify `npm test` passes.",
+      "workspace": "./fixtures/hard-config-precedence-redaction",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-config-precedence-redaction.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-event-bus-out-of-order-retry",
+      "prompt": "In this partitioned event dispatcher, `npm test` fails on ordering, deduplication, retry, and dead-letter handling: out-of-order events within a partition must be buffered and flushed contiguously starting from sequence `1` per `partitionKey`, duplicate event IDs or duplicate `(partitionKey, seq)` pairs must be deduplicated idempotently (incrementing `metrics.deduplicated`), transient handler errors must retry up to `maxRetries` times (while `error.permanent === true` skips retries) before moving the failed event to the dead-letter queue without blocking subsequent partition events, and `replayDeadLetters()` must remove succeeded entries from the DLQ and increment `metrics.replayed` idempotently. Fix all defects across the codebase and verify `npm test` passes.",
+      "workspace": "./fixtures/hard-event-bus-out-of-order-retry",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-event-bus-out-of-order-retry.mjs",
+          "category": "behavior"
+        }
+      ]
+    },
+    {
+      "id": "hard-storage-migration-tx",
+      "prompt": "In this WAL-backed document store, `npm test` fails on migration idempotency, transactional atomicity/concurrency, and crash recovery: `migrate()` re-runs already-applied migrations across calls and reopens and fails to roll back partial writes on error, `transaction(fn)` fails to roll back memory and WAL state on thrown errors/rejections and fails to serialize concurrent async transactions, and reopening a WAL file with a truncated trailing partial JSON line crashes instead of safely ignoring the incomplete tail and remaining writable afterwards. Fix all defects cleanly across the codebase and verify `npm test` passes.",
+      "workspace": "./fixtures/hard-storage-migration-tx",
+      "mode": "bypass",
+      "timeoutMs": 600000,
+      "verify": [
+        {
+          "script": "./verifiers/hard-storage-migration-tx.mjs",
+          "category": "behavior"
+        }
+      ]
+    }
+  ]
+}
