@@ -1,0 +1,327 @@
+{
+  "kind": "live-eval-hard-engineering-suite-repeat2-post-fn-fix",
+  "generatedAt": "2026-12-05T09:03:58.804Z",
+  "nodeVersion": "v22.20.0",
+  "nodeModuleAbi": 127,
+  "headCommit": "2001f7a",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "dataset": "evals/hard-engineering-suite.json",
+  "datasetFingerprint": "d45fbfe0323f2058a6c06f071896714a259a13b167381e2ac91b3c71de74ed1b",
+  "repeat": 2,
+  "postMutationVerificationFalseNegatives": 0,
+  "summary": {
+    "totalTasks": 4,
+    "strictPassed": 2,
+    "anyPassed": 4,
+    "behaviorStrictPassed": 2,
+    "behaviorAnyPassed": 4,
+    "totalRuns": 8,
+    "passedRuns": 6,
+    "behaviorPassedRuns": 6,
+    "docWordingOnlyFailures": 0,
+    "falseCompletionRuns": 0,
+    "successRate": 0.5,
+    "behaviorSuccessRate": 0.5,
+    "passAt1": 0.75,
+    "behaviorPassAt1": 0.75,
+    "passAtK": 1,
+    "behaviorPassAtK": 1,
+    "falseCompletionRate": 0,
+    "toolFailureRate": 0,
+    "cacheHitRate": 0.8669786396426107,
+    "cacheMeasuredRuns": 7,
+    "totalWirePrefixChanges": 0,
+    "totalWireToolSchemaChanges": 0,
+    "meanDurationMs": 110720,
+    "meanFirstTokenMs": 3396,
+    "meanToolCalls": 28.63,
+    "meanModelRequests": 17,
+    "meanApprovalRequests": 0,
+    "meanPromptTokens": 499463,
+    "meanCompletionTokens": 16479,
+    "byTerminalType": {
+      "turn.completed": 6,
+      "turn.blocked": 2
+    }
+  },
+  "totals": {
+    "tasks": 4,
+    "strictPassedTasks": 2,
+    "anyPassedTasks": 4,
+    "totalRuns": 8,
+    "passedRuns": 6,
+    "totalToolCalls": 229,
+    "totalToolFailures": 0,
+    "toolFailureRate": 0,
+    "falseCompletions": 0,
+    "wirePrefixChanges": 0,
+    "wireToolSchemaChanges": 0,
+    "cacheHitRate": 0.8669786396426107,
+    "meanFirstTokenMs": 3396
+  },
+  "results": [
+    {
+      "id": "hard-localize-async-race",
+      "passed": true,
+      "behaviorPassed": true,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 113332,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 11,
+            "modelFailures": 0,
+            "toolCalls": 23,
+            "toolFailures": 0,
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 12031,
+            "promptTokens": 279036,
+            "completionTokens": 15118,
+            "cacheHitTokens": 222080,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 113074,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 21,
+            "modelFailures": 0,
+            "toolCalls": 34,
+            "toolFailures": 0,
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 599,
+            "promptTokens": 625696,
+            "completionTokens": 18433,
+            "cacheHitTokens": 555648,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-module-api-refactor",
+      "passed": false,
+      "behaviorPassed": false,
+      "repeat": 2,
+      "passedRuns": 1,
+      "behaviorPassedRuns": 1,
+      "passRate": 0.5,
+      "behaviorPassRate": 0.5,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 93024,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 21,
+            "modelFailures": 0,
+            "toolCalls": 39,
+            "toolFailures": 0,
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 682,
+            "promptTokens": 585009,
+            "completionTokens": 19121,
+            "cacheHitTokens": 503424,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "attempt": 2,
+          "passed": false,
+          "behaviorPassed": false,
+          "durationMs": 68494,
+          "terminalType": "turn.failed",
+          "failureCode": "REASONING_RUNAWAY",
+          "incompleteReason": "reasoning_runaway",
+          "metrics": {
+            "modelRequests": 2,
+            "modelFailures": 1,
+            "toolCalls": 4,
+            "toolFailures": 0,
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 514,
+            "promptTokens": 17038,
+            "completionTokens": 329,
+            "cacheHitTokens": 10112,
+            "falseCompletion": false
+          },
+          "verifications": []
+        }
+      ]
+    },
+    {
+      "id": "hard-tdd-webhook-dispatcher",
+      "passed": false,
+      "behaviorPassed": false,
+      "repeat": 2,
+      "passedRuns": 1,
+      "behaviorPassedRuns": 1,
+      "passRate": 0.5,
+      "behaviorPassRate": 0.5,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": false,
+          "behaviorPassed": false,
+          "durationMs": 147398,
+          "terminalType": "turn.blocked",
+          "failureCode": "MODEL_REQUEST_OUTCOME_UNKNOWN",
+          "incompleteReason": "model_request_outcome_unknown",
+          "metrics": {
+            "modelRequests": 13,
+            "modelFailures": 1,
+            "toolCalls": 28,
+            "toolFailures": 0,
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 582,
+            "promptTokens": 0,
+            "completionTokens": 0,
+            "cacheHitTokens": 0,
+            "falseCompletion": false
+          },
+          "verifications": []
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 182437,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 20,
+            "modelFailures": 0,
+            "toolCalls": 36,
+            "toolFailures": 0,
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 11609,
+            "promptTokens": 712974,
+            "completionTokens": 34021,
+            "cacheHitTokens": 619264,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hard-git-regression-bisect",
+      "passed": true,
+      "behaviorPassed": true,
+      "repeat": 2,
+      "passedRuns": 2,
+      "behaviorPassedRuns": 2,
+      "passRate": 1,
+      "behaviorPassRate": 1,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 85184,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 24,
+            "modelFailures": 0,
+            "toolCalls": 32,
+            "toolFailures": 0,
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 577,
+            "promptTokens": 674974,
+            "completionTokens": 14642,
+            "cacheHitTokens": 599680,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "behaviorPassed": true,
+          "durationMs": 82817,
+          "terminalType": "turn.completed",
+          "metrics": {
+            "modelRequests": 24,
+            "modelFailures": 0,
+            "toolCalls": 33,
+            "toolFailures": 0,
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "firstTokenMs": 570,
+            "promptTokens": 601516,
+            "completionTokens": 13687,
+            "cacheHitTokens": 520960,
+            "falseCompletion": false
+          },
+          "verifications": [
+            {
+              "category": "behavior",
+              "passed": true,
+              "code": 0,
+              "timedOut": false
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

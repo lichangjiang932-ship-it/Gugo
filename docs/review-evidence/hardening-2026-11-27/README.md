@@ -1,41 +1,48 @@
-# 2026-11-27 / 2026-12-04 硬化与全仓冻证回执（15/15 门禁 + 1,224 文件全量 10,243/10,243 通过）
+# 2026-11-27 / 2026-12-05 硬化与全仓冻证回执（15/15 门禁 + 1,226 文件全量 10,249/10,249 通过）
 
-本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `7129eff`（在既有里程碑提交之上新增 4 笔原子提交：`cac159a` 3 工具默认会话底盘、`610f61d` 6/6 插件运行态激活与签名远程注册表、`e60503a` Windows Job Object 内核限流 / OS-auto 模式 / Docker `:ro` 只读挂载、`7129eff` 精简底盘测试对齐；源码工作树 `uncommittedSourceEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及完整 **1,224 文件全仓测试套件** 前后的 SHA-256 冻结清单与实测回执。
+本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `4208ff7`（在 `e91fd20` 基础上新增 5 笔原子提交：`f72dbe0` 明确 `desktop-project-path-repair` v2 规范边界、`b78e7f9` 重产物轮次 7 工具精简底盘、`4359b5f` 已删除临时草稿目录子文件后验核验修复 + 循环 9 个微文件减法合并、`2001f7a` 零依赖本地优先 VS Code 扩展、`4208ff7` 恢复压缩消费的 2 个控制 marker 使基线收口为 36；源码工作树 `uncommittedSourceEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及完整 **1,226 文件全仓测试套件** 前后的 SHA-256 冻结清单与实测回执。
 
 ## 运行环境与工具链说明
 
 - 验证运行时：**`Node v22.20.0`（`NODE_MODULE_VERSION 127`）**，与 `.nvmrc = 22`、`.github/workflows/ci.yml` 主通道及本地已重编的 `node_modules/better-sqlite3/build/Release/better_sqlite3.node` **完全一致（`nvmrcAligned: true`）**。
 - 此前同系列快照（聚合 SHA-256 `caa6a3a084aaf07d72fe6952fa28a7d624989cc9d1eb4f4d0d022939887f9753`）亦已在 `Node v24.22.1`（ABI 137）上完成全量 11 门禁 + 1,216 文件 / 10,212 用例零失败兼容复验。
-- 本轮已将 `scripts/run-tests.js` 适配 Node 22/24：批量与隔离执行均强制注入 `--test-reporter=tap`，Windows 隔离 JSX 池默认并发降为 `1`，并补齐 Windows V8 原生崩溃退出码重试（`134`、`0x80000003`、`0xC0000409`）。本次 Node `v22.20.0` 全仓 1,224 文件实测 **`nativeCrashRetriesObserved = 0`**（一次零重试全过）。
+- 本轮已将 `scripts/run-tests.js` 适配 Node 22/24：批量与隔离执行均强制注入 `--test-reporter=tap`，Windows 隔离 JSX 池默认并发降为 `1`，并补齐 Windows V8 原生崩溃退出码重试（`134`、`0x80000003`、`0xC0000409`）。本次 Node `v22.20.0` 全仓 1,226 文件实测 **`nativeCrashRetriesObserved = 0`**（一次零重试全过）。
 
 ## 冻结源码快照
 
 - 清单文件：[frozen-source.json](frozen-source.json)
-- 覆盖范围：`server/`、`src/`、`shared/`、`scripts/`、`evals/`、`tests/`、`bin/`、`desktop/`、`sdk/` 及根级 `.nvmrc`、`package.json`、`package-lock.json`、`tsconfig*.json`、`vite.config.js`、`eslint.config.js`（排除 `docs/`、`output/`、`dist/`、`server-data/`、`node_modules/`）
-- 文件总数：**3,475**
-- 运行前汇总 SHA-256：`0da3693af399142da0069b1ae42754078cfda6d7b35bdfc16c68e4853672ae3b`
-- 运行后汇总 SHA-256：`0da3693af399142da0069b1ae42754078cfda6d7b35bdfc16c68e4853672ae3b`
+- 覆盖范围：`server/`、`src/`、`shared/`、`scripts/`、`evals/`、`tests/`、`bin/`、`desktop/`、`sdk/`、`extensions/` 及根级 `.nvmrc`、`package.json`、`package-lock.json`、`tsconfig*.json`、`vite.config.js`、`eslint.config.js`（排除 `docs/`、`output/`、`dist/`、`server-data/`、`node_modules/`）
+- 文件总数：**3,474**
+- 运行前汇总 SHA-256：`0581109768258f09e499eb390e1758760e0bab57ef932f840cbae209f14d8f08`
+- 运行后汇总 SHA-256：`0581109768258f09e499eb390e1758760e0bab57ef932f840cbae209f14d8f08`
 - 运行期间零修改：`hashesUnchanged = true`（`changedDuringRun = []`）
 
 ## 全部 15 项门禁与全仓测试实测结果（15 / 15 EXIT 0）
 
 | 门禁 / 套件 | 结果 | 耗时 |
 |---|---|---|
-| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 68.4s |
-| `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.4s |
-| `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 2.5s |
+| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 78.8s |
+| `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.7s |
+| `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 2.6s |
 | `npm run licenses`（407 生产包许可核验） | **PASS**（exit 0） | 0.7s |
-| `npm run deps:check` | **PASS**（exit 0） | 0.9s |
-| `npm run typecheck` | **PASS**（exit 0，18/18 负向夹具拒绝） | 7.3s |
-| `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.1s |
-| `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 0.8s |
+| `npm run deps:check` | **PASS**（exit 0） | 1.0s |
+| `npm run typecheck` | **PASS**（exit 0，18/18 负向夹具拒绝） | 7.8s |
+| `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.2s |
+| `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 0.9s |
 | `npm run i18n:check` | **PASS**（exit 0，**23 / 23**） | 1.0s |
-| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 19.1s |
-| `npm run benchmark:search`（`DEBT-SEARCH-001` 10 万消息基准） | **PASS**（exit 0） | 1.7s |
-| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 10.4s |
-| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 146.3s |
-| `npm run build` | **PASS**（exit 0） | 5.7s |
-| **全仓完整回归 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,224 / 1,224 文件，10,243 / 10,243 用例，0 失败，0 原生重试**） | 1487.2s |
+| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 19.2s |
+| `npm run benchmark:search`（`DEBT-SEARCH-001` 10 万消息基准） | **PASS**（exit 0） | 1.9s |
+| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 13.3s |
+| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 164.7s |
+| `npm run build` | **PASS**（exit 0） | 6.4s |
+| **全仓完整回归 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,226 / 1,226 文件，10,249 / 10,249 用例，0 失败，0 原生重试**） | 1635.9s |
+
+## 2026-12-05 假阴性清零、重产物工具瘦身、循环减法与 VS Code 扩展（`f72dbe0`..`4208ff7`）
+
+10. **已删除临时草稿目录后验核验假阴性清零（0% 假完成 / 0% 假阴性）**：定位 `hard-git-regression-bisect` 12.5% 假阴性的根因（模型写入 `.tmp-bisect/package.json` 后经复合命令 `rmdir /s /q .tmp-bisect && git status --short` 清理临时目录，该子文件滞留 `pendingMutationTargets` 触发 `post_mutation_verification_missing`），在 `mutationClassification.js`、`mutationVerification.js`、`runtime-createOutcomeRecorder.js` 与 `lightMutationDiskVerifier.js` 中补齐已删目录子路径清理、完整祖先目录 `list_directory` 缺席证明及非必需临时草稿删除对账（对显式交付目标与 `requestedMutationContract` 严格维持 fail-closed，新增 `tests/postMutationDeletedScratch.test.js`）。真实模型复测 `hard-git-regression-bisect` 达到 **2/2 PASS（`85.2s` / `82.8s`）**、`post_mutation_verification_missing` 假阴性降至 **0/8**。
+11. **重产物轮次 7 工具精简底盘（`-51.5%` PPT Wire 字节）**：收窄 `server/services/chatToolSelection.js` 在未引用本地源码的纯产物创作轮次挂载集——`"Create a PowerPoint about Q3"` 由 14 工具 / `20,689 B`（未过滤 20 工具 / `29,757 B`）压降至 **7 工具 / `13,977 B` canonical / `10,033 B` wire（-51.5%）**（Word 文档 7 工具 / `5,219 B`，Excel 7 工具 / `5,531 B`），同时保持 `search_tools` 增量恢复与 `light` 模式缓存稳定。
+12. **`server/services/loop/` 真实减法重构**：合并删除 9 个过细循环微文件（**105 → 96 文件**），移除 2 个真正只写未读的控制 marker（`DIRECTORY_AUTHORIZATION_REFRESH_MARKER`、`SKILL_TRUNCATION_MARKER`，`CONTROL_MARKER_COUNT_BASELINE` **38 → 36**，完整保留 `compactionService.js` 消费的瞬态护栏前缀），共享依赖袋由 **243 → 242**。
+13. **v2 评测规范边界澄清与零依赖本地优先 VS Code 扩展**：在 `evals/starter-suite-v2.json`、`evals/cross-model-repeat-slice-v2.json` 与 `evals/fixtures/project-path-repair/README.md` 中明确 `desktop-project-path-repair` 需规范化接受项目根内绝对路径并拒绝根外越界路径（保持 v1 `evals/starter-suite.json` 零修改）；新建零运行依赖本地优先 VS Code 扩展 `extensions/gugo-vscode/`（严格 CSP nonce SSE 侧栏、当前文件/选区编辑器命令、工作区根透传、取消回合与 HTTP+SSE E2E 自动化测试 `tests/vscodeExtension.test.js`）。
 
 ## 2026-12-04 顶尖 Agent 三项结构短板收口（工具面 / 插件生态 / OS 内核隔离）
 
@@ -71,9 +78,12 @@
 
 - **主套件 `starter-suite-v2` `repeat=2` 基线**：详见 [live-eval-2026-12-04-v2-repeat2/README.md](../live-eval-2026-12-04-v2-repeat2/README.md) 与 [summary.json](../live-eval-2026-12-04-v2-repeat2/summary.json)（11 项 × 2 轮 = **20/22 通过**，10/11 任务 2/2，`pass@1 = 0.909` / `pass@2 = 0.909`，`0/279` 工具失败，`0/228` Wire 漂移，KV 缓存命中 **82.0%**；唯一未过项 `desktop-project-path-repair` 在 `project-path-repair.mjs:8` 拒收项目根内绝对路径，源于提示词/README 未明确该边界，保持基准未修改）。
 - **多厂商困难多文件工程基准**：详见 [live-eval-2026-12-03-hard/README.md](../live-eval-2026-12-03-hard/README.md) 与 [summary.json](../live-eval-2026-12-03-hard/summary.json)（3 厂商 × 4 项 10–14 文件无提示困难任务：**12/12 = 100%**、`0/333` 工具失败、`0` 假完成、`0` Wire 漂移，DeepSeek Flash KV 缓存命中 **88.82%**）。
-- **困难工程套件 `repeat=2` 复测**：详见 [live-eval-2026-12-04-hard-repeat2/README.md](../live-eval-2026-12-04-hard-repeat2/README.md) 与 [summary.json](../live-eval-2026-12-04-hard-repeat2/summary.json)（DeepSeek Flash 在新 3 工具底盘与 Windows Job Object 内核限流下 4 项 × 2 轮 = **7/8 通过**，`pass@1 = 0.875` / `pass@2 = 1.000`，**0/295** 工具失败、**0** 假完成、**0/201** Wire 漂移、KV 缓存命中 **89.06%**、平均首字 **887 ms**；唯一失败的 1 次被 `post_mutation_verification_missing` 主动拦截）。
-- **多厂商真实模型 v2 基线**：详见 [live-eval-2026-12-02-v2/README.md](../live-eval-2026-12-02-v2/README.md) 与 [summary.json](../live-eval-2026-12-02-v2/summary.json)（6 组 / 43 轮 / 3 厂商：DeepSeek Flash + Kimi K3.1 Pro + Qwen4 Max，总计 **42/43 = 97.7%** 通过、`0/482` 工具失败、`0/338` Wire 漂移；全部四批合计 **81/85** 次真实模型实测、**0 次工具失败**、**0 次 Wire 漂移**）。
-- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`1dc608e` + 本轮 `cac159a`、`610f61d`、`e60503a`、`7129eff` + 本回执文档提交）。
-- **开放债务**：[docs/DEBT.md](../../DEBT.md) 剩余 **11** 项开放债务（本轮已真实关闭 `DEBT-SEARCH-001`）。
+- **困难工程套件 `repeat=2` 复测（假阴性修复前后对比）**：
+  - 2026-12-05 修复后复测：[live-eval-2026-12-05-hard-repeat2/README.md](../live-eval-2026-12-05-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-05-hard-repeat2/summary.json)（DeepSeek Flash，提交 `2001f7a`：`hard-git-regression-bisect` **2/2 PASS**，**0/8** `post_mutation_verification_missing` 假阴性，总体 **6/8** 通过、`4/4` anyPassed、`pass@2 = 1.000`、**0/229** 工具失败、**0** 假完成、**0/136** Wire 漂移、KV 缓存命中 **86.70%**；其余 2 次非通过为外部上游退化早停 `REASONING_RUNAWAY` 与连接中断 `MODEL_REQUEST_OUTCOME_UNKNOWN`）。
+  - 2026-12-04 修复前复测：[live-eval-2026-12-04-hard-repeat2/README.md](../live-eval-2026-12-04-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-04-hard-repeat2/summary.json)（7/8 通过，KV 缓存命中 89.06%，平均首字 887 ms，1/8 假阴性已于 12-05 闭环）。
+- **主套件 `starter-suite-v2` 规范澄清后复测说明**：澄清 `desktop-project-path-repair` 后在 2026-12-05 启动重跑时，前 4 项正常执行（`starter-counter-repair` 2/2、`starter-config-hardening` 2/2、`starter-report-repair` 1/2、`desktop-multi-file-repair` 1/2），随后本机 DeepSeek API Key 返回 HTTP 401 `AUTHENTICATION_ERROR` 中止；待更换有效 Key 后补跑完整 `starter-suite-v2 --repeat 2`。
+- **多厂商真实模型 v2 基线**：详见 [live-eval-2026-12-02-v2/README.md](../live-eval-2026-12-02-v2/README.md) 与 [summary.json](../live-eval-2026-12-02-v2/summary.json)（6 组 / 43 轮 / 3 厂商：DeepSeek Flash + Kimi K3.1 Pro + Qwen4 Max，总计 **42/43 = 97.7%** 通过、`0/482` 工具失败、`0/338` Wire 漂移；全部五批合计 **87/93** 次真实模型实测、**0 次工具失败**、**0 次 Wire 漂移**）。
+- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`e91fd20` + 本轮 `f72dbe0`、`b78e7f9`、`4359b5f`、`2001f7a`、`4208ff7` + 本回执文档提交）。
+- **开放债务**：[docs/DEBT.md](../../DEBT.md) 剩余 **11** 项开放债务（含 `DEBT-ACCEPT-001` P1 与 Windows 代码签名 `RELEASE-001/002`，透明保留不虚标关闭）。
 
 完整机器可读回执见 [verification.json](verification.json)。
