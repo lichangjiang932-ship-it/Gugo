@@ -58,7 +58,7 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'CONTINUATION_MARKER',
-    definedIn: 'server/services/loop/outputContinuation.js',
+    definedIn: 'server/services/loop/steering.js',
     purpose: 'Marks a continuation prompt used when output was cut off by the token budget.',
   }),
   Object.freeze({
@@ -168,7 +168,7 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'PRESENTATION_RUNTIME_PROMPT_MARKER',
-    definedIn: 'server/services/loop/presentationPromptContext.js',
+    definedIn: 'server/services/loop/runtime-initializeArtifactSteering.js',
     purpose: 'States the presentation authoring contract for the current turn.',
   }),
   Object.freeze({

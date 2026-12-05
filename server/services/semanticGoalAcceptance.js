@@ -154,6 +154,122 @@ function targetMatchedInPaths(target, paths) {
   })
 }
 
+function evaluateSingleRequirementCoverage(req, signals) {
+  const {
+    deliverablePool,
+    toolEvidence,
+    latestCheckTool,
+    failedHostChecks,
+    passedHostChecks,
+    failingEvidenceLines,
+    passingEvidenceLines,
+  } = signals
+
+  if (req.kind === 'test_check') {
+    if (failedHostChecks.length > 0) {
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'contradicted',
+        reason: `Host verification check failed (${failedHostChecks.map((c) => c.kind || c.status).join(', ')}).`,
+      })
+    }
+    if (latestCheckTool && latestCheckTool.succeeded === false) {
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'contradicted',
+        reason: `Latest check tool (${latestCheckTool.tool}) failed.`,
+      })
+    }
+    if (failingEvidenceLines.length > 0 && passingEvidenceLines.length === 0) {
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'contradicted',
+        reason: `Evidence reports check failure: ${clean(failingEvidenceLines[0], 180)}`,
+      })
+    }
+    if (passedHostChecks.length > 0 || (latestCheckTool && latestCheckTool.succeeded === true) || passingEvidenceLines.length > 0) {
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'verified',
+        reason: 'Grounded passing verification/test evidence observed.',
+      })
+    }
+    return Object.freeze({
+      id: req.id,
+      kind: req.kind,
+      status: 'unverified',
+      reason: 'No passing test or verification receipt was recorded.',
+    })
+  }
+
+  if (req.kind === 'deliverable') {
+    if (req.fileTargets.length > 0) {
+      const missingTargets = req.fileTargets.filter((target) => !targetMatchedInPaths(target, deliverablePool))
+      if (missingTargets.length === 0) {
+        return Object.freeze({
+          id: req.id,
+          kind: req.kind,
+          status: 'verified',
+          reason: `Deliverable targets grounded (${req.fileTargets.join(', ')}).`,
+        })
+      }
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'contradicted',
+        reason: `Required deliverable target(s) not found in verified receipts/artifacts: ${missingTargets.join(', ')}.`,
+      })
+    }
+    if (deliverablePool.length > 0) {
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'verified',
+        reason: 'At least one persisted artifact or verified local file receipt exists.',
+      })
+    }
+    return Object.freeze({
+      id: req.id,
+      kind: req.kind,
+      status: 'unverified',
+      reason: 'Deliverable mentioned without a concrete filename target; requires reviewer verification against outputs.',
+    })
+  }
+
+  if (req.kind === 'error_code') {
+    const combinedPassing = [
+      ...passingEvidenceLines,
+      ...toolEvidence.filter((e) => e?.succeeded === true).map((e) => `${e.arguments} ${e.result}`),
+    ].join('\n')
+    const matchedCodes = req.errorCodes.filter((code) => combinedPassing.includes(code))
+    if (matchedCodes.length === req.errorCodes.length && matchedCodes.length > 0) {
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'verified',
+        reason: `Observed required code(s) in passing receipts: ${matchedCodes.join(', ')}.`,
+      })
+    }
+    return Object.freeze({
+      id: req.id,
+      kind: req.kind,
+      status: 'unverified',
+      reason: `Required error/status code(s) not directly observed in passing evidence: ${req.errorCodes.join(', ')}.`,
+    })
+  }
+
+  return Object.freeze({
+    id: req.id,
+    kind: req.kind,
+    status: 'unverified',
+    reason: 'Semantic behavior requires independent verification against concrete evidence.',
+  })
+}
+
 /**
  * Deterministically ground each extracted requirement against non-stale,
  * in-scope host evidence (verification checks, tool receipts, artifacts, and
@@ -162,158 +278,45 @@ function targetMatchedInPaths(target, paths) {
 export function verifyRequirementEvidenceCoverage(requirements = [], context = {}) {
   const list = Array.isArray(requirements) ? requirements : []
   const expectedScope = context.expectedScope || null
-  const rawEvidence = Array.isArray(context.evidence) ? context.evidence : []
   let rejectedForeignOrStale = 0
   const trustedEvidenceTexts = []
 
-  for (const item of rawEvidence) {
-    if (isForeignOrStaleRecord(item, expectedScope)) {
-      rejectedForeignOrStale += 1
-      continue
-    }
+  for (const item of Array.isArray(context.evidence) ? context.evidence : []) {
+    if (isForeignOrStaleRecord(item, expectedScope)) { rejectedForeignOrStale += 1; continue }
     const text = evidenceRecordText(item)
     if (text) trustedEvidenceTexts.push(text)
   }
 
-  const rawChecks = Array.isArray(context.taskVerification?.checks) ? context.taskVerification.checks : []
   const trustedChecks = []
-  for (const check of rawChecks) {
-    if (isForeignOrStaleRecord(check, expectedScope)) {
-      rejectedForeignOrStale += 1
-      continue
-    }
+  for (const check of Array.isArray(context.taskVerification?.checks) ? context.taskVerification.checks : []) {
+    if (isForeignOrStaleRecord(check, expectedScope)) { rejectedForeignOrStale += 1; continue }
     if (check && typeof check === 'object') trustedChecks.push(check)
   }
 
   const toolEvidence = Array.isArray(context.toolEvidence) ? context.toolEvidence : []
-  const artifactIds = (Array.isArray(context.artifactIds) ? context.artifactIds : [])
-    .map((id) => clean(id, 200))
-    .filter(Boolean)
+  const artifactIds = (Array.isArray(context.artifactIds) ? context.artifactIds : []).map((id) => clean(id, 200)).filter(Boolean)
   const verifiedFiles = (Array.isArray(context.verifiedLocalFiles) ? context.verifiedLocalFiles : [])
-    .map((file) => clean(typeof file === 'string' ? file : (file?.path || file?.filename || ''), 300))
-    .filter(Boolean)
+    .map((file) => clean(typeof file === 'string' ? file : (file?.path || file?.filename || ''), 300)).filter(Boolean)
   const mutationPaths = toolEvidence
     .filter((entry) => entry?.succeeded === true && /^(?:write_file|edit_file|patch_file|apply_patch|multi_edit|create_)/u.test(String(entry?.tool || '')))
     .map((entry) => `${String(entry?.arguments || '')} ${String(entry?.result || '')}`)
-  const deliverablePool = [...artifactIds, ...verifiedFiles, ...mutationPaths]
-
   const checkToolEntries = toolEvidence.filter((entry) => (
     ['run_project_check', 'run_test'].includes(String(entry?.tool || ''))
     || (['bash_exec', 'run_command', 'docker_exec'].includes(String(entry?.tool || ''))
       && /\b(?:test|check|lint|build|typecheck|tsc|pytest|vitest|jest)\b/iu.test(String(entry?.arguments || '')))
   ))
-  const latestCheckTool = checkToolEntries.at(-1) || null
-  const failedHostChecks = trustedChecks.filter((check) => !['pass', 'passed', 'success', 'succeeded', 'complete', 'completed', 'ok'].includes(String(check.status || '').toLowerCase()))
-  const passedHostChecks = trustedChecks.filter((check) => ['pass', 'passed', 'success', 'succeeded', 'complete', 'completed', 'ok'].includes(String(check.status || '').toLowerCase()))
-  const failingEvidenceLines = trustedEvidenceTexts.filter(isFailingText)
-  const passingEvidenceLines = trustedEvidenceTexts.filter((line) => EVIDENCE_PASS_RE.test(line) && !isFailingText(line))
+  const isPassStatus = (s) => ['pass', 'passed', 'success', 'succeeded', 'complete', 'completed', 'ok'].includes(String(s || '').toLowerCase())
+  const signals = {
+    deliverablePool: [...artifactIds, ...verifiedFiles, ...mutationPaths],
+    toolEvidence,
+    latestCheckTool: checkToolEntries.at(-1) || null,
+    failedHostChecks: trustedChecks.filter((check) => !isPassStatus(check.status)),
+    passedHostChecks: trustedChecks.filter((check) => isPassStatus(check.status)),
+    failingEvidenceLines: trustedEvidenceTexts.filter(isFailingText),
+    passingEvidenceLines: trustedEvidenceTexts.filter((line) => EVIDENCE_PASS_RE.test(line) && !isFailingText(line)),
+  }
 
-  const coverage = list.map((req) => {
-    if (req.kind === 'test_check') {
-      if (failedHostChecks.length > 0) {
-        return Object.freeze({
-          id: req.id,
-          kind: req.kind,
-          status: 'contradicted',
-          reason: `Host verification check failed (${failedHostChecks.map((c) => c.kind || c.status).join(', ')}).`,
-        })
-      }
-      if (latestCheckTool && latestCheckTool.succeeded === false) {
-        return Object.freeze({
-          id: req.id,
-          kind: req.kind,
-          status: 'contradicted',
-          reason: `Latest check tool (${latestCheckTool.tool}) failed.`,
-        })
-      }
-      if (failingEvidenceLines.length > 0 && passingEvidenceLines.length === 0) {
-        return Object.freeze({
-          id: req.id,
-          kind: req.kind,
-          status: 'contradicted',
-          reason: `Evidence reports check failure: ${clean(failingEvidenceLines[0], 180)}`,
-        })
-      }
-      if (passedHostChecks.length > 0 || (latestCheckTool && latestCheckTool.succeeded === true) || passingEvidenceLines.length > 0) {
-        return Object.freeze({
-          id: req.id,
-          kind: req.kind,
-          status: 'verified',
-          reason: 'Grounded passing verification/test evidence observed.',
-        })
-      }
-      return Object.freeze({
-        id: req.id,
-        kind: req.kind,
-        status: 'unverified',
-        reason: 'No passing test or verification receipt was recorded.',
-      })
-    }
-
-    if (req.kind === 'deliverable') {
-      if (req.fileTargets.length > 0) {
-        const missingTargets = req.fileTargets.filter((target) => !targetMatchedInPaths(target, deliverablePool))
-        if (missingTargets.length === 0) {
-          return Object.freeze({
-            id: req.id,
-            kind: req.kind,
-            status: 'verified',
-            reason: `Deliverable targets grounded (${req.fileTargets.join(', ')}).`,
-          })
-        }
-        return Object.freeze({
-          id: req.id,
-          kind: req.kind,
-          status: 'contradicted',
-          reason: `Required deliverable target(s) not found in verified receipts/artifacts: ${missingTargets.join(', ')}.`,
-        })
-      }
-      if (deliverablePool.length > 0) {
-        return Object.freeze({
-          id: req.id,
-          kind: req.kind,
-          status: 'verified',
-          reason: 'At least one persisted artifact or verified local file receipt exists.',
-        })
-      }
-      return Object.freeze({
-        id: req.id,
-        kind: req.kind,
-        status: 'unverified',
-        reason: 'Deliverable mentioned without a concrete filename target; requires reviewer verification against outputs.',
-      })
-    }
-
-    if (req.kind === 'error_code') {
-      const combinedPassing = [
-        ...passingEvidenceLines,
-        ...toolEvidence.filter((e) => e?.succeeded === true).map((e) => `${e.arguments} ${e.result}`),
-      ].join('\n')
-      const matchedCodes = req.errorCodes.filter((code) => combinedPassing.includes(code))
-      if (matchedCodes.length === req.errorCodes.length && matchedCodes.length > 0) {
-        return Object.freeze({
-          id: req.id,
-          kind: req.kind,
-          status: 'verified',
-          reason: `Observed required code(s) in passing receipts: ${matchedCodes.join(', ')}.`,
-        })
-      }
-      return Object.freeze({
-        id: req.id,
-        kind: req.kind,
-        status: 'unverified',
-        reason: `Required error/status code(s) not directly observed in passing evidence: ${req.errorCodes.join(', ')}.`,
-      })
-    }
-
-    return Object.freeze({
-      id: req.id,
-      kind: req.kind,
-      status: 'unverified',
-      reason: 'Semantic behavior requires independent verification against concrete evidence.',
-    })
-  })
-
+  const coverage = list.map((req) => evaluateSingleRequirementCoverage(req, signals))
   const summary = Object.freeze({
     total: coverage.length,
     verified: coverage.filter((c) => c.status === 'verified').length,

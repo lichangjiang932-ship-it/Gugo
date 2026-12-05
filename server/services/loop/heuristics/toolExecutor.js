@@ -45,7 +45,7 @@ import {
   MEDIA_TOOL_NAMES,
   PDF_TOOL_NAMES,
 } from './htmlArtifactInput.js'
-import { finalizePreMutationSnapshot, recordPreMutationSnapshot } from './preMutationSnapshot.js'
+import { finalizePreMutationSnapshot, recordPreMutationSnapshot } from '../readBeforeWriteGuard.js'
 import { attachVisionFeedback } from './constants.js'
 import { inspectVisualArtifact } from '../../windowsVisualRenderer.js'
 

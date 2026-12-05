@@ -15,7 +15,7 @@ import { assertPptxSchema } from '../server/services/pptxArtifactValidation.js'
 import { SIDE_EFFECT_OUTCOME_UNKNOWN } from '../server/services/sideEffectExecutionLedger.js'
 import { createLoopContext } from '../server/services/loop/context.js'
 import { runToolsLoopCore } from '../server/services/loop/runtime.js'
-import { pptxExecutionInputError } from '../server/services/loop/pptxRepairRuntime.js'
+import { pptxExecutionInputError } from '../server/services/loop/runtimeToolStop.js'
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopHeuristics.js'
 import { buildAssistantToolCallsMessage, validateToolCall } from '../server/utils/toolCallArguments.js'
 

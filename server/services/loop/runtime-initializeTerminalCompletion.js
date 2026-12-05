@@ -1,11 +1,11 @@
+import { isTrustedPdfLayoutReceipt } from '../../utils/pdfLayoutReceipt.js'
+import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
+import { consumeVerificationObservation } from './verificationObservationConsumer.js'
 import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { sourceHandoffViolation } from './runtimeState.js'
-import {
-  missingRequirementsForIncompleteReason,
-  normalizeIncompleteReason,
-} from '../turnTerminalProjection.js'
+import { missingRequirementsForIncompleteReason, normalizeIncompleteReason } from '../turnTerminalProjection.js'
 import { completionPolicyDiagnostics } from './completionPolicy.js'
-import { MAX_LOCAL_HTML_DELIVERY_RETRIES } from '../toolLoopHeuristics.js'
+import { MAX_LOCAL_HTML_DELIVERY_RETRIES, isSuccessfulPdfLayoutVerification, requestedPdfSectionLabel } from '../toolLoopHeuristics.js'
 
 /** Structured completion-policy diagnostics for an incomplete terminal. */
 function completionPolicyMetadata(s) {
@@ -222,4 +222,67 @@ export function installTerminalCompletion(s) {
     formatIncompleteTerminalText,
     sourceHandoffViolation,
   })
+}
+
+function pdfLayoutBinding(s) {
+  return {
+    userId: s.executionScope?.userId || s.job?.userId || null,
+    sessionId: s.executionScope?.sessionId || s.job?.sessionId || null,
+    executionId: s.executionScope?.jobId || s.job?.id || null,
+    projectDirectory: s.executionScope?.projectDirectory || s.verificationProjectDirectory || null,
+    sectionLabel: requestedPdfSectionLabel(s.executionIntentText),
+  }
+}
+
+function recomputePdfLayoutVerification(s) {
+  s.pdfLayoutVerificationObserved = s.pdfLayoutTargets.size > 0
+    && [...s.pdfLayoutTargets].every((target) => [...s.pdfLayoutReceipts.values()].some((receipt) => (
+      targetsMatch(receipt.output.path, target, s.executionScope)
+    )))
+}
+
+export function initializePdfLayoutCompletion(s) {
+  s.pdfLayoutTargets = new Set((s.restoredState?.completionGuards?.pdfLayoutTargets || [])
+    .map(normalizeMutationTarget).filter((value) => /\.pdf$/iu.test(value)))
+  const expected = pdfLayoutBinding(s)
+  s.pdfLayoutReceipts = new Map((s.restoredState?.completionGuards?.pdfLayoutReceipts || [])
+    .filter((receipt) => isTrustedPdfLayoutReceipt(receipt, expected)
+      && (!expected.sectionLabel || receipt.sectionLabel === expected.sectionLabel))
+    .map((receipt) => [receipt.output.path, receipt]))
+  recomputePdfLayoutVerification(s)
+}
+
+export function recordPdfLayoutMutation(s, targets) {
+  const files = [...targets].map(normalizeMutationTarget).filter((value) => /\.pdf$/iu.test(value))
+  if (!files.length) return
+  for (const file of files) s.pdfLayoutTargets.add(file)
+  s.pdfLayoutReceipts.clear()
+  s.pdfLayoutVerificationObserved = false
+}
+
+export function recordPdfLayoutReceipt(s, call, result) {
+  if (!isSuccessfulPdfLayoutVerification(call, result, { ...pdfLayoutBinding(s), targets: [...s.pdfLayoutTargets] })) return false
+  const receipt = result.pdfLayoutVerification
+  if (s.pdfLayoutTargets.size === 0) s.pdfLayoutTargets.add(receipt.output.path)
+  s.pdfLayoutReceipts.set(receipt.output.path, receipt)
+  recomputePdfLayoutVerification(s)
+  return s.pdfLayoutVerificationObserved
+}
+
+export function recordVerificationObservations(s, outcome, executedCall, succeeded) {
+  consumeVerificationObservation(Object.freeze({
+    call: executedCall, result: outcome.result, succeeded,
+    htmlTargets: Object.freeze([...s.localHtmlDeliveryTargets]), executionScope: s.executionScope,
+  }), Object.freeze({
+    observe: s.observeTaskVerificationRepair, repairPrompt: s.taskVerificationRepairPrompt,
+    normalizeTarget: normalizeMutationTarget, targetsMatch,
+  }), Object.freeze({
+    markProgress: () => s.loopGuard.markProgress?.(),
+    resetRetries: () => { s.mutationVerificationRetries = 0 },
+    appendMessage: (message) => s.iteration.deferredPostBatchMessages.push(message),
+    retainHtml: (path, content) => s.localHtmlReadSources.set(path, content),
+  }))
+  if (s.requiresPdfLayoutVerification && recordPdfLayoutReceipt(s, executedCall, outcome.result)) {
+    s.pdfLayoutVerificationRetries = 0
+  }
 }

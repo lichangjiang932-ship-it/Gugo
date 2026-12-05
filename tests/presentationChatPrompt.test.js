@@ -14,7 +14,7 @@ import {
   PRESENTATION_RUNTIME_PROMPT,
   PRESENTATION_RUNTIME_PROMPT_MARKER,
   replacePresentationPromptContext,
-} from '../server/services/loop/presentationPromptContext.js'
+} from '../server/services/loop/runtime-initializeArtifactSteering.js'
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopHeuristics.js'
 import { PRESENTATION_PROMPT_POLICY, PRESENTATION_VISUAL_POLICY } from '../shared/presentationPromptPolicy.js'
 

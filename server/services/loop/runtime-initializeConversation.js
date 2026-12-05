@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { localizedTerminalModelText, terminalProtectionCopy } from './incompleteTerminalPresentation.js'
 import { resolveSemanticSummaryPolicy } from '../contextSemanticSummaryPolicy.js'
-import { synchronizePresentationPromptContext } from './presentationPromptContext.js'
+import { synchronizePresentationPromptContext } from './runtime-initializeArtifactSteering.js'
 import { withAssistantCommunicationPolicy } from '../../../shared/assistantCommunicationPolicy.js'
 import { messageTextContent, sourceHandoffViolation } from './runtimeState.js'
 import { completionPolicyAttempts } from './completionPolicy.js'

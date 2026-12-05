@@ -3,7 +3,7 @@ import { captureMutationVerificationIntent } from './mutationVerificationRecover
 import { localizeForState as localize } from './incompleteTerminalPresentation.js'
 import { recordKnownFilePaths, validateReadBeforeOverwrite } from './readBeforeWriteGuard.js'
 import { toolFreeResponseError, toolStopBoundary } from './runtimeToolStop.js'
-import { pptxExecutionInputError, preparePptxRepairToolInput, withNativePptxPreflightReceipt } from './pptxRepairRuntime.js'
+import { pptxExecutionInputError, preparePptxRepairToolInput, withNativePptxPreflightReceipt } from './runtimeToolStop.js'
 import {
   resolveFreshAuthorization,
   resolveResumedAuthorization,

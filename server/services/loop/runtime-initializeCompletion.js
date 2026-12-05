@@ -6,12 +6,12 @@ import { ARTIFACT_DELIVERY_INCOMPLETE_REASON } from '../turnTerminalProjection.j
 import { restoreCompletionPolicyState } from './completionPolicy.js'
 import { restoreMutationVerificationRecovery } from './mutationVerificationRecovery.js'
 import { createRequestedMutationContract } from './requestedMutationContract.js'
-import { initializePdfLayoutCompletion } from './runtime-pdfLayoutCompletion.js'
+import { initializePdfLayoutCompletion } from './runtime-initializeTerminalCompletion.js'
 import { getTodoStatuses } from '../todoTracker.js'
 import {
   captureWorkspaceGitBaseline,
   restoreWorkspaceGitBaseline,
-} from './workspaceGitBaseline.js'
+} from './workspaceFsBaseline.js'
 import {
   captureWorkspaceFsBaseline,
   restoreWorkspaceFsBaseline,

@@ -1,4 +1,4 @@
-import { processOutputContinuation } from './outputContinuation.js'
+import { processOutputContinuation } from './steering.js'
 import { modelAssistantHistoryMessage, sourceHandoffViolation } from './runtimeState.js'
 import { publishContextUsage } from './runtimeContextDiagnostics.js'
 import { restoreCompactionCheckpoint } from './compactionCheckpoint.js'

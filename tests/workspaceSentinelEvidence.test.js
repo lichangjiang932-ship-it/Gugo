@@ -11,7 +11,7 @@ import { normalizeMutationTarget } from '../server/services/loop/heuristics/muta
 import {
   captureWorkspaceGitBaseline,
   restoreWorkspaceGitBaseline,
-} from '../server/services/loop/workspaceGitBaseline.js'
+} from '../server/services/loop/workspaceFsBaseline.js'
 
 // The workspace sentinel is the debt a command leaves when nobody can tell which
 // files it touched (`node gen.js`). Any non-empty git diff used to clear it — a

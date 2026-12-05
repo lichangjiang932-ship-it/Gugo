@@ -17,7 +17,7 @@ import {
   targetIsWithinDirectory,
   targetsMatch,
 } from './mutationClassification.js'
-import { isUnchangedFromWorkspaceGitBaseline } from '../workspaceGitBaseline.js'
+import { isUnchangedFromWorkspaceGitBaseline } from '../workspaceFsBaseline.js'
 
 export function readResultCanVerifyMutation(result, call = null) {
   if (result?.truncated === true || Number(result?.offset ?? call?.args?.offset ?? 0) > 0) return false
