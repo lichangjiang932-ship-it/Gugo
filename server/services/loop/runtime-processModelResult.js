@@ -125,6 +125,7 @@ async function handleExecutionVerificationCompletion(s) {
     MAX_EXECUTION_EVIDENCE_RETRIES,
     MAX_MUTATION_VERIFICATION_RETRIES,
     MAX_PDF_LAYOUT_VERIFICATION_RETRIES,
+    PDF_LAYOUT_VERIFICATION_GUARD_MARKER,
     PDF_LAYOUT_VERIFICATION_OK,
     POST_MUTATION_VERIFICATION_GUARD_MARKER,
     commandExecutionToolLabel,
@@ -236,6 +237,7 @@ async function handleExecutionVerificationCompletion(s) {
   s.pdfLayoutVerificationRetries += 1
   return persistContinuation(s, i.content, i.steeringLeaseId, {
     systemContent: [
+      PDF_LAYOUT_VERIFICATION_GUARD_MARKER,
       'The PDF/preview files exist, but existence and byte reads do not verify the requested page selection or visual layout.',
       requestedPdfSectionLabel(s.executionIntentText)
         ? `The authoritative requested section is ${requestedPdfSectionLabel(s.executionIntentText)}.`

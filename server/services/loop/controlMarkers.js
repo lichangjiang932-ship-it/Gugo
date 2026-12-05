@@ -157,6 +157,11 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
     purpose: 'States how a PDF deliverable must be laid out and verified this turn.',
   }),
   Object.freeze({
+    name: 'PDF_LAYOUT_VERIFICATION_GUARD_MARKER',
+    definedIn: 'server/services/loop/heuristics/constants.js',
+    purpose: 'Requires PDF layout verification with a bounded retry budget before completion.',
+  }),
+  Object.freeze({
     name: 'POST_MUTATION_VERIFICATION_GUARD_MARKER',
     definedIn: 'server/services/loop/heuristics/constants.js',
     purpose: 'Requires the model to verify its own local mutation with a bounded retry budget.',
@@ -170,6 +175,11 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
     name: 'PRIOR_TURN_OUTCOME_MARKER',
     definedIn: 'server/services/loop/runtimeState.js',
     purpose: 'Carries the previous turn outcome status so a continuation does not restate it as a failure.',
+  }),
+  Object.freeze({
+    name: 'REPEAT_CALL_GUARD_MARKER',
+    definedIn: 'server/services/loop/heuristics/constants.js',
+    purpose: 'Stops the model from re-issuing an identical tool call that already returned.',
   }),
   Object.freeze({
     name: 'RUNTIME_CAPABILITIES_MARKER',
@@ -203,10 +213,10 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
  * cannot drift upward silently. Lower it when markers are genuinely removed:
  * - 2026-09-17: removed dead EXECUTION_REASONING_RECOVERY_MARKER (38 -> 37)
  * - 2026-11-27: registered MODEL_STREAM_TIMEOUT_RECOVERY_MARKER (37 -> 38)
- * - 2026-12-05: removed 4 write-only unread markers (DIRECTORY_AUTHORIZATION_REFRESH_MARKER,
- *   PDF_LAYOUT_VERIFICATION_GUARD_MARKER, REPEAT_CALL_GUARD_MARKER, SKILL_TRUNCATION_MARKER; 38 -> 34)
+ * - 2026-12-05: removed 2 genuinely unread write-only markers (DIRECTORY_AUTHORIZATION_REFRESH_MARKER,
+ *   SKILL_TRUNCATION_MARKER; 38 -> 36; kept compaction-consumed guard prefixes intact)
  */
-export const CONTROL_MARKER_COUNT_BASELINE = 34
+export const CONTROL_MARKER_COUNT_BASELINE = 36
 
 export const CONTROL_MARKER_NAMES = Object.freeze(CONTROL_MARKER_REGISTRY.map((entry) => entry.name))
 
