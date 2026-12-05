@@ -1,6 +1,6 @@
-# 2026-11-27 / 2026-12-05 硬化与全仓双跑冻证回执（16/16 门禁 + 连续两次 1,226 文件全量 10,251/10,251 零重试通过）
+# 2026-11-27 / 2026-12-05 硬化与全仓双跑冻证回执（16/16 门禁 + 连续两次 1,227 文件全量 10,259/10,259 零重试通过 + 46/46 真实模型复测全绿）
 
-本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `8c68a5d`（在 `e91fd20` 基础上新增 9 笔源码/测试提交：`f72dbe0` 明确 `desktop-project-path-repair` v2 规范边界、`b78e7f9` 重产物轮次 7 工具精简底盘、`4359b5f` 已删除临时草稿目录子文件后验核验修复 + 循环 9 个微文件合并、`2001f7a` 零依赖本地优先 VS Code 扩展、`4208ff7` 恢复压缩消费的 2 个控制 marker（基线 36）、`35a4fca` 修复多文件重构健康长推理早停误杀并放宽安全硬顶至 `96k`、`dc3c4be` 50 文件按批隔离临时根 + 失败文件名诊断 + `taskVerificationRepair.test.js` 工作区隔离、`435ab0c` & `8c68a5d` 将 201 项静态依赖迁出 `s.d` 依赖袋使依赖袋由 `243 → 41`（`-83.1%`）且 `server/services/loop/` 净减 `-932` 非空行；验证时源码与文档工作树均零脏文件 `uncommittedSourceEntriesAtVerification = 0`、`uncommittedDocsEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及**连续两遍完整 1,226 文件全仓测试套件（合计 2,452 次文件执行 / 20,502 次用例）**前后的 SHA-256 冻结清单与实测回执。
+本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `45bf928`（在 `981ca8d` 基础上新增 5 笔源码/测试/评测提交：`9931578` 合并 17 个循环微模块并将 22 项静态依赖迁出 `s.d` 使依赖袋由 `41 → 19`（较最初 `243` 净降 `-92.2%`）；`26b127b` 新增 `runtimePhaseSurface.js` + `types/loop-phase-surface.ts` + 2 个负向 TS 夹具，为全部 14 个循环阶段强制施加只读依赖端口（每阶段 0–6 键）与可写状态表面检查，正式关闭 **`DEBT-COUPLING-001`**（开放债务 `11 → 10`）；`95f6b31` 扩建 8 任务困难工程套件 `evals/hard-engineering-suite-v2.json`（保留 v1 指纹不动）；`4759ae5` 归档思考早停修复与相位表面启用后 **46/46（100%）** 双厂商真实模型评测回执；`45bf928` 将 `visionFeedback` 迁回 `heuristics/constants.js` 保持 `artifactGen` 边界纯净并在 `protocolTypecheck.test.js` 锁定 `20` 个负向夹具；验证时源码与文档工作树均零脏文件 `uncommittedSourceEntriesAtVerification = 0`、`uncommittedDocsEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及**连续两遍完整 1,227 文件全仓测试套件（合计 2,454 次文件执行 / 20,518 次用例）**前后的 SHA-256 冻结清单与实测回执。
 
 ## 运行环境与工具链说明
 
@@ -11,32 +11,37 @@
 ## 冻结源码快照
 
 - 清单文件：[frozen-source.json](frozen-source.json)
-- 覆盖范围：`server/`、`src/`、`shared/`、`scripts/`、`evals/`、`tests/`、`bin/`、`desktop/`、`sdk/`、`extensions/` 及根级 `.nvmrc`、`package.json`、`package-lock.json`、`tsconfig*.json`、`vite.config.js`、`eslint.config.js`（排除 `docs/`、`output/`、`dist/`、`server-data/`、`node_modules/`）
-- 文件总数：**3,474**
-- 运行前汇总 SHA-256：`c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be`
-- 运行后汇总 SHA-256：`c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be`
+- 覆盖范围：`server/`、`src/`、`shared/`、`scripts/`、`evals/`、`tests/`、`types/`、`bin/`、`desktop/`、`sdk/`、`extensions/` 及根级 `.nvmrc`、`package.json`、`package-lock.json`、`tsconfig*.json`、`vite.config.js`、`eslint.config.js`（排除 `docs/`、`output/`、`dist/`、`server-data/`、`node_modules/`）
+- 文件总数：**3,523**
+- 运行前汇总 SHA-256：`2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8`
+- 运行后汇总 SHA-256：`2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8`
 - 运行期间零修改：`hashesUnchanged = true`（`changedDuringRun = []`）
 
 ## 全部 16 项门禁与连续双跑全仓测试实测结果（16 / 16 EXIT 0）
 
 | 门禁 / 套件 | 结果 | 耗时 |
 |---|---|---|
-| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 71.0s |
-| `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.4s |
-| `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 2.6s |
-| `npm run licenses`（407 生产包许可核验） | **PASS**（exit 0） | 0.7s |
-| `npm run deps:check` | **PASS**（exit 0，**`required=41 declared=41`**） | 0.9s |
-| `npm run typecheck` | **PASS**（exit 0，18/18 负向夹具拒绝） | 7.4s |
-| `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.1s |
-| `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 0.8s |
-| `npm run i18n:check` | **PASS**（exit 0，**23 / 23**） | 0.9s |
-| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 23.4s |
+| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 83.5s |
+| `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.6s |
+| `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 4.2s |
+| `npm run licenses`（407 生产包许可核验） | **PASS**（exit 0） | 0.8s |
+| `npm run deps:check` | **PASS**（exit 0，**`required=19 declared=19`** + 14 相位 AST 端口校验） | 1.3s |
+| `npm run typecheck` | **PASS**（exit 0，**20/20** 负向夹具拒绝 + `runtimePhaseSurface.js` strict checkJs） | 8.7s |
+| `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.4s |
+| `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 1.3s |
+| `npm run i18n:check` | **PASS**（exit 0，**23 / 23**） | 1.0s |
+| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 17.8s |
 | `npm run benchmark:search`（`DEBT-SEARCH-001` 10 万消息基准） | **PASS**（exit 0） | 1.8s |
-| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 11.1s |
-| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 155.0s |
-| `npm run build` | **PASS**（exit 0） | 5.9s |
-| **全仓回归 Run 1 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,226 / 1,226 文件，10,251 / 10,251 用例，0 失败，0 原生重试**） | 1684.4s |
-| **全仓回归 Run 2 `node scripts/run-tests.js`（同哈希连续复跑）** | **PASS**（exit 0，**1,226 / 1,226 文件，10,251 / 10,251 用例，0 失败，0 原生重试**） | 1665.8s |
+| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 13.7s |
+| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 164.7s |
+| `npm run build` | **PASS**（exit 0） | 6.2s |
+| **全仓回归 Run 1 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,227 / 1,227 文件，10,259 / 10,259 用例，0 失败，0 原生重试**） | 1820.1s |
+| **全仓回归 Run 2 `node scripts/run-tests.js`（同哈希连续复跑）** | **PASS**（exit 0，**1,227 / 1,227 文件，10,259 / 10,259 用例，0 失败，0 原生重试**） | 1835.5s |
+
+## 2026-12-05 `DEBT-COUPLING-001` 正式关闭、循环收口与 46/46 双厂商复测（`9931578`..`45bf928`）
+
+16. **关闭 `DEBT-COUPLING-001`（全 14 相位检查端口与可写表面）与循环再减负（`9931578` / `26b127b` / `45bf928`）**：再合并 17 个循环微模块（`server/services/loop/` 累计从 105 → **80 文件**，含新增 `runtimePhaseSurface.js`），再迁出 22 项静态工具/常量导入使共享 `s.d` 依赖袋降至 **`19` 项**（较最初 243 净降 **`-92.2%`**）；新增 `server/services/loop/runtimePhaseSurface.js`（`// @ts-check` 纳入 `tsconfig.protocol-pilot.json` + `types/loop-phase-surface.ts` + 2 个新增负向 TS 夹具 `phase-port-key.ts` / `phase-surface-name.ts`，总计 20 项负向夹具）与 `scripts/generate-loop-dependency-manifest.mjs#validatePhaseDependencyPorts`，让 `runtime.js` 全部 14 个阶段（含 `finalizeRuntime`）在生产路径强制经由 `surfaceForPhase` 获取每阶段 0–6 键只读依赖端口与受控可写状态代理，未声明读取或跨阶段越界写入均 fail-closed 抛出 `LOOP_RUNTIME_CONTRACT_VIOLATION`；配套独立阶段单测 `tests/loopPhaseSurfaces.test.js`，正式关闭 `DEBT-COUPLING-001`（开放债务 **11 → 10**）。
+17. **思考早停修复与相位隔离后 46/46 真实模型全绿确认 + 8 任务困难套件 v2（`95f6b31` / `4759ae5`）**：新建 8 任务零路径提示、带隐藏对抗校验器的 `evals/hard-engineering-suite-v2.json`（保留 v1 4 任务指纹 `d45fbfe0…4ed1b` 零修改，新增 `hard-stream-frame-parser`、`hard-config-precedence-redaction`、`hard-event-bus-out-of-order-retry`、`hard-storage-migration-tx`）。在提交 `95f6b31` 上实跑 **46 / 46（100.0%）** 全部通过、**0 / 1,006** 工具失败、**0 / 644** Wire 漂移、**0 / 46** 假完成、**0** 次 `REASONING_RUNAWAY` 误杀、**0** 次 `LOOP_RUNTIME_CONTRACT_VIOLATION`：详见 [live-eval-2026-12-05-post-runaway-fix/README.md](../live-eval-2026-12-05-post-runaway-fix/README.md) · [summary.json](../live-eval-2026-12-05-post-runaway-fix/summary.json)。
 
 ## 2026-12-05 可复现全绿、早停校准、循环净减千行、重产物瘦身与 VS Code 扩展（`f72dbe0`..`8c68a5d`）
 
@@ -84,9 +89,8 @@
 - **困难工程套件 `repeat=2` 复测（假阴性修复前后对比）**：
   - 2026-12-05 修复后复测：[live-eval-2026-12-05-hard-repeat2/README.md](../live-eval-2026-12-05-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-05-hard-repeat2/summary.json)（DeepSeek Flash，提交 `2001f7a`：`hard-git-regression-bisect` **2/2 PASS**，**0/8** `post_mutation_verification_missing` 假阴性，总体 **6/8** 通过、`4/4` anyPassed、`pass@2 = 1.000`、**0/229** 工具失败、**0** 假完成、**0/136** Wire 漂移、KV 缓存命中 **86.70%**；其余 2 次非通过为外部上游退化早停 `REASONING_RUNAWAY` 与连接中断 `MODEL_REQUEST_OUTCOME_UNKNOWN`）。
   - 2026-12-04 修复前复测：[live-eval-2026-12-04-hard-repeat2/README.md](../live-eval-2026-12-04-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-04-hard-repeat2/summary.json)（7/8 通过，KV 缓存命中 89.06%，平均首字 887 ms，1/8 假阴性已于 12-05 闭环）。
-- **主套件 `starter-suite-v2` 规范澄清后复测说明**：澄清 `desktop-project-path-repair` 后在 2026-12-05 启动重跑时，前 4 项正常执行（`starter-counter-repair` 2/2、`starter-config-hardening` 2/2、`starter-report-repair` 1/2、`desktop-multi-file-repair` 1/2），随后本机 DeepSeek API Key 返回 HTTP 401 `AUTHENTICATION_ERROR` 中止；待更换有效 Key 后补跑完整 `starter-suite-v2 --repeat 2`。
-- **多厂商真实模型 v2 基线**：详见 [live-eval-2026-12-02-v2/README.md](../live-eval-2026-12-02-v2/README.md) 与 [summary.json](../live-eval-2026-12-02-v2/summary.json)（6 组 / 43 轮 / 3 厂商：DeepSeek Flash + Kimi K3.1 Pro + Qwen4 Max，总计 **42/43 = 97.7%** 通过、`0/482` 工具失败、`0/338` Wire 漂移；全部五批合计 **87/93** 次真实模型实测、**0 次工具失败**、**0 次 Wire 漂移**）。
-- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`e91fd20` + 本轮 `f72dbe0`、`b78e7f9`、`4359b5f`、`2001f7a`、`4208ff7`、`a5e29cf`、`35a4fca`、`dc3c4be`、`435ab0c`、`8c68a5d` + 本回执文档提交）。
-- **开放债务**：[docs/DEBT.md](../../DEBT.md) 剩余 **11** 项开放债务（含 `DEBT-ACCEPT-001` P1 与 Windows 代码签名 `RELEASE-001/002`，透明保留不虚标关闭）。
+- **思考早停修复 + 相位表面启用后全套真实模型复测（最新，46/46 = 100%）**：详见 [live-eval-2026-12-05-post-runaway-fix/README.md](../live-eval-2026-12-05-post-runaway-fix/README.md) · [summary.json](../live-eval-2026-12-05-post-runaway-fix/summary.json)（提交 `95f6b31`，含 `35a4fca` + `26b127b`：`hard-engineering-suite.json --repeat 2` 双厂商 `group/deepseek` **8/8** + `auto/minimax-m4` **8/8** = **16/16**，`pass@1 = 1.000`；8 任务 `hard-engineering-suite-v2.json` `auto/minimax-m4` **8/8**；澄清后 `starter-suite-v2.json --repeat 2` `group/deepseek` **22/22（11/11 strict，`desktop-project-path-repair` 2/2 PASS）**；合计 **46/46 PASS**、**0/1,006** 工具失败、**0/644** Wire 漂移、**0** 假完成、**0** `REASONING_RUNAWAY`、**0** 相位表面违约）。
+- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`981ca8d` + 本轮 `9931578`、`26b127b`、`95f6b31`、`4759ae5`、`45bf928` + 本回执文档提交）。
+- **开放债务**：[docs/DEBT.md](../../DEBT.md) 剩余 **10** 项开放债务（`DEBT-COUPLING-001` 已关闭；仍透明保留 `DEBT-ACCEPT-001` P1、`DEBT-NET-002` 任意代码 OS 断网沙箱与依赖发布者正式证书密钥的 Windows 代码签名 `DEBT-RELEASE-001/002`）。
 
 完整机器可读回执见 [verification.json](verification.json)。

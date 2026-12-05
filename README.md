@@ -45,7 +45,7 @@ Windows 安装包与自动更新元数据见 [GitHub Releases](https://github.co
 
 ### Agent 工作台与执行内核
 - 多模型流式 SSE 输出 · 工具调用循环 · `[[choice:...]]` 结构化选项与内联澄清交互 · `@mention` 文件/符号引用
-- 写后真实核验闭环：先读后改守卫（`FILE_READ_REQUIRED`）、`light` 模式落盘 SHA-256 / Git / 有界文件系统变更核验（支持已删除临时草稿目录子文件对账，零假完成与零误伤假阴性）、本地读证据门禁与终局断言对账
+- 写后真实核验闭环与相位隔离内核：14 阶段循环经由 TypeScript/AST/运行态三重检查的只读依赖端口（每阶段 0–6 键，`s.d` 243 → 19）与可写状态表面执行（`runtimePhaseSurface.js`），搭配先读后改守卫（`FILE_READ_REQUIRED`）、`light` 模式落盘 SHA-256 / Git / 有界文件系统变更核验（支持已删除临时草稿目录子文件对账，零假完成与零误伤假阴性）、本地读证据门禁与终局断言对账
 - 稳定性与传输硬化：默认纯会话 3 工具极简底盘（`1,381 B`）与重产物创作 7 工具精简底盘（PPT wire `-51.5%`，按需 `search_tools` 增量恢复）、流式退化思考循环早停、线缆 Schema 预算投影（保留 `additionalProperties` / `pattern`，按需展开修复分支）与出站 HTTP DNS 钉扎（兼容环境代理纵深防御）
 - 上下文微压缩与结构化状态延续：自动折叠过期文件读与重复命令、`0.75` 水位无损优先压缩，摘要显式区分修改/已读文件并保留失败诊断、`manage_todos` 清单与未闭环验证债
 - 12 + N 种内置技能（PPT 大师 / 网页生成 / 调研 / 翻译 / 代码审查 / 项目规划 …），支持受信任项目的 `.claude/CLAUDE.md` 与 `.claude/.gugo/rules/*.md` 规则发现及缓存友好的 Turn-0 `# Project Snapshot`

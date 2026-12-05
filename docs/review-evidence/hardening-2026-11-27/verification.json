@@ -1,6 +1,6 @@
 {
   "kind": "hardening-2026-11-27-frozen-snapshot",
-  "generatedAt": "2026-12-05T12:53:14.167Z",
+  "generatedAt": "2026-12-05T17:56:26.234Z",
   "runtime": {
     "nodeVersion": "v22.20.0",
     "nodeModuleAbi": 127,
@@ -18,7 +18,7 @@
   },
   "baseline": {
     "branch": "feat/loop-light-policy-optimization",
-    "headCommit": "8c68a5db6f0ce99bd169b7147e4e48d2f6f4949f",
+    "headCommit": "45bf928dc9283f28b3835e35523b34c09a1d14c2",
     "codeCommitted": true,
     "uncommittedSourceEntriesAtVerification": 0,
     "uncommittedDocsEntriesAtVerification": 0,
@@ -27,12 +27,12 @@
   },
   "frozenSource": {
     "manifest": "frozen-source.json",
-    "fileCount": 3474,
-    "aggregateSha256Before": "c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be",
-    "aggregateSha256After": "c10daf11743ac17f77d365c4656b5c2e61033924a0232872c166c082f6b5f0be",
+    "fileCount": 3523,
+    "aggregateSha256Before": "2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8",
+    "aggregateSha256After": "2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8",
     "hashesUnchanged": true,
     "changedDuringRun": [],
-    "scope": "server/, src/, shared/, scripts/, evals/, tests/, bin/, desktop/, sdk/, extensions/ plus root .nvmrc/package/tsconfig/vite/eslint configs; excludes docs/, output/, dist/, server-data/, node_modules/"
+    "scope": "server/, src/, shared/, scripts/, evals/, tests/, types/, bin/, desktop/, sdk/, extensions/ plus root .nvmrc/package/tsconfig/vite/eslint configs; excludes docs/, output/, dist/, server-data/, node_modules/"
   },
   "suites": {
     "fullSerialAllTestFiles": {
@@ -40,19 +40,19 @@
       "consecutiveFullRuns": 2,
       "windowsDefaultBatchSize": 50,
       "perBatchIsolatedTempRoots": true,
-      "testFiles": 1226,
-      "passedTests": 10251,
+      "testFiles": 1227,
+      "passedTests": 10259,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 1684433,
+      "durationMs": 1820065,
       "windowsIsolatedConcurrencyDefault": 1,
       "nativeCrashRetriesObserved": 0,
       "repeatRun": {
-        "testFiles": 1226,
-        "passedTests": 10251,
+        "testFiles": 1227,
+        "passedTests": 10259,
         "failedTests": 0,
         "exitCode": 0,
-        "durationMs": 1665846,
+        "durationMs": 1835499,
         "nativeCrashRetriesObserved": 0
       }
     },
@@ -60,7 +60,7 @@
       "passedTests": 71,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 155038,
+      "durationMs": 164660,
       "realProvider": false,
       "networkGuardActiveInEveryWorker": true,
       "blockedNetworkAttempts": 0
@@ -79,71 +79,71 @@
     {
       "name": "lint",
       "exitCode": 0,
-      "durationMs": 70985
+      "durationMs": 83456
     },
     {
       "name": "audit:functions",
       "exitCode": 0,
-      "durationMs": 3441
+      "durationMs": 3616
     },
     {
       "name": "audit:prod",
       "exitCode": 0,
-      "durationMs": 2626
+      "durationMs": 4155
     },
     {
       "name": "licenses",
       "exitCode": 0,
-      "durationMs": 703
+      "durationMs": 819
     },
     {
       "name": "deps:check",
       "exitCode": 0,
-      "durationMs": 945
+      "durationMs": 1333
     },
     {
       "name": "typecheck",
       "exitCode": 0,
-      "durationMs": 7437
+      "durationMs": 8675
     },
     {
       "name": "debt:check",
       "exitCode": 0,
-      "durationMs": 2122,
+      "durationMs": 2418,
       "pass": 13,
       "fail": 0
     },
     {
       "name": "i18n:keys",
       "exitCode": 0,
-      "durationMs": 818
+      "durationMs": 1332
     },
     {
       "name": "i18n:check",
       "exitCode": 0,
-      "durationMs": 930,
+      "durationMs": 1013,
       "pass": 23,
       "fail": 0
     },
     {
       "name": "benchmark:checkpoint",
       "exitCode": 0,
-      "durationMs": 23350
+      "durationMs": 17845
     },
     {
       "name": "benchmark:search",
       "exitCode": 0,
-      "durationMs": 1790
+      "durationMs": 1757
     },
     {
       "name": "eval:docs",
       "exitCode": 0,
-      "durationMs": 11084
+      "durationMs": 13653
     },
     {
       "name": "eval:offline",
       "exitCode": 0,
-      "durationMs": 155038,
+      "durationMs": 164660,
       "testFiles": 1,
       "pass": 71,
       "fail": 0
@@ -151,22 +151,22 @@
     {
       "name": "build",
       "exitCode": 0,
-      "durationMs": 5946
+      "durationMs": 6186
     },
     {
       "name": "full-test-suite",
       "exitCode": 0,
-      "durationMs": 1684433,
-      "testFiles": 1226,
-      "pass": 10251,
+      "durationMs": 1820065,
+      "testFiles": 1227,
+      "pass": 10259,
       "fail": 0
     },
     {
       "name": "full-test-suite-repeat",
       "exitCode": 0,
-      "durationMs": 1665846,
-      "testFiles": 1226,
-      "pass": 10251,
+      "durationMs": 1835499,
+      "testFiles": 1227,
+      "pass": 10259,
       "fail": 0
     }
   ],
@@ -181,10 +181,11 @@
   },
   "liveProviderStatus": {
     "latestV2MultiVendorSummary": "../live-eval-2026-12-02-v2/summary.json",
-    "starterSuiteV2Repeat2Summary": "../live-eval-2026-12-04-v2-repeat2/summary.json",
+    "postRunawayFixAndPhaseSurfaceSummary": "../live-eval-2026-12-05-post-runaway-fix/summary.json",
+    "starterSuiteV2Repeat2Summary": "../live-eval-2026-12-05-post-runaway-fix/summary.json",
     "starterSuiteV2LiveBaselineMeasured": true,
     "starterSuiteV2DeepSeekFlash": "10/11 strict (90.9%), 10/11 behavior (90.9%), 0 doc-wording-only failures, 81.6% KV cache hit, 0/143 tool failures, 0 wire drift",
-    "starterSuiteV2Repeat2DeepSeekFlash": "10/11 strict 2/2 (20/22 runs, pass@1=0.909, pass@2=0.909, 0 doc-wording-only failures, 82.0% KV cache hit, 0/279 tool failures, 0/228 wire drift)",
+    "starterSuiteV2Repeat2PostClarification": "2026-12-05 on 95f6b31 (magpie/group/deepseek): 11/11 strict (22/22 runs = 100%, desktop-project-path-repair 2/2 PASS, pass@1=1.000, pass@2=1.000, 0/277 tool failures, 0/224 wire drift, 0 false completions, 86.89% KV cache hit)",
     "crossModelV2Repeat2Matrix": {
       "deepseekFlash": "4/4 strict (8/8 runs, 100%, 82.1% cache hit)",
       "kimiK31Pro": "4/4 strict (8/8 runs, 100%)",
@@ -194,12 +195,13 @@
       "deepseekFlash": "4/4 (plan, acceptEdits, normal write-deny, normal shell-deny)",
       "qwen4Max": "4/4 (plan, acceptEdits, normal write-deny, normal shell-deny)"
     },
-    "totalLiveExecutions": 93,
-    "passedLiveExecutions": 87,
+    "totalLiveExecutions": 139,
+    "passedLiveExecutions": 133,
     "totalLiveToolFailures": 0,
     "totalLiveWireDrift": 0,
     "hardEngineeringSuiteV1Summary": "../live-eval-2026-12-03-hard/summary.json",
-    "hardEngineeringSuiteRepeat2Summary": "../live-eval-2026-12-05-hard-repeat2/summary.json",
+    "hardEngineeringSuiteRepeat2Summary": "../live-eval-2026-12-05-post-runaway-fix/summary.json",
+    "hardEngineeringSuiteV2Summary": "../live-eval-2026-12-05-post-runaway-fix/summary.json",
     "hardEngineeringSuiteV1Matrix": {
       "datasetFingerprint": "d45fbfe0323f2058a6c06f071896714a259a13b167381e2ac91b3c71de74ed1b",
       "deepseekFlash": "4/4 (100%, 88.82% cache hit, 0/131 tool failures, 0 false completions)",
@@ -207,18 +209,20 @@
       "kimiK31Pro": "4/4 (100%, 0/106 tool failures, 0 false completions)",
       "totalHardRuns": "12/12 (100%, 0/333 tool failures, 0 wire drift)"
     },
-    "hardEngineeringSuiteRepeat2DeepSeekFlash": "2026-12-05 post-fix repeat=2 on 2001f7a: hard-git-regression-bisect 2/2 PASS (85s/82s), 0/8 post_mutation_verification_missing false negatives, 6/8 runs PASS (4/4 anyPassed, pass@2=1.0, 0/229 tool failures, 0 false completions, 0 wire drift; 2 upstream interruptions: 1 REASONING_RUNAWAY + 1 MODEL_REQUEST_OUTCOME_UNKNOWN). Prior 2026-12-04 run: 7/8 PASS (89.06% cache hit, 887ms TTFT)."
+    "hardEngineeringSuiteRepeat2PostRunawayFix": "2026-12-05 on 95f6b31 (post-35a4fca runaway fix + DEBT-COUPLING-001 phase surfaces): magpie/group/deepseek 8/8 PASS (4/4 strict, pass@1=1.000, pass@2=1.000, 0/289 tool failures, 0/184 wire drift, 89.81% cache hit, 0 REASONING_RUNAWAY) + magpie/auto/minimax-m4 8/8 PASS (4/4 strict, pass@1=1.000, pass@2=1.000, 0/239 tool failures, 0/123 wire drift, 88.89% cache hit); combined 16/16 (100%).",
+    "hardEngineeringSuiteV2EightTasks": "2026-12-05 on 95f6b31 (magpie/auto/minimax-m4): 8/8 PASS (100%, pass@1=1.000, 0/201 tool failures, 0/113 wire drift, 0 false completions, 89.64% cache hit) across all 4 v1 tasks plus 4 new zero-hint multi-file tasks with hidden adversarial verifiers (hard-stream-frame-parser, hard-config-precedence-redaction, hard-event-bus-out-of-order-retry, hard-storage-migration-tx)."
   },
   "changesVerifiedInThisBatch": [
     "Upgrade 7 (Compact Default & Artifact Tool Floors): reduced conversational turn floor from 9 tools / 6,201 B down to 3 tools / 1,381 B (-77.7%) and artifact-only deck turns (Create a PowerPoint about Q3) from 14 tools / 20,689 B down to 7 focused tools / 13,977 B canonical / 10,033 B wire (-51.5%), keeping search_tools recovery and light-mode KV cache stability (chatToolSelection.js)",
     "Upgrade 8 (6/6 Plugin Types Runtime Activation & Signed Remote Registry): unlocked declarative zero-JS-execution runtime enable/reload/disable/rollback/restore for ppt-theme, prompt-template, asset-pack, agent-template, and skill-bundle alongside sandboxed transformer (runtimePluginResourceActivation.js, runtimePluginControlService.js, runtimePluginRestoreService.js), plus HTTPS-only DNS-pinned Ed25519-signed remote plugin registry with SHA-256 bundle verification and transactional install (remotePluginRegistry.js, remotePluginRegistryService.js, remotePluginRegistryRoutes.js)",
     "Upgrade 9 (OS-Level Shell Isolation Profile & Kernel Limits): enforced Windows Job Object ActiveProcessLimit, JobMemoryLimit, DieOnUnhandledException, and JobObjectBasicUIRestrictions by default on bash_exec (windowsTreeKillNativeSource.js, windowsTreeKillWorkerSource.js, windowsTreeKillRuntime.js, processGroup.js), added SHELL_SANDBOX_MODE=auto|os, POSIX ulimit containment, and automatic Docker /workspace:ro mounts for read-only commands (shellIsolationProfile.js, shellDockerSandbox.js, fsShellExecution.js, bashGuard.js, runtimeCapabilities.js)",
-    "Upgrade 10 (Zero False-Negative Deleted-Scratch Verification & Real Loop Subtraction): cleared descendants of deleted directories and post-write deleted ephemeral scratch files while preserving strict fail-closed rejection on missing deliverables/required targets (mutationClassification.js, mutationVerification.js, runtime-createOutcomeRecorder.js, lightMutationDiskVerifier.js, postMutationDeletedScratch.test.js); consolidated 9 micro-files in server/services/loop/ (105 -> 96 files), eliminated 2 genuinely unread write-only control markers (CONTROL_MARKER_COUNT_BASELINE 38 -> 36 while preserving compaction-consumed guard prefixes), and decoupled 201 pure static imports out of the shared s.d dependency bag (243 -> 41 entries, -83.1%, delivering a net -933 non-empty / -1,022 total line reduction in server/services/loop/ from 21,517 -> 20,584 non-empty lines)",
+    "Upgrade 10 (Zero False-Negative Deleted-Scratch Verification & Real Loop Subtraction): cleared descendants of deleted directories and post-write deleted ephemeral scratch files while preserving strict fail-closed rejection on missing deliverables/required targets (mutationClassification.js, mutationVerification.js, runtime-createOutcomeRecorder.js, lightMutationDiskVerifier.js, postMutationDeletedScratch.test.js); consolidated 9 micro-files in server/services/loop/ (105 -> 96 files), eliminated 2 genuinely unread write-only control markers (CONTROL_MARKER_COUNT_BASELINE 38 -> 36 while preserving compaction-consumed guard prefixes), and decoupled 201 pure static imports out of the shared s.d dependency bag (243 -> 41 entries, -83.1%)",
     "Upgrade 11 (Eval Spec Precision & Local-First VS Code Extension): clarified in-root absolute target acceptance in evals/starter-suite-v2.json, evals/cross-model-repeat-slice-v2.json, and evals/fixtures/project-path-repair/README.md (keeping v1 untouched); built zero-dependency local-first VS Code extension under extensions/gugo-vscode/ with strict CSP-nonce SSE chat sidebar, editor context commands, workspace root forwarding, and automated HTTP+SSE E2E tests (tests/vscodeExtension.test.js)",
-    "Upgrade 12 (Reproducible Test Harness Isolation & Runaway Detector Calibration): halved Windows default batch size (100 -> 50) with per-batch isolated temp roots cleaned between batches, expanded TAP failure summaries (up to 10 failures + failedFiles extraction), isolated WORKSPACE_ROOT + closeDb() in taskVerificationRepair.test.js, and proved 2 consecutive back-to-back 1,226-file full runs exit 0 on identical frozen source; fixed reasoningLoopDetector.js false aborts on healthy multi-file code design (sentence splitting preserves file paths, repeated_clause requires entropy drop <=0.72 or coverage >=0.22; replayed 14,809 live deltas / 59,406 chars from hard-cross-module-api-refactor Run 2 with 0 false hits) and raised the high-entropy safety ceiling in turnEngineHost.js from 64k -> 96k chars"
+    "Upgrade 12 (Reproducible Test Harness Isolation & Runaway Detector Calibration): halved Windows default batch size (100 -> 50) with per-batch isolated temp roots cleaned between batches, expanded TAP failure summaries (up to 10 failures + failedFiles extraction), isolated WORKSPACE_ROOT + closeDb() in taskVerificationRepair.test.js, and fixed reasoningLoopDetector.js false aborts on healthy multi-file code design (sentence splitting preserves file paths, repeated_clause requires entropy drop <=0.72 or coverage >=0.22; raised high-entropy ceiling 64k -> 96k)",
+    "Upgrade 13 (DEBT-COUPLING-001 Closure & Further Loop Consolidation): consolidated 17 more loop micro-modules (96 -> 80 files total including runtimePhaseSurface.js) and decoupled 22 more static symbols out of s.d (41 -> 19, -92.2% from original 243); implemented TypeScript-checked (tsconfig.protocol-pilot.json + types/loop-phase-surface.ts + 2 new negative TS fixtures, 20 total), AST-checked (npm run deps:check validatePhaseDependencyPorts), and runtime-enforced fail-closed phase dependency ports (0-6 keys per phase) and writable-state surfaces across all 14 loop phases including finalizeRuntime (runtimePhaseSurface.js, runtime.js, tests/loopPhaseSurfaces.test.js), closing DEBT-COUPLING-001 (open canonical debts 11 -> 10)",
+    "Upgrade 14 (Post-Fix Multi-Vendor Live Confirmation & 8-Task Hard Suite v2): added evals/hard-engineering-suite-v2.json (8 tasks = 4 untouched v1 tasks + 4 new zero-hint multi-file tasks with hidden adversarial verifiers) and confirmed 46/46 (100.0%) live passes on 95f6b31 across 2 model families (hard v1 repeat=2 deepseek 8/8 + minimax-m4 8/8 = 16/16, hard v2 8/8 minimax-m4, starter v2 repeat=2 deepseek 22/22 = 11/11), 0/1,006 tool failures, 0/644 wire drift, 0 false completions, 0 REASONING_RUNAWAY aborts, and 0 phase-surface contract violations"
   ],
   "limits": [
-    "11 open canonical debts remain transparently tracked in docs/DEBT.md (including DEBT-ACCEPT-001 P1 and Windows code signing RELEASE-001/002).",
-    "Starter-suite-v2 live re-run after clarifying desktop-project-path-repair stopped midway when the local DeepSeek API key returned HTTP 401 AUTHENTICATION_ERROR (4 tasks ran prior to 401: starter-counter-repair 2/2, starter-config-hardening 2/2, starter-report-repair 1/2, desktop-multi-file-repair 1/2); re-run full starter-suite-v2 repeat=2 once a fresh provider key is configured."
+    "10 open canonical debts remain transparently tracked in docs/DEBT.md (DEBT-COUPLING-001 closed; remaining open debts include DEBT-ACCEPT-001 P1, DEBT-NET-002 OS air-gap sandbox for arbitrary code, and publisher-credential-gated Windows Authenticode signing DEBT-RELEASE-001/002)."
   ]
 }

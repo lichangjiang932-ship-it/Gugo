@@ -27,7 +27,9 @@ sandbox for arbitrary scripts or trusted third-party processes.
 ## Highlights
 
 - Server-owned chat turns with streaming, tool calls, approval gates,
-  cancellation, checkpoints, recovery, and post-write disk/Git verification
+  cancellation, checkpoints, recovery, TypeScript/AST/runtime-checked phase dependency
+  ports & writable-state surfaces across all 14 loop phases (`runtimePhaseSurface.js`,
+  shared dependency bag reduced `243 -> 19`), and post-write disk/Git verification
 - OpenAI-compatible, Anthropic, Gemini, and local model endpoints via Settings,
   hot-reloaded `~/.gugo/settings.yaml`, or the first-party [`magpie-plugin/`](magpie-plugin/README.md)
 - Resilient coding tools & OS-contained shell: 3-tool conversational floor (`1,381 B`) and
