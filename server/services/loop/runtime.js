@@ -2,6 +2,7 @@ import path from 'node:path'
 import { getToolMetadata, filterCurrentDynamicToolSpecs, snapshotDynamicToolSpecRegistrations } from '../toolRegistry.js'
 import { goalToolContextForTurn } from '../goalPlanPrompt.js'
 import { writeToolAudit } from '../../utils/audit.js'
+import { observeToolCalls } from '../../utils/toolProgress.js'
 import { extractTextToolCalls, salvageBareJsonToolCall } from '../../utils/textToolCalls.js'
 import { createCheckpointBarrier } from './checkpoint.js'
 import { mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
@@ -111,6 +112,7 @@ const runtimeDependencies = {
   MAX_DELIVERABLE_SELECTION_RETRIES,
   MAX_ITERS,
   mergeCompactionRecovery,
+  observeToolCalls,
   PATCH_WRITE_TOOL_NAMES,
   path,
   salvageBareJsonToolCall,

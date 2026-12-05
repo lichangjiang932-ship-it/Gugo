@@ -7,7 +7,6 @@ import { getDynamicToolRegistrationId } from '../../utils/toolSchemaDynamicRegis
 import { getBoundRuntimeTool } from '../../core/runtimeCapabilityState.js'
 import { getBuiltinSpec, getToolMetadata } from '../../utils/toolSchemaCatalog.js'
 import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
-import { observeToolCalls } from '../../utils/toolProgress.js'
 import { PROJECT_SCOPE_TARGET, buildJobToolIdempotencyKey, normalizeMutationTarget, targetsMatch } from '../toolLoopHeuristics.js'
 
 export const MAX_AUTOMATIC_VERIFICATION_CALLS = 24
@@ -222,7 +221,7 @@ export async function scheduleMutationVerificationRecovery(s, {
   if (content) s.convo.push(modelAssistantHistoryMessage(content, s.iteration?.modelResult))
   s.convo.push({ role: 'system', content: '[POST-MUTATION VERIFICATION REQUIRED] [HOST POST-MUTATION READBACK] The host is checking the exact pending paths with authorized read-only tools. These are verification requests, not proof of success. Read failures, incomplete directory listings and format-validation failures remain pending; do not rerun generation scripts merely to verify an existing file. Pending readback request data: ' + JSON.stringify(plan.map(({ name, args }) => ({ name, args }))) })
   s.convo.push(buildAssistantToolCallsMessage(s.checkpointCalls, ''))
-  observeToolCalls(s.progressState, s.checkpointCalls)
+  s.d.observeToolCalls(s.progressState, s.checkpointCalls)
   // The planned calls and consumed recovery allowance are one durable fence.
   await s.persistTurn({ boundary: 'mutation-verification-scheduled' })
   if (steeringLeaseId) await s.steeringController.acknowledge(steeringLeaseId)

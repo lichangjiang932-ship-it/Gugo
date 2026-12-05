@@ -50,6 +50,7 @@ export const RUNTIME_DEPENDENCY_KINDS = Object.freeze({
   MAX_DELIVERABLE_SELECTION_RETRIES: 'number',
   MAX_ITERS: 'number',
   mergeCompactionRecovery: 'function',
+  observeToolCalls: 'function',
   PATCH_WRITE_TOOL_NAMES: 'set',
   path: 'object',
   salvageBareJsonToolCall: 'function',
