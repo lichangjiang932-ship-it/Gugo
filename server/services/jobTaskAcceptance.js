@@ -1,3 +1,5 @@
+import { normalizeRequirementVerdicts } from './semanticGoalAcceptance.js'
+
 const VERIFICATION_FAILURE = /(未通过|不通过|未能|没能|无法(?:完成|修复|运行|验证)|执行失败|构建失败|测试失败|验证失败|仍然?报错|没有(?:完成|修复|通过)|未完成|尚未(?:修复|完成)|仍(?:然)?存在阻塞|仍有错误|not\s+(?:complete|completed|fixed|passing|working)|tests?\s+failed|build\s+failed)/i
 const VERIFICATION_NEEDS_USER = /(需要(?:用户|你)(?:提供|补充|确认|选择|授权)|等待(?:用户|你)|缺少(?:凭据|授权|输入|信息)|needs?\s+(?:user|input|approval)|waiting\s+for\s+(?:user|approval))/i
 const VERIFICATION_BLOCKED = /(外部(?:服务|依赖).*?(?:不可用|阻塞)|权限不足|环境(?:不可用|缺失)|无法在当前环境|blocked\s+by|environment\s+(?:is\s+)?unavailable|missing\s+(?:dependency|credential|permission))/i
@@ -68,6 +70,7 @@ export function normalizeTaskAcceptance(value, fallback = {}) {
   const evidence = normalizeJobStringList(value.evidence)
   const reviewer = normalizeReviewer(value.reviewer || fallback.reviewer)
   const guard = normalizeReviewGuard(value.guard || fallback.guard)
+  const requirementVerdicts = normalizeRequirementVerdicts(value.requirementVerdicts)
   return {
     verdict,
     summary: cleanText(value.summary) || cleanText(fallback.summary) || (
@@ -78,6 +81,7 @@ export function normalizeTaskAcceptance(value, fallback = {}) {
     source: cleanText(value.source) || cleanText(fallback.source) || 'structured',
     ...(reviewer ? { reviewer } : {}),
     ...(guard ? { guard } : {}),
+    ...(requirementVerdicts.length > 0 ? { requirementVerdicts } : {}),
   }
 }
 

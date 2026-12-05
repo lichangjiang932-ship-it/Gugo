@@ -3,6 +3,11 @@ import { providersFromSettings, readSettings, resolveApiKey } from '../llm/llmCo
 import { ensureSafetySystemMessages } from './promptCompiler.js'
 import { evaluateTaskAcceptance, parseTaskEvaluation } from './jobWorkflow.js'
 import { evaluateTaskVerificationAcceptance } from './jobTaskAcceptance.js'
+import {
+  extractObjectiveRequirements,
+  reconcileSemanticReviewVerdict,
+  verifyRequirementEvidenceCoverage,
+} from './semanticGoalAcceptance.js'
 
 const MAX_REVIEW_TEXT_CHARS = 24_000
 const MAX_REVIEW_EVIDENCE_CHARS = 12_000
@@ -80,7 +85,16 @@ function blockedAcceptance(summary, issue, reviewer) {
   }, reviewer)
 }
 
-function buildReviewerMessages({ job, step, text, evidence, artifactIds, workerModel }) {
+function buildReviewerMessages({
+  job,
+  step,
+  text,
+  evidence,
+  artifactIds,
+  workerModel,
+  requirements = [],
+  coverageResult = null,
+}) {
   const acceptanceCriteria = Array.isArray(step?.input?.acceptance) ? step.input.acceptance : []
   const completedSteps = (Array.isArray(job?.steps) ? job.steps : [])
     .filter((candidate) => candidate?.id !== step?.id && candidate?.status === 'completed')
@@ -97,11 +111,11 @@ function buildReviewerMessages({ job, step, text, evidence, artifactIds, workerM
       role: 'system',
       content: [
         'You are an independent terminal task reviewer. You did not perform the work and must not trust the worker self-evaluation.',
-        'Judge only the supplied objective, acceptance criteria, completed-step facts, artifacts, and concrete verification evidence.',
-        'A worker claim is not evidence. Missing, ambiguous, or contradictory evidence cannot receive pass.',
+        'Judge only the supplied objective, structured requirements, acceptance criteria, completed-step facts, artifacts, and concrete verification evidence.',
+        'Evaluate every requirement ID in requirements individually. A worker claim is not evidence. Missing, ambiguous, or contradictory evidence cannot receive pass.',
         'Use fixable only when another bounded repair attempt can address the issue; use blocked for environment/external failures; use needs_user only for required user input or authorization.',
         'Return exactly one <task_evaluation> JSON marker and no other text.',
-        '<task_evaluation>{"verdict":"pass|fixable|blocked|needs_user","summary":"decision","issues":["issue"],"evidence":["specific evidence"]}</task_evaluation>',
+        '<task_evaluation>{"verdict":"pass|fixable|blocked|needs_user","summary":"decision","issues":["issue"],"evidence":["specific evidence"],"requirementVerdicts":[{"id":"R1","status":"satisfied|missing|contradicted|unverifiable","evidence":"grounded citation","reason":"concise justification"}]}</task_evaluation>',
       ].join(' '),
     },
     {
@@ -109,6 +123,8 @@ function buildReviewerMessages({ job, step, text, evidence, artifactIds, workerM
       content: JSON.stringify({
         objective: clean(job?.prompt, 8_000),
         acceptanceCriteria: acceptanceCriteria.slice(0, 50),
+        requirements,
+        hostEvidenceCoverage: coverageResult?.coverage || [],
         workerModel: clean(workerModel) || null,
         completedSteps,
         artifactIds: (Array.isArray(artifactIds) ? artifactIds : []).slice(0, 100),
@@ -186,6 +202,21 @@ export function createTaskReviewer({
       reviewerModel: effectiveReviewerModel,
       workerModel,
     })
+    const requirements = extractObjectiveRequirements(
+      input.job?.prompt,
+      input.step?.input?.acceptance,
+    )
+    const coverageResult = verifyRequirementEvidenceCoverage(requirements, {
+      evidence: input.evidence,
+      artifactIds: input.artifactIds,
+      verifiedLocalFiles: input.verifiedLocalFiles,
+      toolEvidence: input.toolEvidence,
+      taskVerification: input.taskVerification,
+      expectedScope: {
+        jobId: input.job?.id,
+        sessionId: input.job?.sessionId,
+      },
+    })
     try {
       const response = await runReviewerModel({
         job: input.job,
@@ -197,6 +228,8 @@ export function createTaskReviewer({
         messages: buildReviewerMessages({
           ...input,
           workerModel,
+          requirements,
+          coverageResult,
         }),
       })
       const acceptance = parseTaskEvaluation(String(response || ''))
@@ -207,7 +240,15 @@ export function createTaskReviewer({
           reviewer,
         )
       }
-      return withReviewer({ ...acceptance, source: 'independent_reviewer' }, reviewer)
+      const reconciled = reconcileSemanticReviewVerdict(
+        { ...acceptance, source: 'independent_reviewer' },
+        {
+          requirements,
+          coverageResult,
+          requireExplicitVerdicts: input.requireExplicitRequirementVerdicts === true,
+        },
+      )
+      return withReviewer(reconciled, reviewer)
     } catch (error) {
       if (error?.name === 'AbortError') throw error
       return blockedAcceptance(

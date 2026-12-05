@@ -1,4 +1,8 @@
 import { createHash } from 'node:crypto'
+import {
+  extractObjectiveRequirements,
+  verifyRequirementEvidenceCoverage,
+} from '../semanticGoalAcceptance.js'
 
 export const FINAL_ANSWER_EVIDENCE_REVIEW_MARKER = '[FINAL ANSWER EVIDENCE REVIEW REQUIRED]'
 
@@ -284,6 +288,28 @@ export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
         files: claimedFiles.slice(0, 6),
         detail: `The answer claims file modification (${claimedFiles.slice(0, 4).join(', ')}), but no file-write, artifact, or shell mutation succeeded in this turn.`,
       })
+    }
+  }
+
+  // Per-requirement semantic cross-check for explicit objective test/check or deliverable contradictions
+  // when the draft answer asserts completion without acknowledging failure.
+  if (snapshot.objective && !NEGATED_OR_HYPOTHETICAL_LINE_RE.test(plainText)) {
+    const reqs = extractObjectiveRequirements(snapshot.objective)
+    const relevantReqs = reqs.filter((r) => r.kind === 'test_check' || (r.kind === 'deliverable' && r.fileTargets.length > 0))
+    if (relevantReqs.length > 0 && execution.mutationExecutionObserved === true) {
+      const cov = verifyRequirementEvidenceCoverage(relevantReqs, {
+        artifactIds: snapshot.deliverables?.selectedArtifactIds,
+        verifiedLocalFiles: (snapshot.deliverables?.artifacts || []).map((a) => a?.id || ''),
+        toolEvidence,
+      })
+      const contradictedChecks = cov.coverage.filter((c) => c.kind === 'test_check' && c.status === 'contradicted')
+      if (contradictedChecks.length > 0 && violations.every((v) => v.code !== 'contradicted_test_pass_claim')) {
+        hardContradiction = true
+        violations.push({
+          code: 'semantic_objective_check_contradiction',
+          detail: contradictedChecks.map((c) => c.reason).join(' '),
+        })
+      }
     }
   }
 
