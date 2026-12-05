@@ -3,10 +3,10 @@ import {
 } from '../../toolRegistry.js'
 import {
   isCommandExecutionTool,
-} from './commandCapabilities.js'
+} from './htmlArtifactInput.js'
 import {
   isSuccessfulToolResult,
-} from './resultStatus.js'
+} from './capabilityChecks.js'
 import {
   ENVIRONMENT_PROBE_COMMAND,
   FAILURE_RECOVERY_THRESHOLD,
@@ -17,17 +17,13 @@ import {
   TOOL_AUTHORING_FAILURE_CODES,
 } from './constants.js'
 import {
+  hasInlinePythonMutation,
   inlinePythonCode,
   isLocalMutationCall,
   isMutationExecutionCall,
 } from './mutationClassification.js'
-import {
-  hasInlinePythonMutation,
-} from './pythonMutationAnalysis.js'
 
-export {
-  hasInlinePythonMutation,
-} from './pythonMutationAnalysis.js'
+export { hasInlinePythonMutation }
 
 export function restoreFailureRecovery(value = {}) {
   const attempts = Array.isArray(value?.attempts)

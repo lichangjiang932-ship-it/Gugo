@@ -1,7 +1,6 @@
 import { PROBE_SCRIPT_PATH } from './heuristics/constants.js'
 import { probePathsFromCall } from './heuristics/executionRecovery.js'
-import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
-import { hasInlinePythonMutation } from './heuristics/pythonMutationAnalysis.js'
+import { hasInlinePythonMutation, normalizeMutationTarget } from './heuristics/mutationClassification.js'
 
 /**
  * Whether a probe-named script this turn wrote can change files. A Python script

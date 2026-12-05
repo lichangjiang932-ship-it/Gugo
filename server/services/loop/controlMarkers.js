@@ -77,11 +77,6 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
     purpose: 'Requires the model to execute instead of answering a capability challenge with prose.',
   }),
   Object.freeze({
-    name: 'DIRECTORY_AUTHORIZATION_REFRESH_MARKER',
-    definedIn: 'server/services/loop/heuristics/constants.js',
-    purpose: 'Refreshes the directory-authorization tool specs after a verified grant.',
-  }),
-  Object.freeze({
     name: 'DIRECTORY_RESUME_GUARD_MARKER',
     definedIn: 'server/services/loop/heuristics/constants.js',
     purpose: 'Resumes a turn that was parked waiting for directory authorization, with a bounded retry budget.',
@@ -162,11 +157,6 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
     purpose: 'States how a PDF deliverable must be laid out and verified this turn.',
   }),
   Object.freeze({
-    name: 'PDF_LAYOUT_VERIFICATION_GUARD_MARKER',
-    definedIn: 'server/services/loop/heuristics/constants.js',
-    purpose: 'Requires PDF layout verification with a bounded retry budget before completion.',
-  }),
-  Object.freeze({
     name: 'POST_MUTATION_VERIFICATION_GUARD_MARKER',
     definedIn: 'server/services/loop/heuristics/constants.js',
     purpose: 'Requires the model to verify its own local mutation with a bounded retry budget.',
@@ -182,19 +172,9 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
     purpose: 'Carries the previous turn outcome status so a continuation does not restate it as a failure.',
   }),
   Object.freeze({
-    name: 'REPEAT_CALL_GUARD_MARKER',
-    definedIn: 'server/services/loop/heuristics/constants.js',
-    purpose: 'Stops the model from re-issuing an identical tool call that already returned.',
-  }),
-  Object.freeze({
     name: 'RUNTIME_CAPABILITIES_MARKER',
     definedIn: 'server/services/runtimeCapabilities.js',
     purpose: 'Publishes the runtime capability block that may be replaced as capabilities change.',
-  }),
-  Object.freeze({
-    name: 'SKILL_TRUNCATION_MARKER',
-    definedIn: 'server/services/promptCompiler.js',
-    purpose: 'Notes that a skill prompt was truncated by the safety budget while compiling the prompt.',
   }),
   Object.freeze({
     name: 'SOURCE_HANDOFF_GUARD_MARKER',
@@ -220,12 +200,13 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
 
 /**
  * Growth fence. Adding a marker requires raising this number deliberately, so the set
- * cannot drift upward silently. Lower it when a marker is genuinely removed — the
- * dead `EXECUTION_REASONING_RECOVERY_MARKER` was deleted on 2026-09-17 (38 -> 37),
- * and `MODEL_STREAM_TIMEOUT_RECOVERY_MARKER` (stream timeout checkpoint recovery)
- * was formally registered on 2026-11-27 (37 -> 38).
+ * cannot drift upward silently. Lower it when markers are genuinely removed:
+ * - 2026-09-17: removed dead EXECUTION_REASONING_RECOVERY_MARKER (38 -> 37)
+ * - 2026-11-27: registered MODEL_STREAM_TIMEOUT_RECOVERY_MARKER (37 -> 38)
+ * - 2026-12-05: removed 4 write-only unread markers (DIRECTORY_AUTHORIZATION_REFRESH_MARKER,
+ *   PDF_LAYOUT_VERIFICATION_GUARD_MARKER, REPEAT_CALL_GUARD_MARKER, SKILL_TRUNCATION_MARKER; 38 -> 34)
  */
-export const CONTROL_MARKER_COUNT_BASELINE = 38
+export const CONTROL_MARKER_COUNT_BASELINE = 34
 
 export const CONTROL_MARKER_NAMES = Object.freeze(CONTROL_MARKER_REGISTRY.map((entry) => entry.name))
 

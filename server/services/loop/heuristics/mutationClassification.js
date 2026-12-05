@@ -13,22 +13,28 @@ import {
 } from '../../../utils/toolCallHarness.js'
 import {
   isCommandExecutionTool,
-} from './commandCapabilities.js'
+} from './htmlArtifactInput.js'
 import {
   LOCAL_MUTATION_TOOLS,
   PDF_LAYOUT_VALIDATOR_COMMAND,
   POWERSHELL_MUTATION_COMMAND,
   POWERSHELL_READ_ONLY_COMMAND,
   PROJECT_SCOPE_TARGET,
+  PYTHON_INLINE_MUTATION,
   PYTHON_INLINE_READ_EVIDENCE,
+  PYTHON_PATH_OPEN_MUTATION,
+  PYTHON_PRINT_FILE_MUTATION,
   VERIFICATION_TOOLS,
 } from './constants.js'
 import {
-  hasInlinePythonMutation,
-} from './pythonMutationAnalysis.js'
-import {
   isTaskVerificationCommand,
 } from '../taskVerificationCheckScope.js'
+
+export function hasInlinePythonMutation(code) {
+  return PYTHON_INLINE_MUTATION.test(code)
+    || PYTHON_PATH_OPEN_MUTATION.test(code)
+    || PYTHON_PRINT_FILE_MUTATION.test(code)
+}
 
 export function inlinePythonCode(call) {
   if (!isCommandExecutionTool(call)) return ''
@@ -254,6 +260,25 @@ export function targetsMatch(left, right, { projectDirectory = null } = {}) {
 
 function comparablePath(value) {
   return process.platform === 'win32' ? value.toLowerCase() : value
+}
+
+function resolveComparableTargetPath(rawTarget, projectDirectory = null) {
+  const normalized = normalizeMutationTarget(rawTarget)
+  if (!normalized) return ''
+  if (/^(?:[a-z]:\/|\/)/i.test(normalized)) return comparablePath(normalized)
+  const workspaceRoot = normalizeMutationTarget(
+    projectDirectory || process.env.WORKSPACE_ROOT?.trim() || process.cwd(),
+  )
+  if (!workspaceRoot) return comparablePath(normalized)
+  const joined = normalized === '.' ? workspaceRoot : `${workspaceRoot}/${normalized}`
+  return comparablePath(normalizeMutationTarget(path.posix.normalize(joined)))
+}
+
+export function targetIsWithinDirectory(candidate, directory, { projectDirectory = null } = {}) {
+  const child = resolveComparableTargetPath(candidate, projectDirectory)
+  const parent = resolveComparableTargetPath(directory, projectDirectory)
+  if (!child || !parent || child === parent) return false
+  return parent === '/' ? child.startsWith('/') : child.startsWith(`${parent}/`)
 }
 
 function trustedProjectRoots(projectDirectory = '', projectDirectories = []) {

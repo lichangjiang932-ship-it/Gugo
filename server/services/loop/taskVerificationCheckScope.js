@@ -1,6 +1,6 @@
 import { scanVerificationArguments } from './taskVerificationArgumentScanner.js'
 import { isRuntimeInjectionEnvKey } from '../../utils/sensitiveEnv.js'
-import { isCommandExecutionTool } from './heuristics/commandCapabilities.js'
+import { isCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
 import {
   CARGO_ARGUMENTS,
   DOTNET_ARGUMENTS,

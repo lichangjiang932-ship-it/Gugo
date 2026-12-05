@@ -20,15 +20,12 @@ import {
 import {
   isCommandExecutionTool,
   toolNameFromSpec,
-} from './commandCapabilities.js'
+} from './htmlArtifactInput.js'
 import {
   isReadOnlyPythonVerificationCall,
   targetsMatch,
 } from './mutationClassification.js'
 import { isTrustedPdfLayoutReceipt } from '../../../utils/pdfLayoutReceipt.js'
-import {
-  isSuccessfulToolResult,
-} from './resultStatus.js'
 
 export {
   commandExecutionToolLabel,
@@ -36,11 +33,39 @@ export {
   hasCommandExecutionTool,
   isCommandExecutionTool,
   toolNameFromSpec,
-} from './commandCapabilities.js'
+} from './htmlArtifactInput.js'
 
-export {
-  isSuccessfulToolResult,
-} from './resultStatus.js'
+export function isSuccessfulToolResult(result) {
+  return result?.ok === true
+}
+
+export function buildJobToolIdempotencyKey({ jobId, stepId, toolCallId }) {
+  return `job:${String(jobId || 'unknown')}:step:${String(stepId || 'unknown')}:tool:${String(toolCallId || 'unknown')}`
+}
+
+export function textToolCallScope(value) {
+  return String(value || 'turn')
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64) || 'turn'
+}
+
+export function scopeTextToolCallIds(rawCalls, { turnId, iteration = 0 } = {}) {
+  if (!Array.isArray(rawCalls)) return []
+  const scope = textToolCallScope(turnId)
+  const round = Math.max(0, Math.floor(Number(iteration) || 0)) + 1
+  return rawCalls.map((call, index) => {
+    const id = String(call?.id || '')
+    if (!/^text-tool-\d+$/i.test(id)) return call
+    return { ...call, id: `text-tool-${scope}-i${round}-c${index + 1}` }
+  })
+}
+
+export function supportsIdempotentResume(executor, callContext) {
+  const capability = executor?.supportsIdempotentResume
+  if (typeof capability === 'function') return capability(callContext) === true
+  return capability === true
+}
 
 export function parseToolResultMessage(message) {
   if (message?.role !== 'tool') return null

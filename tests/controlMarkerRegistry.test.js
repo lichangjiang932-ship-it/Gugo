@@ -114,6 +114,6 @@ test('prefix markers are listed exactly once and resolve by name', () => {
     assert.ok(definitions.has(name), `${name} has no definition`)
   }
   assert.equal(new Set(CONTROL_MARKER_PREFIX_NAMES).size, CONTROL_MARKER_PREFIX_NAMES.length)
-  assert.equal(controlMarkerByName('REPEAT_CALL_GUARD_MARKER')?.definedIn, 'server/services/loop/heuristics/constants.js')
+  assert.equal(controlMarkerByName('EXECUTION_CONVERGENCE_MARKER')?.definedIn, 'server/services/loop/heuristics/constants.js')
   assert.equal(controlMarkerByName('MISSING_MARKER'), null)
 })

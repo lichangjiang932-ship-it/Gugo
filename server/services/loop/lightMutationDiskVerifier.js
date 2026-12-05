@@ -5,7 +5,8 @@ import path from 'node:path'
 import { resolveForFileTool } from '../../adapters/fsShellSupport.js'
 import { validateGeneratedArtifactFile } from '../generatedArtifactFormatValidation.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
-import { isVerificationCall } from './heuristics/mutationClassification.js'
+import { isVerificationCall, targetsMatch } from './heuristics/mutationClassification.js'
+import { looksLikeDeletionCommand } from './heuristics/deletionTargets.js'
 import { isUnchangedFromWorkspaceGitBaseline } from './workspaceGitBaseline.js'
 import { diffWorkspaceFsBaseline } from './workspaceFsBaseline.js'
 
@@ -400,6 +401,64 @@ export function verifySingleDeletionTargetOnDisk(
  * call. Unverified mutations (including truncated baselines, zero-change runs,
  * and custom/subagent executors) stay pending and fail closed.
  */
+function collectDeletionTimeline(messages = [], { userId = null, projectDirectory = '' } = {}) {
+  const lastWriteIndexByPath = new Map()
+  let lastDeletionCommandIndex = -1
+  let postShellVerificationObserved = false
+  const callsById = new Map()
+  const recordWrite = (rawPath, index) => {
+    const direct = normalizeKey(rawPath, projectDirectory)
+    if (direct) lastWriteIndexByPath.set(direct, index)
+    const fullPath = resolveDiskPath(rawPath, { userId, projectDirectory })
+    if (fullPath) lastWriteIndexByPath.set(normalizeKey(fullPath), index)
+  }
+  const list = Array.isArray(messages) ? messages : []
+  for (let index = 0; index < list.length; index += 1) {
+    const message = list[index]
+    if (message?.role === 'assistant' && Array.isArray(message.tool_calls)) {
+      for (const call of message.tool_calls) {
+        const name = String(call?.function?.name || call?.name || '').trim()
+        let args
+        try { args = JSON.parse(String(call?.function?.arguments || '{}')) } catch { args = {} }
+        if (call?.id) callsById.set(call.id, { name, args })
+      }
+      continue
+    }
+    if (message?.role !== 'tool') continue
+    const name = String(message.name || '').trim()
+    let parsed
+    try { parsed = JSON.parse(String(message.content || '{}')) } catch { parsed = null }
+    if (!parsed || parsed.ok === false) continue
+    if (DIGEST_MUTATION_TOOLS.has(name)) {
+      if (parsed.path) recordWrite(parsed.path, index)
+      for (const item of Array.isArray(parsed.changedPaths) ? parsed.changedPaths : []) recordWrite(item, index)
+      for (const change of Array.isArray(parsed.changes) ? parsed.changes : []) {
+        if (change && typeof change === 'object') recordWrite(change.movedTo || change.path, index)
+      }
+    } else if (SHELL_EXECUTION_TOOLS.has(name)) {
+      const recordedCall = message.tool_call_id ? callsById.get(message.tool_call_id) : null
+      const command = recordedCall?.args?.command || parsed.command || ''
+      for (const item of Array.isArray(parsed.changedPaths) ? parsed.changedPaths : []) recordWrite(item, index)
+      if (looksLikeDeletionCommand(command)) lastDeletionCommandIndex = index
+      else if (isVerificationCall(recordedCall || { name, args: { command } }, { userId })) {
+        postShellVerificationObserved = true
+      }
+    } else if (POST_SHELL_VERIFICATION_TOOLS.has(name)) {
+      postShellVerificationObserved = true
+    }
+  }
+  return { lastWriteIndexByPath, lastDeletionCommandIndex, postShellVerificationObserved }
+}
+
+function isExplicitlyRequiredTarget(s, target) {
+  const required = [
+    ...(s.requestedMutationContract?.snapshot?.()?.required || []),
+    ...(s.exactWorkspaceTargetPaths || []),
+  ]
+  const scope = { projectDirectory: s.verificationProjectDirectory || '' }
+  return required.some((candidate) => targetsMatch(target, candidate, scope))
+}
+
 export async function verifyLightModePendingMutations(s) {
   if (s.loopPolicyMode !== 'light' || s.hasPendingTaskVerificationRepair?.()) {
     return { verifiedCount: 0, failedTargets: [] }
@@ -416,8 +475,10 @@ export async function verifyLightModePendingMutations(s) {
   const workspaceGitBaseline = s.workspaceGitBaseline || null
   const workspaceFsBaseline = s.workspaceFsBaseline || null
   const expectedDigests = collectExpectedMutationDigests(s.convo, { userId, projectDirectory })
+  const timeline = collectDeletionTimeline(s.convo, { userId, projectDirectory })
   let verifiedCount = 0
   const failedTargets = []
+  const missingScratchCandidates = []
 
   for (const target of pendingMutations) {
     const check = await verifySingleMutationTargetOnDisk(target, {
@@ -432,6 +493,17 @@ export async function verifyLightModePendingMutations(s) {
     if (check.verified) {
       s.pendingMutationTargets.delete(target)
       verifiedCount += 1
+    } else if (check.reason === 'missing_on_disk' && target !== projectScopeTarget && check.fullPath) {
+      const writeIndex = Math.max(
+        timeline.lastWriteIndexByPath.get(normalizeKey(check.fullPath)) ?? -1,
+        timeline.lastWriteIndexByPath.get(normalizeKey(target, projectDirectory)) ?? -1,
+      )
+      const deletedAfterWrite = writeIndex >= 0
+        && timeline.lastDeletionCommandIndex > writeIndex
+        && !isExplicitlyRequiredTarget(s, target)
+        && !fs.existsSync(check.fullPath)
+      if (deletedAfterWrite) missingScratchCandidates.push({ target, check })
+      else failedTargets.push(check)
     } else {
       failedTargets.push(check)
     }
@@ -449,6 +521,17 @@ export async function verifyLightModePendingMutations(s) {
       verifiedCount += 1
     } else {
       failedTargets.push(check)
+    }
+  }
+  if (missingScratchCandidates.length > 0) {
+    const hasVerifiedOutcome = verifiedCount > 0 || timeline.postShellVerificationObserved
+    for (const { target, check } of missingScratchCandidates) {
+      if (hasVerifiedOutcome) {
+        s.pendingMutationTargets.delete(target)
+        verifiedCount += 1
+      } else {
+        failedTargets.push(check)
+      }
     }
   }
   return { verifiedCount, failedTargets }

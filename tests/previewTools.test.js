@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { PREVIEW_TOOL_SPECS, executePreviewTool } from '../server/services/previewTools.js'
-import { isSuccessfulToolResult } from '../server/services/loop/heuristics/resultStatus.js'
+import { isSuccessfulToolResult } from '../server/services/loop/heuristics/capabilityChecks.js'
 import { normalizeToolResult } from '../server/utils/toolCallErrors.js'
 
 const WORKSPACE = 'D:/work/app'

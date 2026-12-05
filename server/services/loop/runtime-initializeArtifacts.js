@@ -1,9 +1,30 @@
 import { isToolFreeResponseRequest, normalizeChatTurnIntentMode } from '../../utils/executionIntent.js'
 import { restoreCompletionPolicyState } from './completionPolicy.js'
 import { restoreArtifactFormatRejections } from './artifactFormatRejections.js'
-import { initializeGoalToolVisibility } from './runtime-initializeGoalTools.js'
 import { userMessageText } from './userMessageText.js'
 import { getSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
+
+export function initializeGoalToolVisibility(s) {
+  const { goalToolContextForTurn, toolNameFromSpec } = s.d
+  if (typeof goalToolContextForTurn !== 'function' || !Array.isArray(s.activeToolSpecs)) return
+  let context
+  try {
+    context = goalToolContextForTurn({
+      userId: s.job?.userId || null,
+      sessionId: s.job?.sessionId || null,
+    })
+  } catch {
+    return
+  }
+  if (!context?.active || !Array.isArray(context.toolSpecs) || context.toolSpecs.length === 0) return
+  const present = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
+  for (const spec of context.toolSpecs) {
+    const name = toolNameFromSpec(spec)
+    if (!name || present.has(name)) continue
+    s.activeToolSpecs.push({ ...spec, __gugoDynamicTool: true })
+    present.add(name)
+  }
+}
 
 function initializeArtifactContracts(s) {
   const {

@@ -142,7 +142,6 @@ function truncateUtf8(value, maxBytes, marker = '') {
   return { text: characters.join('') + marker, truncated: true }
 }
 
-const SKILL_TRUNCATION_MARKER = '[Skill prompt truncated by safety budget]'
 const SKILLS_BLOCK_OMISSION_MARKER = '\n\n[Additional skill content omitted by safety budget]'
 const SKILL_CATALOG_OMISSION_MARKER = '\n- [Additional catalog entries omitted by safety budget]'
 
@@ -160,7 +159,7 @@ function fitSkillPrompt(skill, maxPromptBytes) {
     return { text: appliedPrompt, truncated: false, contractPreserved: true }
   }
   const promptBody = originalSkillPrompt(skill, sourcePrompt, qualityContract)
-  const truncationSuffix = `\n\n${SKILL_TRUNCATION_MARKER}`
+  const truncationSuffix = '\n\n(Skill prompt truncated by safety budget)'
   const fixedSuffix = `${truncationSuffix}\n\n${qualityContract}`
   if (!promptBody || Buffer.byteLength(fixedSuffix, 'utf8') > maxPromptBytes) {
     return { text: '', truncated: true, contractPreserved: false }

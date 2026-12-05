@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { recordMutationEvidence } from '../server/services/loop/runtime-recordMutationEvidence.js'
 import { isProbeLikeCall, isProductiveExecutionOutcome } from '../server/services/loop/heuristics/executionRecovery.js'
-import { isCommandExecutionTool } from '../server/services/loop/heuristics/commandCapabilities.js'
+import { isCommandExecutionTool } from '../server/services/loop/heuristics/htmlArtifactInput.js'
 import {
   isMutationExecutionCall,
   normalizeMutationTarget,

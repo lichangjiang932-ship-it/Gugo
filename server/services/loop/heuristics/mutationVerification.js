@@ -14,6 +14,7 @@ import {
   isReadOnlyPowerShellVerificationCall,
   normalizeMutationTarget,
   powerShellCommandScript,
+  targetIsWithinDirectory,
   targetsMatch,
 } from './mutationClassification.js'
 import { isUnchangedFromWorkspaceGitBaseline } from '../workspaceGitBaseline.js'
@@ -104,11 +105,32 @@ export function listDirectoryVerificationTargets(call, result) {
   return targets
 }
 
+function leadingChildUnderAncestor(pending, ancestor, scope = {}) {
+  if (!targetIsWithinDirectory(pending, ancestor, scope)) return ''
+  const normalizedPending = normalizeMutationTarget(pending)
+  const normalizedAncestor = normalizeMutationTarget(ancestor)
+  if (!normalizedPending || !normalizedAncestor) return ''
+  const toAbs = (value) => {
+    if (/^(?:[a-z]:\/|\/)/i.test(value)) return value
+    const root = normalizeMutationTarget(
+      scope.projectDirectory || process.env.WORKSPACE_ROOT?.trim() || process.cwd(),
+    )
+    return root ? normalizeMutationTarget(path.posix.normalize(value === '.' ? root : `${root}/${value}`)) : value
+  }
+  const absPending = toAbs(normalizedPending)
+  const absAncestor = toAbs(normalizedAncestor)
+  const prefix = absAncestor === '/' ? '/' : `${absAncestor}/`
+  const remainder = absPending.slice(prefix.length)
+  const firstSegment = remainder.split('/')[0]
+  if (!firstSegment) return ''
+  return absAncestor === '/' ? `/${firstSegment}` : `${absAncestor}/${firstSegment}`
+}
+
 export function clearVerifiedDeletionTargets(pendingTargets, call, result, scope = {}) {
   if (!pendingTargets.size || call?.name !== 'list_directory') return false
   // Absence is evidence only when the executor explicitly confirms that the
-  // parent listing is complete. A limited/truncated listing cannot prove that
-  // an omitted target was deleted.
+  // parent or ancestor listing is complete. A limited/truncated listing cannot
+  // prove that an omitted target was deleted.
   if (result?.ok !== true || result?.truncated !== false || !Array.isArray(result?.entries)) {
     return false
   }
@@ -129,8 +151,19 @@ export function clearVerifiedDeletionTargets(pendingTargets, call, result, scope
       : separator === 0
         ? '/'
         : normalized.slice(0, separator)
-    if (![...directoryCandidates].some((candidate) => targetsMatch(parent, candidate, scope))) continue
-    if ([...listedTargets].some((listed) => targetsMatch(normalized, listed, scope))) continue
+    if ([...directoryCandidates].some((candidate) => targetsMatch(parent, candidate, scope))) {
+      if ([...listedTargets].some((listed) => targetsMatch(normalized, listed, scope))) continue
+      pendingTargets.delete(pending)
+      cleared = true
+      continue
+    }
+    const ancestor = [...directoryCandidates].find((candidate) => (
+      targetIsWithinDirectory(normalized, candidate, scope)
+    ))
+    if (!ancestor) continue
+    const leadingChild = leadingChildUnderAncestor(normalized, ancestor, scope)
+    if (!leadingChild) continue
+    if ([...listedTargets].some((listed) => targetsMatch(leadingChild, listed, scope))) continue
     pendingTargets.delete(pending)
     cleared = true
   }

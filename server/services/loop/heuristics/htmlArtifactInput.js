@@ -344,4 +344,26 @@ export function resolveOfficeArtifactArgs(args = {}, { userId } = {}) {
 
 // 死循环护栏,不是工作预算。后台任务无人盯着,不能真的无限跑 ——
 // 但真正的收敛是 jobBudget(累积调用数 + 挂钟时间),那个和成本线性相关。
-//
+
+export function toolNameFromSpec(spec) {
+  return String(spec?.function?.name || '').trim()
+}
+
+export function isCommandExecutionTool(value) {
+  const name = typeof value === 'string' ? value : value?.name
+  return COMMAND_EXECUTION_TOOL_NAMES.has(String(name || '').trim())
+}
+
+export function commandExecutionToolNames(specs) {
+  return (Array.isArray(specs) ? specs : [])
+    .map(toolNameFromSpec)
+    .filter((name) => isCommandExecutionTool(name))
+}
+
+export function hasCommandExecutionTool(specs) {
+  return commandExecutionToolNames(specs).length > 0
+}
+
+export function commandExecutionToolLabel(specs) {
+  return commandExecutionToolNames(specs).join(' or ') || 'bash_exec or run_command'
+}

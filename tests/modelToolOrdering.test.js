@@ -94,7 +94,7 @@ test('no request body ever serializes the internal dynamic-tool marker', () => {
 
 test('mid-session goal tools extend the cached tool prefix instead of splitting it', async () => {
   const { initializeGoalToolVisibility } = await import(
-    '../server/services/loop/runtime-initializeGoalTools.js'
+    '../server/services/loop/runtime-initializeArtifacts.js'
   )
   const toolNameFromSpec = (spec) => String(spec?.function?.name || '').trim()
   const base = ['apply_patch', 'bash_exec', 'edit_file', 'read_file', 'write_file', 'zed_tool']

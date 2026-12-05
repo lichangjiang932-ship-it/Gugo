@@ -32,9 +32,10 @@ import { publishTurnActivity } from '../../turnActivityBus.js'
 import { readArtifactSourcePage } from '../../artifactSourceStore.js'
 import { rewindFromToolCall } from '../../fileSnapshotStore.js'
 import { searchWeb } from '../../webSearchService.js'
+import { dispatchLspTool } from '../../../utils/lspTool.js'
+import { dispatchRunCodeTool } from '../../runCodeRuntime.js'
 import { buildSubagentRequest, inheritedJobSkillIds } from './directoryReview.js'
 import { executeGeneratedArtifactTool, isGeneratedArtifactTool } from './generatedArtifactExecutor.js'
-import { executeLocalCodeCapabilityTool } from './localCodeCapabilityExecutor.js'
 import { CODEX_MODELS_TOOL_NAME, dispatchCodexAppServerTool } from '../../codexAppServerTool.js'
 import {
   BATCH_FILE_TOOL_NAMES,
@@ -49,6 +50,24 @@ import { attachVisionFeedback } from './visionFeedback.js'
 import { inspectVisualArtifact } from '../../windowsVisualRenderer.js'
 
 const UNHANDLED = Symbol('unhandled-tool')
+
+async function executeLocalCodeCapabilityTool({
+  name, args, userId = null, signal = null, toolCallId = null,
+}) {
+  if (name === 'lsp') {
+    try { return await dispatchLspTool(args || {}, { userId, signal }) }
+    catch (err) { return normalizeToolError(err, { fallbackCode: 'lsp_tool_failed' }) }
+  }
+  try {
+    return await dispatchRunCodeTool(name, args || {}, { userId, signal, audit: !toolCallId })
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') throw err
+    const normalized = normalizeToolError(err, { fallbackCode: 'code_mode_tool_failed' })
+    return err?.denied === true || err?.policyDenied === true
+      ? { ...normalized, denied: true, policyDenied: true }
+      : normalized
+  }
+}
 
 function publishLiveToolOutput(context, delta) {
   const { job, name, toolCallId } = context

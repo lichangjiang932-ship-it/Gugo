@@ -1,7 +1,7 @@
-import { recordDisclosedDynamicTools } from './toolDisclosures.js'
+import { modelRequestSourceSchema } from '../../../shared/modelRequestSource.js'
+import { readSessionToolDisclosures, unionDisclosedToolNames, writeSessionToolDisclosures } from '../sessionToolDisclosureStore.js'
 import { normalizeOptionalUsageNumber } from '../../../shared/modelUsage.js'
 import { emitContextPreparation } from './runtimeContextDiagnostics.js'
-import { modelRequestAttribution } from './modelRequestAttribution.js'
 import { contextUsageObservation, observeContextTextDeltas } from './contextUsageObservation.js'
 import { localizedTerminalModelText } from './incompleteTerminalPresentation.js'
 import { modelAssistantHistoryMessage } from './modelAssistantHistory.js'
@@ -11,6 +11,40 @@ import {
   buildLocalReadEvidencePrompt,
   hasLocalReadEvidenceInConversation,
 } from './localReadEvidenceGate.js'
+
+const recordedDisclosuresByRuntime = new WeakMap()
+
+/** Use the actual fenced physical route, including failover and restored responses. */
+function modelRequestAttribution(state) {
+  const invocation = state.modelInvocation
+  const attempt = invocation?.providerAttempts?.at(-1)
+  if (!attempt || !/^[A-Za-z0-9._:-]{1,200}$/u.test(invocation.id || '')) return {}
+  const source = modelRequestSourceSchema.safeParse({
+    version: 1, providerId: attempt.providerId,
+    endpointFingerprint: attempt.endpointFingerprint, configFingerprint: attempt.configFingerprint,
+  })
+  return source.success ? { modelRequestId: invocation.id, physicalAttempt: attempt.sequence, modelSource: source.data } : {}
+}
+
+/** A cache hint for the schemas being offered, never an authorization receipt. */
+function recordDisclosedDynamicTools(s) {
+  const userId = s.job?.userId
+  const sessionId = s.job?.sessionId
+  if (!userId || !sessionId) return
+  const names = [...(s.dynamicallyMountedToolNames || [])].map(String)
+    .filter((name) => name && !s.d.isFileArtifactTool(name))
+  const recorded = recordedDisclosuresByRuntime.get(s) || new Set()
+  if (!names.some((name) => !recorded.has(name))) return
+  const written = writeSessionToolDisclosures({
+    userId,
+    sessionId,
+    names: unionDisclosedToolNames({
+      disclosed: readSessionToolDisclosures({ userId, sessionId }), selected: names,
+    }),
+  })
+  for (const name of written) recorded.add(name)
+  recordedDisclosuresByRuntime.set(s, recorded)
+}
 
 function modelPhaseUsage(result) {
   const usage = result?.usage

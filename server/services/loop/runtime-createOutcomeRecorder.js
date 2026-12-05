@@ -10,6 +10,7 @@ import { trackPolicyBlockedArtifactRejection } from './artifactFormatRejections.
 import { resolveArtifactToolForSkillId } from '../../../shared/artifactIntent.js'
 import { toolStopBoundary } from './runtimeToolStop.js'
 import { activateSearchedTools } from './toolSearchActivation.js'
+import { targetIsWithinDirectory } from './heuristics/mutationClassification.js'
 
 function activateRequestedSkill(s, outcome, executedCall) {
   if (executedCall?.name !== 'load_skill' || outcome.result?.ok !== true) return
@@ -209,6 +210,60 @@ function recordDynamicFailureRecovery(s, outcome, executedCall, succeeded) {
   })
 }
 
+function isRequiredRequestedTarget(s, target) {
+  const required = [
+    ...(s.requestedMutationContract?.snapshot?.()?.required || []),
+    ...(s.exactWorkspaceTargetPaths || []),
+  ]
+  return required.some((candidate) => s.d.targetsMatch(target, candidate, s.executionScope))
+}
+
+function applyStaticDeletionTargets(s, deletions) {
+  const { PROJECT_SCOPE_TARGET, targetsMatch } = s.d
+  const matchesOrInside = (pending, target) => (
+    targetsMatch(pending, target, s.executionScope)
+    || targetIsWithinDirectory(pending, target, s.executionScope)
+  )
+  for (const target of deletions) {
+    let matchedAuxiliary = false
+    for (const auxiliary of [...s.auxiliaryMutationTargets]) {
+      if (matchesOrInside(auxiliary, target)) {
+        s.auxiliaryMutationTargets.delete(auxiliary)
+        matchedAuxiliary = true
+      }
+    }
+    let clearedPendingMutation = false
+    for (const pending of [...s.pendingMutationTargets]) {
+      if (pending !== PROJECT_SCOPE_TARGET && matchesOrInside(pending, target)) {
+        s.pendingMutationTargets.delete(pending)
+        clearedPendingMutation = true
+      }
+    }
+    for (const htmlTarget of [...s.localHtmlDeliveryTargets]) {
+      if (matchesOrInside(htmlTarget, target)) {
+        s.localHtmlDeliveryTargets.delete(htmlTarget)
+        s.localHtmlReadSources.delete(htmlTarget)
+      }
+    }
+    if (!matchedAuxiliary || clearedPendingMutation) s.pendingDeletionTargets.add(target)
+  }
+}
+
+function clearAbsentDeletedMutationTargets(s, executedCall, result) {
+  if (!s.unattributedDeletionObserved || !s.pendingMutationTargets.size) return false
+  const candidates = new Set([...s.pendingMutationTargets].filter((target) => (
+    target !== s.d.PROJECT_SCOPE_TARGET && !isRequiredRequestedTarget(s, target)
+  )))
+  if (!candidates.size) return false
+  const before = new Set(candidates)
+  const cleared = s.d.clearVerifiedDeletionTargets(candidates, executedCall, result, s.executionScope)
+  if (!cleared) return false
+  for (const target of before) {
+    if (!candidates.has(target)) s.pendingMutationTargets.delete(target)
+  }
+  return true
+}
+
 function recordMutationExecution(s, outcome, executedCall, succeeded, execution) {
   const {
     PATCH_WRITE_TOOL_NAMES,
@@ -255,31 +310,14 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
         role: 'system', content: s.taskVerificationRepairPrompt(),
       })
     }
-    const deletions = looksLikeDeletionCommand(executedCall?.args?.command)
+    const commandIsDeletion = looksLikeDeletionCommand(executedCall?.args?.command)
+    const deletions = commandIsDeletion
       ? staticDeletionTargets(executedCall, outcome.result)
       : null
     if (deletions?.size) {
-      for (const target of deletions) {
-        const auxiliary = [...s.auxiliaryMutationTargets]
-          .find((pending) => targetsMatch(pending, target, s.executionScope))
-        if (auxiliary) {
-          s.auxiliaryMutationTargets.delete(auxiliary)
-          continue
-        }
-        for (const pending of [...s.pendingMutationTargets]) {
-          if (pending !== PROJECT_SCOPE_TARGET && targetsMatch(pending, target, s.executionScope)) {
-            s.pendingMutationTargets.delete(pending)
-          }
-        }
-        s.pendingDeletionTargets.add(target)
-        for (const htmlTarget of [...s.localHtmlDeliveryTargets]) {
-          if (targetsMatch(htmlTarget, target, s.executionScope)) {
-            s.localHtmlDeliveryTargets.delete(htmlTarget)
-            s.localHtmlReadSources.delete(htmlTarget)
-          }
-        }
-      }
+      applyStaticDeletionTargets(s, deletions)
     } else {
+      if (commandIsDeletion) s.unattributedDeletionObserved = true
       s.mutationContentBinding.observe([...currentTargets].filter((target) => target !== PROJECT_SCOPE_TARGET), outcome.result)
       for (const target of currentTargets) {
         s.pendingMutationTargets.add(target)
@@ -340,7 +378,7 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
     const clearedDeletion = clearVerifiedDeletionTargets(
       s.pendingDeletionTargets, executedCall, outcome.result,
       s.executionScope,
-    )
+    ) || clearAbsentDeletedMutationTargets(s, executedCall, outcome.result)
     if (clearedMutation || clearedDeletion) {
       s.loopGuard.markProgress?.()
       s.mutationVerificationRetries = 0
@@ -393,7 +431,7 @@ function recordArtifactOutcome(s, outcome, succeeded) {
 function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
   const i = s.iteration
   const { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES,
-    DIRECTORY_AUTHORIZATION_REFRESH_MARKER, VERIFICATION_TOOLS, buildToolResultMessageBundle, hasCommandExecutionTool,
+    VERIFICATION_TOOLS, buildToolResultMessageBundle, hasCommandExecutionTool,
     isCommandExecutionTool, replaceRuntimeCapabilityBlock,
     shouldRequirePdfLayoutVerification, toolNameFromSpec } = s.d
   if (executedCall?.name === 'read_file' && succeeded) s.hasSuccessfulRepresentativeRead = true
@@ -442,7 +480,6 @@ function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
   i.deferredPostBatchMessages.push({
     role: 'system',
     content: [
-      DIRECTORY_AUTHORIZATION_REFRESH_MARKER,
       `The persisted ${accessMode} directory grant has been verified by the runtime.`,
       `The callable tools for the next response are now: ${s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean).join(', ')}.`,
       `Use the exact authorized directory ${JSON.stringify(outcome.result.authorization.path)} and continue the original task without requesting authorization again.`,

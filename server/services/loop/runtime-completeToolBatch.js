@@ -123,7 +123,6 @@ function collectBatchAdvisories(s, i) {
     EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD,
     EXECUTION_CONVERGENCE_MARKER,
     EXECUTION_CONVERGENCE_ROUND_THRESHOLD,
-    REPEAT_CALL_GUARD_MARKER,
     TOOL_FAILURE_STRATEGY_MARKER,
   } = s.d
   const batchAdvisories = []
@@ -167,7 +166,7 @@ function collectBatchAdvisories(s, i) {
     ? s.pendingRepeatCallReminders
     : (s.pendingRepeatCallReminder ? [s.pendingRepeatCallReminder] : [])
   for (const reminder of repeatReminders) {
-    batchAdvisories.push(`${REPEAT_CALL_GUARD_MARKER} ${reminder.content}`)
+    batchAdvisories.push(reminder.content)
   }
   s.pendingRepeatCallReminders = []
   s.pendingRepeatCallReminder = null
