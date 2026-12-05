@@ -38,6 +38,53 @@ test('createReasoningLoopDetector catches repeated reasoning clauses early witho
   }
 })
 
+test('createReasoningLoopDetector allows healthy multi-file code design with recurring imports/guards while still catching multi-sentence spirals', () => {
+  // Reproduces the exact false positive observed on a 10+ module billing refactor
+  // where repeated `import { billingError } from './errors.js'` lines across
+  // distinct files previously tripped `repeated_clause` at ~59k chars despite
+  // 100% unique shingle entropy.
+  const refactorDetector = createReasoningLoopDetector()
+  const modules = [
+    'money', 'errors', 'order', 'discount', 'tax', 'invoice',
+    'ledger', 'balance', 'summary', 'csvExport', 'refund', 'reconcile',
+  ]
+  for (let i = 0; i < modules.length; i += 1) {
+    const mod = modules[i]
+    const draft = [
+      `Now drafting ${mod}.js (step ${i + 1}/${modules.length}):`,
+      '```js',
+      "import { billingError } from './errors.js'",
+      `import { addMoney, createMoney, normalizeCurrency, zeroMoney } from '../money.js'`,
+      `export function process_${mod}_${i}(records = [], currency = 'USD') {`,
+      `  if (!Array.isArray(records)) throw billingError('INVALID_${mod.toUpperCase()}', '${mod} expects array input')`,
+      `  const base = zeroMoney(normalizeCurrency(currency))`,
+      `  return records.reduce((acc, item, idx) => addMoney(acc, createMoney(item.amountCents + idx * ${i + 3}, item.currency ?? base.currency)), base)`,
+      '}',
+      '```',
+      `Edge case check for ${mod}: ensure mixed EUR/USD input raises CURRENCY_MISMATCH and integer minor units avoid float drift on item_${i * 19 + 7}.\n\n`,
+    ].join('\n')
+    assert.equal(
+      refactorDetector.observe(draft),
+      null,
+      `healthy multi-file reasoning must not false-trip on module ${mod}`,
+    )
+  }
+
+  // Real 2-sentence Chinese/English spiral must still abort early (< 4,500 chars).
+  const spiralDetector = createReasoningLoopDetector()
+  let spiralHit = null
+  const cycle = [
+    '等等，我再确认一下根内绝对路径在 Windows 下是不是应该先统一成正斜杠。',
+    '让我再检查一遍 resolveProjectPath 是否把越界路径全部拦住了。',
+  ].join('\n')
+  for (let i = 0; i < 80; i += 1) {
+    spiralHit = spiralDetector.observe(`${cycle}\n`)
+    if (spiralHit) break
+  }
+  assert.ok(spiralHit?.detected, 'must still catch real multi-sentence reasoning spiral')
+  assert.ok(spiralHit.totalReasoningChars < 4_500, `expected early abort < 4500 chars, got ${spiralHit.totalReasoningChars}`)
+})
+
 test('streamModelWithTools aborts a live SSE degenerate reasoning spiral far before the 24k char limit', async () => {
   let chunksSent = 0
   const server = http.createServer((req, res) => {

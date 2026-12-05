@@ -102,8 +102,8 @@ export function getTurnEngine() {
           env: {
             // Degenerate reasoning spirals are stopped early (<4k chars) by
             // createReasoningLoopDetector; give healthy high-entropy multi-file
-            // engineering reasoning enough headroom (~16k tokens) before aborting.
-            MODEL_EXECUTION_REASONING_MAX_CHARS: '64000',
+            // engineering reasoning enough headroom (~24k tokens) before aborting.
+            MODEL_EXECUTION_REASONING_MAX_CHARS: '96000',
             ...(options.env || process.env),
           },
         }),

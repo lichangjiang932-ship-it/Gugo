@@ -16,6 +16,8 @@ const DEFAULT_WINDOW_CHARS = 2_400
 const DEFAULT_SHINGLE_SIZE = 44
 const DEFAULT_SHINGLE_STEP = 18
 const DEFAULT_MAX_UNIQUE_SHINGLE_RATIO = 0.38
+const DEFAULT_CLAUSE_MAX_UNIQUE_RATIO = 0.72
+const DEFAULT_CLAUSE_MIN_COVERAGE = 0.22
 const DEFAULT_MIN_REPEATED_SEGMENT_CHARS = 36
 const DEFAULT_MIN_SEGMENT_REPEATS = 4
 
@@ -37,45 +39,66 @@ function hasNaturalLanguageStructure(text = '') {
   return false
 }
 
-function detectRepeatingClause(normalizedTail, minChars, minRepeats) {
-  const segments = normalizedTail
-    .split(/(?:[.!?\n;。！？；]+|\s+-\s+)/u)
-    .map((part) => part.trim())
+function computeShingleStats(normalizedWindow, shingleSize, shingleStep) {
+  if (!hasNaturalLanguageStructure(normalizedWindow)) return null
+  const seen = new Set()
+  let total = 0
+  for (let i = 0; i + shingleSize <= normalizedWindow.length; i += shingleStep) {
+    seen.add(normalizedWindow.slice(i, i + shingleSize))
+    total += 1
+  }
+  if (total < 30) return null
+  return {
+    uniqueRatio: Number((seen.size / total).toFixed(3)),
+    shinglesChecked: total,
+  }
+}
+
+function splitReasoningSegments(rawText, minChars) {
+  // Split on newlines and sentence boundaries without slicing through file paths
+  // or member access (e.g. `ledger.js`, `./errors.js`, `entry.amountCents`).
+  return String(rawText || '')
+    .split(/(?:\r?\n+|[!?。！？；;]+|\.(?=\s|$)|\s+-\s+)/u)
+    .map((part) => normalizeForLoopCheck(part))
     .filter((part) => part.length >= minChars && hasNaturalLanguageStructure(part))
+}
+
+function detectRepeatingClause(rawWindow, minChars, minRepeats, shingleStats, maxClauseUniqueRatio, minClauseCoverage) {
+  const segments = splitReasoningSegments(rawWindow, minChars)
   if (segments.length < minRepeats) return null
+  const windowLength = Math.max(1, normalizeForLoopCheck(rawWindow).length)
   const counts = new Map()
   for (const seg of segments) {
     const key = seg.slice(0, 140)
     const next = (counts.get(key) || 0) + 1
-    if (next >= minRepeats) {
+    counts.set(key, next)
+    if (next < minRepeats) continue
+    // Healthy multi-file code design often repeats identical imports or guard
+    // lines across distinct modules while maintaining near-1.0 shingle entropy.
+    // Require either a measurable entropy drop in the recent window or material
+    // character coverage by the repeated clause before aborting.
+    const coverage = (next * key.length) / windowLength
+    const entropyDropped = shingleStats !== null && shingleStats.uniqueRatio <= maxClauseUniqueRatio
+    if (entropyDropped || coverage >= minClauseCoverage) {
       return {
         kind: 'repeated_clause',
         repeats: next,
+        coverage: Number(coverage.toFixed(3)),
+        ...(shingleStats ? { uniqueRatio: shingleStats.uniqueRatio } : {}),
         sample: key.slice(0, 80),
       }
     }
-    counts.set(key, next)
   }
   return null
 }
 
-function detectShingleDegeneration(normalizedTail, windowChars, shingleSize, shingleStep, maxUniqueRatio) {
-  if (normalizedTail.length < windowChars) return null
-  const windowText = normalizedTail.slice(-windowChars)
-  if (!hasNaturalLanguageStructure(windowText)) return null
-  const seen = new Set()
-  let total = 0
-  for (let i = 0; i + shingleSize <= windowText.length; i += shingleStep) {
-    seen.add(windowText.slice(i, i + shingleSize))
-    total += 1
-  }
-  if (total < 30) return null
-  const uniqueRatio = seen.size / total
-  if (uniqueRatio <= maxUniqueRatio) {
+function detectShingleDegeneration(shingleStats, maxUniqueRatio) {
+  if (!shingleStats) return null
+  if (shingleStats.uniqueRatio <= maxUniqueRatio) {
     return {
       kind: 'low_entropy_shingles',
-      uniqueRatio: Number(uniqueRatio.toFixed(3)),
-      shinglesChecked: total,
+      uniqueRatio: shingleStats.uniqueRatio,
+      shinglesChecked: shingleStats.shinglesChecked,
     }
   }
   return null
@@ -89,6 +112,8 @@ export function createReasoningLoopDetector({
   shingleSize = DEFAULT_SHINGLE_SIZE,
   shingleStep = DEFAULT_SHINGLE_STEP,
   maxUniqueShingleRatio = DEFAULT_MAX_UNIQUE_SHINGLE_RATIO,
+  clauseMaxUniqueRatio = DEFAULT_CLAUSE_MAX_UNIQUE_RATIO,
+  clauseMinCoverage = DEFAULT_CLAUSE_MIN_COVERAGE,
   minRepeatedSegmentChars = DEFAULT_MIN_REPEATED_SEGMENT_CHARS,
   minSegmentRepeats = DEFAULT_MIN_SEGMENT_REPEATS,
 } = {}) {
@@ -116,18 +141,25 @@ export function createReasoningLoopDetector({
         return null
       }
       charsSinceCheck = 0
-      const normalized = normalizeForLoopCheck(tail)
-      const clauseHit = detectRepeatingClause(normalized, minRepeatedSegmentChars, minSegmentRepeats)
+      const recentRaw = tail.slice(-windowChars)
+      const normalizedRecent = normalizeForLoopCheck(recentRaw)
+      const recentShingles = computeShingleStats(normalizedRecent, shingleSize, shingleStep)
+      const clauseHit = detectRepeatingClause(
+        recentRaw,
+        minRepeatedSegmentChars,
+        minSegmentRepeats,
+        recentShingles,
+        clauseMaxUniqueRatio,
+        clauseMinCoverage,
+      )
       if (clauseHit) {
         return { detected: true, totalReasoningChars, ...clauseHit }
       }
-      const shingleHit = detectShingleDegeneration(
-        normalized,
-        windowChars,
-        shingleSize,
-        shingleStep,
-        maxUniqueShingleRatio,
-      )
+      const normalizedTail = normalizeForLoopCheck(tail)
+      const fullWindowShingles = normalizedTail.length >= windowChars
+        ? computeShingleStats(normalizedTail.slice(-windowChars), shingleSize, shingleStep)
+        : null
+      const shingleHit = detectShingleDegeneration(fullWindowShingles, maxUniqueShingleRatio)
       if (shingleHit) {
         return { detected: true, totalReasoningChars, ...shingleHit }
       }
