@@ -46,7 +46,7 @@ import {
   PDF_TOOL_NAMES,
 } from './htmlArtifactInput.js'
 import { finalizePreMutationSnapshot, recordPreMutationSnapshot } from './preMutationSnapshot.js'
-import { attachVisionFeedback } from './generatedArtifactExecutor.js'
+import { attachVisionFeedback } from './constants.js'
 import { inspectVisualArtifact } from '../../windowsVisualRenderer.js'
 
 const UNHANDLED = Symbol('unhandled-tool')

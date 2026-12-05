@@ -20,6 +20,7 @@ const runtimeFiles = [
   'server/core/managedAttachmentGovernancePort.js',
   'server/core/loopHostCapability.js',
   'server/core/durableAgentEventConsumerHostSupport.js',
+  'server/services/loop/runtimePhaseSurface.js',
 ]
 const relative = (file) => path.relative(root, file).split(path.sep).join('/')
 const diagnosticsText = (diagnostics) => diagnostics.map((diagnostic) =>
@@ -56,8 +57,8 @@ test('the strict pilot checks real JavaScript modules and a correctly typed prod
 
 test('wrong fields, versions, parameter types and un-narrowed results fail for their intended type errors', () => {
   const result = verifyProtocolTypeFixtures()
-  assert.equal(result.fixtureCount, 18)
-  assert.equal(result.diagnosticCount, 18)
+  assert.equal(result.fixtureCount, 20)
+  assert.equal(result.diagnosticCount, 20)
   for (const name of Object.keys(PROTOCOL_NEGATIVE_FIXTURES)) {
     const source = fs.readFileSync(path.join(root, 'types/fixtures/protocol-invalid', name), 'utf8')
     assert.doesNotMatch(source, /@ts-(?:nocheck|ignore|expect-error)\b/u, name)
