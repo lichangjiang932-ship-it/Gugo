@@ -180,6 +180,32 @@ function createGugoIdeClient({
         signal,
       })
     },
+    async listApprovals({ status = 'pending', limit = 50, signal } = {}) {
+      return requestJson('/api/approvals', {
+        method: 'GET',
+        search: { status, limit },
+        signal,
+      })
+    },
+    async decideApproval({ approvalId, decision, args = null, remember = false, signal } = {}) {
+      const safeId = String(approvalId || '').trim()
+      const safeDecision = String(decision || '').trim()
+      if (!safeId || !['approve', 'deny', 'edit'].includes(safeDecision)) {
+        throw Object.assign(
+          new Error('approvalId and decision (approve|deny|edit) are required.'),
+          { code: 'GUGO_VSCODE_INPUT_INVALID' },
+        )
+      }
+      return requestJson(`/api/approvals/${encodeURIComponent(safeId)}/decide`, {
+        method: 'POST',
+        body: {
+          decision: safeDecision,
+          remember: remember === true,
+          ...(safeDecision === 'edit' && args ? { args } : {}),
+        },
+        signal,
+      })
+    },
   }
 }
 

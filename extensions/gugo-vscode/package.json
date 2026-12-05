@@ -2,7 +2,7 @@
   "name": "gugo-vscode",
   "displayName": "Gugo Agent",
   "description": "Local-first AI engineering agent sidebar and editor commands powered by your local Gugo runtime.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "gugo",
   "license": "MIT",
   "engines": {
@@ -18,7 +18,10 @@
     "onCommand:gugo.openChat",
     "onCommand:gugo.explainSelection",
     "onCommand:gugo.fixSelection",
-    "onCommand:gugo.reviewActiveFile"
+    "onCommand:gugo.reviewActiveFile",
+    "onCommand:gugo.fixDiagnostics",
+    "onCommand:gugo.pickContextFiles",
+    "onCommand:gugo.viewLastDiff"
   ],
   "main": "./src/extension.cjs",
   "contributes": {
@@ -56,6 +59,18 @@
       {
         "command": "gugo.reviewActiveFile",
         "title": "Gugo: Review Active File"
+      },
+      {
+        "command": "gugo.fixDiagnostics",
+        "title": "Gugo: Fix Workspace Diagnostics"
+      },
+      {
+        "command": "gugo.pickContextFiles",
+        "title": "Gugo: Pick Multi-File Context"
+      },
+      {
+        "command": "gugo.viewLastDiff",
+        "title": "Gugo: View Last Agent Diff"
       },
       {
         "command": "gugo.cancelTurn",
