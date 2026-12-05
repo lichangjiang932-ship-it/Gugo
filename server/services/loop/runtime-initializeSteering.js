@@ -1,6 +1,6 @@
-import { observeLoopEvent } from './eventIsolation.js'
+import { observeLoopEvent } from './events.js'
 import { emitWirePreparation } from './runtimeContextDiagnostics.js'
-import { contextUsageObservation, publishContextUsage } from './contextUsageObservation.js'
+import { contextUsageObservation, publishContextUsage } from './runtimeContextDiagnostics.js'
 import {
   appendModelProviderAttempt,
   createModelInvocation,
@@ -14,7 +14,7 @@ import {
   initializeExecutionBudget,
   installConvergenceRuntime,
   installSteeringMessageRuntime,
-} from './steeringConvergence.js'
+} from './steering.js'
 import { assertContextRecoveryActive } from '../contextCompactionState.js'
 import { publicModelRequestDiagnostics, snapshotInterruptedModelRequest } from './modelGenerationRecovery.js'
 import { SEMANTIC_SUMMARY_CACHE_HIT, semanticSummaryError } from '../contextSemanticSummaryPolicy.js'

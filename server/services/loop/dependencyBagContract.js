@@ -14,50 +14,25 @@
  */
 import { LOOP_RUNTIME_DEPENDENCY_MANIFEST } from './dependencyBagManifest.js'
 
-export const LOOP_RUNTIME_DEPENDENCY_MANIFEST_VERSION = LOOP_RUNTIME_DEPENDENCY_MANIFEST.schemaVersion
-
-/** Expected kind for every required dependency. */
 export const RUNTIME_DEPENDENCY_KINDS = Object.freeze({
   ARTIFACT_RECOVERY_DIAGNOSIS_MARKER: 'string',
   ARTIFACT_RECOVERY_FORCE_MARKER: 'string',
-  ARTIFACT_RECOVERY_PHASE_DIAGNOSE: 'string',
-  ARTIFACT_RECOVERY_PHASE_FORCE: 'string',
-  budgetExceededCopy: 'function',
-  CAPABILITY_CONTROL_TOOL_NAMES: 'set',
   createCheckpointBarrier: 'function',
   DELIVERABLE_SELECTION_FALLBACK_MARKER: 'string',
   DELIVERABLE_SELECTION_GUARD_MARKER: 'string',
-  DIRECTORY_AUTHORIZATION_WAIT_CLAIM: 'regexp',
-  DIRECTORY_REVIEW_GUARD_MARKER: 'string',
   DYNAMIC_EXECUTION_TARGET_MARKER: 'string',
-  DYNAMIC_EXECUTION_TOOL_NAMES: 'set',
   DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER: 'string',
-  DYNAMIC_MUTATION_TOOL_NAMES: 'set',
-  extractMutationTargets: 'function',
   extractTextToolCalls: 'function',
   filterCurrentDynamicToolSpecs: 'function',
-  formatIncompleteTerminalText: 'function',
   getToolMetadata: 'function',
   goalToolContextForTurn: 'function',
-  isCommandExecutionTool: 'function',
-  isMutationExecutionCall: 'function',
-  isProbeLikeCall: 'function',
   LIVE_ARTIFACT_CONTRACT_MARKER: 'string',
   LOCAL_HTML_DELIVERY_GUARD_MARKER: 'string',
-  MAX_ARTIFACT_DELIVERY_RETRIES: 'number',
-  MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS: 'number',
-  MAX_CAPABILITY_TOOL_NAMES: 'number',
-  MAX_DELIVERABLE_SELECTION_RETRIES: 'number',
   MAX_ITERS: 'number',
-  mergeCompactionRecovery: 'function',
   observeToolCalls: 'function',
-  PATCH_WRITE_TOOL_NAMES: 'set',
-  path: 'object',
   salvageBareJsonToolCall: 'function',
   snapshotDynamicToolSpecRegistrations: 'function',
   SOURCE_HANDOFF_GUARD_MARKER: 'string',
-  sourceHandoffViolation: 'function',
-  toolNameFromSpec: 'function',
   writeToolAudit: 'function',
 })
 

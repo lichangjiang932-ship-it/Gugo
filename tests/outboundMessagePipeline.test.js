@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { buildModelProviderRequest } from '../server/adapters/modelProxy.js'
 import { prepareOutboundMessages } from '../server/adapters/outboundMessagePipeline.js'
-import { modelAssistantHistoryMessage } from '../server/services/loop/modelAssistantHistory.js'
+import { modelAssistantHistoryMessage } from '../server/services/loop/runtimeState.js'
 
 test('outbound pipeline clones input, removes display notices, and isolates provider sidecars', () => {
   const messages = [

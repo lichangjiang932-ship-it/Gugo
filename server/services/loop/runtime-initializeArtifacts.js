@@ -1,20 +1,20 @@
 import { hasMutationExecutionIntent, isExecutionCapabilityChallenge, isTextDeliverableRequest, isToolFreeResponseRequest, normalizeChatTurnIntentMode, shouldRequireExecution } from '../../utils/executionIntent.js'
 import { restoreCompletionPolicyState } from './completionPolicy.js'
-import { restoreArtifactFormatRejections } from './artifactFormatRejections.js'
-import { userMessageText } from './userMessageText.js'
+import { restoreArtifactFormatRejections } from './artifactIntent.js'
+import { userMessageText } from './runtimeState.js'
 import { getSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
 import { allowedArtifactTools, isFileArtifactTool, resolveArtifactDeliveryTargets } from '../artifactIntent.js'
 import { hasEffectiveReadOnlyBoundary, resolveChatCapabilityMode, shouldInheritExecutionIntent } from '../chatToolSelection.js'
 import { createPartialResultFallback } from '../partialResultFallback.js'
 import { MAX_DYNAMIC_SKILLS_PER_TURN, hasRuntimeSkillActivationBlock } from '../runtimeSkillActivation.js'
-import { EXPLICIT_LOCAL_DIRECTORY_CONTEXT, FILE_WRITE_TOOL_NAMES, PROJECT_SCOPE_TARGET, SERVER_TOOL_SPECS, VERIFICATION_TOOLS, hasCommandExecutionTool, shouldRequirePdfLayoutVerification } from '../toolLoopHeuristics.js'
+import { EXPLICIT_LOCAL_DIRECTORY_CONTEXT, FILE_WRITE_TOOL_NAMES, PROJECT_SCOPE_TARGET, SERVER_TOOL_SPECS, VERIFICATION_TOOLS, hasCommandExecutionTool, shouldRequirePdfLayoutVerification, toolNameFromSpec, DYNAMIC_EXECUTION_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, CAPABILITY_CONTROL_TOOL_NAMES, MAX_CAPABILITY_TOOL_NAMES, isCommandExecutionTool } from '../toolLoopHeuristics.js'
 import { normalizeDirectoryAuthorizationResolutions } from '../turnResolutionRuntime.js'
 import { restoreDirectoryAuthorizationToolSpecs } from '../turnToolSpecs.js'
 import { createDisabledToolGuard, createExplicitReadOnlyGuard, createRedundantImageGuard, createWorkspaceTargetGuard } from './guards.js'
 import { isExplicitLocalMutationRetryRequest, isLocalMutationContinuationRequest, recoverPriorLocalMutationTargets, restoreNamedToolSpecs } from './runtimeState.js'
 
 export function initializeGoalToolVisibility(s) {
-  const { goalToolContextForTurn, toolNameFromSpec } = s.d
+  const { goalToolContextForTurn } = s.d
   if (typeof goalToolContextForTurn !== 'function' || !Array.isArray(s.activeToolSpecs)) return
   let context
   try {
@@ -265,7 +265,7 @@ function restoreDynamicSkills(s) {
 }
 
 function restoreDynamicExecutionTools(s) {
-  const { DYNAMIC_EXECUTION_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, toolNameFromSpec } = s.d
+
   const priorMessages = s.messages.slice(
     Math.max(0, s.messages.slice(0, s.currentUserIndex)
       .findLastIndex((message) => message?.role === 'user')),
@@ -329,7 +329,7 @@ function restoreDynamicExecutionTools(s) {
 }
 
 function installCapabilityDecision(s) {
-  const { CAPABILITY_CONTROL_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, MAX_CAPABILITY_TOOL_NAMES, getToolMetadata, isCommandExecutionTool, toolNameFromSpec } = s.d
+  const { getToolMetadata } = s.d
   s.executionConvergenceEnabled = s.enforceExecutionIntent && s.mutationExecutionRequested
   s.requiresPdfLayoutVerification = s.mutationExecutionRequested
     && s.pdfLayoutDeliveryEligible

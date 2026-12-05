@@ -1,4 +1,4 @@
-import { userMessageText } from './userMessageText.js'
+import { userMessageText } from './runtimeState.js'
 import { createLoopExecutionScope } from './executionScope.js'
 import {
   readSessionToolDisclosures,

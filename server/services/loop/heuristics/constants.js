@@ -60,7 +60,22 @@ export const MAX_PDF_LAYOUT_VERIFICATION_RETRIES = 2
 export const MAX_DELIVERABLE_SELECTION_RETRIES = 2
 export const MAX_SOURCE_HANDOFF_RETRIES = 1
 export const MAX_LOCAL_HTML_DELIVERY_RETRIES = 4
-export const VERIFIED_DIRECTORY_RESOLUTION = /\[(?:TURN|JOB_DIRECTORY)_RESOLUTION:[^\]]+\][^\r\n]*local directory authorization is already persisted and verified\./i
+export const ARTIFACT_RECOVERY_PHASE_DIAGNOSE = 'diagnose'
+export const ARTIFACT_RECOVERY_PHASE_FORCE = 'force'
+export const MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS = 2
+export const MAX_CAPABILITY_TOOL_NAMES = 256
+export const DYNAMIC_EXECUTION_TOOL_NAMES = new Set([
+  'list_directory', 'read_file', 'write_file', 'edit_file', 'multi_edit', 'apply_patch',
+  'patch_file', 'bash_exec', 'run_command', 'run_project_check', 'git_status', 'git_diff',
+])
+export const DYNAMIC_MUTATION_TOOL_NAMES = new Set([
+  'write_file', 'edit_file', 'multi_edit', 'apply_patch', 'patch_file', 'bash_exec', 'run_command',
+])
+export const PATCH_WRITE_TOOL_NAMES = new Set(['write_file', 'edit_file', 'patch_file', 'apply_patch'])
+export const CAPABILITY_CONTROL_TOOL_NAMES = new Set([
+  'load_skill', 'search_tools', 'Agent', 'manage_todos', 'reflect',
+  'request_clarification', 'request_directory', 'set_deliverables', 'sleep_until',
+])
 export const DIRECTORY_AUTHORIZATION_WAIT_CLAIM = /(?:please\s+(?:choose|select|authorize|grant)[\s\S]{0,100}(?:directory|folder)|(?:i(?:'m| am)?\s+)?wait(?:ing)?[\s\S]{0,100}(?:authori[sz]ation|permission|directory|folder)|(?:directory|folder)[\s\S]{0,100}(?:authorization|permission)[\s\S]{0,100}(?:required|pending|choose|select|grant)|\u8bf7[\s\S]{0,40}(?:\u9009\u62e9|\u6388\u6743)[\s\S]{0,40}(?:\u76ee\u5f55|\u6587\u4ef6\u5939)|(?:\u76ee\u5f55|\u6587\u4ef6\u5939)[\s\S]{0,40}(?:\u6388\u6743|\u6743\u9650)[\s\S]{0,40}(?:\u8bf7\u6c42|\u7b49\u5f85|\u9009\u62e9|\u786e\u8ba4|\u9700\u8981|\u672a\u6388\u6743)|\u7b49\u5f85[\s\S]{0,40}(?:\u9009\u62e9|\u6388\u6743|\u76ee\u5f55|\u6587\u4ef6\u5939))/i
 export const EXPLICIT_LOCAL_DIRECTORY_CONTEXT = /\[LOCAL PATH (?:ACCESS|REFERENCE)|\[VERIFIED LOCAL FILESYSTEM ACCESS\]|(?:^|[\s"'`])(?:[a-z]:[\\/]|\\\\[^\\\s]+\\[^\\\s]+|\/(?:home|users|workspace|mnt|tmp)\/)|(?:save|write|export).{0,40}(?:folder|directory|desktop)|(?:\u4fdd\u5b58|\u5199\u5165|\u5bfc\u51fa).{0,20}(?:\u76ee\u5f55|\u6587\u4ef6\u5939|\u684c\u9762)/im
 export const MANAGED_ATTACHMENT_MARKER = /\[GUGO_MANAGED_ATTACHMENT\b|\[\u9644\u4ef6\s*:|attachment:\/\//i

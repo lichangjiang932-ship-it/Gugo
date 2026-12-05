@@ -1,10 +1,11 @@
+import { DIRECTORY_REVIEW_GUARD_MARKER, toolNameFromSpec } from '../toolLoopHeuristics.js'
 import { modelRequestSourceSchema } from '../../../shared/modelRequestSource.js'
 import { readSessionToolDisclosures, unionDisclosedToolNames, writeSessionToolDisclosures } from '../sessionToolDisclosureStore.js'
 import { normalizeOptionalUsageNumber } from '../../../shared/modelUsage.js'
 import { emitContextPreparation } from './runtimeContextDiagnostics.js'
-import { contextUsageObservation, observeContextTextDeltas } from './contextUsageObservation.js'
-import { localizedTerminalModelText } from './incompleteTerminalPresentation.js'
-import { modelAssistantHistoryMessage } from './modelAssistantHistory.js'
+import { contextUsageObservation, observeContextTextDeltas } from './runtimeContextDiagnostics.js'
+import { localizedTerminalModelText, budgetExceededCopy, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
+import { modelAssistantHistoryMessage, mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
 import { MODEL_PROVIDER_STOP_REASON_ERROR_CODE } from '../../../shared/modelProviderStopDiagnostic.js'
 import {
   MAX_LOCAL_READ_EVIDENCE_RETRIES,
@@ -58,12 +59,7 @@ function modelPhaseUsage(result) {
 
 async function prepareModelRequestIteration(s) {
   const i = s.iteration
-  const {
-    filterCurrentDynamicToolSpecs,
-    getToolMetadata,
-    snapshotDynamicToolSpecRegistrations,
-    toolNameFromSpec,
-  } = s.d
+  const { filterCurrentDynamicToolSpecs, getToolMetadata, snapshotDynamicToolSpecRegistrations } = s.d
   const claimed = await s.steeringController.claimFresh(s.appliedSteeringIds)
   if (claimed.messages.length > 0) {
     i.steeringLeaseId = claimed.leaseId
@@ -106,7 +102,7 @@ function compatibilityToolNameAllowlist(s) {
   const specs = Array.isArray(s.activeToolSpecs) ? s.activeToolSpecs : []
   const names = []
   for (const spec of specs) {
-    const name = s.d.toolNameFromSpec(spec)
+    const name = toolNameFromSpec(spec)
     if (name) names.push(name)
   }
   return names
@@ -141,7 +137,7 @@ async function requireNativeRepresentativeRead(s, i, returnedToolCalls) {
   }
   s.representativeReadsInjected = true
   s.convo.push({ role: 'system', content: [
-    s.d.DIRECTORY_REVIEW_GUARD_MARKER,
+    DIRECTORY_REVIEW_GUARD_MARKER,
     'A directory listing is discovery evidence only; no representative file has been read successfully.',
     'Use a real native read_file function call before completing this review. Do not claim completion from the listing.',
     `Representative read arguments (data): ${JSON.stringify(s.representativeReadCalls.map((call) => call.function?.arguments || '{}'))}`,
@@ -198,7 +194,7 @@ async function applyReadEvidenceGuards(s, i, returnedToolCalls) {
     s.convo.push({
       role: 'system',
       content: [
-        s.d.DIRECTORY_REVIEW_GUARD_MARKER,
+        DIRECTORY_REVIEW_GUARD_MARKER,
         'The previous answer tried to finish from a directory listing alone, so it was discarded.',
         'The runtime is now reading representative documentation, configuration, and entrypoint files through the authorized read_file tool.',
         'Base the next answer on the returned file contents and report any concrete read errors truthfully.',
@@ -211,12 +207,7 @@ async function applyReadEvidenceGuards(s, i, returnedToolCalls) {
 
 async function executeModelRequestRound(s, context) {
   const i = s.iteration
-  const {
-    extractTextToolCalls,
-    mergeCompactionRecovery,
-    salvageBareJsonToolCall,
-    sourceHandoffViolation,
-  } = s.d
+  const { extractTextToolCalls, salvageBareJsonToolCall } = s.d
   let streamedText = false
   // Text written before a tool call is narration ("checking the sources, then
   // building the deck"), not an answer, but a response that may still call a
@@ -238,7 +229,7 @@ async function executeModelRequestRound(s, context) {
     // protection exists to keep off the screen (pasted source, "save this as").
     const held = heldNarration
     if (s.requiresSourceHandoffProtection
-      && s.d.sourceHandoffViolation(held.map((entry) => entry.text).join(''))) return
+      && sourceHandoffViolation(held.map((entry) => entry.text).join(''))) return
     narrationLive = true
     heldNarration = []
     for (const entry of held) await publishText(entry.text, entry.metadata)
@@ -247,7 +238,7 @@ async function executeModelRequestRound(s, context) {
   // are appended so an append does not reorder the cached prefix.
   const modelTools = s.baseToolNames instanceof Set
     ? s.activeToolSpecs.map((spec) => {
-      const name = s.d.toolNameFromSpec(spec)
+      const name = toolNameFromSpec(spec)
       return name && s.baseToolNames.has(name) ? spec : { ...spec, __gugoDynamicTool: true }
     })
     : s.activeToolSpecs
@@ -345,7 +336,7 @@ async function executeModelRequestRound(s, context) {
 
 async function finishModelBudgetFailure(s, error) {
   const i = s.iteration
-  const { budgetExceededCopy, mergeCompactionRecovery } = s.d
+
   const budgetCopy = budgetExceededCopy(s.locale, error.message)
   let wrapUpText = ''
   try {
@@ -379,7 +370,7 @@ async function finishModelBudgetFailure(s, error) {
 
 async function finishReasoningRunaway(s, error) {
   const i = s.iteration
-  const { formatIncompleteTerminalText } = s.d
+
   if (i.steeringLeaseId && typeof s.releaseSteering === 'function') {
     await s.releaseSteering(i.steeringLeaseId)
   }
@@ -417,7 +408,7 @@ async function handleModelRequestFailure(s, error, context) {
         content: recoverableToolCalls.length > 0
           || !context.hasCurrentAnswerReview()
           || (s.requiresSourceHandoffProtection
-            && s.d.sourceHandoffViolation(i.modelResult?.content))
+            && sourceHandoffViolation(i.modelResult?.content))
           ? ''
           : i.modelResult?.content || '',
         toolCalls: i.modelResult?.toolCalls || [],

@@ -185,6 +185,6 @@ export function createToolLoop(options = {}) {
 
 export { createLoopEvents, LOOP_EVENT_NAMES }
 export { createLoopContext } from './context.js'
-export { runPreStep } from './preStep.js'
+export { runPreStep } from './events.js'
 export { runModelStep } from './step.js'
 export { runPostTool, runPreTool } from './executeToolCalls.js'

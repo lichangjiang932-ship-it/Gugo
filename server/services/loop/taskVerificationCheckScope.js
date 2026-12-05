@@ -1,4 +1,3 @@
-import { scanVerificationArguments } from './taskVerificationArgumentScanner.js'
 import { isRuntimeInjectionEnvKey } from '../../utils/sensitiveEnv.js'
 import { isCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
 import {
@@ -13,6 +12,7 @@ import {
   MAKE_NON_VERDICT_OR_MUTATING_ARGUMENT,
   MAVEN_ARGUMENTS,
   MYPY_ARGUMENTS,
+  scanVerificationArguments,
   NODE_TEST_ARGUMENTS,
   NON_VERDICT_OR_MUTATING_ARGUMENT,
   PACKAGE_SCRIPT_ARGUMENTS,

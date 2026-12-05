@@ -8,7 +8,7 @@ import { createCanvas } from '@napi-rs/canvas'
 import { loadPdfJs, PDFJS_STANDARD_FONT_DATA_URL } from '../adapters/pdfToolSupport.js'
 import { sanitizeChildEnv } from '../utils/sensitiveEnv.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
-import { resolveVisionFeedbackMaxBytes } from './loop/heuristics/visionFeedback.js'
+import { resolveVisionFeedbackMaxBytes } from './loop/heuristics/generatedArtifactExecutor.js'
 
 const execFileAsync = promisify(execFile)
 

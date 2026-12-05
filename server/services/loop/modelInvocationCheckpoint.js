@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { normalizeModelInvocationUsage } from './modelInvocationUsage.js'
+import { normalizeModelInvocationUsage } from './modelGenerationRecovery.js'
 import { assertValidCompletedModelResponse } from '../../utils/modelResponseValidation.js'
-import { snapshotModelResponse } from './modelResponseSnapshot.js'
+import { snapshotModelResponse } from './modelGenerationRecovery.js'
 import { normalizeStoredModelRequestDiagnostics, publicModelRequestDiagnostics } from './modelGenerationRecovery.js'
-export { snapshotModelResponse } from './modelResponseSnapshot.js'
+export { snapshotModelResponse } from './modelGenerationRecovery.js'
 
 export const MODEL_REQUEST_OUTCOME_UNKNOWN = 'MODEL_REQUEST_OUTCOME_UNKNOWN'
 export const MODEL_REQUEST_CONTEXT_DRIFT = 'MODEL_REQUEST_CONTEXT_DRIFT'
@@ -558,21 +558,4 @@ export async function reconcileRecoveredModelInvocation(invocation, {
   const error = recoveryError(MODEL_REQUEST_OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, restored)
   error.reconciliationOutcome = reconciliation.outcome
   throw error
-}
-
-export function resolveRecoveredModelInvocation(invocation, { fingerprint, iteration }) {
-  const restored = restoreModelInvocationCheckpoint(invocation)
-  if (!restored || restored.status === 'failed' || restored.iteration < iteration) {
-    return { kind: 'fresh' }
-  }
-  if (restored.iteration !== iteration || restored.fingerprint !== fingerprint) {
-    throw recoveryError(MODEL_REQUEST_CONTEXT_DRIFT, CONTEXT_DRIFT_MESSAGE, restored)
-  }
-  if (restored.status === 'in_flight') {
-    throw recoveryError(MODEL_REQUEST_OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, restored)
-  }
-  if (restored.status === 'not_sent') {
-    return { kind: 'fresh', invocation: restored, nextAttempt: restored.attempt + 1 }
-  }
-  return { kind: 'replay', invocation: restored, response: snapshotModelResponse(restored.response) }
 }

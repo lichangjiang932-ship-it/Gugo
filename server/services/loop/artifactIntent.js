@@ -28,6 +28,8 @@ export const FILE_ARTIFACT_TOOLS = Object.freeze([
   'create_pdf',
 ])
 
+import { classifyGeneratedArtifactFormatCode } from '../generatedArtifactFormatValidationError.js'
+import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
 import {
   detectArtifactIntent as detectSharedArtifactIntent,
   isArtifactRevisionRequest,
@@ -395,4 +397,77 @@ export function isFileArtifactTool(name) {
 export function expectsFileArtifact(prompt = '', options = {}) {
   const intent = detectArtifactIntent(prompt, options)
   return intent.pptx || intent.docx || intent.xlsx || intent.html || intent.pdf || intent.image
+}
+
+const ARTIFACT_REJECTION_CHECKPOINT_VERSION = 1
+const ARTIFACT_FORMAT_REJECTION_LIMIT = 2
+
+function invalidArtifactPolicyCheckpoint() {
+  return Object.assign(new Error('Artifact policy checkpoint is invalid or unsupported'), {
+    code: 'ARTIFACT_POLICY_CHECKPOINT_INVALID', retryable: false,
+  })
+}
+
+export function restoreArtifactFormatRejections(snapshot) {
+  if (snapshot == null) return new Map()
+  if (snapshot.version !== ARTIFACT_REJECTION_CHECKPOINT_VERSION || !Array.isArray(snapshot.entries)) {
+    throw invalidArtifactPolicyCheckpoint()
+  }
+  const result = new Map()
+  for (const entry of snapshot.entries) {
+    if (!Array.isArray(entry) || entry.length !== 2) throw invalidArtifactPolicyCheckpoint()
+    const [key, value] = entry
+    const split = typeof key === 'string' ? key.lastIndexOf('::') : -1
+    if (split <= 0 || !classifyGeneratedArtifactFormatCode(key.slice(split + 2)).policyBlocked
+      || result.has(key) || !Number.isInteger(value?.count) || value.count < 1
+      || value.count > ARTIFACT_FORMAT_REJECTION_LIMIT || !Array.isArray(value.callIds)
+      || value.callIds.length > value.count
+      || value.callIds.some((id) => typeof id !== 'string' || !id)
+      || new Set(value.callIds).size !== value.callIds.length) throw invalidArtifactPolicyCheckpoint()
+    result.set(key, { count: value.count, callIds: new Set(value.callIds) })
+  }
+  return result
+}
+
+export function serializeArtifactFormatRejections(rejections) {
+  return {
+    version: ARTIFACT_REJECTION_CHECKPOINT_VERSION,
+    entries: [...(rejections || [])]
+      .map(([key, entry]) => [key, { count: entry.count, callIds: [...entry.callIds] }]),
+  }
+}
+
+function policyBlockedArtifactRejection(result, call) {
+  if (!result || typeof result !== 'object') return null
+  const code = String(result.formatValidationCode || result.code || '').trim().toUpperCase()
+  if (!code || !classifyGeneratedArtifactFormatCode(code).policyBlocked) return null
+  const target = String(result.path || result.filePath || result.filename || result.artifactId
+    || call?.args?.filename || call?.args?.path || '').trim()
+  return target ? { code, target } : null
+}
+
+/** Count a policy-blocked format refusal on turn state and return it once the bound is hit. */
+export function trackPolicyBlockedArtifactRejection(state, result, call) {
+  if (!state.requiresPersistedArtifact && !state.mutationExecutionRequested) return null
+  const rejection = policyBlockedArtifactRejection(result, call)
+  if (!rejection) return null
+  const generator = state.expectedArtifactTools?.has(call?.name) === true
+  const changedOutput = [...(state.pendingMutationTargets || [])].some((target) => (
+    targetsMatch(target, rejection.target, state.executionScope)
+  ))
+  if (!generator && !changedOutput) return null
+  const rejections = state.artifactFormatRejections
+    || (state.artifactFormatRejections = new Map())
+  const normalized = normalizeMutationTarget(rejection.target)
+  if (!normalized) return null
+  const targetKey = process.platform === 'win32' ? normalized.toLowerCase() : normalized
+  const key = `${targetKey}::${rejection.code}`
+  const entry = rejections.get(key) || { count: 0, callIds: new Set() }
+  const callId = String(call?.id || '').trim()
+  if (!callId || !entry.callIds.has(callId)) {
+    entry.count = Math.min(ARTIFACT_FORMAT_REJECTION_LIMIT, entry.count + 1)
+    if (callId && entry.callIds.size < ARTIFACT_FORMAT_REJECTION_LIMIT) entry.callIds.add(callId)
+    rejections.set(key, entry)
+  }
+  return entry.count >= ARTIFACT_FORMAT_REJECTION_LIMIT ? rejection : null
 }

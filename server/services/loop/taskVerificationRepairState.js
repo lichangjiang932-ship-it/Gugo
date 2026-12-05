@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
 import { relatedMutationTargets } from './taskVerificationAttribution.js'
-import { compactVerificationDiagnostic } from './taskVerificationResult.js'
+import { compactVerificationDiagnostic } from './taskVerificationAttribution.js'
 import {
   MAX_TASK_VERIFICATION_FAILURES,
   effectiveTaskVerificationMaxFailures,

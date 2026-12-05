@@ -1,17 +1,18 @@
-import { observeLoopEvent } from './eventIsolation.js'
-import { hasUnverifiedExternalAppLaunch } from './externalAppEvidence.js'
-import { serializeArtifactFormatRejections } from './artifactFormatRejections.js'
+import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
+import { observeLoopEvent } from './events.js'
+import { hasUnverifiedExternalAppLaunch } from './runtime-recordMutationEvidence.js'
+import { serializeArtifactFormatRejections } from './artifactIntent.js'
 import { installGoalPlanExecutionGate } from '../goalPlanExecutionPolicy.js'
 import { COMPLETION_POLICY_VERSION } from './completionPolicy.js'
 import { assertRuntimeStage } from './runtimeContract.js'
 import { restoreModelInvocationCheckpoint } from './modelInvocationCheckpoint.js'
-import { MUTATION_VERIFICATION_CHECKPOINT_VERSION, normalizeCompactionRecovery, synchronizeCheckpointToolCallMessages } from './runtimeState.js'
+import { MUTATION_VERIFICATION_CHECKPOINT_VERSION, normalizeCompactionRecovery, synchronizeCheckpointToolCallMessages, sourceHandoffViolation } from './runtimeState.js'
 import { restoreOutputContinuation } from './outputContinuation.js'
 import { restoreCompactionCheckpoint, snapshotCompactionCheckpoint } from './compactionCheckpoint.js'
 import { createRepeatCallGuard } from '../../utils/repeatCallGuard.js'
 import { normalizeToolResult } from '../../utils/toolCallHarness.js'
 import { observeToolCalls, recordToolProgress, restoreToolProgress, serializeToolProgress, toolProgressPayload } from '../../utils/toolProgress.js'
-import { FAILURE_RECOVERY_THRESHOLD, buildJobToolIdempotencyKey, isSuccessfulToolResult, progressChangesFor, restoreFailureRecovery, serializeExecutionConvergence, serializeFailureRecovery } from '../toolLoopHeuristics.js'
+import { FAILURE_RECOVERY_THRESHOLD, buildJobToolIdempotencyKey, isSuccessfulToolResult, progressChangesFor, restoreFailureRecovery, serializeExecutionConvergence, serializeFailureRecovery, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE } from '../toolLoopHeuristics.js'
 import { resolveIterationWindow } from './guards.js'
 import { createSteeringController } from './steering.js'
 import { serializeTaskVerificationRepair } from './taskVerificationRepair.js'
@@ -67,12 +68,7 @@ function initializeExecutionState(s) {
 }
 
 function installArtifactRecoveryRuntime(s) {
-  const {
-    ARTIFACT_RECOVERY_DIAGNOSIS_MARKER,
-    ARTIFACT_RECOVERY_FORCE_MARKER,
-    ARTIFACT_RECOVERY_PHASE_DIAGNOSE,
-    ARTIFACT_RECOVERY_PHASE_FORCE,
-  } = s.d
+  const { ARTIFACT_RECOVERY_DIAGNOSIS_MARKER, ARTIFACT_RECOVERY_FORCE_MARKER } = s.d
   s.artifactRecoveryActive = () => Boolean(
     s.forcedArtifactToolName
       && [ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE]
@@ -199,14 +195,14 @@ function restoreExecutionProgress(s) {
 }
 
 async function restoreTerminalExecution(s) {
-  const { sourceHandoffViolation } = s.d
+
   const restoredFinal = s.restoredState?.final
   if (restoredFinal?.harnessAdapter === true
     && typeof restoredFinal.text === 'string'
     && !restoredFinal.text.trim()) {
     s.restoredState.final = {
       ...restoredFinal,
-      text: s.d.formatIncompleteTerminalText('empty_model_response', { locale: s.locale }),
+      text: formatIncompleteTerminalText('empty_model_response', { locale: s.locale }),
       incomplete: true,
       reason: 'empty_model_response',
     }
@@ -241,7 +237,7 @@ async function restoreTerminalExecution(s) {
   const hasStructuredReason = /^[a-z][a-z0-9_]{1,95}$/iu.test(rawReason)
   const restoredTerminalText = s.restoredState.final.paused === true && restoredClarification
     ? restoredClarification.question || restoredClarification.message
-    : s.d.formatIncompleteTerminalText(s.restoredState.final.reason, {
+    : formatIncompleteTerminalText(s.restoredState.final.reason, {
         locale: s.locale,
         fallbackText: s.restoredState.final.text,
         hasVerificationTools: s.availableVerificationToolNames?.length > 0,

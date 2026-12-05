@@ -1,6 +1,6 @@
 import { processOutputContinuation } from './outputContinuation.js'
-import { modelAssistantHistoryMessage } from './modelAssistantHistory.js'
-import { publishContextUsage } from './contextUsageObservation.js'
+import { modelAssistantHistoryMessage, sourceHandoffViolation } from './runtimeState.js'
+import { publishContextUsage } from './runtimeContextDiagnostics.js'
 import { restoreCompactionCheckpoint } from './compactionCheckpoint.js'
 import { scheduleMutationVerificationRecovery } from './mutationVerificationRecovery.js'
 import { verifyLightModePendingMutations } from './lightMutationDiskVerifier.js'
@@ -9,7 +9,7 @@ import { getTodoStatuses } from '../todoTracker.js'
 import { inspectToolLoopModelResponse } from '../../core/toolLoopAdapter.js'
 import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
 import { observeToolCalls } from '../../utils/toolProgress.js'
-import { ARTIFACT_DELIVERY_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, EXECUTION_EVIDENCE_GUARD_MARKER, MAX_DIRECTORY_RESUME_RETRIES, MAX_EXECUTION_EVIDENCE_RETRIES, MAX_MUTATION_VERIFICATION_RETRIES, MAX_PDF_LAYOUT_VERIFICATION_RETRIES, MAX_SOURCE_HANDOFF_RETRIES, PDF_LAYOUT_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_VERIFICATION_OK, POST_MUTATION_VERIFICATION_GUARD_MARKER, buildJobToolIdempotencyKey, commandExecutionToolLabel, hasCommandExecutionTool, requestedPdfSectionLabel, scopeTextToolCallIds } from '../toolLoopHeuristics.js'
+import { ARTIFACT_DELIVERY_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, EXECUTION_EVIDENCE_GUARD_MARKER, MAX_DIRECTORY_RESUME_RETRIES, MAX_EXECUTION_EVIDENCE_RETRIES, MAX_MUTATION_VERIFICATION_RETRIES, MAX_PDF_LAYOUT_VERIFICATION_RETRIES, MAX_SOURCE_HANDOFF_RETRIES, PDF_LAYOUT_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_VERIFICATION_OK, POST_MUTATION_VERIFICATION_GUARD_MARKER, buildJobToolIdempotencyKey, commandExecutionToolLabel, hasCommandExecutionTool, requestedPdfSectionLabel, scopeTextToolCallIds, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_DELIVERABLE_SELECTION_RETRIES } from '../toolLoopHeuristics.js'
 
 /**
  * One-shot, advisory completion check: if this turn built or updated a
@@ -50,7 +50,7 @@ async function incompleteResult(s, input) {
 
 async function handleDirectoryAndArtifactCompletion(s) {
   const i = s.iteration
-  const { ARTIFACT_RECOVERY_PHASE_DIAGNOSE, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_ARTIFACT_DELIVERY_RETRIES } = s.d
+
   if (s.hasVerifiedDirectoryResolution
     && DIRECTORY_AUTHORIZATION_WAIT_CLAIM.test(String(i.content || ''))) {
     const canRetry = s.directoryResumeRetries < MAX_DIRECTORY_RESUME_RETRIES
@@ -237,7 +237,7 @@ async function handleExecutionVerificationCompletion(s) {
 
 async function handleDeliveryAndFinalAnswer(s) {
   const i = s.iteration
-  const { DELIVERABLE_SELECTION_FALLBACK_MARKER, DELIVERABLE_SELECTION_GUARD_MARKER, MAX_DELIVERABLE_SELECTION_RETRIES, SOURCE_HANDOFF_GUARD_MARKER, sourceHandoffViolation } = s.d
+  const { DELIVERABLE_SELECTION_FALLBACK_MARKER, DELIVERABLE_SELECTION_GUARD_MARKER, SOURCE_HANDOFF_GUARD_MARKER } = s.d
   if (s.needsDeliverableSelection()) {
     if (s.deliverableSelectionRetries >= MAX_DELIVERABLE_SELECTION_RETRIES) {
       const fallback = s.applySafeDeliverableFallback()
@@ -369,7 +369,7 @@ async function processCompletionResponse(s) {
 
 async function scheduleModelToolCalls(s) {
   const i = s.iteration
-  const { sourceHandoffViolation } = s.d
+
   i.scopedToolCalls = scopeTextToolCallIds(i.rawToolCalls, {
     turnId: s.job?.id || s.step?.id,
     iteration: s.iter,

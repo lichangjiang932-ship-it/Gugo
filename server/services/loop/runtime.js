@@ -1,12 +1,10 @@
-import path from 'node:path'
 import { getToolMetadata, filterCurrentDynamicToolSpecs, snapshotDynamicToolSpecRegistrations } from '../toolRegistry.js'
 import { goalToolContextForTurn } from '../goalPlanPrompt.js'
 import { writeToolAudit } from '../../utils/audit.js'
 import { observeToolCalls } from '../../utils/toolProgress.js'
 import { extractTextToolCalls, salvageBareJsonToolCall } from '../../utils/textToolCalls.js'
 import { createCheckpointBarrier } from './checkpoint.js'
-import { mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
-import { MAX_ITERS, MAX_ARTIFACT_DELIVERY_RETRIES, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_DELIVERABLE_SELECTION_RETRIES, toolNameFromSpec, isCommandExecutionTool, isProbeLikeCall, isMutationExecutionCall, extractMutationTargets, DIRECTORY_REVIEW_GUARD_MARKER } from '../toolLoopHeuristics.js'
+import { MAX_ITERS } from '../toolLoopHeuristics.js'
 import { initializeInputs } from './runtime-initializeInputs.js'
 import { initializeArtifacts } from './runtime-initializeArtifacts.js'
 import { initializeConversation } from './runtime-initializeConversation.js'
@@ -23,7 +21,6 @@ import { processModelResult } from './runtime-processModelResult.js'
 import { finalizeRuntime } from './runtime-finalizeRuntime.js'
 import { assertLoopExecutionScope } from './executionScope.js'
 import { assertRuntimeDependencies, assertRuntimeStage } from './runtimeContract.js'
-import { budgetExceededCopy, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 
 const DELIVERABLE_SELECTION_GUARD_MARKER = '[FINAL DELIVERABLE SELECTION REQUIRED]'
 const DELIVERABLE_SELECTION_FALLBACK_MARKER = '[FINAL DELIVERABLE SAFE FALLBACK]'
@@ -31,95 +28,29 @@ const SOURCE_HANDOFF_GUARD_MARKER = '[SOURCE HANDOFF BLOCKED]'
 const LOCAL_HTML_DELIVERY_GUARD_MARKER = '[LOCAL HTML DELIVERY VALIDATION REQUIRED]'
 const ARTIFACT_RECOVERY_DIAGNOSIS_MARKER = '[ARTIFACT RECOVERY DIAGNOSIS]'
 const ARTIFACT_RECOVERY_FORCE_MARKER = '[ARTIFACT RECOVERY GENERATOR REQUIRED]'
-const ARTIFACT_RECOVERY_PHASE_DIAGNOSE = 'diagnose'
-const ARTIFACT_RECOVERY_PHASE_FORCE = 'force'
-const MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS = 2
 const LIVE_ARTIFACT_CONTRACT_MARKER = '[LIVE ARTIFACT CONTRACT UPDATED]'
 const DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER = '[DYNAMIC EXECUTION TOOL RECOVERY]'
 const DYNAMIC_EXECUTION_TARGET_MARKER = '[CANONICAL LOCAL FILE CONTINUATION]'
-const DYNAMIC_EXECUTION_TOOL_NAMES = new Set([
-  'list_directory',
-  'read_file',
-  'write_file',
-  'edit_file',
-  'multi_edit',
-  'apply_patch',
-  'patch_file',
-  'bash_exec',
-  'run_command',
-  'run_project_check',
-  'git_status',
-  'git_diff',
-])
-const DYNAMIC_MUTATION_TOOL_NAMES = new Set([
-  'write_file',
-  'edit_file',
-  'multi_edit',
-  'apply_patch',
-  'patch_file',
-  'bash_exec',
-  'run_command',
-])
-const PATCH_WRITE_TOOL_NAMES = new Set([
-  'write_file',
-  'edit_file',
-  'patch_file',
-  'apply_patch',
-])
-const CAPABILITY_CONTROL_TOOL_NAMES = new Set([
-  'load_skill',
-  'search_tools',
-  'Agent',
-  'manage_todos',
-  'reflect',
-  'request_clarification',
-  'request_directory',
-  'set_deliverables',
-  'sleep_until',
-])
-const MAX_CAPABILITY_TOOL_NAMES = 256
 
 const runtimeDependencies = {
   ARTIFACT_RECOVERY_DIAGNOSIS_MARKER,
   ARTIFACT_RECOVERY_FORCE_MARKER,
-  ARTIFACT_RECOVERY_PHASE_DIAGNOSE,
-  ARTIFACT_RECOVERY_PHASE_FORCE,
-  budgetExceededCopy,
-  CAPABILITY_CONTROL_TOOL_NAMES,
   createCheckpointBarrier,
   DELIVERABLE_SELECTION_FALLBACK_MARKER,
   DELIVERABLE_SELECTION_GUARD_MARKER,
-  DIRECTORY_AUTHORIZATION_WAIT_CLAIM,
-  DIRECTORY_REVIEW_GUARD_MARKER,
   DYNAMIC_EXECUTION_TARGET_MARKER,
-  DYNAMIC_EXECUTION_TOOL_NAMES,
   DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER,
-  DYNAMIC_MUTATION_TOOL_NAMES,
-  extractMutationTargets,
   extractTextToolCalls,
   filterCurrentDynamicToolSpecs,
-  formatIncompleteTerminalText,
   getToolMetadata,
   goalToolContextForTurn,
-  isCommandExecutionTool,
-  isMutationExecutionCall,
-  isProbeLikeCall,
   LIVE_ARTIFACT_CONTRACT_MARKER,
   LOCAL_HTML_DELIVERY_GUARD_MARKER,
-  MAX_ARTIFACT_DELIVERY_RETRIES,
-  MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS,
-  MAX_CAPABILITY_TOOL_NAMES,
-  MAX_DELIVERABLE_SELECTION_RETRIES,
   MAX_ITERS,
-  mergeCompactionRecovery,
   observeToolCalls,
-  PATCH_WRITE_TOOL_NAMES,
-  path,
   salvageBareJsonToolCall,
   snapshotDynamicToolSpecRegistrations,
   SOURCE_HANDOFF_GUARD_MARKER,
-  sourceHandoffViolation,
-  toolNameFromSpec,
   writeToolAudit,
 }
 

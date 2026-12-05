@@ -8,7 +8,7 @@ import {
   runPreTool,
   TOOL_HOOK_RESULT,
 } from '../server/services/loop/executeToolCalls.js'
-import { runPreStep } from '../server/services/loop/preStep.js'
+import { runPreStep } from '../server/services/loop/events.js'
 import { runModelStep } from '../server/services/loop/step.js'
 
 test('loop events expose the fixed kernel event catalog', () => {

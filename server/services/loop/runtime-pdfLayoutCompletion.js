@@ -1,6 +1,7 @@
 import { isTrustedPdfLayoutReceipt } from '../../utils/pdfLayoutReceipt.js'
 import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
 import { isSuccessfulPdfLayoutVerification, requestedPdfSectionLabel } from '../toolLoopHeuristics.js'
+import { consumeVerificationObservation } from './verificationObservationConsumer.js'
 
 function binding(s) {
   return {
@@ -48,4 +49,21 @@ export function recordPdfLayoutReceipt(s, call, result) {
   s.pdfLayoutReceipts.set(receipt.output.path, receipt)
   recompute(s)
   return s.pdfLayoutVerificationObserved
+}
+
+export function recordVerificationObservations(s, outcome, executedCall, succeeded) {
+  consumeVerificationObservation(Object.freeze({ call: executedCall, result: outcome.result, succeeded,
+    htmlTargets: Object.freeze([...s.localHtmlDeliveryTargets]), executionScope: s.executionScope }), Object.freeze({
+    observe: s.observeTaskVerificationRepair, repairPrompt: s.taskVerificationRepairPrompt,
+    normalizeTarget: normalizeMutationTarget, targetsMatch,
+  }), Object.freeze({
+    markProgress: () => s.loopGuard.markProgress?.(),
+    resetRetries: () => { s.mutationVerificationRetries = 0 },
+    appendMessage: (message) => s.iteration.deferredPostBatchMessages.push(message),
+    retainHtml: (path, content) => s.localHtmlReadSources.set(path, content),
+  }))
+  if (s.requiresPdfLayoutVerification
+    && recordPdfLayoutReceipt(s, executedCall, outcome.result)) {
+    s.pdfLayoutVerificationRetries = 0
+  }
 }

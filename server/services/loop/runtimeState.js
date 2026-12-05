@@ -1,5 +1,5 @@
 import { shouldInheritExecutionIntent } from '../chatToolSelection.js'
-import { userMessageText } from './userMessageText.js'
+import { cloneProviderReplay, geminiReplayParts } from '../../adapters/providerReplayState.js'
 import { STATUS_INQUIRY_PROMPT } from '../../utils/executionIntent.js'
 import {
   extractMutationTargets,
@@ -354,4 +354,36 @@ export function mergeCompactionRecovery(previous, next) {
     ...normalizedNext,
     archiveId: normalizedNext.archiveId,
   }
+}
+
+/**
+ * Read only authored text parts; never turn file/image metadata into
+ * instructions. Works for both user and system-host messages, including
+ * typed-content arrays restored from persistence or provider replay.
+ */
+export function messageTextContent(content) {
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content
+    .filter((part) => ['text', 'input_text'].includes(part?.type) && typeof part.text === 'string')
+    .map((part) => part.text)
+    .join('\n')
+}
+
+/** @deprecated Use {@link messageTextContent}; kept for the existing call sites. */
+export const userMessageText = messageTextContent
+
+/** Keep signed model history distinct from a host-composed/display-safe answer. */
+export function modelAssistantHistoryMessage(content, response, extra = {}) {
+  const providerReplay = cloneProviderReplay(response?.providerReplay)
+  const reasoning = typeof response?.reasoning === 'string' ? response.reasoning : ''
+  const message = {
+    role: 'assistant',
+    content: providerReplay ? String(response.content ?? '') : content,
+    ...extra,
+    ...(providerReplay ? { providerReplay } : {}),
+    ...(!providerReplay && reasoning.trim() ? { reasoning_content: reasoning } : {}),
+  }
+  if (providerReplay) geminiReplayParts(message, providerReplay)
+  return message
 }

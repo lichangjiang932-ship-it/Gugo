@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { isCommandExecutionTool } from './heuristics/capabilityChecks.js'
 import { extractMutationTargets } from './heuristics/deletionTargets.js'
-import { modelAssistantHistoryMessage } from './modelAssistantHistory.js'
+import { modelAssistantHistoryMessage } from './runtimeState.js'
 import { getDynamicToolRegistrationId } from '../../utils/toolSchemaDynamicRegistry.js'
 import { getBoundRuntimeTool } from '../../core/runtimeCapabilityState.js'
 import { getBuiltinSpec, getToolMetadata } from '../../utils/toolSchemaCatalog.js'
 import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
-import { PROJECT_SCOPE_TARGET, buildJobToolIdempotencyKey, normalizeMutationTarget, targetsMatch } from '../toolLoopHeuristics.js'
+import { PROJECT_SCOPE_TARGET, buildJobToolIdempotencyKey, normalizeMutationTarget, targetsMatch, toolNameFromSpec } from '../toolLoopHeuristics.js'
 
 export const MAX_AUTOMATIC_VERIFICATION_CALLS = 24
 const MAX_TARGET_ATTEMPTS = 2
@@ -72,7 +72,7 @@ function canUseTool(s, name, args) {
     const filename = String(args?.path || '').replaceAll('\\', '/').split('/').at(-1) || ''
     if (/^(?:\.env(?:\..*)?|\.?credentials(?:\..*)?|settings\.ya?ml|.*\.(?:pem|key|pfx|p12))$/iu.test(filename)) return false
   }
-  if (!s.activeToolSpecs?.some((spec) => s.d.toolNameFromSpec(spec) === name)
+  if (!s.activeToolSpecs?.some((spec) => toolNameFromSpec(spec) === name)
     || s.disabledToolValidationError?.(name)) return false
   try {
     return canonicalReadbackTool(s, name, args)

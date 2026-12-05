@@ -10,7 +10,7 @@ import {
 import { modelRequestOutcomeUnknown } from '../server/adapters/modelRequestOutcome.js'
 import { isRetryableError } from '../server/utils/modelRetry.js'
 import { buildModelProviderRequest } from '../server/adapters/modelRequestBuilder.js'
-import { modelAssistantHistoryMessage } from '../server/services/loop/modelAssistantHistory.js'
+import { modelAssistantHistoryMessage } from '../server/services/loop/runtimeState.js'
 import { callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
 
 test('parseModelProviderResponse removes complete embedded think blocks from compatible responses', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { contextUsageObservation, observeContextTextDeltas } from '../server/services/loop/contextUsageObservation.js'
+import { contextUsageObservation, observeContextTextDeltas } from '../server/services/loop/runtimeContextDiagnostics.js'
 import { estimateContextTokens } from '../server/services/contextCompactionMetrics.js'
 import { publicRequestDiagnostics } from '../shared/publicRequestDiagnostics.js'
 const state = () => ({ job: { modelName: 'm', modelProviderId: 'p' }, contextWindow: 64000, activeToolSpecs: [], convo: [{ role: 'user', content: 'hello' }],

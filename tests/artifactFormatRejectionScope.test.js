@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { trackPolicyBlockedArtifactRejection } from '../server/services/loop/artifactFormatRejections.js'
+import { trackPolicyBlockedArtifactRejection } from '../server/services/loop/artifactIntent.js'
 import { normalizeMutationTarget, targetsMatch } from '../server/services/loop/heuristics/mutationClassification.js'
 
 const code = 'ARTIFACT_FORMAT_ACTIVE_CONTENT_FORBIDDEN'

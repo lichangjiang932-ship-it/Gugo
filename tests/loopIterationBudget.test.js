@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { resolveMaxIters } from '../server/services/loop/heuristics/constants.js'
-import { messageTextContent, userMessageText } from '../server/services/loop/userMessageText.js'
+import { messageTextContent, userMessageText } from '../server/services/loop/runtimeState.js'
 
 test('iteration budget defaults to 2000 and preserves the legacy variable', () => {
   assert.equal(resolveMaxIters({}), 2000)

@@ -1,8 +1,9 @@
+import path from 'node:path'
 import { localizedTerminalModelText, terminalProtectionCopy } from './incompleteTerminalPresentation.js'
 import { resolveSemanticSummaryPolicy } from '../contextSemanticSummaryPolicy.js'
 import { synchronizePresentationPromptContext } from './presentationPromptContext.js'
 import { withAssistantCommunicationPolicy } from '../../../shared/assistantCommunicationPolicy.js'
-import { messageTextContent } from './userMessageText.js'
+import { messageTextContent, sourceHandoffViolation } from './runtimeState.js'
 import { completionPolicyAttempts } from './completionPolicy.js'
 import { createPreviewVerification } from '../previewVerification.js'
 import { createLoopExecutionScope } from './executionScope.js'
@@ -12,7 +13,7 @@ import { isFileArtifactTool } from '../artifactIntent.js'
 import { getDefaultOutputDirectory, getProjectDirectory } from '../localFileAccessService.js'
 import { ensureSafetySystemMessages } from '../promptCompiler.js'
 import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
-import { DIRECTORY_REVIEW_INTENT, buildRepresentativeReadCalls, successfulReadFileInMessages } from '../toolLoopHeuristics.js'
+import { DIRECTORY_REVIEW_INTENT, buildRepresentativeReadCalls, successfulReadFileInMessages, DIRECTORY_REVIEW_GUARD_MARKER } from '../toolLoopHeuristics.js'
 import { listTurnArtifacts } from '../turnArtifactStore.js'
 import { normalizeArtifactIdList, sameArtifactIdList, sanitizeIncompleteTerminalText } from './runtimeState.js'
 
@@ -24,7 +25,7 @@ const LEGACY_EXECUTION_SYSTEM_RECORDS = new Set([
 ])
 
 function initializeConversationContext(s) {
-  const { DIRECTORY_REVIEW_GUARD_MARKER, DYNAMIC_EXECUTION_TARGET_MARKER, path } = s.d
+  const { DYNAMIC_EXECUTION_TARGET_MARKER } = s.d
   s.representativeReadCalls = buildRepresentativeReadCalls(s.job?.prompt, s.job?.id)
   s.requiresRepresentativeRead = s.job?.origin === 'chat'
     && DIRECTORY_REVIEW_INTENT.test(String(s.job?.userPrompt || ''))
@@ -155,7 +156,7 @@ function initializeArtifactProvenance(s) {
 }
 
 function installTerminalProtection(s) {
-  const { sourceHandoffViolation } = s.d
+
   const terminalCopy = terminalProtectionCopy(s.locale)
   s.protectTerminalText = (text, { incomplete = false } = {}) => {
     const value = incomplete

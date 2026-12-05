@@ -7,6 +7,8 @@ import {
   finishUnsatisfiedTerminalGate,
   protectTerminalCandidate,
 } from './runtime-finalizeRuntime.js'
+import { mergeCompactionRecovery } from './runtimeState.js'
+import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 
 export const CANONICAL_HARNESS_MODEL_BROKER_ERROR_CODES = Object.freeze({
   INVALID: 'CANONICAL_HARNESS_MODEL_BROKER_INVALID',
@@ -261,7 +263,7 @@ async function runCanonicalModelRequest(runtime, request) {
     })
     assertRequestActive()
     runtimeState.convo.splice(0, runtimeState.convo.length, ...tracked.messages)
-    runtimeState.recovery = runtimeState.d.mergeCompactionRecovery(
+    runtimeState.recovery = mergeCompactionRecovery(
       runtimeState.recovery,
       tracked.recovery,
     )
@@ -403,7 +405,7 @@ async function finalizeCanonicalBroker(runtime, result) {
     const terminalText = emptyModelResponse
       ? protectTerminalCandidate(
           runtimeState,
-          runtimeState.d.formatIncompleteTerminalText(EMPTY_MODEL_RESPONSE_REASON, {
+          formatIncompleteTerminalText(EMPTY_MODEL_RESPONSE_REASON, {
             locale: runtimeState.locale,
           }),
           { incomplete: true },

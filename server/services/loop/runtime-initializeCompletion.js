@@ -1,6 +1,7 @@
+import path from 'node:path'
 import { buildFinalAnswerEvidenceReviewPrompt, buildFinalAnswerEvidenceSnapshot, collectFinalAnswerToolEvidence, FINAL_ANSWER_EVIDENCE_REVIEW_MARKER, finalAnswerEvidenceDigest, normalizeFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
-import { normalizeExternalAppLaunches } from './externalAppEvidence.js'
-import { createMutationContentBinding } from './mutationContentBinding.js'
+import { normalizeExternalAppLaunches } from './runtime-recordMutationEvidence.js'
+import { createMutationContentBinding } from './runtime-recordMutationEvidence.js'
 import { ARTIFACT_DELIVERY_INCOMPLETE_REASON } from '../turnTerminalProjection.js'
 import { restoreCompletionPolicyState } from './completionPolicy.js'
 import { restoreMutationVerificationRecovery } from './mutationVerificationRecovery.js'
@@ -18,7 +19,7 @@ import {
 import { isFileArtifactTool } from '../artifactIntent.js'
 import { getProjectDirectory } from '../localFileAccessService.js'
 import { validateLocalHtmlDelivery } from '../localHtmlDeliveryValidation.js'
-import { ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, FILE_WRITE_TOOL_NAMES, GENERATED_ARTIFACT_TYPE, MANAGED_ATTACHMENT_EXECUTION_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PROJECT_SCOPE_TARGET, buildPdfLayoutExecutionContract, executeServerTool, hasSuccessfulLocalPreflightRead, normalizeMutationTarget, restoreExecutionConvergence, shellTargetWithCwd, targetsMatch } from '../toolLoopHeuristics.js'
+import { ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, FILE_WRITE_TOOL_NAMES, GENERATED_ARTIFACT_TYPE, MANAGED_ATTACHMENT_EXECUTION_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PROJECT_SCOPE_TARGET, buildPdfLayoutExecutionContract, executeServerTool, hasSuccessfulLocalPreflightRead, normalizeMutationTarget, restoreExecutionConvergence, shellTargetWithCwd, targetsMatch, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
 import { priorOutcomeStatusCopy } from './incompleteTerminalPresentation.js'
 import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, shouldRepairLegacyWorkspaceMutationCheckpoint } from './runtimeState.js'
 import { buildTaskVerificationRepairPrompt, hasPendingTaskVerificationRepair, observeTaskVerificationMutation, observeTaskVerificationRepair, restoreTaskVerificationRepair, taskVerificationRepairBlockerText, taskVerificationRepairDetails, taskVerificationRepairExhausted } from './taskVerificationRepair.js'
@@ -52,7 +53,7 @@ export function missingArtifactBlocker(missingArtifactTools = []) {
 }
 
 function initializeArtifactCompletionState(s) {
-  const { ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, isCommandExecutionTool } = s.d
+
   s.artifactDeliveryRetries = completionPolicyCounters(s).artifactDeliveryRetries || 0
   s.forcedArtifactToolName = s.expectedArtifactTools.has(
     String(s.restoredState?.completionGuards?.forcedArtifactToolName || '').trim(),
@@ -222,7 +223,7 @@ function initializeMutationVerification(s) {
 }
 
 function installLocalHtmlVerification(s) {
-  const { LOCAL_HTML_DELIVERY_GUARD_MARKER, path } = s.d
+  const { LOCAL_HTML_DELIVERY_GUARD_MARKER } = s.d
   s.isLocalHtmlTarget = (value) => {
     const target = normalizeMutationTarget(value)
     if (target === PROJECT_SCOPE_TARGET || !/\.html?$/i.test(target)) return false
@@ -287,7 +288,7 @@ function installLocalHtmlVerification(s) {
 }
 
 function installTaskVerification(s) {
-  const { isCommandExecutionTool } = s.d
+
   s.auxiliaryScriptTarget = (target) => /(?:^|\/)[._-]?(?:run|generate|render|verify|validate|inspect|probe|cleanup|tmp|temp)(?:[-_.][^/]*)?\.(?:py|m?js|cjs|ts|ps1|sh|cmd|bat)$/i
     .test(normalizeMutationTarget(target))
   s.commandReferencesTarget = (call, target) => {
@@ -344,7 +345,7 @@ function installTaskVerification(s) {
 }
 
 function installCompletionPrompts(s) {
-  const { isCommandExecutionTool, toolNameFromSpec } = s.d
+
   if (s.hasManagedAttachments && !s.hasRuntimeMarker(MANAGED_ATTACHMENT_EXECUTION_MARKER)) {
     const uris = (s.job?.managedAttachments || []).map((item) => String(item?.uri || '').trim())
       .filter(Boolean).slice(0, 16)

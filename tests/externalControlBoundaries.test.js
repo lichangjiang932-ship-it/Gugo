@@ -15,7 +15,7 @@ import { issueTestSession } from './helpers/testAuth.js'
 import { upsertModelProvider } from '../server/services/modelProviderStore.js'
 import { getDb } from '../server/db.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
-import { normalizeExternalAppLaunches, recordExternalAppEvidence } from '../server/services/loop/externalAppEvidence.js'
+import { normalizeExternalAppLaunches, recordExternalAppEvidence } from '../server/services/loop/runtime-recordMutationEvidence.js'
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=='
 const userId = issueTestSession({ email: 'external-boundaries@example.test' }).userId

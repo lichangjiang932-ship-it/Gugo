@@ -1,4 +1,4 @@
-import { LOOP_EVENT_NAMES } from '../services/loop/eventNames.js'
+import { LOOP_EVENT_NAMES } from '../services/loop/events.js'
 import { createRuntimePluginEventListener } from './pluginEventInvocation.js'
 import { createRuntimePluginEventBindings } from './runtimePluginEventBindings.js'
 

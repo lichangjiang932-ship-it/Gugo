@@ -1,6 +1,6 @@
 import { inspectToolLoopModelResponse } from '../../core/toolLoopModelResponse.js'
 import { assertContextRecoveryActive } from '../contextCompactionState.js'
-import { modelAssistantHistoryMessage } from './modelAssistantHistory.js'
+import { modelAssistantHistoryMessage } from './runtimeState.js'
 
 export const MAX_OUTPUT_CONTINUATIONS = 2
 const MAX_CONTINUED_TEXT_CHARS = 128_000

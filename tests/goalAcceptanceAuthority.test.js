@@ -11,7 +11,7 @@ import { buildGoalPlanPromptBlock } from '../server/services/goalPlanPrompt.js'
 import { dispatchGoalTool, findActiveGoalPlan } from '../server/utils/goalTools.js'
 import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
 import { isSubstantiveToolCall } from '../server/utils/toolLoopGuard.js'
-import { installToolFailureRecovery } from '../server/services/loop/toolFailureRecovery.js'
+import { installToolFailureRecovery } from '../server/services/loop/executeToolCalls.js'
 
 after(() => closeDb())
 const issued = issueEmailCode({ email: 'goal-authority@example.invalid' })

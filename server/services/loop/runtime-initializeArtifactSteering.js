@@ -1,8 +1,8 @@
 import { synchronizePresentationPromptContext } from './presentationPromptContext.js'
-import { messageTextContent } from './userMessageText.js'
+import { messageTextContent } from './runtimeState.js'
 import { allowedArtifactTools, isFileArtifactTool, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets } from '../artifactIntent.js'
 import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
-import { ARTIFACT_DELIVERY_GUARD_MARKER, VERIFICATION_TOOLS, hasCommandExecutionTool, shouldRequirePdfLayoutVerification } from '../toolLoopHeuristics.js'
+import { ARTIFACT_DELIVERY_GUARD_MARKER, VERIFICATION_TOOLS, hasCommandExecutionTool, shouldRequirePdfLayoutVerification, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
 
 const STEERING_ARTIFACT_TERMS = new Map([
   ['create_html_app', '(?:网页|网站|页面|HTML(?:\\s*(?:文件|页面))?|web(?:site|page)|site)'],
@@ -36,7 +36,7 @@ function steeringDefinesExclusiveArtifactContract(value, detectedTools) {
 }
 
 export function installArtifactSteeringContract(s) {
-  const { ARTIFACT_RECOVERY_DIAGNOSIS_MARKER, ARTIFACT_RECOVERY_FORCE_MARKER, LIVE_ARTIFACT_CONTRACT_MARKER, isCommandExecutionTool, toolNameFromSpec } = s.d
+  const { ARTIFACT_RECOVERY_DIAGNOSIS_MARKER, ARTIFACT_RECOVERY_FORCE_MARKER, LIVE_ARTIFACT_CONTRACT_MARKER } = s.d
 
   s.refreshArtifactContractFromSteering = (value) => {
     const text = String(value || '').trim()

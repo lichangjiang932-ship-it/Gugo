@@ -11,7 +11,7 @@ import { SERVER_TOOL_SPECS } from '../server/services/toolLoopRuntime.js'
 import { synchronizeCheckpointToolCallMessages } from '../server/services/loop/runtimeState.js'
 import { consumeNativeProviderStreamPayload, createNativeProviderStreamState } from '../server/adapters/nativeModelProviders.js'
 import { PROVIDER_REPLAY_LIMITS, providerReplayContext } from '../server/adapters/providerReplayState.js'
-import { modelAssistantHistoryMessage } from '../server/services/loop/modelAssistantHistory.js'
+import { modelAssistantHistoryMessage } from '../server/services/loop/runtimeState.js'
 
 const CONFIG = { baseUrl: 'https://generativelanguage.googleapis.com/v1beta', modelName: 'gemini-3-pro-preview', providerId: 'fixture-google' }
 const PROFILE = { kind: 'gemini', supportsTools: true, supportsVision: true }

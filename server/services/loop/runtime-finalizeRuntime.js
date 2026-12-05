@@ -1,5 +1,6 @@
-import { hasUnverifiedExternalAppLaunch } from './externalAppEvidence.js'
-import { localizedTerminalModelText } from './incompleteTerminalPresentation.js'
+import { mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
+import { hasUnverifiedExternalAppLaunch } from './runtime-recordMutationEvidence.js'
+import { localizedTerminalModelText, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { scheduleMutationVerificationRecovery } from './mutationVerificationRecovery.js'
 import { verifyLightModePendingMutations } from './lightMutationDiskVerifier.js'
 /**
@@ -112,7 +113,7 @@ function iterationLimitWrapUpPrompt(locale, maxIterations) {
 }
 
 export async function finalizeRuntime(s) {
-  const { mergeCompactionRecovery, writeToolAudit } = s.d
+  const { writeToolAudit } = s.d
   if (await scheduleMutationVerificationRecovery(s, { atBoundary: true })) {
     return { deferredForVerification: true }
   }
@@ -160,17 +161,17 @@ export async function finalizeRuntime(s) {
     if (!String(s.finalText || '').trim()) {
       emptyModelResponse = !iterationLimitReached
       s.finalText = iterationLimitReached
-        ? s.d.formatIncompleteTerminalText('iteration_limit_reached', {
+        ? formatIncompleteTerminalText('iteration_limit_reached', {
             locale: s.locale,
             maxIterations: s.maxIters,
           })
-        : s.d.formatIncompleteTerminalText('empty_model_response', { locale: s.locale })
+        : formatIncompleteTerminalText('empty_model_response', { locale: s.locale })
     }
   }
   const blocked = await finishUnsatisfiedTerminalGate(s)
   if (blocked) return blocked
   const sourceHandoffFiltered = s.requiresSourceHandoffProtection
-    && Boolean(s.d.sourceHandoffViolation(s.finalText))
+    && Boolean(sourceHandoffViolation(s.finalText))
   s.finalText = protectTerminalCandidate(s, s.finalText, { incomplete: true })
   if (iterationLimitReached) {
     // Every allowed iteration ended with another tool batch. The wrap-up text

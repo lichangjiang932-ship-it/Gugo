@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createMutationContentBinding } from '../server/services/loop/mutationContentBinding.js'
+import { createMutationContentBinding } from '../server/services/loop/runtime-recordMutationEvidence.js'
 import { clearVerifiedMutationTargets } from '../server/services/loop/heuristics/mutationVerification.js'
 
 // A read-back used to clear a file's verification debt by path alone: a write

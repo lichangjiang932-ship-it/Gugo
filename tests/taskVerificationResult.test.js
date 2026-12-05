@@ -6,7 +6,7 @@ import {
   compactVerificationDiagnostic,
   isDeterministicVerificationFailure,
   isDeterministicVerificationSuccess,
-} from '../server/services/loop/taskVerificationResult.js'
+} from '../server/services/loop/taskVerificationAttribution.js'
 import { projectVerificationFields } from '../server/utils/processExecutionFailure.js'
 
 test('an unprojected result without an exit code is not a verification pass', () => {

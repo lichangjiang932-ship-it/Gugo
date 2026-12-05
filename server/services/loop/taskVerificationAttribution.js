@@ -1,5 +1,6 @@
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
+import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 
 const DIAGNOSTIC_PATH_PATTERN = /(?:[a-z]:[\\/]|\/|\.{1,2}[\\/])?(?:[a-z0-9_@()[\].-]+[\\/])*[a-z0-9_@()[\].-]+\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|cs|c|cc|cpp|h|hpp|rb|php|vue|svelte|json|ya?ml|toml|xml|html?|css|scss|sql|(?:ba|z)?sh|ps1|lua|r|swift|dart|exs?|clj[sc]?|l?hs|mli?|elm|zig|proto|graphql|gql|md|markdown)(?![a-z0-9])/giu
 const PROJECT_WIDE_MUTATION_NAMES = new Set([
@@ -132,4 +133,74 @@ export function relatedMutationTargets(
   return inScope.filter((target) => paths.some((diagnosticPath) => (
     diagnosticPathMatchesMutation(diagnosticPath, target, workspaceRoot)
   )))
+}
+
+const NON_VERDICT_CODES = new Set([
+  'approval_denied',
+  'tool_budget_exceeded',
+  'tool_execution_skipped',
+  'tool_execution_superseded_by_steering',
+  'tool_arguments_invalid',
+  'tool_arguments_validation_failed',
+  'tool_call_parse_error',
+  'side_effect_outcome_unknown',
+  'side_effect_ledger_conflict',
+])
+const STABLE_VERIFICATION_DIAGNOSTIC_CODES = new Set(['PROCESS_TREE_CLEANUP_FAILED'])
+const NON_VERDICT_CODE_PATTERN = /(?:timeout|cancel|denied|permission|authori[sz]|unknown|conflict|invalid|parse)/iu
+
+function hasNonVerdictSignal(result) {
+  if (result?.verificationVerdict === 'indeterminate'
+    || result?.failureKind === 'infrastructure'
+    || result?.passed === null) return true
+  if (result?.timedOut === true || result?.cancelled === true || result?.denied === true
+    || result?.policyDenied === true || result?.systemFailure === true
+    || result?.requiresUserVerification === true || result?.retryable === true) return true
+  const code = String(result?.code || '').trim().toLowerCase()
+  return NON_VERDICT_CODES.has(code) || NON_VERDICT_CODE_PATTERN.test(code)
+}
+
+export function isDeterministicVerificationFailure(result) {
+  if (hasNonVerdictSignal(result) || result?.ok !== false) return false
+  if (Object.hasOwn(result || {}, 'passed')) return result.passed === false
+  if (result?.verificationVerdict) return result.verificationVerdict === 'failed'
+  const exitCode = Number(result?.exitCode)
+  return Number.isInteger(exitCode) && exitCode !== 0
+}
+
+export function isDeterministicVerificationSuccess(result) {
+  if (hasNonVerdictSignal(result) || result?.ok !== true || result?.passed === false) return false
+  if (Object.hasOwn(result || {}, 'passed')) return result.passed === true
+  if (result?.verificationVerdict) return result.verificationVerdict === 'passed'
+  if (result?.exitCode == null) return false
+  const exitCode = Number(result.exitCode)
+  return Number.isInteger(exitCode) && exitCode === 0
+}
+
+export function compactVerificationDiagnostic(
+  value,
+  fallback = 'The verification command returned a failing result.',
+) {
+  const text = String(value || fallback).trim()
+  const compact = [...text].filter((character) => {
+    const code = character.codePointAt(0)
+    return code === 9 || code === 10 || code === 13 || (code >= 32 && code !== 127)
+  }).join('')
+  return redactSensitiveText(compact.length > 1_200 ? compact.slice(-1_200) : compact)
+}
+
+export function compactVerificationFailure(
+  result,
+  fallback = 'The verification command returned a failing result.',
+) {
+  const stableCode = result?.processTreeCleanupFailed === true
+    ? 'PROCESS_TREE_CLEANUP_FAILED'
+    : String(result?.code || '').trim().toUpperCase()
+  if (STABLE_VERIFICATION_DIAGNOSTIC_CODES.has(stableCode)) {
+    return compactVerificationDiagnostic(stableCode, fallback)
+  }
+  const candidates = [result?.stderr, result?.stdout, result?.error]
+    .map((value) => String(value || '').trim())
+    .filter(Boolean)
+  return compactVerificationDiagnostic(candidates[0], fallback)
 }

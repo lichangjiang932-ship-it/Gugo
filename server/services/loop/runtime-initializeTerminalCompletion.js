@@ -1,3 +1,5 @@
+import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
+import { sourceHandoffViolation } from './runtimeState.js'
 import {
   missingRequirementsForIncompleteReason,
   normalizeIncompleteReason,
@@ -207,7 +209,7 @@ function createFinishTerminalResult(s, { formatIncompleteTerminalText, sourceHan
 }
 
 export function installTerminalCompletion(s) {
-  const { formatIncompleteTerminalText, sourceHandoffViolation } = s.d
+
   s.finishIncomplete = createFinishIncomplete(s, formatIncompleteTerminalText)
   const localHtmlRetryLimit = s.loopPolicyMode === 'light'
     ? Math.min(2, MAX_LOCAL_HTML_DELIVERY_RETRIES)

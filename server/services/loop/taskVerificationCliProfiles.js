@@ -222,3 +222,76 @@ export const MAKE_ARGUMENTS = Object.freeze({
     '--makefile': ['makefile', './makefile', 'Makefile', './Makefile', 'GNUmakefile', './GNUmakefile'],
   },
 })
+
+function tokenizeArguments(value) {
+  return String(value || '').match(/"[^"\r\n]*"|'[^'\r\n]*'|\S+/gu)?.map((token) => (
+    token.replace(/^(?:["'])(.*)(?:["'])$/u, '$1')
+  )) || []
+}
+
+/** Scan a supported verification CLI profile; unknown switches fail closed as targeted. */
+export function scanVerificationArguments(argumentText, {
+  selectorOptions = [],
+  selectorFlags = [],
+  pathSelectorOptions = [],
+  valueOptions = [],
+  optionalValueOptions = [],
+  flagOptions = [],
+  cwdValueOptions = {},
+} = {}) {
+  const toLowerSet = (list) => new Set(list.map((option) => option.toLowerCase()))
+  const selectors = toLowerSet(selectorOptions)
+  const selectorOnly = toLowerSet(selectorFlags)
+  const pathSelectors = toLowerSet(pathSelectorOptions)
+  const valued = toLowerSet(valueOptions)
+  const optionallyValued = toLowerSet(optionalValueOptions)
+  const flags = toLowerSet(flagOptions)
+  const cwdValued = new Map(Object.entries(cwdValueOptions).map(([option, values]) => [
+    option.toLowerCase(),
+    new Set(values.map((value) => String(value).replace(/\\/gu, '/').toLowerCase())),
+  ]))
+  const positional = []
+  const selectorValues = []
+  let targeted = false
+  const tokens = tokenizeArguments(argumentText)
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]
+    if (token === '--') continue
+    const separator = token.indexOf('=')
+    const option = (separator >= 0 ? token.slice(0, separator) : token).toLowerCase()
+    const inlineValue = separator >= 0 ? token.slice(separator + 1) : ''
+    const followingValue = separator < 0 && index + 1 < tokens.length && !tokens[index + 1].startsWith('-')
+      ? tokens[index + 1]
+      : ''
+    if (selectors.has(option)) {
+      targeted = true
+      if (pathSelectors.has(option) && (inlineValue || followingValue)) selectorValues.push(inlineValue || followingValue)
+      if (followingValue) index += 1
+      continue
+    }
+    if (selectorOnly.has(option)) { targeted = true; continue }
+    if (cwdValued.has(option)) {
+      const optionValue = inlineValue || followingValue
+      if (!optionValue || !cwdValued.get(option).has(optionValue.replace(/\\/gu, '/').toLowerCase())) {
+        targeted = true
+        if (optionValue) selectorValues.push(optionValue)
+      }
+      if (followingValue) index += 1
+      continue
+    }
+    if (valued.has(option)) {
+      if (separator >= 0) { if (separator === token.length - 1) targeted = true }
+      else if (followingValue) index += 1
+      else targeted = true
+      continue
+    }
+    if (optionallyValued.has(option)) {
+      if (separator < 0 && index + 1 < tokens.length && /^(?:true|false|\d+)$/iu.test(tokens[index + 1])) index += 1
+      continue
+    }
+    if (separator < 0 && (flags.has(option) || (flags.has('-v') && /^-v+$/iu.test(token)))) continue
+    if (token.startsWith('-')) { targeted = true; continue }
+    positional.push(token)
+  }
+  return { positional, selectorValues, targeted }
+}

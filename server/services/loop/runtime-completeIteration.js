@@ -1,5 +1,7 @@
+import { ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, MAX_DELIVERABLE_SELECTION_RETRIES } from '../toolLoopHeuristics.js'
+import { mergeCompactionRecovery } from './runtimeState.js'
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
-import { localizedTerminalModelText } from './incompleteTerminalPresentation.js'
+import { localizedTerminalModelText, budgetExceededCopy } from './incompleteTerminalPresentation.js'
 import { absorbRefusedToolStop, finishToolStop } from './runtimeToolStop.js'
 
 const HAN_TEXT = /[\u3400-\u9fff]/u
@@ -31,11 +33,7 @@ function localizedNoProgressHint(locale, hint, fallback) {
 
 function updateArtifactRecovery(s) {
   const i = s.iteration
-  const {
-    ARTIFACT_RECOVERY_PHASE_FORCE,
-    MAX_ARTIFACT_DELIVERY_RETRIES,
-    MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS,
-  } = s.d
+
   i.artifactRecoveryExhausted = false
   i.completedArtifactCall = (toolName) => i.toolCalls.some((call) => (
     call.name === toolName
@@ -101,7 +99,7 @@ function updateArtifactRecovery(s) {
 
 async function applyIterationCompletionGuards(s) {
   const i = s.iteration
-  const { DELIVERABLE_SELECTION_FALLBACK_MARKER, MAX_DELIVERABLE_SELECTION_RETRIES } = s.d
+  const { DELIVERABLE_SELECTION_FALLBACK_MARKER } = s.d
   if (s.taskVerificationRepairExhausted?.()) {
     const incomplete = await s.finishIncomplete({
       text: s.taskVerificationRepairBlockerText(),
@@ -174,7 +172,7 @@ async function applyIterationCompletionGuards(s) {
 
 async function finishBudgetExceeded(s) {
   const i = s.iteration
-  const { budgetExceededCopy, mergeCompactionRecovery, writeToolAudit } = s.d
+  const { writeToolAudit } = s.d
   const budgetCopy = budgetExceededCopy(s.locale, i.budgetExceeded)
   if (s.job?.userId) {
     writeToolAudit({
@@ -250,7 +248,7 @@ async function finishClarification(s) {
 
 async function finishNoProgress(s) {
   const i = s.iteration
-  const { mergeCompactionRecovery } = s.d
+
   const copy = terminalCopy(s.locale)
   const noProgressHint = localizedNoProgressHint(
     s.locale,

@@ -1,12 +1,12 @@
 import { assertRuntimeStage } from './runtimeContract.js'
 import { withProviderExecutionArguments } from '../../adapters/providerReplayState.js'
 import { recordMutationVerificationRecoveryOutcome } from './mutationVerificationRecovery.js'
-import { recordVerificationObservations } from './runtime-recordVerificationObservations.js'
+import { recordVerificationObservations } from './runtime-pdfLayoutCompletion.js'
 import { recordPdfLayoutMutation } from './runtime-pdfLayoutCompletion.js'
 import { recordMutationEvidence } from './runtime-recordMutationEvidence.js'
-import { recordExternalAppEvidence } from './externalAppEvidence.js'
+import { recordExternalAppEvidence } from './runtime-recordMutationEvidence.js'
 import { artifactPreviewIdentity } from '../artifactPreviewIdentity.js'
-import { trackPolicyBlockedArtifactRejection } from './artifactFormatRejections.js'
+import { trackPolicyBlockedArtifactRejection } from './artifactIntent.js'
 import { resolveArtifactToolForSkillId } from '../../../shared/artifactIntent.js'
 import { toolStopBoundary } from './runtimeToolStop.js'
 import { activateSearchedTools } from './toolSearchActivation.js'
@@ -16,7 +16,7 @@ import { recordToolProgress } from '../../utils/toolProgress.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
 import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
 import { MAX_DYNAMIC_SKILLS_PER_TURN, prepareRuntimeSkillActivation } from '../runtimeSkillActivation.js'
-import { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES, PROJECT_SCOPE_TARGET, SCHEDULED_WAIT_INTENT, VERIFICATION_TOOLS, clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets, hasCommandExecutionTool, installAttemptSignature, isExplorationOnlyCall, isLocalMutationCall, isProductiveExecutionOutcome, isSuccessfulToolResult, isVerificationCall, looksLikeDeletionCommand, normalizeMutationTarget, persistLocalToolArtifactsAsync, progressChangesFor, shouldRequirePdfLayoutVerification, staticDeletionTargets, targetsMatch } from '../toolLoopHeuristics.js'
+import { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES, PROJECT_SCOPE_TARGET, SCHEDULED_WAIT_INTENT, VERIFICATION_TOOLS, clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets, hasCommandExecutionTool, installAttemptSignature, isExplorationOnlyCall, isLocalMutationCall, isProductiveExecutionOutcome, isSuccessfulToolResult, isVerificationCall, looksLikeDeletionCommand, normalizeMutationTarget, persistLocalToolArtifactsAsync, progressChangesFor, shouldRequirePdfLayoutVerification, staticDeletionTargets, targetsMatch, toolNameFromSpec, isCommandExecutionTool, DYNAMIC_MUTATION_TOOL_NAMES, PATCH_WRITE_TOOL_NAMES, extractMutationTargets } from '../toolLoopHeuristics.js'
 import { appendFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
 import { normalizeArtifactIdList } from './runtimeState.js'
 
@@ -61,7 +61,7 @@ function activateRequestedSkill(s, outcome, executedCall) {
   s.loadedSkillIds.add(activation.skillId)
   s.dynamicallyLoadedSkillIds.add(activation.skillId)
   s.job = { ...s.job, skillIds: [...s.loadedSkillIds] }
-  const { toolNameFromSpec } = s.d
+
   const activeNames = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
   const skillActivatedTools = []
   const mountFromFallback = (targetName) => {
@@ -97,7 +97,7 @@ function activateRequestedSkill(s, outcome, executedCall) {
 }
 
 async function publishLocalArtifacts(s, outcome, executedCall, succeeded) {
-  const { isCommandExecutionTool } = s.d
+
   const declaredOutput = isCommandExecutionTool(executedCall?.name)
     && Array.isArray(outcome.result?.verifiedOutputs)
     && outcome.result.verifiedOutputs.some((output) => (
@@ -188,8 +188,7 @@ function recordExecutionProgress(s, outcome, executedCall, succeeded) {
 }
 
 function recordDynamicFailureRecovery(s, outcome, executedCall, succeeded) {
-  const { DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER, DYNAMIC_MUTATION_TOOL_NAMES,
-    toolNameFromSpec } = s.d
+  const { DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER } = s.d
   if (succeeded || s.iteration.toolStop
     || !DYNAMIC_MUTATION_TOOL_NAMES.has(String(executedCall?.name || ''))
     || outcome.result?.denied === true
@@ -270,7 +269,7 @@ function clearAbsentDeletedMutationTargets(s, executedCall, result) {
 }
 
 function recordMutationExecution(s, outcome, executedCall, succeeded, execution) {
-  const { PATCH_WRITE_TOOL_NAMES, extractMutationTargets } = s.d
+
   const mutationSucceeded = recordMutationEvidence(s, outcome, executedCall, succeeded, execution)
   if (succeeded && s.patchOnlyWorkspaceIntent
     && PATCH_WRITE_TOOL_NAMES.has(String(executedCall?.name || ''))) {
@@ -421,7 +420,7 @@ function recordArtifactOutcome(s, outcome, succeeded) {
 
 function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
   const i = s.iteration
-  const { isCommandExecutionTool, toolNameFromSpec } = s.d
+
   if (executedCall?.name === 'read_file' && succeeded) s.hasSuccessfulRepresentativeRead = true
   const visibleResult = withProviderExecutionArguments(s.convo, executedCall, outcome.result)
   const bundle = buildToolResultMessageBundle(outcome.call, visibleResult, {

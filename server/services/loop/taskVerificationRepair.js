@@ -1,7 +1,7 @@
 import { projectVerificationFields } from '../../utils/processExecutionFailure.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import { diagnosticPaths, relatedMutationTargets } from './taskVerificationAttribution.js'
-import { compactVerificationFailure, isDeterministicVerificationFailure, isDeterministicVerificationSuccess } from './taskVerificationResult.js'
+import { compactVerificationFailure, isDeterministicVerificationFailure, isDeterministicVerificationSuccess } from './taskVerificationAttribution.js'
 import {
   buildTaskVerificationRepairPrompt,
   effectiveTaskVerificationMaxFailures,

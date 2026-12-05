@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { normalizeModelInvocationUsage } from '../server/services/loop/modelInvocationUsage.js'
+import { normalizeModelInvocationUsage } from '../server/services/loop/modelGenerationRecovery.js'
 
 test('completed usage receipts preserve explicit and legacy manual accounting semantics', () => {
   assert.deepEqual(normalizeModelInvocationUsage({}, 'completed'), { usageApplied: true })

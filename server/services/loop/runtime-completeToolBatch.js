@@ -1,8 +1,8 @@
 import { assertRuntimeStage } from './runtimeContract.js'
-import { publishContextUsage } from './contextUsageObservation.js'
+import { publishContextUsage } from './runtimeContextDiagnostics.js'
 import { buildToolResultMessage, mapWithConcurrency, resolveToolResultMaxChars } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
-import { EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD, EXECUTION_CONVERGENCE_MARKER, EXECUTION_CONVERGENCE_ROUND_THRESHOLD, JOB_READ_CONCURRENCY, REPEAT_CALL_GUARD_MARKER, TOOL_FAILURE_STRATEGY_MARKER } from '../toolLoopHeuristics.js'
+import { EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD, EXECUTION_CONVERGENCE_MARKER, EXECUTION_CONVERGENCE_ROUND_THRESHOLD, JOB_READ_CONCURRENCY, REPEAT_CALL_GUARD_MARKER, TOOL_FAILURE_STRATEGY_MARKER, isCommandExecutionTool } from '../toolLoopHeuristics.js'
 
 /** A call that will not run still gets its completed row, like every other call. */
 async function reportUnrunCall(s, call, result) {
@@ -12,7 +12,7 @@ async function reportUnrunCall(s, call, result) {
 }
 
 async function initializeToolBatch(s, i) {
-  const { getToolMetadata, isCommandExecutionTool } = s.d
+  const { getToolMetadata } = s.d
   i.pendingToolResultCount = Math.max(
     1,
     i.toolCalls.filter((call) => call.checkpointStatus !== 'completed').length,

@@ -26,14 +26,14 @@ import { isFileArtifactTool } from '../artifactIntent.js'
 import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
 import { SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN, createSideEffectScope, sideEffectRecoveryBlock } from '../sideEffectExecutionLedger.js'
 import { rememberApprovedSubagentCall } from '../subagentApprovalContext.js'
-import { VERIFICATION_TOOLS, contradictedCapabilityClarification, executeServerTool, isSuccessfulToolResult, supportsIdempotentResume } from '../toolLoopHeuristics.js'
+import { VERIFICATION_TOOLS, contradictedCapabilityClarification, executeServerTool, isSuccessfulToolResult, supportsIdempotentResume, DYNAMIC_EXECUTION_TOOL_NAMES, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
 import { matchesDynamicToolRegistration } from '../toolRegistry.js'
 import { CHECKPOINT_FLUSH_ERROR_CODE } from './checkpoint.js'
 import { runPostTool, runPreTool } from './executeToolCalls.js'
 import { isTrustedInternalLoopPrincipal } from './internalExecutionPrincipal.js'
 import { normalizeArtifactIdList, restoreNamedToolSpecs } from './runtimeState.js'
 import { createSideEffectExecution } from './sideEffectExecution.js'
-import { installToolFailureRecovery } from './toolFailureRecovery.js'
+import { installToolFailureRecovery } from './executeToolCalls.js'
 
 async function prepareToolCallExecution(s, call) {
   if (s.signal?.aborted) {
@@ -144,7 +144,7 @@ async function prepareToolCallExecution(s, call) {
 }
 
 function refreshDynamicExecutionTools(s, context) {
-  const { DYNAMIC_EXECUTION_TOOL_NAMES, isCommandExecutionTool, toolNameFromSpec } = s.d
+
   if (!DYNAMIC_EXECUTION_TOOL_NAMES.has(context.name)
     || s.capabilityMode !== 'execute'
     || s.approvalMode !== 'bypass'
@@ -187,9 +187,7 @@ function withDeferredToolActivationHint(s, name, validationError) {
   if (validationError?.code !== 'unknown_tool') return validationError
   const normalizedName = String(name || '').trim()
   if (!normalizedName) return validationError
-  const specName = (spec) => (
-    typeof s.d?.toolNameFromSpec === 'function' ? s.d.toolNameFromSpec(spec) : spec?.function?.name
-  )
+  const specName = (spec) => toolNameFromSpec(spec) || spec?.function?.name
   const hasSearchTools = Array.isArray(s.activeToolSpecs)
     && s.activeToolSpecs.some((spec) => specName(spec) === 'search_tools')
   if (!hasSearchTools) return validationError
