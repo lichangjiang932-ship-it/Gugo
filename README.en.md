@@ -29,7 +29,9 @@ sandbox for arbitrary scripts or trusted third-party processes.
 - Server-owned chat turns with streaming, tool calls, approval gates,
   cancellation, checkpoints, recovery, TypeScript/AST/runtime-checked phase dependency
   ports & writable-state surfaces across all 14 loop phases (`runtimePhaseSurface.js`,
-  shared dependency bag reduced `243 -> 19`), and post-write disk/Git verification
+  shared dependency bag reduced `243 -> 19`, loop kernel streamlined to `73` files /
+  `19,432` non-empty lines), per-requirement semantic goal acceptance (`semanticGoalAcceptance.js`),
+  scoped cross-turn trusted file links (`trustedSessionFileIndex.js`), and post-write disk/Git verification
 - OpenAI-compatible, Anthropic, Gemini, and local model endpoints via Settings,
   hot-reloaded `~/.gugo/settings.yaml`, or the first-party [`magpie-plugin/`](magpie-plugin/README.md)
 - Resilient coding tools & OS-contained shell: 3-tool conversational floor (`1,381 B`) and
@@ -37,17 +39,19 @@ sandbox for arbitrary scripts or trusted third-party processes.
   indentation-tolerant `edit_file` + atomic `edits[]`, 4-tier `apply_patch` with `@@` anchors
   and `*** Move to:` rollback, `rewind_files` snapshots, `<5ms` post-write AST/JSON/YAML
   diagnostics, deleted-scratch-aware post-mutation disk verification (zero false completions
-  & zero deleted-scratch false negatives), Windows Job Object kernel process/memory/UI
-  containment + `SHELL_SANDBOX_MODE=auto|os|docker` (auto `/workspace:ro` mounts for
-  read-only commands), parallel read-only `bash_exec`, and ANSI-stripped head/tail stream
-  previews with `tool-logs/` readback
-- Full 6/6 plugin runtime ecosystem & local-first VS Code extension: declarative zero-JS
+  & zero deleted-scratch false negatives), default-on `SHELL_SANDBOX_MODE=auto` OS
+  containment (auto-selecting pinned Docker `--network=none` + `:ro` for read-only
+  commands, macOS Apple Seatbelt `sandbox-exec`, Linux Bubblewrap `bwrap --unshare-net`,
+  or Windows Job Object process/memory/UI containment), parallel read-only `bash_exec`,
+  and ANSI-stripped head/tail stream previews with `tool-logs/` readback
+- Full 6/6 plugin runtime ecosystem & deep local-first VS Code extension: declarative zero-JS
   runtime activation/reload/rollback for `ppt-theme`, `prompt-template`, `asset-pack`,
   `agent-template`, and `skill-bundle` alongside sandboxed `transformer`, an HTTPS-only,
   DNS-pinned, Ed25519-signed remote plugin registry with SHA-256 bundle verification and
   transactional install, plus a zero-dependency local-first VS Code extension under
   [`extensions/gugo-vscode/`](extensions/gugo-vscode/README.md) (CSP-nonce SSE chat sidebar,
-  editor selection/file commands, and workspace-root forwarding)
+  native `vscode.diff` inline previews, live workspace diagnostics fix, multi-file context
+  picker, and interactive in-sidebar approvals)
 - Semantic context micro-compaction, lossless-first pruning (`0.75` watermark),
   structured compaction summaries, streaming reasoning-loop early-stop, and
   budgeted wire schema projection

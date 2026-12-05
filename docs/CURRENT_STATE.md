@@ -14,13 +14,19 @@
 | 类型检查的实际范围 | [tsconfig.protocol-pilot.json](../tsconfig.protocol-pilot.json)、[负向用例注册](../scripts/check-protocol-type-fixtures.mjs) |
 | 实际可运行命令 | [package.json](../package.json) |
 
-## 最新全仓冻结验证与多厂商困难/v2 实测（2026-12-05，已分批原子提交）
+## 最新全仓冻结验证与多厂商困难/v2 实测（2026-12-06，已分批原子提交）
 
-- **全仓冻证回执**：[hardening-2026-11-27/README.md](review-evidence/hardening-2026-11-27/README.md) · [verification.json](review-evidence/hardening-2026-11-27/verification.json) · [frozen-source.json](review-evidence/hardening-2026-11-27/frozen-source.json)（分支 `feat/loop-light-policy-optimization`，源码提交 `45bf928`，验证时源码与文档工作树均零脏文件）。
+- **全仓冻证回执**：[hardening-2026-11-27/README.md](review-evidence/hardening-2026-11-27/README.md) · [verification.json](review-evidence/hardening-2026-11-27/verification.json) · [frozen-source.json](review-evidence/hardening-2026-11-27/frozen-source.json)（分支 `feat/loop-light-policy-optimization`，源码提交 `ed4b70f`，验证时源码与文档工作树均零脏文件）。
 - **工具链与 16 项门禁连续双跑实测（已统一至 `.nvmrc = 22`：`Node v22.20.0` / ABI 127，`nvmrcAligned = true`，16 / 16 EXIT 0；Node `v24.22.1` 兼容全量亦已复验）**：
-  - 全仓 `node scripts/run-tests.js` **连续两遍同哈希实测**：Run 1 **1,227 / 1,227 文件、10,259 / 10,259 用例 PASS、0 失败、0 原生重试**（1820.1s）；Run 2 **1,227 / 1,227 文件、10,259 / 10,259 用例 PASS、0 失败、0 原生重试**（1835.5s）。
+  - 全仓 `node scripts/run-tests.js` **连续两遍同哈希实测**：Run 1 **1,230 / 1,230 文件、10,276 / 10,276 用例 PASS、0 失败、0 原生重试**（1878.0s）；Run 2 **1,230 / 1,230 文件、10,276 / 10,276 用例 PASS、0 失败、0 原生重试**（1862.2s）。
   - 静态/安全/许可/性能/契约门禁：`lint`（0 warnings）、`audit:functions`（0 complex violations）、`audit:prod`（**0 high/critical**）、`licenses`（407 生产包）、`deps:check`（**`required=19 declared=19`** + 14 相位 AST 端口校验）、`typecheck`（**20/20** 负向夹具拒绝 + `runtimePhaseSurface.js` strict checkJs）、`debt:check`（**13/13**）、`i18n:keys`、`i18n:check`（**23/23**）、`benchmark:checkpoint`、`benchmark:search`、`eval:docs`（**12/12**）、`eval:offline`（**71/71**，0 blocked）、`build` 全部 exit 0。
-  - 冻结源码校验：**3,523 个源码/配置/测试/类型/评测/扩展文件（含 `types/` 与 `extensions/gugo-vscode/`）跨越全部 16 门禁与双跑全量前后聚合 SHA-256 零漂移**（`2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8`）。
+  - 冻结源码校验：**3,523 个源码/配置/测试/类型/评测/扩展文件（含 `types/` 与 `extensions/gugo-vscode/`）跨越全部 16 门禁与双跑全量前后聚合 SHA-256 零漂移**（`6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36`）。
+- **2026-12-06 五项顶尖工程能力收口（`19b956b`..`ed4b70f`，开放债务 `10 → 9`）**：
+  - **正式关闭 `DEBT-LINK-001`（跨轮受信任文件索引，`19b956b`）**：新增 `src/lib/trustedSessionFileIndex.js` 并接入 `sessionArtifactReferences.js` / `ChatMessages.jsx` / `MessageRow.jsx`，以 `(backendId, ownerId, sessionId)` + 持久回执身份索引持久化结构化回执，覆盖冷重载、文件替换、删除墓碑、回执/回合/路径/目录根撤销、同名歧义 fail-closed、陈旧乱序响应与跨租户/跨会话隔离（`tests/trustedSessionFileIndex.test.js`、`tests/unit/TrustedSessionFileLinks.test.jsx`）。
+  - **默认安全 OS 隔离升级（`7f88bbb`）**：`SHELL_SANDBOX_MODE` 默认由 `host` 切为 **`auto`**（显式 `host` 保留退出通道），补齐原生 macOS Apple Seatbelt（`sandbox-exec` 写根约束 + 默认 `(deny network*)`）与 Linux Bubblewrap（`bwrap --ro-bind / /` + 自动 `:ro`/`:rw` + `--unshare-net`），与 Windows Job Object 与 Docker 协同工作；`DEBT-NET-002` 对非 Docker Windows 诚实保持 Open。
+  - **逐需求语义目标级验收（`DEBT-ACCEPT-001` P1 推进，`523aebd`）**：新增 `server/services/semanticGoalAcceptance.js` 并接入 `taskReviewer.js` / `jobTaskAcceptance.js` / `finalAnswerEvidenceReview.js`，拆解结构化目标/验收项、过滤陈旧/跨作用域证据、要求独立 Reviewer 逐项输出 `requirementVerdicts`，并在任一需求缺失、遗漏或与宿主回执矛盾时 fail-closed 覆写橡皮图章 `pass`（`tests/semanticGoalAcceptance.test.js`）。
+  - **VS Code 扩展深度升级 v0.2.0（`43f9d14`）**：零外部运行时依赖下新增 `gugo-diff:` 原生 `vscode.diff` 并排预览（`diffProvider.cjs`）、实时工作区诊断修复（`contextBridge.cjs` / `gugo.fixDiagnostics`）、多文件上下文选择器 + 侧栏 chips（`gugo.pickContextFiles`）与侧栏交互审批卡片（直连 `POST /api/approvals/:id/decide`，`tests/vscodeExtension.test.js`）。
+  - **循环内核实质净减法（`ed4b70f`）**：再合并 7 个循环小模块并压缩冗余样板，`server/services/loop/` 降至 **`73` 文件 / `19,432` 非空行**（较 `80 文件 / 20,748 非空行` 净减 `-7` 文件 / `-1,316` 非空行；较 `96 文件 / 21,583 非空行` 累计净减 `-23` 文件 / `-2,151` 非空行），保持 `0` 复杂违规与 `0` 循环。
 - **`DEBT-COUPLING-001` 正式关闭 + 46/46 思考早停修复后真实模型复测（2026-12-05，`9931578`..`45bf928`）**：
   - **正式关闭 `DEBT-COUPLING-001`（开放债务 `11 → 10`）**：再合并 17 个循环微模块（`server/services/loop/` 累计 105 → **80 文件**，含 `runtimePhaseSurface.js`），再迁出 22 项静态导入使 `s.d` 依赖袋由 `243 → 41 → 19`（`-92.2%`）；新增 `server/services/loop/runtimePhaseSurface.js`（`// @ts-check`，纳入 `tsconfig.protocol-pilot.json` + `types/loop-phase-surface.ts` + 2 项负向 TS 夹具）与 `validatePhaseDependencyPorts` AST 门禁，全部 14 个阶段（含 `finalizeRuntime`）在生产路径均仅获得 0–6 键只读依赖端口与受控可写状态代理，配套独立阶段测试 `tests/loopPhaseSurfaces.test.js`。
   - **思考早停修复 + 相位隔离后双厂商 46/46（100.0%）真实模型全绿复测**（[live-eval-2026-12-05-post-runaway-fix/README.md](review-evidence/live-eval-2026-12-05-post-runaway-fix/README.md) · [summary.json](review-evidence/live-eval-2026-12-05-post-runaway-fix/summary.json)，提交 `95f6b31`）：
@@ -61,7 +67,7 @@
   - 正式关闭 **`DEBT-SEARCH-001`**（[DEBT.md](DEBT.md) 开放债务由 12 降至 **11**）：`src/lib/localSessionSearchIndex.js` 提供 WeakMap 分会话 bigram 索引 + 分片可取消异步搜索，10 万消息最坏无命中由 `8.805 ms / 100,000` 扫描降至 `0.229 ms / 0` 扫描（结果 100% 一致）。
   - 修复 Node 24 下 `NODE_USE_ENV_PROXY=1` + `HTTP_PROXY` 绕过 DNS 钉扎的安全缺陷（`DEBT-NET-001`：`browserOutboundProxy.js`/`codingAgentDownload.js`/`toolProxy.js` 统一 `agent: false` + 直连 `lockedIp` 的 `createConnection` + `pinnedLookup` + 子进程环境代理回归测试）。
   - Wire 投影保留 `additionalProperties` 与 `pattern`，`toolSchemaIssues.js` 校验失败时透出安全 `format` 标识；`workspaceFsBaseline.js` 非 Git 上限提升至 5,000 文件 / 深度 10 并支持祖先 `.git` 识别与超限修复引导（`DEBT-VERIFY-003` 仍 Open）。
-- **收口状态**：全部代码、测试、评测、插件及冻结证据已按模块原子提交并推送至分支 `feat/loop-light-policy-optimization`；[DEBT.md](DEBT.md) 剩余 **10** 项开放债务透明跟踪（`DEBT-COUPLING-001` 已关闭；Windows 代码签名 `DEBT-RELEASE-001/002` 与 `DEBT-NET-002` / `DEBT-ACCEPT-001` 仍诚实保持 Open）。
+- **收口状态**：全部代码、测试、评测、插件及冻结证据已按模块原子提交并推送至分支 `feat/loop-light-policy-optimization`；[DEBT.md](DEBT.md) 剩余 **9** 项开放债务透明跟踪（`DEBT-COUPLING-001` 与 `DEBT-LINK-001` 已关闭；Windows 代码签名 `DEBT-RELEASE-001/002` 与 `DEBT-NET-002` / `DEBT-ACCEPT-001` 仍诚实保持 Open）。
 
 ## 历史实测基线与前序硬化（2026-11-27，已并入上方当前工作树）
 

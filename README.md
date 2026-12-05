@@ -45,7 +45,7 @@ Windows 安装包与自动更新元数据见 [GitHub Releases](https://github.co
 
 ### Agent 工作台与执行内核
 - 多模型流式 SSE 输出 · 工具调用循环 · `[[choice:...]]` 结构化选项与内联澄清交互 · `@mention` 文件/符号引用
-- 写后真实核验闭环与相位隔离内核：14 阶段循环经由 TypeScript/AST/运行态三重检查的只读依赖端口（每阶段 0–6 键，`s.d` 243 → 19）与可写状态表面执行（`runtimePhaseSurface.js`），搭配先读后改守卫（`FILE_READ_REQUIRED`）、`light` 模式落盘 SHA-256 / Git / 有界文件系统变更核验（支持已删除临时草稿目录子文件对账，零假完成与零误伤假阴性）、本地读证据门禁与终局断言对账
+- 写后真实核验、逐需求语义验收与相位隔离内核：14 阶段循环经由 TypeScript/AST/运行态三重检查的只读依赖端口（每阶段 0–6 键，`s.d` 243 → 19，`server/services/loop/` 精简至 73 文件 / 19,432 非空行）与可写状态表面执行（`runtimePhaseSurface.js`），搭配先读后改守卫（`FILE_READ_REQUIRED`）、`light` 模式落盘 SHA-256 / Git / 有界文件系统变更核验（支持已删除临时草稿目录子文件对账，零假完成与零误伤假阴性）、逐需求语义目标验收与 fail-closed 独立复核（`semanticGoalAcceptance.js` / `taskReviewer.js`）、跨轮受信任文件索引（`trustedSessionFileIndex.js`）、本地读证据门禁与终局断言对账
 - 稳定性与传输硬化：默认纯会话 3 工具极简底盘（`1,381 B`）与重产物创作 7 工具精简底盘（PPT wire `-51.5%`，按需 `search_tools` 增量恢复）、流式退化思考循环早停、线缆 Schema 预算投影（保留 `additionalProperties` / `pattern`，按需展开修复分支）与出站 HTTP DNS 钉扎（兼容环境代理纵深防御）
 - 上下文微压缩与结构化状态延续：自动折叠过期文件读与重复命令、`0.75` 水位无损优先压缩，摘要显式区分修改/已读文件并保留失败诊断、`manage_todos` 清单与未闭环验证债
 - 12 + N 种内置技能（PPT 大师 / 网页生成 / 调研 / 翻译 / 代码审查 / 项目规划 …），支持受信任项目的 `.claude/CLAUDE.md` 与 `.claude/.gugo/rules/*.md` 规则发现及缓存友好的 Turn-0 `# Project Snapshot`
@@ -66,8 +66,8 @@ Windows 安装包与自动更新元数据见 [GitHub Releases](https://github.co
 
 ### 工具与集成
 - 工作区文件系统：`read_file` / `write_file` / `edit_file`（缩进空白容错与原子 `edits[]` 多段编辑）/ `apply_patch`（4 级容错匹配、`@@` 锚点定位、`*** Move to:` 重命名回滚）/ `rewind_files` 快照回滚；写入后内置 `<5ms` AST / JSON / YAML 即时语法诊断
-- Shell 执行：默认开启 OS 内核资源/UI 约束（Windows Job Object `ActiveProcessLimit` / `JobMemoryLimit` / 剪贴板与桌面 UI 限制，或 `SHELL_SANDBOX_MODE=auto|os|docker` 与 Docker 只读命令自动 `/workspace:ro` 挂载），只读 `bash_exec` 支持并行执行（`run_command` 严格保持独占审批），危险命令拦截，去 ANSI 独立 `stdout`/`stderr` 20% 头部 / 80% 尾部截断，完整日志落盘 `tool-logs/` 支持范围化只读回读
-- 插件与 IDE 生态：全部 6 类插件（`ppt-theme` / `prompt-template` / `asset-pack` / `agent-template` / `skill-bundle` 零 JS 声明式资源槽位 + 沙箱化 `transformer`）均支持运行态 enable / hot-reload / disable / rollback / 启动恢复，内置 HTTPS-only、DNS 钉扎、Ed25519 签名目录与 SHA-256 校验的事务化远程注册表（永不自动激活）；并附带零依赖本地优先 VS Code 扩展 [extensions/gugo-vscode/](extensions/gugo-vscode/README.md)（严格 CSP nonce SSE 聊天侧栏、当前文件/选区快捷命令与工作区透传）
+- Shell 执行：默认开启 `SHELL_SANDBOX_MODE=auto` OS 安全隔离（命中已钉扎 Docker 时自动禁网 + 只读命令 `/workspace:ro`，否则自动启用 macOS Apple Seatbelt 写根约束与断网、Linux Bubblewrap `--ro-bind / /` 与 `--unshare-net`、Windows Job Object 进程/内存/UI 内核限流或 POSIX `ulimit`），只读 `bash_exec` 支持并行执行（`run_command` 严格保持独占审批），危险命令拦截，去 ANSI 独立 `stdout`/`stderr` 20% 头部 / 80% 尾部截断，完整日志落盘 `tool-logs/` 支持范围化只读回读
+- 插件与 IDE 生态：全部 6 类插件（`ppt-theme` / `prompt-template` / `asset-pack` / `agent-template` / `skill-bundle` 零 JS 声明式资源槽位 + 沙箱化 `transformer`）均支持运行态 enable / hot-reload / disable / rollback / 启动恢复，内置 HTTPS-only、DNS 钉扎、Ed25519 签名目录与 SHA-256 校验的事务化远程注册表（永不自动激活）；并附带零依赖本地优先 VS Code 扩展 [extensions/gugo-vscode/](extensions/gugo-vscode/README.md)（严格 CSP nonce SSE 聊天侧栏、原生 `vscode.diff` 并排预览、实时工作区诊断修复、多文件上下文选择与侧栏交互审批）
 - Git workbench：`git_status` / `git_diff` / `git_log` / `git_blame`（只读免审批）/ `commit`
 - 代码理解：`grep_code` / `find_symbol` / `list_imports` / `lsp`
 - 图片：`image_info` 检查格式、尺寸和方向等元数据；`image_transform` 支持格式转换、缩放、裁剪、旋转、翻转、灰度、模糊、锐化与归一化

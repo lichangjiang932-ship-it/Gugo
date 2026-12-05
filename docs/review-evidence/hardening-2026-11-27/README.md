@@ -1,6 +1,6 @@
-# 2026-11-27 / 2026-12-05 硬化与全仓双跑冻证回执（16/16 门禁 + 连续两次 1,227 文件全量 10,259/10,259 零重试通过 + 46/46 真实模型复测全绿）
+# 2026-11-27 / 2026-12-06 硬化与全仓双跑冻证回执（16/16 门禁 + 连续两次 1,230 文件全量 10,276/10,276 零重试通过 + 46/46 真实模型复测全绿）
 
-本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `45bf928`（在 `981ca8d` 基础上新增 5 笔源码/测试/评测提交：`9931578` 合并 17 个循环微模块并将 22 项静态依赖迁出 `s.d` 使依赖袋由 `41 → 19`（较最初 `243` 净降 `-92.2%`）；`26b127b` 新增 `runtimePhaseSurface.js` + `types/loop-phase-surface.ts` + 2 个负向 TS 夹具，为全部 14 个循环阶段强制施加只读依赖端口（每阶段 0–6 键）与可写状态表面检查，正式关闭 **`DEBT-COUPLING-001`**（开放债务 `11 → 10`）；`95f6b31` 扩建 8 任务困难工程套件 `evals/hard-engineering-suite-v2.json`（保留 v1 指纹不动）；`4759ae5` 归档思考早停修复与相位表面启用后 **46/46（100%）** 双厂商真实模型评测回执；`45bf928` 将 `visionFeedback` 迁回 `heuristics/constants.js` 保持 `artifactGen` 边界纯净并在 `protocolTypecheck.test.js` 锁定 `20` 个负向夹具；验证时源码与文档工作树均零脏文件 `uncommittedSourceEntriesAtVerification = 0`、`uncommittedDocsEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及**连续两遍完整 1,227 文件全仓测试套件（合计 2,454 次文件执行 / 20,518 次用例）**前后的 SHA-256 冻结清单与实测回执。
+本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `ed4b70f`（在 `45bf928` 基础上新增 5 笔源码/测试/扩展原子提交：`19b956b` 实现 `(backendId, ownerId, sessionId)` + 持久回执身份的跨轮受信任文件索引 `src/lib/trustedSessionFileIndex.js` 并正式关闭 **`DEBT-LINK-001`**（开放债务 `10 → 9`）；`7f88bbb` 将 `SHELL_SANDBOX_MODE` 默认由 `host` 切为 **`auto`** 并补齐 macOS Seatbelt（`sandbox-exec` 写根约束 + `(deny network*)`）与 Linux Bubblewrap（`bwrap --ro-bind / /` + 自动 `:ro`/`:rw` + `--unshare-net`）原生 OS 隔离；`523aebd` 新增逐需求语义目标级验收 `server/services/semanticGoalAcceptance.js` 并接入 `taskReviewer.js` / `jobTaskAcceptance.js` / `finalAnswerEvidenceReview.js`，对缺失/遗漏/与宿主证据矛盾的橡皮图章 `pass` 强制 fail-closed 覆写；`43f9d14` 将零运行依赖 VS Code 扩展 `extensions/gugo-vscode/` 升至 v0.2.0，补齐 `gugo-diff:` 原生 `vscode.diff`、实时工作区诊断 `gugo.fixDiagnostics`、多文件上下文选择器 `gugo.pickContextFiles` 与侧栏交互审批（直连 `POST /api/approvals/:id/decide`）；`ed4b70f` 再合并 7 个循环小模块并精简样板，使 `server/services/loop/` 降至 **`73` 文件 / `19,432` 非空行**（较 `20,748` 净减 `-1,316` 非空行、较 `96 文件 / 21,583 非空行` 累计净减 `-23` 文件 / `-2,151` 非空行）；验证时源码与文档工作树均零脏文件 `uncommittedSourceEntriesAtVerification = 0`、`uncommittedDocsEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及**连续两遍完整 1,230 文件全仓测试套件（合计 2,460 次文件执行 / 20,552 次用例）**前后的 SHA-256 冻结清单与实测回执。
 
 ## 运行环境与工具链说明
 
@@ -13,30 +13,38 @@
 - 清单文件：[frozen-source.json](frozen-source.json)
 - 覆盖范围：`server/`、`src/`、`shared/`、`scripts/`、`evals/`、`tests/`、`types/`、`bin/`、`desktop/`、`sdk/`、`extensions/` 及根级 `.nvmrc`、`package.json`、`package-lock.json`、`tsconfig*.json`、`vite.config.js`、`eslint.config.js`（排除 `docs/`、`output/`、`dist/`、`server-data/`、`node_modules/`）
 - 文件总数：**3,523**
-- 运行前汇总 SHA-256：`2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8`
-- 运行后汇总 SHA-256：`2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8`
+- 运行前汇总 SHA-256：`6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36`
+- 运行后汇总 SHA-256：`6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36`
 - 运行期间零修改：`hashesUnchanged = true`（`changedDuringRun = []`）
 
 ## 全部 16 项门禁与连续双跑全仓测试实测结果（16 / 16 EXIT 0）
 
 | 门禁 / 套件 | 结果 | 耗时 |
 |---|---|---|
-| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 83.5s |
-| `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.6s |
-| `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 4.2s |
+| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 80.4s |
+| `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.7s |
+| `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 2.7s |
 | `npm run licenses`（407 生产包许可核验） | **PASS**（exit 0） | 0.8s |
-| `npm run deps:check` | **PASS**（exit 0，**`required=19 declared=19`** + 14 相位 AST 端口校验） | 1.3s |
-| `npm run typecheck` | **PASS**（exit 0，**20/20** 负向夹具拒绝 + `runtimePhaseSurface.js` strict checkJs） | 8.7s |
-| `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.4s |
-| `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 1.3s |
+| `npm run deps:check` | **PASS**（exit 0，**`required=19 declared=19`** + 14 相位 AST 端口校验） | 1.0s |
+| `npm run typecheck` | **PASS**（exit 0，**20/20** 负向夹具拒绝 + `runtimePhaseSurface.js` strict checkJs） | 8.0s |
+| `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.3s |
+| `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 0.9s |
 | `npm run i18n:check` | **PASS**（exit 0，**23 / 23**） | 1.0s |
-| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 17.8s |
-| `npm run benchmark:search`（`DEBT-SEARCH-001` 10 万消息基准） | **PASS**（exit 0） | 1.8s |
-| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 13.7s |
-| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 164.7s |
-| `npm run build` | **PASS**（exit 0） | 6.2s |
-| **全仓回归 Run 1 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,227 / 1,227 文件，10,259 / 10,259 用例，0 失败，0 原生重试**） | 1820.1s |
-| **全仓回归 Run 2 `node scripts/run-tests.js`（同哈希连续复跑）** | **PASS**（exit 0，**1,227 / 1,227 文件，10,259 / 10,259 用例，0 失败，0 原生重试**） | 1835.5s |
+| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 26.7s |
+| `npm run benchmark:search`（`DEBT-SEARCH-001` 10 万消息基准） | **PASS**（exit 0） | 1.9s |
+| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 14.1s |
+| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 203.6s |
+| `npm run build` | **PASS**（exit 0） | 20.9s |
+| **全仓回归 Run 1 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,230 / 1,230 文件，10,276 / 10,276 用例，0 失败，0 原生重试**） | 1878.0s |
+| **全仓回归 Run 2 `node scripts/run-tests.js`（同哈希连续复跑）** | **PASS**（exit 0，**1,230 / 1,230 文件，10,276 / 10,276 用例，0 失败，0 原生重试**） | 1862.2s |
+
+## 2026-12-06 `DEBT-LINK-001` 关闭、默认安全 OS 隔离、逐需求语义验收、深度 IDE 扩展与循环净减（`19b956b`..`ed4b70f`）
+
+18. **关闭 `DEBT-LINK-001`（受信任跨轮文件索引，开放债务 `10 → 9`，`19b956b`）**：新增 `src/lib/trustedSessionFileIndex.js` 并接入 `sessionArtifactReferences.js`、`ChatMessages.jsx`、`MessageRow.jsx`，严格以 `(backendId, ownerId, sessionId)` 作用域与持久回执身份（`durableReceiptId`）索引持久化结构化回执（永不扫描正文或渲染期读盘），完整覆盖冷重载、文件替换、权威删除墓碑、回执/回合/路径/目录根撤销、同名歧义 fail-closed、乱序陈旧响应拦截与跨后端/跨租户/跨会话负向隔离；新增 `tests/trustedSessionFileIndex.test.js` 与 `tests/unit/TrustedSessionFileLinks.test.jsx`。
+19. **默认安全 OS 隔离升级（`SHELL_SANDBOX_MODE=auto` 默认开启 + Seatbelt / Bubblewrap，`7f88bbb`）**：将 `resolveShellSandboxMode` 默认由 `host` 切为 `auto`（显式 `host` 仍可退出），在自动选中已钉扎 Docker 之外补齐原生 macOS Apple Seatbelt（`sandbox-exec` SBPL 写根约束 + 默认 `(deny network*)`）与 Linux Bubblewrap（`bwrap --ro-bind / /` + 自动 `:ro`/`:rw` + `--unshare-net`），并与 Windows Job Object 内核限制协同；`DEBT-NET-002` 对非 Docker Windows 仍诚实保持 Open。
+20. **逐需求语义目标级验收（`DEBT-ACCEPT-001` P1 推进，`523aebd`）**：新增 `server/services/semanticGoalAcceptance.js` 并接入 `taskReviewer.js`、`jobTaskAcceptance.js` 与 `finalAnswerEvidenceReview.js`，确定性拆解结构化目标/验收项（`test_check` / `deliverable` / `error_code` / `preserve` / `behavior`），拒绝陈旧与跨作业/跨会话证据，要求独立 Reviewer 输出逐项 `requirementVerdicts`，并在任一需求缺失、遗漏、不可验证或与宿主实测回执矛盾时 fail-closed 覆写橡皮图章 `pass`（`tests/semanticGoalAcceptance.test.js`；开放式自然语言普遍证明仍诚实保持 `DEBT-ACCEPT-001` Open）。
+21. **VS Code 扩展深度集成 v0.2.0（零外部运行时依赖，`43f9d14`）**：在 `extensions/gugo-vscode/` 中新增 `src/diffProvider.cjs`（`gugo-diff:` `TextDocumentContentProvider` + 原生 `vscode.diff` 并排预览）、`src/contextBridge.cjs`（实时工作区诊断 `gugo.fixDiagnostics` + 多文件 QuickPick 上下文选择器 `gugo.pickContextFiles` 与侧栏 chips），并在侧栏接入 `approval.required` 交互审批卡片直连 `POST /api/approvals/:id/decide`（保持严格 CSP nonce，端到端覆盖见 `tests/vscodeExtension.test.js`）。
+22. **循环内核实质净减法（`80 → 73` 文件、`20,748 → 19,432` 非空行，`ed4b70f`）**：合并 `workspaceGitBaseline`、`toolSearchActivation`、`pptxRepairRuntime`、`runtime-pdfLayoutCompletion`、`outputContinuation`、`presentationPromptContext`、`heuristics/preMutationSnapshot` 7 个模块并收紧 `runtimePhaseSurface.js`、`sideEffectExecution.js`、`completionPolicy.js`、`runtime-toolCallExecution.js`、`lightMutationDiskVerifier.js`、`heuristics/toolSelection.js` 冗余样板，使 `server/services/loop/` 净降至 **`73` 文件 / `19,432` 非空行**（较 `96 文件 / 21,583 非空行` 累计净减 `-23` 文件 / `-2,151` 非空行），同时保持 `0` 循环、`0` `audit:functions` 复杂违规与 14 相位全量严格契约。
 
 ## 2026-12-05 `DEBT-COUPLING-001` 正式关闭、循环收口与 46/46 双厂商复测（`9931578`..`45bf928`）
 
@@ -90,7 +98,7 @@
   - 2026-12-05 修复后复测：[live-eval-2026-12-05-hard-repeat2/README.md](../live-eval-2026-12-05-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-05-hard-repeat2/summary.json)（DeepSeek Flash，提交 `2001f7a`：`hard-git-regression-bisect` **2/2 PASS**，**0/8** `post_mutation_verification_missing` 假阴性，总体 **6/8** 通过、`4/4` anyPassed、`pass@2 = 1.000`、**0/229** 工具失败、**0** 假完成、**0/136** Wire 漂移、KV 缓存命中 **86.70%**；其余 2 次非通过为外部上游退化早停 `REASONING_RUNAWAY` 与连接中断 `MODEL_REQUEST_OUTCOME_UNKNOWN`）。
   - 2026-12-04 修复前复测：[live-eval-2026-12-04-hard-repeat2/README.md](../live-eval-2026-12-04-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-04-hard-repeat2/summary.json)（7/8 通过，KV 缓存命中 89.06%，平均首字 887 ms，1/8 假阴性已于 12-05 闭环）。
 - **思考早停修复 + 相位表面启用后全套真实模型复测（最新，46/46 = 100%）**：详见 [live-eval-2026-12-05-post-runaway-fix/README.md](../live-eval-2026-12-05-post-runaway-fix/README.md) · [summary.json](../live-eval-2026-12-05-post-runaway-fix/summary.json)（提交 `95f6b31`，含 `35a4fca` + `26b127b`：`hard-engineering-suite.json --repeat 2` 双厂商 `group/deepseek` **8/8** + `auto/minimax-m4` **8/8** = **16/16**，`pass@1 = 1.000`；8 任务 `hard-engineering-suite-v2.json` `auto/minimax-m4` **8/8**；澄清后 `starter-suite-v2.json --repeat 2` `group/deepseek` **22/22（11/11 strict，`desktop-project-path-repair` 2/2 PASS）**；合计 **46/46 PASS**、**0/1,006** 工具失败、**0/644** Wire 漂移、**0** 假完成、**0** `REASONING_RUNAWAY`、**0** 相位表面违约）。
-- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`981ca8d` + 本轮 `9931578`、`26b127b`、`95f6b31`、`4759ae5`、`45bf928` + 本回执文档提交）。
-- **开放债务**：[docs/DEBT.md](../../DEBT.md) 剩余 **10** 项开放债务（`DEBT-COUPLING-001` 已关闭；仍透明保留 `DEBT-ACCEPT-001` P1、`DEBT-NET-002` 任意代码 OS 断网沙箱与依赖发布者正式证书密钥的 Windows 代码签名 `DEBT-RELEASE-001/002`）。
+- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`60882f8` + 本轮 `19b956b`、`7f88bbb`、`523aebd`、`43f9d14`、`ed4b70f` + 本回执文档提交）。
+- **开放债务**：[docs/DEBT.md](../../DEBT.md) 剩余 **9** 项开放债务（`DEBT-COUPLING-001` 与 `DEBT-LINK-001` 均已关闭；仍透明保留 `DEBT-ACCEPT-001` P1、`DEBT-NET-002` 非 Docker Windows OS 断网沙箱与依赖发布者正式证书密钥的 Windows 代码签名 `DEBT-RELEASE-001/002`）。
 
 完整机器可读回执见 [verification.json](verification.json)。

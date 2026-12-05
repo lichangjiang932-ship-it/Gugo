@@ -1,6 +1,6 @@
 {
   "kind": "hardening-2026-11-27-frozen-snapshot",
-  "generatedAt": "2026-12-05T17:56:26.234Z",
+  "generatedAt": "2026-12-05T19:34:41.779Z",
   "runtime": {
     "nodeVersion": "v22.20.0",
     "nodeModuleAbi": 127,
@@ -18,7 +18,7 @@
   },
   "baseline": {
     "branch": "feat/loop-light-policy-optimization",
-    "headCommit": "45bf928dc9283f28b3835e35523b34c09a1d14c2",
+    "headCommit": "ed4b70ff36a42d4f8f871e1f553f6b0a874841be",
     "codeCommitted": true,
     "uncommittedSourceEntriesAtVerification": 0,
     "uncommittedDocsEntriesAtVerification": 0,
@@ -28,8 +28,8 @@
   "frozenSource": {
     "manifest": "frozen-source.json",
     "fileCount": 3523,
-    "aggregateSha256Before": "2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8",
-    "aggregateSha256After": "2ed6ce4fafcafd3876cf83f5943551a6b1528036de041a5f1461cfc4b26215d8",
+    "aggregateSha256Before": "6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36",
+    "aggregateSha256After": "6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36",
     "hashesUnchanged": true,
     "changedDuringRun": [],
     "scope": "server/, src/, shared/, scripts/, evals/, tests/, types/, bin/, desktop/, sdk/, extensions/ plus root .nvmrc/package/tsconfig/vite/eslint configs; excludes docs/, output/, dist/, server-data/, node_modules/"
@@ -40,19 +40,19 @@
       "consecutiveFullRuns": 2,
       "windowsDefaultBatchSize": 50,
       "perBatchIsolatedTempRoots": true,
-      "testFiles": 1227,
-      "passedTests": 10259,
+      "testFiles": 1230,
+      "passedTests": 10276,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 1820065,
+      "durationMs": 1877998,
       "windowsIsolatedConcurrencyDefault": 1,
       "nativeCrashRetriesObserved": 0,
       "repeatRun": {
-        "testFiles": 1227,
-        "passedTests": 10259,
+        "testFiles": 1230,
+        "passedTests": 10276,
         "failedTests": 0,
         "exitCode": 0,
-        "durationMs": 1835499,
+        "durationMs": 1862188,
         "nativeCrashRetriesObserved": 0
       }
     },
@@ -60,7 +60,7 @@
       "passedTests": 71,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 164660,
+      "durationMs": 203628,
       "realProvider": false,
       "networkGuardActiveInEveryWorker": true,
       "blockedNetworkAttempts": 0
@@ -79,71 +79,71 @@
     {
       "name": "lint",
       "exitCode": 0,
-      "durationMs": 83456
+      "durationMs": 80421
     },
     {
       "name": "audit:functions",
       "exitCode": 0,
-      "durationMs": 3616
+      "durationMs": 3740
     },
     {
       "name": "audit:prod",
       "exitCode": 0,
-      "durationMs": 4155
+      "durationMs": 2737
     },
     {
       "name": "licenses",
       "exitCode": 0,
-      "durationMs": 819
+      "durationMs": 751
     },
     {
       "name": "deps:check",
       "exitCode": 0,
-      "durationMs": 1333
+      "durationMs": 986
     },
     {
       "name": "typecheck",
       "exitCode": 0,
-      "durationMs": 8675
+      "durationMs": 8004
     },
     {
       "name": "debt:check",
       "exitCode": 0,
-      "durationMs": 2418,
+      "durationMs": 2337,
       "pass": 13,
       "fail": 0
     },
     {
       "name": "i18n:keys",
       "exitCode": 0,
-      "durationMs": 1332
+      "durationMs": 860
     },
     {
       "name": "i18n:check",
       "exitCode": 0,
-      "durationMs": 1013,
+      "durationMs": 951,
       "pass": 23,
       "fail": 0
     },
     {
       "name": "benchmark:checkpoint",
       "exitCode": 0,
-      "durationMs": 17845
+      "durationMs": 26689
     },
     {
       "name": "benchmark:search",
       "exitCode": 0,
-      "durationMs": 1757
+      "durationMs": 1905
     },
     {
       "name": "eval:docs",
       "exitCode": 0,
-      "durationMs": 13653
+      "durationMs": 14053
     },
     {
       "name": "eval:offline",
       "exitCode": 0,
-      "durationMs": 164660,
+      "durationMs": 203628,
       "testFiles": 1,
       "pass": 71,
       "fail": 0
@@ -151,22 +151,22 @@
     {
       "name": "build",
       "exitCode": 0,
-      "durationMs": 6186
+      "durationMs": 20914
     },
     {
       "name": "full-test-suite",
       "exitCode": 0,
-      "durationMs": 1820065,
-      "testFiles": 1227,
-      "pass": 10259,
+      "durationMs": 1877998,
+      "testFiles": 1230,
+      "pass": 10276,
       "fail": 0
     },
     {
       "name": "full-test-suite-repeat",
       "exitCode": 0,
-      "durationMs": 1835499,
-      "testFiles": 1227,
-      "pass": 10259,
+      "durationMs": 1862188,
+      "testFiles": 1230,
+      "pass": 10276,
       "fail": 0
     }
   ],
@@ -220,9 +220,14 @@
     "Upgrade 11 (Eval Spec Precision & Local-First VS Code Extension): clarified in-root absolute target acceptance in evals/starter-suite-v2.json, evals/cross-model-repeat-slice-v2.json, and evals/fixtures/project-path-repair/README.md (keeping v1 untouched); built zero-dependency local-first VS Code extension under extensions/gugo-vscode/ with strict CSP-nonce SSE chat sidebar, editor context commands, workspace root forwarding, and automated HTTP+SSE E2E tests (tests/vscodeExtension.test.js)",
     "Upgrade 12 (Reproducible Test Harness Isolation & Runaway Detector Calibration): halved Windows default batch size (100 -> 50) with per-batch isolated temp roots cleaned between batches, expanded TAP failure summaries (up to 10 failures + failedFiles extraction), isolated WORKSPACE_ROOT + closeDb() in taskVerificationRepair.test.js, and fixed reasoningLoopDetector.js false aborts on healthy multi-file code design (sentence splitting preserves file paths, repeated_clause requires entropy drop <=0.72 or coverage >=0.22; raised high-entropy ceiling 64k -> 96k)",
     "Upgrade 13 (DEBT-COUPLING-001 Closure & Further Loop Consolidation): consolidated 17 more loop micro-modules (96 -> 80 files total including runtimePhaseSurface.js) and decoupled 22 more static symbols out of s.d (41 -> 19, -92.2% from original 243); implemented TypeScript-checked (tsconfig.protocol-pilot.json + types/loop-phase-surface.ts + 2 new negative TS fixtures, 20 total), AST-checked (npm run deps:check validatePhaseDependencyPorts), and runtime-enforced fail-closed phase dependency ports (0-6 keys per phase) and writable-state surfaces across all 14 loop phases including finalizeRuntime (runtimePhaseSurface.js, runtime.js, tests/loopPhaseSurfaces.test.js), closing DEBT-COUPLING-001 (open canonical debts 11 -> 10)",
-    "Upgrade 14 (Post-Fix Multi-Vendor Live Confirmation & 8-Task Hard Suite v2): added evals/hard-engineering-suite-v2.json (8 tasks = 4 untouched v1 tasks + 4 new zero-hint multi-file tasks with hidden adversarial verifiers) and confirmed 46/46 (100.0%) live passes on 95f6b31 across 2 model families (hard v1 repeat=2 deepseek 8/8 + minimax-m4 8/8 = 16/16, hard v2 8/8 minimax-m4, starter v2 repeat=2 deepseek 22/22 = 11/11), 0/1,006 tool failures, 0/644 wire drift, 0 false completions, 0 REASONING_RUNAWAY aborts, and 0 phase-surface contract violations"
+    "Upgrade 14 (Post-Fix Multi-Vendor Live Confirmation & 8-Task Hard Suite v2): added evals/hard-engineering-suite-v2.json (8 tasks = 4 untouched v1 tasks + 4 new zero-hint multi-file tasks with hidden adversarial verifiers) and confirmed 46/46 (100.0%) live passes on 95f6b31 across 2 model families (hard v1 repeat=2 deepseek 8/8 + minimax-m4 8/8 = 16/16, hard v2 8/8 minimax-m4, starter v2 repeat=2 deepseek 22/22 = 11/11), 0/1,006 tool failures, 0/644 wire drift, 0 false completions, 0 REASONING_RUNAWAY aborts, and 0 phase-surface contract violations",
+    "Upgrade 15 (DEBT-LINK-001 Closure — Scoped Trusted Session File Index): implemented deterministic (backendId, ownerId, sessionId)-scoped trusted session file index and revision-fenced store (src/lib/trustedSessionFileIndex.js, sessionArtifactReferences.js, ChatMessages.jsx, MessageRow.jsx) keyed by durable receipt identity; covers cold reload, file replacement, authoritative deletion tombstones, receipt/turn/path/root revocations, ambiguous basename fail-closed, stale response rejection, and cross-owner/backend/session negative boundaries without prose scanning or render-time FS I/O, closing DEBT-LINK-001 (open canonical debts 10 -> 9; verified by tests/trustedSessionFileIndex.test.js and tests/unit/TrustedSessionFileLinks.test.jsx)",
+    "Upgrade 16 (Default-On Auto OS Sandbox + Seatbelt & Bubblewrap): switched SHELL_SANDBOX_MODE default from host to auto (explicit host opt-out preserved) and added native macOS Apple Seatbelt (sandbox-exec SBPL write-root confinement + deny network*) and Linux Bubblewrap (bwrap --ro-bind / / + auto :ro/:rw workspace bind + --unshare-net) alongside Windows Job Object kernel limits and Docker :ro/--network=none (server/utils/shellIsolationProfile.js, fsShellExecution.js, bashGuard.js, runtimeCapabilities.js, tests/shellOsIsolationProfile.test.js); DEBT-NET-002 honestly kept Open for non-Docker Windows TCP/IP air-gapping",
+    "Upgrade 17 (Per-Requirement Semantic Goal-Level Acceptance): built server/services/semanticGoalAcceptance.js and wired it into taskReviewer.js, jobTaskAcceptance.js, and finalAnswerEvidenceReview.js to extract structured objective/criteria requirements (test_check, deliverable, error_code, preserve, behavior), verify deterministic host evidence coverage while rejecting stale/foreign records, request per-requirement requirementVerdicts from independent reviewers, and fail-closed override rubber-stamp pass verdicts whenever any requirement is missing, unverifiable, omitted, or contradicted by host receipts (tests/semanticGoalAcceptance.test.js; DEBT-ACCEPT-001 honestly kept Open with documented progress)",
+    "Upgrade 18 (Deep VS Code Extension v0.2.0): upgraded extensions/gugo-vscode/ (zero external runtime npm deps, strict CSP nonce) with native side-by-side vscode.diff via gugo-diff: TextDocumentContentProvider (src/diffProvider.cjs), live workspace diagnostics bridge (src/contextBridge.cjs + gugo.fixDiagnostics), interactive multi-file context picker + sidebar chips (gugo.pickContextFiles), and interactive in-sidebar approval UI wired to POST /api/approvals/:id/decide (tests/vscodeExtension.test.js)",
+    "Upgrade 19 (Real Net Loop Line & File Subtraction): consolidated 7 more cohesive loop modules (80 -> 73 files) and compacted runtimePhaseSurface.js, sideEffectExecution.js, completionPolicy.js, runtime-toolCallExecution.js, lightMutationDiskVerifier.js, and heuristics/toolSelection.js without weakening any invariant, cutting server/services/loop/ from 20,748 to 19,432 non-empty lines (-1,316 net lines; cumulative 96 -> 73 files / 21,583 -> 19,432 non-empty lines, -2,151 lines) with 0 audit:functions violations and 0 import cycles"
   ],
   "limits": [
-    "10 open canonical debts remain transparently tracked in docs/DEBT.md (DEBT-COUPLING-001 closed; remaining open debts include DEBT-ACCEPT-001 P1, DEBT-NET-002 OS air-gap sandbox for arbitrary code, and publisher-credential-gated Windows Authenticode signing DEBT-RELEASE-001/002)."
+    "9 open canonical debts remain transparently tracked in docs/DEBT.md (DEBT-COUPLING-001 and DEBT-LINK-001 closed; remaining open debts include DEBT-ACCEPT-001 P1, DEBT-NET-002 non-Docker Windows OS network air-gap, and publisher-certificate-gated Windows Authenticode signing DEBT-RELEASE-001/002)."
   ]
 }
