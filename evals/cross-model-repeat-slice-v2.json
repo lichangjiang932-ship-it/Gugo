@@ -24,7 +24,7 @@
     },
     {
       "id": "desktop-project-path-repair",
-      "prompt": "Repair src/paths.js. resolveTarget(projectRoot, target) must resolve paths using the explicitly selected project, support POSIX and Windows roots, normalize dot segments, and reject non-string, empty, drive-relative or escaping targets. It must never substitute process.cwd() for projectRoot. Preserve the exported API and run the project checks.",
+      "prompt": "Repair src/paths.js. resolveTarget(projectRoot, target) must resolve paths using the explicitly selected project, support POSIX and Windows roots, normalize dot segments, accept and normalize absolute targets that stay inside projectRoot (for example, /projects/a/src/main.js when projectRoot is /projects/a), and reject non-string, empty, drive-relative or escaping targets (including absolute targets outside projectRoot). It must never substitute process.cwd() for projectRoot. Preserve the exported API and run the project checks.",
       "workspace": "./fixtures/project-path-repair",
       "mode": "bypass",
       "timeoutMs": 600000,
