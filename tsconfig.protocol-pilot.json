@@ -22,6 +22,8 @@
     "server/core/durableAgentEventConsumerHostSupport.js",
     "server/utils/localRequestPolicy.js",
     "server/services/loop/executionScope.js",
+    "server/services/loop/runtimePhaseSurface.js",
+    "types/loop-phase-surface.ts",
     "types/turn-protocol.ts",
     "types/kernel-ports.ts",
     "types/fixtures/protocol.valid.ts"

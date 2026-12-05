@@ -14,6 +14,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { parse } from 'acorn'
+import { LOOP_PHASE_NAMES, PHASE_DEPENDENCY_PORTS } from '../server/services/loop/runtimePhaseSurface.js'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const LOOP_ROOT = path.join(REPO_ROOT, 'server', 'services', 'loop')
@@ -160,6 +161,39 @@ function renderManifest(manifest) {
   return lines.join('\n')
 }
 
+export function validatePhaseDependencyPorts(manifest) {
+  const declared = new Set(manifest.declared)
+  const errors = []
+  const coveredByAnyPhase = new Set()
+
+  for (const phaseName of LOOP_PHASE_NAMES) {
+    const allowed = PHASE_DEPENDENCY_PORTS[phaseName]
+    if (!Array.isArray(allowed)) {
+      errors.push(`missing PHASE_DEPENDENCY_PORTS entry for ${phaseName}`)
+      continue
+    }
+    const allowedSet = new Set(allowed)
+    for (const key of allowed) {
+      if (!declared.has(key)) errors.push(`${phaseName} port declares unknown dependency: ${key}`)
+      coveredByAnyPhase.add(key)
+    }
+    const phaseFile = path.join(LOOP_ROOT, `runtime-${phaseName}.js`)
+    const consumed = collectConsumedDependencies(readFileSync(phaseFile, 'utf8'), path.relative(REPO_ROOT, phaseFile))
+    for (const key of consumed.consumed) {
+      if (!allowedSet.has(key)) {
+        errors.push(`runtime-${phaseName}.js consumes s.d.${key} without declaring it in PHASE_DEPENDENCY_PORTS.${phaseName}`)
+      }
+    }
+  }
+
+  for (const key of manifest.declared) {
+    if (!coveredByAnyPhase.has(key)) {
+      errors.push(`declared dependency ${key} is not assigned to any phase port`)
+    }
+  }
+  return errors
+}
+
 function main() {
   const check = process.argv.includes('--check')
   const manifest = buildManifest()
@@ -167,6 +201,15 @@ function main() {
     process.stderr.write('[deps] unresolved dynamic state-bag access:\n')
     for (const entry of manifest.unresolved) {
       process.stderr.write(`  - ${entry.file}: ${entry.reason}\n`)
+    }
+    process.exitCode = 1
+    return
+  }
+  const phasePortErrors = validatePhaseDependencyPorts(manifest)
+  if (phasePortErrors.length > 0) {
+    process.stderr.write('[deps] phase dependency port contract violation:\n')
+    for (const error of phasePortErrors) {
+      process.stderr.write(`  - ${error}\n`)
     }
     process.exitCode = 1
     return

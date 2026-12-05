@@ -21,6 +21,7 @@ import { processModelResult } from './runtime-processModelResult.js'
 import { finalizeRuntime } from './runtime-finalizeRuntime.js'
 import { assertLoopExecutionScope } from './executionScope.js'
 import { assertRuntimeDependencies, assertRuntimeStage } from './runtimeContract.js'
+import { createPhaseStateSurface } from './runtimePhaseSurface.js'
 
 const DELIVERABLE_SELECTION_GUARD_MARKER = '[FINAL DELIVERABLE SELECTION REQUIRED]'
 const DELIVERABLE_SELECTION_FALLBACK_MARKER = '[FINAL DELIVERABLE SAFE FALLBACK]'
@@ -54,6 +55,43 @@ const runtimeDependencies = {
   writeToolAudit,
 }
 
+const PHASE_NAMES = new Map([
+  [initializeInputs, 'initializeInputs'],
+  [initializeArtifacts, 'initializeArtifacts'],
+  [initializeConversation, 'initializeConversation'],
+  [initializeCompletion, 'initializeCompletion'],
+  [initializeExecution, 'initializeExecution'],
+  [initializeSteering, 'initializeSteering'],
+  [prepareIteration, 'prepareIteration'],
+  [runModelRequest, 'runModelRequest'],
+  [processModelResult, 'processModelResult'],
+  [executeToolCalls, 'executeToolCalls'],
+  [createOutcomeRecorder, 'createOutcomeRecorder'],
+  [completeToolBatch, 'completeToolBatch'],
+  [completeIteration, 'completeIteration'],
+  [finalizeRuntime, 'finalizeRuntime'],
+])
+
+const phaseSurfacesByState = new WeakMap()
+
+function surfaceForPhase(phase, state) {
+  const phaseName = PHASE_NAMES.get(phase)
+  if (!phaseName) {
+    throw new TypeError(`Unregistered loop phase function: ${String(phase?.name || '(anonymous)')}`)
+  }
+  let surfaces = phaseSurfacesByState.get(state)
+  if (!surfaces) {
+    surfaces = new Map()
+    phaseSurfacesByState.set(state, surfaces)
+  }
+  let surface = surfaces.get(phaseName)
+  if (!surface) {
+    surface = createPhaseStateSurface(phaseName, state)
+    surfaces.set(phaseName, surface)
+  }
+  return surface
+}
+
 async function runPhase(phase, state) {
   if (state.executionScope) {
     assertRuntimeStage(state, 'execution-scope')
@@ -61,7 +99,7 @@ async function runPhase(phase, state) {
   }
   if (phase === runModelRequest) assertRuntimeStage(state, 'model-request')
   if (phase === processModelResult) assertRuntimeStage(state, 'model-result')
-  const outcome = await phase(state)
+  const outcome = await phase(surfaceForPhase(phase, state))
   if (outcome?.kind === 'return') {
     const value = await outcome.value
     return value?.deferredForSteering === true
@@ -69,6 +107,14 @@ async function runPhase(phase, state) {
       : { ...outcome, value }
   }
   return outcome || { kind: 'next' }
+}
+
+async function runFinalizePhase(state) {
+  if (state.executionScope) {
+    assertRuntimeStage(state, 'execution-scope')
+    assertLoopExecutionScope(state.executionScope, state)
+  }
+  return finalizeRuntime(surfaceForPhase(finalizeRuntime, state))
 }
 
 const preparedToolsLoopRuntimes = new WeakMap()
@@ -202,11 +248,11 @@ async function runPreparedToolsLoopWindow(s) {
       outcome = await runPhase(phase, s)
       if (outcome.kind === 'return') return outcome.value
       if (outcome.kind === 'continue') break
-      if (outcome.kind === 'break') return finalizeRuntime(s)
+      if (outcome.kind === 'break') return runFinalizePhase(s)
     }
     if (outcome?.kind === 'continue') continue
   }
-  return finalizeRuntime(s)
+  return runFinalizePhase(s)
 }
 
 async function runPreparedToolsLoopState(s) {

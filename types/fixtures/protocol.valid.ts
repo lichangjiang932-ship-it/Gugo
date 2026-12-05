@@ -18,6 +18,11 @@ import {
 } from '../../server/core/managedAttachmentGovernancePort.js'
 import { prepareLoopHostCapability } from '../../server/core/loopHostCapability.js'
 import {
+  createPhaseStateSurface,
+  scopePhaseDependencies,
+} from '../../server/services/loop/runtimePhaseSurface.js'
+import type { PhaseDependencyPort } from '../loop-phase-surface.js'
+import {
   boundedAgentEventHostDelay,
   normalizeDurableAgentEventListener,
   positiveHostInteger,
@@ -48,6 +53,8 @@ type _GovernanceAdapterIsChecked = Assert<IsChecked<Parameters<typeof createMana
 type _GovernancePortIsChecked = Assert<IsChecked<ReturnType<typeof createManagedAttachmentGovernancePort>>>
 type _LoopHostInputIsChecked = Assert<IsChecked<Parameters<typeof prepareLoopHostCapability>[0]>>
 type _LoopHostResultIsChecked = Assert<IsChecked<ReturnType<typeof prepareLoopHostCapability>>>
+type _PhasePortIsChecked = Assert<IsChecked<ReturnType<typeof scopePhaseDependencies<'initializeInputs'>>>>
+type _PhaseSurfaceIsChecked = Assert<IsChecked<Parameters<typeof createPhaseStateSurface>[0]>>
 type _DurableStoreInputIsChecked = Assert<IsChecked<Parameters<typeof snapshotDurableAgentEventStore>[0]>>
 type _DurableStoreResultIsChecked = Assert<IsChecked<ReturnType<typeof snapshotDurableAgentEventStore>>>
 
@@ -107,6 +114,13 @@ const loopHostV3: LoopHostCapabilitySnapshot = prepareLoopHostCapability({
 })
 const loopHostApiVersion: 1 = loopHostV3.apiVersion
 const loopHostAdapterVersion: 2 | 3 = loopHostV2.adapterContractVersion
+const scopedInputsPort: PhaseDependencyPort<'initializeInputs'> = scopePhaseDependencies(
+  'initializeInputs',
+  { MAX_ITERS: 2000, getToolMetadata: () => null },
+)
+void scopedInputsPort.MAX_ITERS
+const scopedPhaseState = createPhaseStateSurface('prepareIteration', { d: {} })
+void scopedPhaseState
 
 const durableStore: DurableAgentEventStore = {
   ensureAgentEventSubscription: () => null,

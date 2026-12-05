@@ -85,7 +85,7 @@ provenance.
 
 ## Phase capability convergence
 
-Verification observation is the first narrow-stage migration: `verificationObservationStage.js` receives readonly input/four ports, returns immutable effects, and `verificationObservationConsumer.js` applies only explicit host operations. The old wrapper retains PDF handling. This does not remove the 241-entry global bag or imply other phases are isolated; remaining scope is tracked by `DEBT-COUPLING-001` in DEBT.md.
+Verification observation plans immutable effects through four declared ports (`verificationObservationStage.js`, `verificationObservationConsumer.js`). Across the full 14-phase loop kernel (`server/services/loop/runtime.js`), static imports have been decoupled from `s.d` (`243 -> 19`) and every phase (including `finalizeRuntime`) now runs through `server/services/loop/runtimePhaseSurface.js` (`createPhaseStateSurface` + `scopePhaseDependencies`), enforced at TypeScript compile time (`tsconfig.protocol-pilot.json` + `types/loop-phase-surface.ts`), AST check time (`npm run deps:check`), and runtime (`LOOP_RUNTIME_CONTRACT_VIOLATION` on undeclared port reads or state writes). `DEBT-COUPLING-001` is Closed in `DEBT.md`.
 
 ## Current transition debt
 

@@ -17,6 +17,8 @@ export const PROTOCOL_NEGATIVE_FIXTURES = Object.freeze({
   'frame-version.ts': 2322,
   'governance-operation-id.ts': 2322,
   'loop-host-version.ts': 2322,
+  'phase-port-key.ts': 2339,
+  'phase-surface-name.ts': 2345,
   'ready-field.ts': 2353,
   'server-direction.ts': 2345,
   'subscribe-cursor.ts': 2322,

@@ -79,17 +79,15 @@ to reproducible evidence, and define an observable exit condition.
 
 ## DEBT-COUPLING-001 — Shared Loop dependency/state surface
 
-**Status:** Open
+**Status:** Closed
 **Priority:** P2
 **Area:** Loop architecture
 
-**Evidence / reproduction:** The bundled runtime originally declared 241+ dependencies (shrunk to 41 on 2026-12-05 by decoupling 201 static imports out of `s.d`), and most phases still consume shared mutable state `s`. File-size compliance does not prove capability isolation.
+**Evidence / reproduction:** The bundled runtime originally declared 243 shared bag dependencies and passed raw mutable `s` to every phase. On 2026-12-05, static imports were decoupled from `s.d` (`243 -> 41 -> 19`, `-92.2%`), 17 micro-modules were consolidated (`server/services/loop/` `96 -> 80` files including `runtimePhaseSurface.js`), and `server/services/loop/runtimePhaseSurface.js` (`// @ts-check`, checked by `tsconfig.protocol-pilot.json` + `types/loop-phase-surface.ts` + negative TS fixtures `phase-port-key.ts` and `phase-surface-name.ts`) now wraps every one of the 14 phases in `server/services/loop/runtime.js` (including `finalizeRuntime`) with a fail-closed phase-specific read-only dependency port (`scopePhaseDependencies`, 0–6 keys per phase) and a checked writable-state surface (`createPhaseStateSurface`).
 
-**Progress:** Verification observation now plans immutable effects through four declared ports and a strictly checked production consumer; 201 static imports were decoupled from `s.d` (`243 -> 41`, `-83.1%`) alongside 9 micro-file consolidations (`-932` net non-empty lines in `server/services/loop/`). The compatibility wrapper still owns state application/PDF handling and phases still share mutable `s`, so this debt stays Open.
+**Exit criteria:** Met. All 14 production loop phases receive phase-specific read-only ports and checked writable-state surfaces via `runtime.js` (`surfaceForPhase`), AST/CI validation (`npm run deps:check` / `validatePhaseDependencyPorts`) enforces phase port coverage against source consumption, TypeScript strict pilot + negative fixtures verify compile-time port boundaries, and independent phase tests (`tests/loopPhaseSurfaces.test.js`) plus full recovery/permission regression demonstrate preserved behavior without lowering call budgets.
 
-**Exit criteria:** Phase-specific ports and writable-state surfaces replace unrestricted bag access, production consumers are checked, and independent phase tests plus complete recovery/permission regression demonstrate preserved behavior. No whole-kernel rewrite or lower call budget can substitute.
-
-**Verification:** tests/verificationObservationStage.test.js, tests/taskVerificationRepair.test.js and tests/loopDependencyBag.test.js.
+**Verification:** `tests/loopPhaseSurfaces.test.js`, `tests/verificationObservationStage.test.js`, `tests/taskVerificationRepair.test.js`, `tests/loopDependencyBag.test.js`, `npm run deps:check`, `npm run typecheck`.
 
 ## DEBT-ACCEPT-001 — Goal-level acceptance coverage
 
