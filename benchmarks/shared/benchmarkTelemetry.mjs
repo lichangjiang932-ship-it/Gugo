@@ -1,0 +1,371 @@
+import { createHash } from 'node:crypto'
+
+export const BENCHMARK_SCHEMA_VERSION = 'gugo.public_benchmark_report.v1'
+
+export const PROVENANCE_SCOPES = Object.freeze([
+  'third_party_public',
+  'third_party_pilot',
+  'adapter_conformance_fixture',
+])
+
+const SCOPE_DISCLAIMER = Object.freeze({
+  third_party_public: 'Executed on an unmodified third-party public benchmark dataset and external evaluator; strictly separated from Gugo internal evals/.',
+  third_party_pilot: 'Executed on a partial pilot slice of a third-party public benchmark dataset; NOT a full leaderboard score and strictly separated from Gugo internal evals/.',
+  adapter_conformance_fixture: 'Executed on local protocol-conformance fixtures to verify adapter correctness; NOT an official public leaderboard score.',
+})
+
+const TERMINAL_EVENT_RE = /^turn\.(?:completed|failed|cancelled|paused|blocked|interrupted)$/u
+
+export function parseJsonlEvents(stdout) {
+  const events = []
+  for (const line of String(stdout || '').split(/\r?\n/u).slice(0, 100_000)) {
+    if (!line.trim()) continue
+    try {
+      const parsed = JSON.parse(line)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) events.push(parsed)
+    } catch {
+      // Non-JSON diagnostic lines stay in captured stdout/stderr.
+    }
+  }
+  return events
+}
+
+export function findTerminalEvent(events = []) {
+  let terminal = null
+  for (const event of Array.isArray(events) ? events : []) {
+    if (TERMINAL_EVENT_RE.test(String(event?.type || ''))) terminal = event
+  }
+  return terminal
+}
+
+function finiteOrNull(value) {
+  if (value === null || value === undefined || value === '') return null
+  const num = Number(value)
+  return Number.isFinite(num) ? num : null
+}
+
+function extractFinalAssistantText(events, terminal) {
+  if (typeof terminal?.payload?.text === 'string' && terminal.payload.text.trim()) {
+    return terminal.payload.text
+  }
+  const chunks = []
+  for (const event of events) {
+    if (event?.type === 'assistant.delta' && typeof event?.payload?.text === 'string') {
+      chunks.push(event.payload.text)
+    }
+  }
+  return chunks.join('')
+}
+
+export function extractGugoTurnTelemetry(events = [], {
+  durationMs = 0,
+  exitCode = null,
+  timedOut = false,
+  terminal = null,
+  verifierPassed = null,
+} = {}) {
+  const list = Array.isArray(events) ? events : []
+  const resolvedTerminal = terminal || findTerminalEvent(list)
+  const started = list.find((event) => event?.type === 'turn.started')?.payload || {}
+  const toolCalls = list.filter((event) => event?.type === 'tool.call')
+  const toolCompleted = list.filter((event) => event?.type === 'tool.completed')
+  const toolFailures = toolCompleted.filter((event) => (
+    event?.payload?.ok === false || Boolean(event?.payload?.failure)
+  )).length
+  const wireEvents = list.filter((event) => (
+    event?.type === 'model.phase' && event?.payload?.phase === 'wire_prepared'
+  ))
+  const wirePrefixChanges = wireEvents.filter((event) => event?.payload?.wireDiagnostics?.prefixChanged === true).length
+  const wireToolSchemaChanges = wireEvents.filter((event) => event?.payload?.wireDiagnostics?.toolsChanged === true).length
+  const toolNames = [...new Set(
+    toolCalls.map((event) => String(event?.payload?.name || '').trim()).filter(Boolean),
+  )].sort()
+
+  const usage = resolvedTerminal?.payload?.turnModelUsage || resolvedTerminal?.payload?.usage || null
+  const promptTokens = finiteOrNull(usage?.promptTokens)
+  const completionTokens = finiteOrNull(usage?.completionTokens)
+  const cacheHitTokens = finiteOrNull(usage?.cacheHitTokens)
+  const cacheCreationTokens = finiteOrNull(usage?.cacheCreationTokens)
+
+  const firstModelStart = list.find((event) => (
+    event?.type === 'model.phase' && event?.payload?.phase === 'started'
+  ))
+  const firstSignal = list.find((event) => (
+    event?.type === 'assistant.delta'
+    || event?.type === 'reasoning.delta'
+    || event?.type === 'tool.call'
+  ))
+  const firstTokenMs = finiteOrNull(firstModelStart?.createdAt) !== null && finiteOrNull(firstSignal?.createdAt) !== null
+    ? Math.max(0, Number(firstSignal.createdAt) - Number(firstModelStart.createdAt))
+    : null
+
+  const terminalType = String(resolvedTerminal?.type || '') || null
+  const falseCompletion = terminalType === 'turn.completed' && verifierPassed === false
+
+  return {
+    terminalType,
+    exitCode,
+    timedOut: Boolean(timedOut),
+    durationMs: Math.max(0, Math.round(Number(durationMs) || 0)),
+    modelName: started.modelName || started.model || null,
+    modelProviderId: started.modelProviderId || null,
+    approvalMode: started.approvalMode || null,
+    modelRequests: list.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'completed').length,
+    modelFailures: list.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'failed').length,
+    modelFailovers: list.filter((event) => event?.type === 'model.failover').length,
+    toolCalls: toolCalls.length,
+    toolFailures,
+    toolNames,
+    wirePrefixChanges,
+    wireToolSchemaChanges,
+    promptTokens,
+    completionTokens,
+    cacheHitTokens,
+    cacheCreationTokens,
+    firstTokenMs,
+    approvalRequests: list.filter((event) => event?.type === 'approval.required').length,
+    falseCompletion,
+    finalText: extractFinalAssistantText(list, resolvedTerminal),
+  }
+}
+
+export function estimateCostUsd({ promptTokens = null, completionTokens = null, cacheHitTokens = null } = {}, pricing = null) {
+  if (!pricing || typeof pricing !== 'object') return null
+  const inputRate = finiteOrNull(pricing.inputPerMillion)
+  const outputRate = finiteOrNull(pricing.outputPerMillion)
+  if (inputRate === null || outputRate === null) return null
+  const prompt = finiteOrNull(promptTokens)
+  const completion = finiteOrNull(completionTokens)
+  if (prompt === null && completion === null) return null
+  const cached = Math.min(Math.max(0, finiteOrNull(cacheHitTokens) || 0), Math.max(0, prompt || 0))
+  const uncachedPrompt = Math.max(0, (prompt || 0) - cached)
+  const cachedRate = finiteOrNull(pricing.cachedInputPerMillion) ?? inputRate
+  const usd = ((uncachedPrompt * inputRate) + (cached * cachedRate) + (Math.max(0, completion || 0) * outputRate)) / 1_000_000
+  return Number(usd.toFixed(6))
+}
+
+export function computePercentile(values = [], percentile = 95) {
+  const nums = (Array.isArray(values) ? values : [])
+    .map((item) => finiteOrNull(item))
+    .filter((item) => item !== null)
+    .sort((left, right) => left - right)
+  if (nums.length === 0) return null
+  const rank = Math.min(nums.length - 1, Math.max(0, Math.ceil((percentile / 100) * nums.length) - 1))
+  return Math.round(nums[rank])
+}
+
+function mean(values) {
+  if (!values.length) return 0
+  return values.reduce((sum, value) => sum + value, 0) / values.length
+}
+
+function safeRate(numerator, denominator) {
+  return denominator > 0 ? Number((numerator / denominator).toFixed(4)) : 0
+}
+
+export function fingerprintItems(items = []) {
+  const hash = createHash('sha256')
+  for (const item of Array.isArray(items) ? items : []) {
+    hash.update(`${String(item)}\n`)
+  }
+  return hash.digest('hex')
+}
+
+export function aggregateBenchmarkRuns({
+  benchmark,
+  adapterVersion = '1.0.0',
+  scope,
+  datasetName,
+  datasetVersion = 'unspecified',
+  subsetPolicy = 'full',
+  subsetFingerprint = '',
+  provider = '',
+  model = '',
+  repeat = 1,
+  harnessCommit = null,
+  environment = {},
+  pricing = null,
+  instances = [],
+} = {}) {
+  if (!PROVENANCE_SCOPES.includes(scope)) {
+    throw new Error(`Invalid benchmark provenance scope "${scope}"; expected one of: ${PROVENANCE_SCOPES.join(', ')}`)
+  }
+  const list = Array.isArray(instances) ? instances : []
+  let resolvedInstances = 0
+  let anyResolvedInstances = 0
+  let totalRuns = 0
+  let passedRuns = 0
+  let falseCompletionCount = 0
+  let totalToolCalls = 0
+  let totalToolFailures = 0
+  let wirePrefixDriftCount = 0
+  let wireToolSchemaDriftCount = 0
+  let totalPromptTokens = 0
+  let totalCachedTokens = 0
+  let totalCacheMeasuredPromptTokens = 0
+  let totalCompletionTokens = 0
+  let cacheMeasuredRuns = 0
+  let costMeasuredRuns = 0
+  let totalEstimatedCostUsd = 0
+  const durations = []
+  const ttftValues = []
+
+  for (const instance of list) {
+    const runs = Array.isArray(instance?.runs) && instance.runs.length > 0 ? instance.runs : [instance]
+    const instancePassedRuns = runs.filter((run) => run?.passed === true).length
+    totalRuns += runs.length
+    passedRuns += instancePassedRuns
+    if (instancePassedRuns === runs.length && runs.length > 0) resolvedInstances += 1
+    if (instancePassedRuns > 0) anyResolvedInstances += 1
+    for (const run of runs) {
+      const telemetry = run?.telemetry || {}
+      if (telemetry.falseCompletion === true || (telemetry.terminalType === 'turn.completed' && run?.passed === false)) {
+        falseCompletionCount += 1
+      }
+      if (finiteOrNull(telemetry.durationMs) !== null) durations.push(Number(telemetry.durationMs))
+      if (finiteOrNull(telemetry.firstTokenMs) !== null) ttftValues.push(Number(telemetry.firstTokenMs))
+      totalToolCalls += Number(telemetry.toolCalls) || 0
+      totalToolFailures += Number(telemetry.toolFailures) || 0
+      wirePrefixDriftCount += Number(telemetry.wirePrefixChanges) || 0
+      wireToolSchemaDriftCount += Number(telemetry.wireToolSchemaChanges) || 0
+      const prompt = finiteOrNull(telemetry.promptTokens)
+      const completion = finiteOrNull(telemetry.completionTokens)
+      const cached = finiteOrNull(telemetry.cacheHitTokens)
+      if (prompt !== null) {
+        totalPromptTokens += prompt
+        if (cached !== null) {
+          cacheMeasuredRuns += 1
+          totalCacheMeasuredPromptTokens += prompt
+          totalCachedTokens += cached
+        }
+      }
+      if (completion !== null) totalCompletionTokens += completion
+      const runCost = finiteOrNull(run?.estimatedCostUsd) ?? estimateCostUsd({
+        promptTokens: prompt,
+        completionTokens: completion,
+        cacheHitTokens: cached,
+      }, pricing)
+      if (runCost !== null) {
+        costMeasuredRuns += 1
+        totalEstimatedCostUsd += runCost
+      }
+    }
+  }
+
+  return {
+    schemaVersion: BENCHMARK_SCHEMA_VERSION,
+    generatedAt: new Date().toISOString(),
+    benchmark: String(benchmark || 'unknown'),
+    adapterVersion: String(adapterVersion || '1.0.0'),
+    provenance: {
+      scope,
+      isOfficialLeaderboardScore: scope === 'third_party_public',
+      disclaimer: SCOPE_DISCLAIMER[scope],
+      datasetName: String(datasetName || 'unspecified'),
+      datasetVersion: String(datasetVersion || 'unspecified'),
+      subsetPolicy: String(subsetPolicy || 'full'),
+      subsetFingerprint: subsetFingerprint || fingerprintItems(list.map((item) => item?.instanceId || item?.id || '')),
+      harnessCommit: harnessCommit || null,
+      provider: provider || null,
+      model: model || null,
+      repeat: Number(repeat) || 1,
+      nodeVersion: process.version,
+      runtimeAbi: process.versions.modules,
+      platform: process.platform,
+      ...environment,
+    },
+    metrics: {
+      totalInstances: list.length,
+      resolvedInstances,
+      anyResolvedInstances,
+      totalRuns,
+      passedRuns,
+      resolveRate: safeRate(resolvedInstances, list.length),
+      passAt1: safeRate(passedRuns, totalRuns),
+      passAtK: safeRate(anyResolvedInstances, list.length),
+      falseCompletionCount,
+      falseCompletionRate: safeRate(falseCompletionCount, totalRuns),
+      totalToolCalls,
+      totalToolFailures,
+      toolFailureRate: safeRate(totalToolFailures, totalToolCalls),
+      wirePrefixDriftCount,
+      wireToolSchemaDriftCount,
+      cacheHitRate: safeRate(totalCachedTokens, totalCacheMeasuredPromptTokens),
+      cacheMeasuredRuns,
+      avgTtftMs: ttftValues.length ? Math.round(mean(ttftValues)) : null,
+      p95TtftMs: computePercentile(ttftValues, 95),
+      avgDurationMs: durations.length ? Math.round(mean(durations)) : null,
+      p95DurationMs: computePercentile(durations, 95),
+      totalPromptTokens,
+      totalCachedTokens,
+      totalCompletionTokens,
+      totalEstimatedCostUsd: costMeasuredRuns > 0 ? Number(totalEstimatedCostUsd.toFixed(6)) : null,
+      avgCostPerInstanceUsd: costMeasuredRuns > 0 && list.length > 0
+        ? Number((totalEstimatedCostUsd / list.length).toFixed(6))
+        : null,
+    },
+    instances: list,
+  }
+}
+
+function pct(rate) {
+  return `${(Number(rate || 0) * 100).toFixed(1)}%`
+}
+
+export function renderBenchmarkMarkdown(report) {
+  const provenance = report?.provenance || {}
+  const metrics = report?.metrics || {}
+  const scopeLabel = provenance.scope === 'third_party_public'
+    ? 'OFFICIAL THIRD-PARTY BENCHMARK'
+    : provenance.scope === 'third_party_pilot'
+      ? 'THIRD-PARTY PILOT SLICE (NON-OFFICIAL)'
+      : 'ADAPTER CONFORMANCE FIXTURE (NOT A LEADERBOARD SCORE)'
+
+  const lines = [
+    `# ${report?.benchmark || 'Public Benchmark'} Report`,
+    '',
+    `> **[${scopeLabel}]** ${provenance.disclaimer || ''}`,
+    '',
+    '## Provenance & Runtime',
+    '',
+    `- **Dataset**: \`${provenance.datasetName || 'unspecified'}\` (version: \`${provenance.datasetVersion || 'unspecified'}\`)`,
+    `- **Subset Policy**: \`${provenance.subsetPolicy || 'full'}\` · Fingerprint: \`${String(provenance.subsetFingerprint || '').slice(0, 16)}\``,
+    `- **Model**: \`${provenance.provider || 'default'}\` / \`${provenance.model || 'default'}\` · Repeat: \`${provenance.repeat || 1}\``,
+    `- **Harness**: commit \`${provenance.harnessCommit || 'unknown'}\` · Node \`${provenance.nodeVersion || process.version}\` (ABI \`${provenance.runtimeAbi || process.versions.modules}\`, \`${provenance.platform || process.platform}\`)`,
+    '',
+    '## Reliability, Cost & Latency Summary',
+    '',
+    '| Metric | Value |',
+    '|---|---|',
+    `| Resolve Rate (strict) | ${metrics.resolvedInstances ?? 0} / ${metrics.totalInstances ?? 0} (${pct(metrics.resolveRate)}) |`,
+    `| pass@1 / pass@k | ${pct(metrics.passAt1)} / ${pct(metrics.passAtK)} |`,
+    `| False Completion Rate | ${metrics.falseCompletionCount ?? 0} / ${metrics.totalRuns ?? 0} (${pct(metrics.falseCompletionRate)}) |`,
+    `| Tool Failure Rate | ${metrics.totalToolFailures ?? 0} / ${metrics.totalToolCalls ?? 0} (${pct(metrics.toolFailureRate)}) |`,
+    `| Wire Drift (Prefix / Tool Schema) | ${metrics.wirePrefixDriftCount ?? 0} / ${metrics.wireToolSchemaDriftCount ?? 0} |`,
+    `| KV Cache Hit Rate | ${metrics.cacheMeasuredRuns > 0 ? pct(metrics.cacheHitRate) : 'n/a'} (${metrics.totalCachedTokens ?? 0} / ${metrics.totalPromptTokens ?? 0} prompt tok) |`,
+    `| Avg / P95 TTFT | ${metrics.avgTtftMs ?? 'n/a'} ms / ${metrics.p95TtftMs ?? 'n/a'} ms |`,
+    `| Avg / P95 Duration | ${metrics.avgDurationMs ?? 'n/a'} ms / ${metrics.p95DurationMs ?? 'n/a'} ms |`,
+    `| Tokens (Prompt / Completion) | ${metrics.totalPromptTokens ?? 0} / ${metrics.totalCompletionTokens ?? 0} |`,
+    `| Estimated Cost (Total / Per Instance) | ${metrics.totalEstimatedCostUsd !== null && metrics.totalEstimatedCostUsd !== undefined ? `$${metrics.totalEstimatedCostUsd.toFixed(4)} / $${Number(metrics.avgCostPerInstanceUsd || 0).toFixed(4)}` : 'n/a (pricing not provided)'} |`,
+    '',
+    '## Per-Instance Results',
+    '',
+    '| Instance | Status | Terminal | Tool Calls (Fail) | Wire Drift | Duration (ms) |',
+    '|---|---|---|---|---|---|',
+  ]
+
+  for (const instance of Array.isArray(report?.instances) ? report.instances : []) {
+    const id = instance?.instanceId || instance?.id || 'unknown'
+    const runs = Array.isArray(instance?.runs) && instance.runs.length > 0 ? instance.runs : [instance]
+    const passed = runs.filter((run) => run?.passed === true).length
+    const last = runs[runs.length - 1] || {}
+    const telemetry = last?.telemetry || {}
+    const drift = `${telemetry.wirePrefixChanges ?? 0}/${telemetry.wireToolSchemaChanges ?? 0}`
+    lines.push(
+      `| \`${id}\` | ${passed === runs.length ? 'PASS' : 'FAIL'} (${passed}/${runs.length}) | \`${telemetry.terminalType || 'none'}\` | ${telemetry.toolCalls ?? 0} (${telemetry.toolFailures ?? 0}) | ${drift} | ${telemetry.durationMs ?? 0} |`,
+    )
+  }
+
+  lines.push('')
+  return lines.join('\n')
+}
