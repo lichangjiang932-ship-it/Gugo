@@ -1499,9 +1499,10 @@ test('refreshed terse chat keeps the same local write catalog on every model rou
   assert.equal(modelCalls, 3)
   assert.deepEqual(catalogs[1], catalogs[0])
   assert.deepEqual(catalogs[2], catalogs[0])
-  for (const name of ['write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_command', 'run_project_check', 'search_tools']) {
+  for (const name of ['write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_project_check', 'search_tools']) {
     assert.ok(catalogs[0].includes(name), name)
   }
+  assert.equal(catalogs[0].includes('run_command'), false)
   assert.equal(catalogs[0].includes('patch_file'), false)
   assert.equal(catalogs[0].includes('run_test'), false)
   assert.equal(catalogs[0].includes('slack_send_message'), false)

@@ -399,7 +399,7 @@ function compactSelectedToolNames({
     for (const name of STABLE_LIGHT_CORE_TOOL_NAMES) selected.add(name)
   } else if (loopPolicyMode === 'light' && explicitReadOnly) {
     for (const name of LOCAL_READ_CORE_TOOL_NAMES) selected.add(name)
-    for (const name of ['find_files', 'git_status', 'lsp', 'fetch_url', 'Agent']) {
+    for (const name of ['find_files', 'git_status', 'lsp', 'inspect_visual_artifact', 'fetch_url', 'Agent']) {
       selected.add(name)
     }
   } else if (localExecution) {
@@ -414,6 +414,7 @@ function compactSelectedToolNames({
   }
   if (LOCAL_FILE_TARGET_REFERENCE.test(sourceText)
     || /\.(?:pptx?|docx?|xlsx?|pdf|html?)\b/i.test(sourceText)
+    || (localExecution && /\.(?:txt|csv|md|json|xml)\b/i.test(sourceText))
     || IMAGE_TOOL_INTENT.test(sourceText)
     || /(?:网页|网站|页面|幻灯片|演示文稿|文档|表格|工作簿)/i.test(sourceText)) {
     selected.add('set_deliverables')
