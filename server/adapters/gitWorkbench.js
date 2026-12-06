@@ -499,10 +499,10 @@ export const GIT_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'git_status',
-      description: 'Read git branch and changed files from the workspace or a user-authorized repository. Read-only. Use before and after code edits.',
+      description: 'Read git branch and changed files (read-only).',
       parameters: {
         type: 'object',
-        properties: { cwd: { type: 'string', description: 'Optional workspace-relative or authorized absolute repository path.' } },
+        properties: { cwd: { type: 'string', description: 'Optional repo path.' } },
       },
     },
   },
@@ -510,13 +510,13 @@ export const GIT_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'git_diff',
-      description: 'Read unified git diff for the whole workspace or one changed file. Read-only.',
+      description: 'Read unified git diff for workspace or one file (read-only).',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Optional repository-relative file path.' },
-          staged: { type: 'boolean', description: 'When true, read the staged (cached) diff instead of the working-tree diff.' },
-          cwd: { type: 'string', description: 'Optional workspace-relative or authorized absolute repository path.' },
+          path: { type: 'string', description: 'Optional repo-relative path.' },
+          staged: { type: 'boolean', description: 'Read staged diff when true.' },
+          cwd: { type: 'string', description: 'Optional repo path.' },
         },
       },
     },
@@ -525,12 +525,12 @@ export const GIT_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'run_project_check',
-      description: 'Run one allowed project verification command: lint, test, or build. Does not accept arbitrary shell.',
+      description: 'Run one allowed project check script (e.g. lint, test, build).',
       parameters: {
         type: 'object',
         properties: {
-          check: { type: 'string', pattern: PROJECT_CHECK_NAME_PATTERN, description: 'Configured package check, for example test, typecheck, check:all or test:integration. Script execution still crosses tool and directory authorization.' },
-          cwd: { type: 'string', description: 'Optional workspace-relative or authorized absolute repository path.' },
+          check: { type: 'string', pattern: PROJECT_CHECK_NAME_PATTERN, description: 'Package script name, e.g. test, lint, typecheck.' },
+          cwd: { type: 'string', description: 'Optional repo path.' },
         },
         required: ['check'],
       },

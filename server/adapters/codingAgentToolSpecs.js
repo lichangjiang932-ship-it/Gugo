@@ -10,16 +10,16 @@ export const CODING_AGENT_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'run_command',
-      description: 'Execute a shell command in the authorized workspace with timeout, cancellation, process-tree cleanup, stdout, stderr, and exit code. Use this for Python, Node, npm, PowerShell, builds, and arbitrary project commands. Pass cwd explicitly when working in an authorized directory outside the default workspace. Declare files that should change in expected_outputs. env_keys can forward named host credentials only after high-risk approval; credential values are never accepted in arguments or added to structured results.',
+      description: 'Run a shell command in workspace/authorized dir with timeout and output capture. Declare changed files in expected_outputs. env_keys forwards named host vars only after high-risk approval (Gugo creds forbidden).',
       parameters: {
         type: 'object',
         properties: {
           command: { type: 'string' },
-          cmd: { type: 'string', description: 'Compatibility alias for command.' },
-          cwd: { type: 'string', description: 'Workspace-relative or authorized absolute working directory.' },
+          cmd: { type: 'string', description: 'Alias for command.' },
+          cwd: { type: 'string', description: 'Workspace-relative or authorized dir.' },
           timeout_ms: { type: 'integer', minimum: 1000 },
-          expected_outputs: { type: 'array', items: { type: 'string' }, description: 'Files expected to be created or modified; omit for read-only commands.' },
-          env_keys: { type: 'array', items: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }, uniqueItems: true, maxItems: 32, description: 'Host environment variable names to forward after high-risk approval. Pass names only; values are neither accepted here nor added to structured results. Gugo service/model credentials are always prohibited.' },
+          expected_outputs: { type: 'array', items: { type: 'string' }, description: 'Created/modified files; omit for read-only.' },
+          env_keys: { type: 'array', items: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }, uniqueItems: true, maxItems: 32, description: 'Host env var names after high-risk approval (pass names only; Gugo creds forbidden).' },
         },
         anyOf: [{ required: ['command'] }, { required: ['cmd'] }],
       },

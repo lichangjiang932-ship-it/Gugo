@@ -116,6 +116,12 @@ function compatibleToolSelection(tools, toolChoice, profile) {
   return { tools: [selected], toolChoice: 'required' }
 }
 
+const FIXED_TEMPERATURE_MODEL_RE = /(?:^|[/:])(?:o1|o3|o4(?:-mini)?|gpt-5|gpt-6)(?:$|[-._/])/i
+
+export function modelRejectsCustomTemperature(modelName = '') {
+  return FIXED_TEMPERATURE_MODEL_RE.test(String(modelName || '').trim())
+}
+
 export function buildOpenAICompatibleRequest({
   config,
   messages,
@@ -153,16 +159,19 @@ export function buildOpenAICompatibleRequest({
   })
   if (outboundMessages.length === 0) throw new Error('消息不能为空。')
 
+  const fixedTemperature = endpoint.supportsTemperature === false
+    || (endpoint.supportsTemperature !== true && modelRejectsCustomTemperature(model))
   const body = {
     model,
     messages: normalizeMessagesForOpenAI(outboundMessages, endpoint),
-    temperature: config?.temperature ?? 0.7,
+    ...(fixedTemperature ? {} : { temperature: config?.temperature ?? 0.7 }),
     stream,
   }
   // maxTokens 为 0/未设置 = 不限制，不发字段，让端点使用自身上限。
   const outputCap = Number(config?.maxTokens)
   if (Number.isFinite(outputCap) && outputCap > 0) {
-    body.max_tokens = outputCap
+    if (fixedTemperature) body.max_completion_tokens = outputCap
+    else body.max_tokens = outputCap
   }
   if (Array.isArray(tools) && tools.length > 0 && endpoint.supportsTools !== true) {
     const error = new Error('当前模型端点未启用 function calling，无法执行需要工具的任务。请启用工具调用支持或选择兼容模型。')

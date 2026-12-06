@@ -561,12 +561,12 @@ export const APPLY_PATCH_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'apply_patch',
-      description: 'Codex 风格多文件原子 patch.支持 Add/Update/Delete File 三种操作,Update 用 unified-diff hunks(@@ 分隔,空格=上下文,+ 添加,- 删除).比 edit_file 省 token,比 write_file 安全(不会覆盖已存在文件),所有文件全部成功才落盘,任一失败自动回滚.dry_run=true 时只预览不写.格式:\n*** Begin Patch\n*** Update File: path/to/file.ts\n@@\n unchanged\n-removed\n+added\n*** End Patch',
+      description: 'Atomic multi-file patch (Add/Update/Delete File; auto-rollback on error). Format:\n*** Begin Patch\n*** Update File: path/file.js\n@@\n ctx\n-old\n+new\n*** End Patch',
       parameters: {
         type: 'object',
         properties: {
-          patch: { type: 'string', description: 'Codex 格式 patch 文本' },
-          dry_run: { type: 'boolean', description: '默认 false.true 时只规划不写盘,返回 diff 预览' },
+          patch: { type: 'string', description: 'Codex patch text.' },
+          dry_run: { type: 'boolean', description: 'Preview diff without writing (default false).' },
         },
         required: ['patch'],
       },

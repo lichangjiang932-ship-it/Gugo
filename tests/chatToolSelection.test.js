@@ -112,12 +112,12 @@ test('production chat uses a compact recoverable initial catalog', () => {
   ])
 
   const coding = selectProduction('Fix the failing tests in this project and verify the result.')
-  assert.equal(coding.names.length, 16)
+  assert.equal(coding.names.length, 14)
   for (const name of [
     'read_file', 'grep_code', 'write_file', 'edit_file', 'apply_patch',
-    'bash_exec', 'run_command', 'run_project_check', 'git_diff', 'search_tools',
+    'bash_exec', 'run_project_check', 'git_diff', 'search_tools',
   ]) assert.ok(coding.names.includes(name), name)
-  for (const name of ['Agent', 'archive_extract', 'run_test', 'slack_send_message']) {
+  for (const name of ['Agent', 'archive_extract', 'run_command', 'run_test', 'set_deliverables', 'slack_send_message']) {
     assert.equal(coding.names.includes(name), false, name)
     assert.deepEqual(coding.decision.excludedTools.find((entry) => entry.name === name), {
       name, stage: 'initial_disclosure', reason: 'deferred_until_requested',
@@ -543,7 +543,7 @@ In summary, this entirely fabricated passage exists only for automated tool-sele
       userPrompt,
       intentMode,
     }))
-    for (const name of ['write_file', 'bash_exec', 'run_command']) {
+    for (const name of ['write_file', 'bash_exec', 'run_project_check']) {
       assert.ok(selected.includes(name), `${intentMode}: ${name}`)
     }
   }
@@ -560,7 +560,7 @@ In summary, this entirely fabricated passage exists only for automated tool-sele
     specs: SERVER_TOOL_SPECS,
     ...continuation,
   }))
-  for (const name of ['write_file', 'bash_exec', 'run_command']) {
+  for (const name of ['write_file', 'bash_exec', 'run_project_check']) {
     assert.ok(continuedSelected.includes(name), `continue: ${name}`)
   }
 })

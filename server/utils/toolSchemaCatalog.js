@@ -49,7 +49,7 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     type: 'function',
     function: {
       name: 'load_skill',
-      description: 'Load one exact skill from the current user-visible skill catalog. The host validates ownership and injects the full instructions as trusted system context for the next model response. Use only a skill ID shown in the catalog.',
+      description: 'Load one skill ID from the visible skill catalog as trusted instructions.',
       parameters: {
         type: 'object',
         properties: {
@@ -64,7 +64,7 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     type: 'function',
     function: {
       name: 'search_tools',
-      description: 'Search the current turn\'s authorized deferred tool catalog and activate the best matching tools for the next model response. Use this when the visible tools cannot perform a browser, connected-app, MCP, plugin, or specialized task.',
+      description: 'Search and activate authorized deferred tools (browser, MCP, connectors, plugins, specialized ops).',
       parameters: {
         type: 'object',
         properties: {
@@ -95,12 +95,11 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     type: 'function',
     function: {
       name: 'web_search',
-      description:
-        '使用搜索引擎查询互联网最新信息。返回 title、url、snippet 列表。当用户问到时事、最新发布、需要外部资料时调用。',
+      description: 'Search the web; returns [{title, url, snippet}].',
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: '搜索关键词' },
+          query: { type: 'string' },
           max_results: { type: 'integer', minimum: 1, maximum: 10 },
         },
         required: ['query'],
@@ -111,10 +110,10 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     type: 'function',
     function: {
       name: 'fetch_url',
-      description: '抓取指定 URL 的页面正文，返回 markdown 形式的主要内容。',
+      description: 'Fetch an http/https URL and extract main markdown content.',
       parameters: {
         type: 'object',
-        properties: { url: { type: 'string', description: '完整的 http/https URL' } },
+        properties: { url: { type: 'string' } },
         required: ['url'],
       },
     },
@@ -349,7 +348,7 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     type: 'function',
     function: {
       name: 'set_deliverables',
-      description: 'Select the persisted artifacts that are the final files delivered by this turn. Pass exact artifact IDs returned by earlier tool results. Each call replaces the previous selection; pass an empty array when the turn intentionally delivers no files.',
+      description: 'Set final delivered artifact IDs for this turn (replaces prior selection; pass [] for none).',
       parameters: {
         type: 'object',
         properties: {

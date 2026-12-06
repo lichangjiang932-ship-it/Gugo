@@ -47,3 +47,23 @@ test('model request building remains a leaf without execution, transport, or per
     assert.equal(source.includes(forbidden), false, forbidden)
   }
 })
+
+test('reasoning and GPT-5/GPT-6 frontier models omit temperature and map token cap to max_completion_tokens', () => {
+  for (const modelName of ['auto/gpt-6.1-sol', 'hermes/gpt-6.2-sol', 'gpt-5', 'openai/o3-mini', 'o1']) {
+    const req = requestBuilder.buildOpenAICompatibleRequest({
+      config: { baseUrl: 'http://127.0.0.1:3425/v1', modelName, temperature: 0.7, maxTokens: 4096 },
+      messages: [{ role: 'user', content: 'hi' }],
+    })
+    const body = JSON.parse(req.init.body)
+    assert.equal(Object.hasOwn(body, 'temperature'), false, `${modelName} must omit temperature`)
+    assert.equal(Object.hasOwn(body, 'max_tokens'), false, `${modelName} must omit max_tokens`)
+    assert.equal(body.max_completion_tokens, 4096, `${modelName} must send max_completion_tokens`)
+  }
+  const standard = JSON.parse(requestBuilder.buildOpenAICompatibleRequest({
+    config: { baseUrl: 'http://127.0.0.1:3425/v1', modelName: 'deepseek-chat', temperature: 0.3, maxTokens: 2048 },
+    messages: [{ role: 'user', content: 'hi' }],
+  }).init.body)
+  assert.equal(standard.temperature, 0.3)
+  assert.equal(standard.max_tokens, 2048)
+  assert.equal(Object.hasOwn(standard, 'max_completion_tokens'), false)
+})

@@ -242,18 +242,14 @@ export const AGENTIC_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'request_clarification',
-      description: 'Pause the current turn and ask the user a focused clarifying question ONLY when genuine scope ambiguity, missing external facts, or an irreversible/high-impact trade-off cannot be resolved by inspecting workspace files or picking a reversible default. Provide 2-4 concrete options (prefixing a recommended choice if helpful) to let the user answer in one click. Never use this to ask vague questions ("what do you want?") or claim an exposed tool is missing.',
+      description: 'Pause and ask a focused clarifying question ONLY for genuine scope ambiguity or irreversible trade-offs not resolvable by inspecting files. Offer 2-4 concrete options.',
       parameters: {
         type: 'object',
         properties: {
-          question: { type: 'string', description: 'Concise, concrete question (1-2 sentences)' },
-          why: { type: 'string', description: 'Optional brief reason why this choice matters before proceeding' },
+          question: { type: 'string', description: 'Concise question (1-2 sentences).' },
+          why: { type: 'string', description: 'Brief reason this choice matters.' },
           blocker_kind: { type: 'string', enum: VALID_BLOCKER_KINDS },
-          options: {
-            type: 'array',
-            description: 'Optional 2-5 concrete choices for quick one-click reply (strings or { label, description?, recommended? })',
-            items: { type: 'string' },
-          },
+          options: { type: 'array', description: 'Optional 2-5 concrete choices.', items: { type: 'string' } },
         },
         required: ['question'],
       },
@@ -263,13 +259,13 @@ export const AGENTIC_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'request_directory',
-      description: 'Request a local directory only after a real path-authorization failure. In bypass mode the runtime resolves project-relative paths and continues automatically, so never ask the user separately. Use read_write when the task must create, edit, patch, rename, or delete files; use read_only only for inspection. The same job resumes after an inline authorization when one is actually required.',
+      description: 'Request directory access only after a path-authorization failure (unneeded in bypass mode). Use read_write to create, edit, patch, rename, or delete files; read_only for inspection.',
       parameters: {
         type: 'object',
         properties: {
-          purpose: { type: 'string', description: 'Why this task needs access to the directory.' },
-          access_mode: { type: 'string', enum: VALID_DIRECTORY_ACCESS_MODES, default: 'read_only', description: 'Request the least privilege needed. File-changing tasks require read_write; inspection-only tasks use read_only. Defaults to read_only.' },
-          suggested_path: { type: 'string', description: 'Optional path hint shown to the user; it is never authorized automatically.' },
+          purpose: { type: 'string', description: 'Why directory access is needed.' },
+          access_mode: { type: 'string', enum: VALID_DIRECTORY_ACCESS_MODES, default: 'read_only', description: 'Least privilege: file changes require read_write; inspection uses read_only.' },
+          suggested_path: { type: 'string', description: 'Optional path hint.' },
         },
         required: ['purpose'],
       },
@@ -279,12 +275,12 @@ export const AGENTIC_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'sleep_until',
-      description: 'Pause this same durable job until a future time, then continue with the same conversation and tool state. Use this for follow-ups or waiting on an external condition; do not create a separate cron job.',
+      description: 'Pause this durable job until a future ISO timestamp, keeping conversation and tool state.',
       parameters: {
         type: 'object',
         properties: {
-          wake_at: { type: 'string', description: 'Future ISO-8601 date/time including timezone.' },
-          reason: { type: 'string', description: 'What to continue or check after waking.' },
+          wake_at: { type: 'string', description: 'Future ISO-8601 timestamp with timezone.' },
+          reason: { type: 'string', description: 'What to check after waking.' },
         },
         required: ['wake_at'],
       },
@@ -294,14 +290,14 @@ export const AGENTIC_TOOL_SPECS = [
     type: 'function',
     function: {
       name: 'inspect_visual_artifact',
-      description: 'Render a page or slide of a local .pptx, .docx, .pdf, or .html file to a PNG image and return it for visual self-inspection (uses native Windows PowerPoint/Word COM, Edge/Chrome headless, or built-in PDF renderer — no LibreOffice required). Call this after generating or editing slides, documents, PDFs, or webpages to visually verify typography, spacing, overlap, and alignment before delivering.',
+      description: 'Render a page/slide of a local .pptx, .docx, .pdf, or .html to PNG for visual layout inspection.',
       parameters: {
         type: 'object',
         properties: {
-          path: { type: 'string', description: 'Path to the local .pptx, .docx, .pdf, .html, or image file to inspect visually.' },
-          page: { type: 'integer', minimum: 1, default: 1, description: '1-based slide or page number to render (default 1).' },
-          width: { type: 'integer', minimum: 480, maximum: 1920, default: 1280, description: 'Target viewport/render width in pixels (default 1280).' },
-          height: { type: 'integer', minimum: 360, maximum: 2400, default: 800, description: 'Target viewport height in pixels for HTML screenshots (default 800).' },
+          path: { type: 'string', description: 'Local artifact path.' },
+          page: { type: 'integer', minimum: 1, default: 1, description: '1-based page/slide.' },
+          width: { type: 'integer', minimum: 480, maximum: 1920, default: 1280 },
+          height: { type: 'integer', minimum: 360, maximum: 2400, default: 800 },
         },
         required: ['path'],
       },

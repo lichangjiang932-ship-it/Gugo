@@ -55,13 +55,13 @@ const CODE_EXECUTION_INTENT = new RegExp(
 // File/codebase tools join on local/doc/workspace intent; all other authorized tools stay in search_tools.
 const BASE_DISCOVERY_TOOL_NAMES = new Set(['load_skill', 'search_tools', 'web_search'])
 const LOCAL_READ_AMBIENT_TOOL_NAMES = new Set([...BASE_DISCOVERY_TOOL_NAMES, 'read_file', 'list_directory', 'grep_code'])
-const LOCAL_READ_CORE_TOOL_NAMES = new Set([...LOCAL_READ_AMBIENT_TOOL_NAMES, 'request_directory', 'git_diff', 'request_clarification', 'set_deliverables'])
-const LOCAL_MUTATION_REQUIRED_TOOL_NAMES = new Set([...LOCAL_READ_CORE_TOOL_NAMES, 'write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_command', 'run_project_check'])
+const LOCAL_READ_CORE_TOOL_NAMES = new Set([...LOCAL_READ_AMBIENT_TOOL_NAMES, 'request_directory', 'git_diff', 'request_clarification'])
+const LOCAL_MUTATION_REQUIRED_TOOL_NAMES = new Set([...LOCAL_READ_CORE_TOOL_NAMES, 'write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_project_check'])
 // Stable orthogonal core toolset for frontier models in `light` loop policy mode (constant KV cache prefix).
 export const STABLE_LIGHT_CORE_TOOL_NAMES = Object.freeze(new Set([
   ...LOCAL_READ_CORE_TOOL_NAMES,
   'find_files', 'write_file', 'edit_file', 'apply_patch', 'bash_exec',
-  'git_status', 'lsp', 'Agent', 'manage_todos', 'fetch_url', 'inspect_visual_artifact',
+  'git_status', 'lsp', 'Agent', 'manage_todos', 'fetch_url',
 ]))
 const CONNECTOR_TOOL_NAME_SET = new Set(CONNECTOR_TOOL_NAMES)
 const GENERATOR_TOOL_NAMES = new Set([
@@ -399,16 +399,24 @@ function compactSelectedToolNames({
     for (const name of STABLE_LIGHT_CORE_TOOL_NAMES) selected.add(name)
   } else if (loopPolicyMode === 'light' && explicitReadOnly) {
     for (const name of LOCAL_READ_CORE_TOOL_NAMES) selected.add(name)
-    for (const name of ['find_files', 'git_status', 'lsp', 'inspect_visual_artifact', 'fetch_url', 'Agent']) {
+    for (const name of ['find_files', 'git_status', 'lsp', 'fetch_url', 'Agent']) {
       selected.add(name)
     }
   } else if (localExecution) {
     for (const name of requiredNames || LOCAL_MUTATION_REQUIRED_TOOL_NAMES) selected.add(name)
+    if (!stableSpecs.some((spec) => toolName(spec) === 'bash_exec')) {
+      selected.add('run_command')
+    }
   } else if (explicitReadOnly || browserIntent) {
     for (const name of LOCAL_READ_CORE_TOOL_NAMES) selected.add(name)
   } else if (localContext) {
     for (const name of LOCAL_READ_AMBIENT_TOOL_NAMES) selected.add(name)
-    if (LOCAL_FILE_TARGET_REFERENCE.test(sourceText)) selected.add('set_deliverables')
+  }
+  if (LOCAL_FILE_TARGET_REFERENCE.test(sourceText)
+    || /\.(?:pptx?|docx?|xlsx?|pdf|html?)\b/i.test(sourceText)
+    || IMAGE_TOOL_INTENT.test(sourceText)
+    || /(?:网页|网站|页面|幻灯片|演示文稿|文档|表格|工作簿)/i.test(sourceText)) {
+    selected.add('set_deliverables')
   }
   if (loopPolicyMode === 'light' && !explicitReadOnly && hasPriorSessionTools) {
     const eligibleSet = new Set(stableSpecs.map(toolName))
