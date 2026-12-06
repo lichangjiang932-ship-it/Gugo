@@ -1,0 +1,180 @@
+{
+  "schemaVersion": "gugo.public_benchmark_report.v1",
+  "generatedAt": "2026-12-06T07:07:18.606Z",
+  "benchmark": "Terminal-Bench 2.0 (Harbor Adapter)",
+  "adapterVersion": "1.0.0",
+  "provenance": {
+    "scope": "adapter_conformance_fixture",
+    "isOfficialLeaderboardScore": false,
+    "disclaimer": "Executed on local protocol-conformance fixtures to verify adapter correctness; NOT an official public leaderboard score.",
+    "datasetName": "terminal-bench-conformance-fixtures",
+    "datasetVersion": "2.0",
+    "subsetPolicy": "all_discovered",
+    "subsetFingerprint": "c3c070da29feb46d2329c3359a3d041eb7fc732c710a86bdf8d09fc60fb66dd3",
+    "harnessCommit": "dbb1bbc",
+    "provider": "magpie",
+    "model": "auto/gpt-6.1-sol",
+    "repeat": 1,
+    "nodeVersion": "v22.20.0",
+    "runtimeAbi": "127",
+    "platform": "win32"
+  },
+  "metrics": {
+    "totalInstances": 2,
+    "resolvedInstances": 2,
+    "anyResolvedInstances": 2,
+    "totalRuns": 2,
+    "passedRuns": 2,
+    "resolveRate": 1,
+    "passAt1": 1,
+    "passAtK": 1,
+    "falseCompletionCount": 0,
+    "falseCompletionRate": 0,
+    "totalToolCalls": 25,
+    "totalToolFailures": 0,
+    "toolFailureRate": 0,
+    "wirePrefixDriftCount": 0,
+    "wireToolSchemaDriftCount": 1,
+    "cacheHitRate": 0.83,
+    "cacheMeasuredRuns": 2,
+    "avgTtftMs": 5556,
+    "p95TtftMs": 5681,
+    "avgDurationMs": 67681,
+    "p95DurationMs": 76244,
+    "totalPromptTokens": 220723,
+    "totalCachedTokens": 183194,
+    "totalCompletionTokens": 3746,
+    "totalEstimatedCostUsd": null,
+    "avgCostPerInstanceUsd": null
+  },
+  "instances": [
+    {
+      "instanceId": "tb-conformance-env-patch",
+      "metadata": {
+        "difficulty": "medium",
+        "category": "software-engineering-cli"
+      },
+      "passed": true,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "completedCleanly": true,
+          "telemetry": {
+            "terminalType": "turn.completed",
+            "exitCode": 0,
+            "timedOut": false,
+            "durationMs": 59118,
+            "modelName": "auto/gpt-6.1-sol",
+            "modelProviderId": "magpie",
+            "approvalMode": "bypass",
+            "modelRequests": 10,
+            "modelFailures": 0,
+            "modelFailovers": 0,
+            "toolCalls": 12,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "load_skill",
+              "manage_todos",
+              "read_file",
+              "run_command"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 0,
+            "promptTokens": 98836,
+            "completionTokens": 1370,
+            "cacheHitTokens": 85274,
+            "cacheCreationTokens": 13532,
+            "firstTokenMs": 5681,
+            "approvalRequests": 0,
+            "falseCompletion": false,
+            "finalText": "【任务完成报告】\n\nFixed [src/envParser.mjs](C:\\Users\\21161\\AppData\\Local\\Temp\\gugo-tb-run-gdJmJP\\tb-conformance-env-patch\\attempt-1\\workspace\\src\\envParser.mjs) and verified all tests pass.\n\nThe parser now:\n- Ignores blank lines and full-line `#` comments.\n- Strips inline comments outside quotes while preserving quoted `#`.\n- Supports the `export` prefix and preserves `=` within values.\n- Unescapes `\\n`, `\\t`, `\\\"`, and `\\\\` in double-quoted values; keeps single-quoted contents literal.\n- Trims keys and unquoted values.\n\nVerification: `node --test test/envParser.test.mjs` — **4 passed, 0 failed**, compared with 4 failures before the fix. The test file is unchanged, confirmed by its matching SHA-256 hash."
+          },
+          "verification": {
+            "kind": "node",
+            "passed": true,
+            "exitCode": 0,
+            "timedOut": false,
+            "stdout": "VERIFIED_TB_CONFORMANCE_ENV_PATCH\n",
+            "stderr": ""
+          },
+          "harborTrialResult": {
+            "task_name": "tb-conformance-env-patch",
+            "agent_name": "gugo",
+            "agent_version": "1.0.0",
+            "is_resolved": true,
+            "n_input_tokens": 98836,
+            "n_cache_tokens": 85274,
+            "n_output_tokens": 1370
+          }
+        }
+      ]
+    },
+    {
+      "instanceId": "tb-conformance-log-triage",
+      "metadata": {
+        "difficulty": "medium",
+        "category": "debugging-and-log-analysis"
+      },
+      "passed": true,
+      "runs": [
+        {
+          "attempt": 1,
+          "passed": true,
+          "completedCleanly": true,
+          "telemetry": {
+            "terminalType": "turn.completed",
+            "exitCode": 0,
+            "timedOut": false,
+            "durationMs": 76244,
+            "modelName": "auto/gpt-6.1-sol",
+            "modelProviderId": "magpie",
+            "approvalMode": "bypass",
+            "modelRequests": 13,
+            "modelFailures": 0,
+            "modelFailovers": 0,
+            "toolCalls": 13,
+            "toolFailures": 0,
+            "toolNames": [
+              "apply_patch",
+              "load_skill",
+              "manage_todos",
+              "read_file",
+              "run_command",
+              "search_tools",
+              "set_deliverables"
+            ],
+            "wirePrefixChanges": 0,
+            "wireToolSchemaChanges": 1,
+            "promptTokens": 121887,
+            "completionTokens": 2376,
+            "cacheHitTokens": 97920,
+            "cacheCreationTokens": 23797,
+            "firstTokenMs": 5430,
+            "approvalRequests": 0,
+            "falseCompletion": false,
+            "finalText": "【任务完成报告】\n\nFixed `bin/summarize.mjs`, ran the requested command, and independently verified [report.json](/api/artifacts/report-8a8db9fd3649c9efff8b.json) against `logs/requests.ndjson`.\n\n**Totals:** 28 valid records, 2 malformed lines. Empty lines are skipped.\n\n| Service | Count | 5xx errors | 5xx rate | p95 latency |\n|---|---:|---:|---:|---:|\n| auth | 5 | 2 | 0.4 | 310 ms |\n| billing | 20 | 1 | 0.05 | 410 ms |\n| search | 3 | 0 | 0 | 31 ms |\n\nChecks passed for JavaScript syntax, exact JSON structure and values, alphabetical service order, four-decimal rate rounding, and nearest-rank ceiling p95."
+          },
+          "verification": {
+            "kind": "node",
+            "passed": true,
+            "exitCode": 0,
+            "timedOut": false,
+            "stdout": "VERIFIED_TB_CONFORMANCE_LOG_TRIAGE\n",
+            "stderr": ""
+          },
+          "harborTrialResult": {
+            "task_name": "tb-conformance-log-triage",
+            "agent_name": "gugo",
+            "agent_version": "1.0.0",
+            "is_resolved": true,
+            "n_input_tokens": 121887,
+            "n_cache_tokens": 97920,
+            "n_output_tokens": 2376
+          }
+        }
+      ]
+    }
+  ]
+}

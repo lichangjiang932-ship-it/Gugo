@@ -46,7 +46,8 @@ Windows 安装包与自动更新元数据见 [GitHub Releases](https://github.co
 ### Agent 工作台与执行内核
 - 多模型流式 SSE 输出 · 工具调用循环 · `[[choice:...]]` 结构化选项与内联澄清交互 · `@mention` 文件/符号引用
 - 写后真实核验、逐需求语义验收与相位隔离内核：14 阶段循环经由 TypeScript/AST/运行态三重检查的只读依赖端口（每阶段 0–6 键，`s.d` 243 → 19，`server/services/loop/` 精简至 73 文件 / 19,432 非空行）与可写状态表面执行（`runtimePhaseSurface.js`），搭配先读后改守卫（`FILE_READ_REQUIRED`）、`light` 模式落盘 SHA-256 / Git / 有界文件系统变更核验（支持已删除临时草稿目录子文件对账，零假完成与零误伤假阴性）、逐需求语义目标验收与 fail-closed 独立复核（`semanticGoalAcceptance.js` / `taskReviewer.js`）、跨轮受信任文件索引（`trustedSessionFileIndex.js`）、本地读证据门禁与终局断言对账
-- 稳定性与传输硬化：默认纯会话 3 工具极简底盘（`1,381 B`）与重产物创作 7 工具精简底盘（PPT wire `-51.5%`，按需 `search_tools` 增量恢复）、流式退化思考循环早停、线缆 Schema 预算投影（保留 `additionalProperties` / `pattern`，按需展开修复分支）与出站 HTTP DNS 钉扎（兼容环境代理纵深防御）
+- 稳定性与传输硬化：默认纯会话 3 工具极简底盘（`958 B`）、编码回合 14 工具瘦身底盘（`7,881 B`，`-41.8%`）与重产物创作 7 工具精简底盘（PPT wire `-51.5%`，按需 `search_tools` 增量恢复）、`o1/o3/o4/gpt-5/gpt-6` 固定温度兼容、流式退化思考循环早停、线缆 Schema 预算投影（保留 `additionalProperties` / `pattern`，按需展开修复分支）与出站 HTTP DNS 钉扎（兼容环境代理纵深防御）
+- 公开基准适配与可复现遥测：内置 [Terminal-Bench 2.0 (Harbor) & 1.x (Tmux)](benchmarks/terminal-bench/README.md)（`npm run bench:terminal`）、[SWE-bench Verified & 100 题确定性分层采样器](benchmarks/swe-bench/README.md)（`npm run bench:swebench`）与 [OfficeBench 多格式独立 OOXML 评估适配器](benchmarks/office-bench/README.md)（`npm run bench:office`），严格分离公开榜单与自建套件口径并统一输出假完成率、工具失败率、Wire 漂移、KV 缓存命中与 TTFT 遥测
 - 上下文微压缩与结构化状态延续：自动折叠过期文件读与重复命令、`0.75` 水位无损优先压缩，摘要显式区分修改/已读文件并保留失败诊断、`manage_todos` 清单与未闭环验证债
 - 12 + N 种内置技能（PPT 大师 / 网页生成 / 调研 / 翻译 / 代码审查 / 项目规划 …），支持受信任项目的 `.claude/CLAUDE.md` 与 `.claude/.gugo/rules/*.md` 规则发现及缓存友好的 Turn-0 `# Project Snapshot`
 - 子代理（`explore` / `plan` / `general`）：在独立上下文中运行；`explore`/`plan` 具备只读 Git 审查能力（严禁写工具）；批量执行自动串行化同工作区写任务，并支持 `max_turns` 与 `isolation: 'worktree'` 独立 detached Git worktree 隔离、diff 采集与自动清理

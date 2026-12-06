@@ -1,0 +1,16 @@
+{
+  "datasetName": "SWE-bench/SWE-bench_Verified",
+  "datasetVersion": "verified",
+  "subsetPolicy": "full",
+  "subsetSeed": "gugo-swebench-verified-100-v1",
+  "subsetFingerprint": "5a51f31b8ebf65244c880d94fe4b44a77337d40faad7467229d63f3fad0d3bf4",
+  "totalSourceInstances": 2,
+  "selectedCount": 2,
+  "repoDistribution": {
+    "psf/requests": 2
+  },
+  "instanceIds": [
+    "psf__requests-1142",
+    "psf__requests-1724"
+  ]
+}

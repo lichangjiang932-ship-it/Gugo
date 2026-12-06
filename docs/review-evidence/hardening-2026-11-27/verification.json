@@ -1,6 +1,6 @@
 {
   "kind": "hardening-2026-11-27-frozen-snapshot",
-  "generatedAt": "2026-12-05T19:34:41.779Z",
+  "generatedAt": "2026-12-06T10:15:04.859Z",
   "runtime": {
     "nodeVersion": "v22.20.0",
     "nodeModuleAbi": 127,
@@ -18,21 +18,21 @@
   },
   "baseline": {
     "branch": "feat/loop-light-policy-optimization",
-    "headCommit": "ed4b70ff36a42d4f8f871e1f553f6b0a874841be",
+    "headCommit": "aa18a440787b48451f6035e073527c6dbe791cf6",
     "codeCommitted": true,
     "uncommittedSourceEntriesAtVerification": 0,
-    "uncommittedDocsEntriesAtVerification": 0,
+    "uncommittedDocsEntriesAtVerification": 1,
     "committed": true,
     "pushed": false
   },
   "frozenSource": {
     "manifest": "frozen-source.json",
-    "fileCount": 3523,
-    "aggregateSha256Before": "6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36",
-    "aggregateSha256After": "6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36",
+    "fileCount": 3551,
+    "aggregateSha256Before": "a5bd5eb974dd890352f256a81db5b715214fb49b36438aa8dd8ee1212b881a42",
+    "aggregateSha256After": "a5bd5eb974dd890352f256a81db5b715214fb49b36438aa8dd8ee1212b881a42",
     "hashesUnchanged": true,
     "changedDuringRun": [],
-    "scope": "server/, src/, shared/, scripts/, evals/, tests/, types/, bin/, desktop/, sdk/, extensions/ plus root .nvmrc/package/tsconfig/vite/eslint configs; excludes docs/, output/, dist/, server-data/, node_modules/"
+    "scope": "server/, src/, shared/, scripts/, evals/, benchmarks/, tests/, types/, bin/, desktop/, sdk/, extensions/ plus root .nvmrc/package/tsconfig/vite/eslint configs; excludes __pycache__, docs/, output/, dist/, server-data/, node_modules/"
   },
   "suites": {
     "fullSerialAllTestFiles": {
@@ -40,19 +40,19 @@
       "consecutiveFullRuns": 2,
       "windowsDefaultBatchSize": 50,
       "perBatchIsolatedTempRoots": true,
-      "testFiles": 1230,
-      "passedTests": 10276,
+      "testFiles": 1231,
+      "passedTests": 10284,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 1877998,
+      "durationMs": 1874725,
       "windowsIsolatedConcurrencyDefault": 1,
       "nativeCrashRetriesObserved": 0,
       "repeatRun": {
-        "testFiles": 1230,
-        "passedTests": 10276,
+        "testFiles": 1231,
+        "passedTests": 10284,
         "failedTests": 0,
         "exitCode": 0,
-        "durationMs": 1862188,
+        "durationMs": 1844709,
         "nativeCrashRetriesObserved": 0
       }
     },
@@ -60,7 +60,7 @@
       "passedTests": 71,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 203628,
+      "durationMs": 176861,
       "realProvider": false,
       "networkGuardActiveInEveryWorker": true,
       "blockedNetworkAttempts": 0
@@ -79,71 +79,71 @@
     {
       "name": "lint",
       "exitCode": 0,
-      "durationMs": 80421
+      "durationMs": 80509
     },
     {
       "name": "audit:functions",
       "exitCode": 0,
-      "durationMs": 3740
+      "durationMs": 3741
     },
     {
       "name": "audit:prod",
       "exitCode": 0,
-      "durationMs": 2737
+      "durationMs": 5664
     },
     {
       "name": "licenses",
       "exitCode": 0,
-      "durationMs": 751
+      "durationMs": 868
     },
     {
       "name": "deps:check",
       "exitCode": 0,
-      "durationMs": 986
+      "durationMs": 1003
     },
     {
       "name": "typecheck",
       "exitCode": 0,
-      "durationMs": 8004
+      "durationMs": 8759
     },
     {
       "name": "debt:check",
       "exitCode": 0,
-      "durationMs": 2337,
+      "durationMs": 2313,
       "pass": 13,
       "fail": 0
     },
     {
       "name": "i18n:keys",
       "exitCode": 0,
-      "durationMs": 860
+      "durationMs": 939
     },
     {
       "name": "i18n:check",
       "exitCode": 0,
-      "durationMs": 951,
+      "durationMs": 1105,
       "pass": 23,
       "fail": 0
     },
     {
       "name": "benchmark:checkpoint",
       "exitCode": 0,
-      "durationMs": 26689
+      "durationMs": 21002
     },
     {
       "name": "benchmark:search",
       "exitCode": 0,
-      "durationMs": 1905
+      "durationMs": 1898
     },
     {
       "name": "eval:docs",
       "exitCode": 0,
-      "durationMs": 14053
+      "durationMs": 14743
     },
     {
       "name": "eval:offline",
       "exitCode": 0,
-      "durationMs": 203628,
+      "durationMs": 176861,
       "testFiles": 1,
       "pass": 71,
       "fail": 0
@@ -151,22 +151,22 @@
     {
       "name": "build",
       "exitCode": 0,
-      "durationMs": 20914
+      "durationMs": 7166
     },
     {
       "name": "full-test-suite",
       "exitCode": 0,
-      "durationMs": 1877998,
-      "testFiles": 1230,
-      "pass": 10276,
+      "durationMs": 1874725,
+      "testFiles": 1231,
+      "pass": 10284,
       "fail": 0
     },
     {
       "name": "full-test-suite-repeat",
       "exitCode": 0,
-      "durationMs": 1862188,
-      "testFiles": 1230,
-      "pass": 10276,
+      "durationMs": 1844709,
+      "testFiles": 1231,
+      "pass": 10284,
       "fail": 0
     }
   ],
@@ -210,7 +210,14 @@
       "totalHardRuns": "12/12 (100%, 0/333 tool failures, 0 wire drift)"
     },
     "hardEngineeringSuiteRepeat2PostRunawayFix": "2026-12-05 on 95f6b31 (post-35a4fca runaway fix + DEBT-COUPLING-001 phase surfaces): magpie/group/deepseek 8/8 PASS (4/4 strict, pass@1=1.000, pass@2=1.000, 0/289 tool failures, 0/184 wire drift, 89.81% cache hit, 0 REASONING_RUNAWAY) + magpie/auto/minimax-m4 8/8 PASS (4/4 strict, pass@1=1.000, pass@2=1.000, 0/239 tool failures, 0/123 wire drift, 88.89% cache hit); combined 16/16 (100%).",
-    "hardEngineeringSuiteV2EightTasks": "2026-12-05 on 95f6b31 (magpie/auto/minimax-m4): 8/8 PASS (100%, pass@1=1.000, 0/201 tool failures, 0/113 wire drift, 0 false completions, 89.64% cache hit) across all 4 v1 tasks plus 4 new zero-hint multi-file tasks with hidden adversarial verifiers (hard-stream-frame-parser, hard-config-precedence-redaction, hard-event-bus-out-of-order-retry, hard-storage-migration-tx)."
+    "hardEngineeringSuiteV2EightTasks": "2026-12-05 on 95f6b31 (magpie/auto/minimax-m4): 8/8 PASS (100%, pass@1=1.000, 0/201 tool failures, 0/113 wire drift, 0 false completions, 89.64% cache hit) across all 4 v1 tasks plus 4 new zero-hint multi-file tasks with hidden adversarial verifiers (hard-stream-frame-parser, hard-config-precedence-redaction, hard-event-bus-out-of-order-retry, hard-storage-migration-tx).",
+    "hardEngineeringSuiteV2FrontierGpt61Sol": "2026-12-06 on 4afb104 (magpie/auto/gpt-6.1-sol, light mode): 8/8 strict PASS (100%, pass@1=1.000, 0/187 tool failures, 0 wire prefix drift / 1 search_tools schema activation, 0 false completions, 87.64% KV cache hit, 5,829 ms mean TTFT); archived at ../benchmark-adapters-2026-12-06/internal-hard-v2-gpt61-sol.json (strictly internal_evals, separate from public leaderboards).",
+    "publicBenchmarkAdaptersEvidence": {
+      "summaryDoc": "../benchmark-adapters-2026-12-06/README.md",
+      "terminalBenchConformance": "adapter_conformance_fixture (NOT leaderboard): 2/2 PASS on magpie/auto/gpt-6.1-sol (0/25 tool failures, 0 false completions, 83.0% KV cache hit)",
+      "officeBenchConformance": "adapter_conformance_fixture (NOT leaderboard): 2/3 PASS on magpie/auto/gpt-6.1-sol (XLSX 11/11 cells+OOXML PASS, PPTX 4 slides+OOXML+8/8 PASS, DOCX OOXML valid but missed literal \"23 minutes\"; 0/30 tool failures, 81.0% KV cache hit)",
+      "sweBenchVerifiedPilot": "third_party_pilot on 2 unmodified SWE-bench_Verified instances (psf__requests-1142, psf__requests-1724) on 4afb104 with magpie/auto/gpt-6.1-sol: 2/2 clean turn.completed, 2/2 valid 3-field predictions.jsonl git-diff patches, 0/69 tool failures, 0 wire prefix drift, 92.59% KV cache hit; officialHarnessEvaluated=false (Docker Desktop daemon stopped locally)."
+    }
   },
   "changesVerifiedInThisBatch": [
     "Upgrade 7 (Compact Default & Artifact Tool Floors): reduced conversational turn floor from 9 tools / 6,201 B down to 3 tools / 1,381 B (-77.7%) and artifact-only deck turns (Create a PowerPoint about Q3) from 14 tools / 20,689 B down to 7 focused tools / 13,977 B canonical / 10,033 B wire (-51.5%), keeping search_tools recovery and light-mode KV cache stability (chatToolSelection.js)",
@@ -225,7 +232,10 @@
     "Upgrade 16 (Default-On Auto OS Sandbox + Seatbelt & Bubblewrap): switched SHELL_SANDBOX_MODE default from host to auto (explicit host opt-out preserved) and added native macOS Apple Seatbelt (sandbox-exec SBPL write-root confinement + deny network*) and Linux Bubblewrap (bwrap --ro-bind / / + auto :ro/:rw workspace bind + --unshare-net) alongside Windows Job Object kernel limits and Docker :ro/--network=none (server/utils/shellIsolationProfile.js, fsShellExecution.js, bashGuard.js, runtimeCapabilities.js, tests/shellOsIsolationProfile.test.js); DEBT-NET-002 honestly kept Open for non-Docker Windows TCP/IP air-gapping",
     "Upgrade 17 (Per-Requirement Semantic Goal-Level Acceptance): built server/services/semanticGoalAcceptance.js and wired it into taskReviewer.js, jobTaskAcceptance.js, and finalAnswerEvidenceReview.js to extract structured objective/criteria requirements (test_check, deliverable, error_code, preserve, behavior), verify deterministic host evidence coverage while rejecting stale/foreign records, request per-requirement requirementVerdicts from independent reviewers, and fail-closed override rubber-stamp pass verdicts whenever any requirement is missing, unverifiable, omitted, or contradicted by host receipts (tests/semanticGoalAcceptance.test.js; DEBT-ACCEPT-001 honestly kept Open with documented progress)",
     "Upgrade 18 (Deep VS Code Extension v0.2.0): upgraded extensions/gugo-vscode/ (zero external runtime npm deps, strict CSP nonce) with native side-by-side vscode.diff via gugo-diff: TextDocumentContentProvider (src/diffProvider.cjs), live workspace diagnostics bridge (src/contextBridge.cjs + gugo.fixDiagnostics), interactive multi-file context picker + sidebar chips (gugo.pickContextFiles), and interactive in-sidebar approval UI wired to POST /api/approvals/:id/decide (tests/vscodeExtension.test.js)",
-    "Upgrade 19 (Real Net Loop Line & File Subtraction): consolidated 7 more cohesive loop modules (80 -> 73 files) and compacted runtimePhaseSurface.js, sideEffectExecution.js, completionPolicy.js, runtime-toolCallExecution.js, lightMutationDiskVerifier.js, and heuristics/toolSelection.js without weakening any invariant, cutting server/services/loop/ from 20,748 to 19,432 non-empty lines (-1,316 net lines; cumulative 96 -> 73 files / 21,583 -> 19,432 non-empty lines, -2,151 lines) with 0 audit:functions violations and 0 import cycles"
+    "Upgrade 19 (Real Net Loop Line & File Subtraction): consolidated 7 more cohesive loop modules (80 -> 73 files) and compacted runtimePhaseSurface.js, sideEffectExecution.js, completionPolicy.js, runtime-toolCallExecution.js, lightMutationDiskVerifier.js, and heuristics/toolSelection.js without weakening any invariant, cutting server/services/loop/ from 20,748 to 19,432 non-empty lines (-1,316 net lines; cumulative 96 -> 73 files / 21,583 -> 19,432 non-empty lines, -2,151 lines) with 0 audit:functions violations and 0 import cycles",
+    "Upgrade 20 (Coding-Turn Tool Surface Slimming & GPT-5/6 Reasoning Compatibility): removed redundant run_command and non-artifact set_deliverables from default coding turns and tightened canonical coding schemas without dropping constraints, reducing guided coding turns from 16 tools / 13,540 B to 14 tools / 7,881 B (-41.8%), light coding turns from 20 / 15,750 B to 18 / 10,134 B (-35.7%), and chat floor from 1,381 B to 958 B (-30.6%); added fixed-temperature omission and max_completion_tokens mapping for o1/o3/o4/gpt-5/gpt-6 reasoning models in server/adapters/modelRequestBuilder.js",
+    "Upgrade 21 (Public Benchmark Adapters — Terminal-Bench 2.0 Harbor/Tmux, SWE-bench Verified, OfficeBench & Unified Telemetry): added benchmarks/shared/ (strict provenance scopes + wire/cache/TTFT/tool-failure/false-completion/optional-cost reporting), benchmarks/terminal-bench/ (real Python GugoHarborAgent + GugoTerminalBenchAgent TmuxSession + Node runner + conformance fixtures), benchmarks/swe-bench/ (standard 3-field predictions.jsonl, deterministic proportional 100-instance stratified sampler with SHA-256 subsetFingerprint, isolated git checkout + clean git diff HEAD extraction, optional swebench.harness.run_evaluation bridge), benchmarks/office-bench/ (zlwang-cs/OfficeBench task discovery + independent XLSX/DOCX/PPTX/PDF/OOXML evaluator), npm scripts bench:terminal/bench:swebench/bench:office, and tests/publicBenchmarkAdapters.test.js",
+    "Upgrade 22 (SWE-bench-Discovered Patch & Script Scratch-Deletion Reconciliation): fixed deletionTargets.js, runtime-createOutcomeRecorder.js, and lightMutationDiskVerifier.js so apply_patch Delete File ops and inline Python/Node temporary-test cleanup reconcile cleanly without post_mutation_verification_missing retry loops while preserving fail-closed rejection on missing deliverables; validated live on unmodified SWE-bench_Verified instances psf__requests-1142 and psf__requests-1724 (2/2 clean turn.completed, -22.1% wall time)"
   ],
   "limits": [
     "9 open canonical debts remain transparently tracked in docs/DEBT.md (DEBT-COUPLING-001 and DEBT-LINK-001 closed; remaining open debts include DEBT-ACCEPT-001 P1, DEBT-NET-002 non-Docker Windows OS network air-gap, and publisher-certificate-gated Windows Authenticode signing DEBT-RELEASE-001/002)."

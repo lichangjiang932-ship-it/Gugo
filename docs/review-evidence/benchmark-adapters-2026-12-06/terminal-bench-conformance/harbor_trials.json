@@ -1,0 +1,20 @@
+[
+  {
+    "task_name": "tb-conformance-env-patch",
+    "agent_name": "gugo",
+    "agent_version": "1.0.0",
+    "is_resolved": true,
+    "n_input_tokens": 98836,
+    "n_cache_tokens": 85274,
+    "n_output_tokens": 1370
+  },
+  {
+    "task_name": "tb-conformance-log-triage",
+    "agent_name": "gugo",
+    "agent_version": "1.0.0",
+    "is_resolved": true,
+    "n_input_tokens": 121887,
+    "n_cache_tokens": 97920,
+    "n_output_tokens": 2376
+  }
+]

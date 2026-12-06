@@ -1,6 +1,6 @@
-# 2026-11-27 / 2026-12-06 硬化与全仓双跑冻证回执（16/16 门禁 + 连续两次 1,230 文件全量 10,276/10,276 零重试通过 + 46/46 真实模型复测全绿）
+# 2026-11-27 / 2026-12-06 硬化与全仓双跑冻证回执（16/16 门禁 + 连续两次 1,231 文件全量 10,284/10,284 零重试通过 + 公开榜单适配层与前沿模型实测）
 
-本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `ed4b70f`（在 `45bf928` 基础上新增 5 笔源码/测试/扩展原子提交：`19b956b` 实现 `(backendId, ownerId, sessionId)` + 持久回执身份的跨轮受信任文件索引 `src/lib/trustedSessionFileIndex.js` 并正式关闭 **`DEBT-LINK-001`**（开放债务 `10 → 9`）；`7f88bbb` 将 `SHELL_SANDBOX_MODE` 默认由 `host` 切为 **`auto`** 并补齐 macOS Seatbelt（`sandbox-exec` 写根约束 + `(deny network*)`）与 Linux Bubblewrap（`bwrap --ro-bind / /` + 自动 `:ro`/`:rw` + `--unshare-net`）原生 OS 隔离；`523aebd` 新增逐需求语义目标级验收 `server/services/semanticGoalAcceptance.js` 并接入 `taskReviewer.js` / `jobTaskAcceptance.js` / `finalAnswerEvidenceReview.js`，对缺失/遗漏/与宿主证据矛盾的橡皮图章 `pass` 强制 fail-closed 覆写；`43f9d14` 将零运行依赖 VS Code 扩展 `extensions/gugo-vscode/` 升至 v0.2.0，补齐 `gugo-diff:` 原生 `vscode.diff`、实时工作区诊断 `gugo.fixDiagnostics`、多文件上下文选择器 `gugo.pickContextFiles` 与侧栏交互审批（直连 `POST /api/approvals/:id/decide`）；`ed4b70f` 再合并 7 个循环小模块并精简样板，使 `server/services/loop/` 降至 **`73` 文件 / `19,432` 非空行**（较 `20,748` 净减 `-1,316` 非空行、较 `96 文件 / 21,583 非空行` 累计净减 `-23` 文件 / `-2,151` 非空行）；验证时源码与文档工作树均零脏文件 `uncommittedSourceEntriesAtVerification = 0`、`uncommittedDocsEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及**连续两遍完整 1,230 文件全仓测试套件（合计 2,460 次文件执行 / 20,552 次用例）**前后的 SHA-256 冻结清单与实测回执。
+本目录记录分支 `feat/loop-light-policy-optimization` 已提交源码快照 `aa18a44`（在 `ed4b70f` 基础上新增 7 笔原子源码/基准适配/测试提交：`f3f3344` 将编码回合工具面由 `16 工具 / 13,540 B` 瘦身至 **`14 工具 / 7,881 B`（-41.8%）**（`light` 编码回合 `20 / 15,750 B → 18 / 10,134 B`，纯会话底盘 `1,381 B → 958 B`）并补齐 `o1/o3/o4/gpt-5/gpt-6` 固定温度省略与 `max_completion_tokens` 兼容；`780e23f`、`1a616ed`、`1f144eb`、`dbb1bbc` 补齐统一公开榜单遥测与 provenance 隔离契约（`benchmarks/shared/`）、**Terminal-Bench 2.0 (Harbor) & 1.x (Tmux)** 适配器（`benchmarks/terminal-bench/`）、**SWE-bench Verified** 适配器与 100 题确定性分层采样器（`benchmarks/swe-bench/`）、**OfficeBench** 多格式独立 OOXML/XLSX/DOCX/PPTX 评估适配器（`benchmarks/office-bench/`）与 `tests/publicBenchmarkAdapters.test.js`；`4afb104` 修复真实 `SWE-bench_Verified` 试跑暴露的 `apply_patch *** Delete File:` 及内联 Python/Node 临时脚本删除未对账缺陷；`aa18a44` 收口 `benchmarks/` 独立 ESLint 规则与交付物/只读边界；验证时源码工作树零脏文件 `uncommittedSourceEntriesAtVerification = 0`）在运行全部 14 项静态/安全/许可/性能/契约/评测/构建门禁以及**连续两遍完整 1,231 文件全仓测试套件（合计 2,462 次文件执行 / 20,568 次用例）**前后的 SHA-256 冻结清单与实测回执。
 
 ## 运行环境与工具链说明
 
@@ -11,32 +11,38 @@
 ## 冻结源码快照
 
 - 清单文件：[frozen-source.json](frozen-source.json)
-- 覆盖范围：`server/`、`src/`、`shared/`、`scripts/`、`evals/`、`tests/`、`types/`、`bin/`、`desktop/`、`sdk/`、`extensions/` 及根级 `.nvmrc`、`package.json`、`package-lock.json`、`tsconfig*.json`、`vite.config.js`、`eslint.config.js`（排除 `docs/`、`output/`、`dist/`、`server-data/`、`node_modules/`）
-- 文件总数：**3,523**
-- 运行前汇总 SHA-256：`6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36`
-- 运行后汇总 SHA-256：`6724a0d6e8b6932634aeae4ff149800572a4e8799d506a8517dd15ecacfdda36`
+- 覆盖范围：`server/`、`src/`、`shared/`、`scripts/`、`evals/`、`benchmarks/`、`tests/`、`types/`、`bin/`、`desktop/`、`sdk/`、`extensions/` 及根级 `.nvmrc`、`package.json`、`package-lock.json`、`tsconfig*.json`、`vite.config.js`、`eslint.config.js`（排除 `docs/`、`output/`、`dist/`、`server-data/`、`node_modules/`）
+- 文件总数：**3,551**
+- 运行前汇总 SHA-256：`a5bd5eb974dd890352f256a81db5b715214fb49b36438aa8dd8ee1212b881a42`
+- 运行后汇总 SHA-256：`a5bd5eb974dd890352f256a81db5b715214fb49b36438aa8dd8ee1212b881a42`
 - 运行期间零修改：`hashesUnchanged = true`（`changedDuringRun = []`）
 
 ## 全部 16 项门禁与连续双跑全仓测试实测结果（16 / 16 EXIT 0）
 
 | 门禁 / 套件 | 结果 | 耗时 |
 |---|---|---|
-| `npm run lint`（全仓 `eslint . --max-warnings 0`） | **PASS**（exit 0，0 warnings） | 80.4s |
+| `npm run lint`（全仓 `eslint . --max-warnings 0`，含 `benchmarks/`） | **PASS**（exit 0，0 warnings） | 80.5s |
 | `npm run audit:functions -- --check` | **PASS**（exit 0，0 complex violations） | 3.7s |
-| `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 2.7s |
-| `npm run licenses`（407 生产包许可核验） | **PASS**（exit 0） | 0.8s |
+| `npm run audit:prod`（生产依赖安全审计） | **PASS**（exit 0，0 high/critical） | 5.7s |
+| `npm run licenses`（407 生产包许可核验） | **PASS**（exit 0） | 0.9s |
 | `npm run deps:check` | **PASS**（exit 0，**`required=19 declared=19`** + 14 相位 AST 端口校验） | 1.0s |
-| `npm run typecheck` | **PASS**（exit 0，**20/20** 负向夹具拒绝 + `runtimePhaseSurface.js` strict checkJs） | 8.0s |
+| `npm run typecheck` | **PASS**（exit 0，**20/20** 负向夹具拒绝 + `runtimePhaseSurface.js` strict checkJs） | 8.8s |
 | `npm run debt:check` | **PASS**（exit 0，**13 / 13**） | 2.3s |
 | `npm run i18n:keys` | **PASS**（exit 0，missing=0） | 0.9s |
-| `npm run i18n:check` | **PASS**（exit 0，**23 / 23**） | 1.0s |
-| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 26.7s |
+| `npm run i18n:check` | **PASS**（exit 0，**23 / 23**） | 1.1s |
+| `npm run benchmark:checkpoint` | **PASS**（exit 0） | 21.0s |
 | `npm run benchmark:search`（`DEBT-SEARCH-001` 10 万消息基准） | **PASS**（exit 0） | 1.9s |
-| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 14.1s |
-| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 203.6s |
-| `npm run build` | **PASS**（exit 0） | 20.9s |
-| **全仓回归 Run 1 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,230 / 1,230 文件，10,276 / 10,276 用例，0 失败，0 原生重试**） | 1878.0s |
-| **全仓回归 Run 2 `node scripts/run-tests.js`（同哈希连续复跑）** | **PASS**（exit 0，**1,230 / 1,230 文件，10,276 / 10,276 用例，0 失败，0 原生重试**） | 1862.2s |
+| `npm run eval:docs` | **PASS**（exit 0，**12 / 12 = 100%**） | 14.7s |
+| `npm run eval:offline` | **PASS**（exit 0，**71 / 71**，0 blocked attempts） | 176.9s |
+| `npm run build` | **PASS**（exit 0） | 7.2s |
+| **全仓回归 Run 1 `node scripts/run-tests.js`** | **PASS**（exit 0，**1,231 / 1,231 文件，10,284 / 10,284 用例，0 失败，0 原生重试**） | 1874.7s |
+| **全仓回归 Run 2 `node scripts/run-tests.js`（同哈希连续复跑）** | **PASS**（exit 0，**1,231 / 1,231 文件，10,284 / 10,284 用例，0 失败，0 原生重试**） | 1844.7s |
+
+## 2026-12-06 公开榜单适配层、编码工具面再瘦身与前沿模型实测（`f3f3344`..`aa18a44`）
+
+23. **编码回合工具面瘦身与 GPT-5/6 固定温度兼容（`f3f3344` / `aa18a44`）**：移除编码默认回合冗余的 `run_command` 与纯代码非交付物轮次 `set_deliverables`（仍可通过 `search_tools` 按需恢复），并精简内建编码工具 Schema 措辞（完整保留全部字段、约束与安全校验规则），将引导模式编码回合由 `16 工具 / 13,540 B` 压降至 **`14 工具 / 7,881 B`（-41.8%）**、`light` 编码回合由 `20 / 15,750 B` 降至 **`18 / 10,134 B`（-35.7%）**、纯会话底盘由 `1,381 B` 降至 **`958 B`（-30.6%）**；并在 `server/adapters/modelRequestBuilder.js` 为 `o1/o3/o4/gpt-5/gpt-6` 推理模型自动省略 `temperature` 并将上限映射为 `max_completion_tokens`。
+24. **三大公开榜单适配器与统一 provenance 遥测（`780e23f`..`dbb1bbc`）**：新增 [benchmarks/shared/](../../../benchmarks/shared/benchmarkTelemetry.mjs)（强制隔离 `third_party_public` / `third_party_pilot` / `adapter_conformance_fixture` 口径，统一产出解决率、假完成率、工具失败率、Wire 漂移、KV 缓存命中、TTFT、Token 与可选费率估算）、[benchmarks/terminal-bench/](../../../benchmarks/terminal-bench/README.md)（Python `GugoHarborAgent` + Terminal-Bench 1.x `GugoTerminalBenchAgent` + `npm run bench:terminal`）、[benchmarks/swe-bench/](../../../benchmarks/swe-bench/README.md)（标准 3 字段 `predictions.jsonl`、100 题按仓比例确定性分层采样器 + SHA-256 `subsetFingerprint`、隔离 Git 检出与 `git diff HEAD` 提取、可选 `--evaluate` 调官方 Docker `swebench.harness.run_evaluation`、`npm run bench:swebench`）与 [benchmarks/office-bench/](../../../benchmarks/office-bench/README.md)（兼容 `zlwang-cs/OfficeBench` 目录结构与独立 XLSX/DOCX/PPTX/PDF/OOXML 校验器、`npm run bench:office`），完整单测见 `tests/publicBenchmarkAdapters.test.js`。
+25. **真实 SWE-bench 试跑暴露的临时脚本删除对账修复（`4afb104`）与前沿模型实测归档**：在真实未修改 `SWE-bench_Verified` 样本（`psf__requests-1142`、`psf__requests-1724`）试跑中捕获并修复 `apply_patch *** Delete File:` 及内联 Python/Node 清理临时测试脚本触发多余重试的缺陷（`deletionTargets.js`、`runtime-createOutcomeRecorder.js`、`lightMutationDiskVerifier.js`）；修复后在 `magpie / auto/gpt-6.1-sol` 上取得严格分口径实测证据（详见 [benchmark-adapters-2026-12-06/README.md](../benchmark-adapters-2026-12-06/README.md)）：`SWE-bench_Verified` 2 题试跑 **2/2 干净 `turn.completed` + 2/2 有效补丁**（92.6% 缓存命中、0/69 工具失败，`officialHarnessEvaluated=false` 因本机 Docker 未启动），Terminal-Bench 适配一致性 **2/2**，OfficeBench 适配一致性 **2/3**（XLSX/PPTX 全过、DOCX OOXML 合法但未命中 `"23 minutes"`），内部困难套件 `hard-engineering-suite-v2` **8/8（100%）**（0/187 工具失败、0 假完成、87.6% 缓存命中）。
 
 ## 2026-12-06 `DEBT-LINK-001` 关闭、默认安全 OS 隔离、逐需求语义验收、深度 IDE 扩展与循环净减（`19b956b`..`ed4b70f`）
 
@@ -98,7 +104,7 @@
   - 2026-12-05 修复后复测：[live-eval-2026-12-05-hard-repeat2/README.md](../live-eval-2026-12-05-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-05-hard-repeat2/summary.json)（DeepSeek Flash，提交 `2001f7a`：`hard-git-regression-bisect` **2/2 PASS**，**0/8** `post_mutation_verification_missing` 假阴性，总体 **6/8** 通过、`4/4` anyPassed、`pass@2 = 1.000`、**0/229** 工具失败、**0** 假完成、**0/136** Wire 漂移、KV 缓存命中 **86.70%**；其余 2 次非通过为外部上游退化早停 `REASONING_RUNAWAY` 与连接中断 `MODEL_REQUEST_OUTCOME_UNKNOWN`）。
   - 2026-12-04 修复前复测：[live-eval-2026-12-04-hard-repeat2/README.md](../live-eval-2026-12-04-hard-repeat2/README.md) · [summary.json](../live-eval-2026-12-04-hard-repeat2/summary.json)（7/8 通过，KV 缓存命中 89.06%，平均首字 887 ms，1/8 假阴性已于 12-05 闭环）。
 - **思考早停修复 + 相位表面启用后全套真实模型复测（最新，46/46 = 100%）**：详见 [live-eval-2026-12-05-post-runaway-fix/README.md](../live-eval-2026-12-05-post-runaway-fix/README.md) · [summary.json](../live-eval-2026-12-05-post-runaway-fix/summary.json)（提交 `95f6b31`，含 `35a4fca` + `26b127b`：`hard-engineering-suite.json --repeat 2` 双厂商 `group/deepseek` **8/8** + `auto/minimax-m4` **8/8** = **16/16**，`pass@1 = 1.000`；8 任务 `hard-engineering-suite-v2.json` `auto/minimax-m4` **8/8**；澄清后 `starter-suite-v2.json --repeat 2` `group/deepseek` **22/22（11/11 strict，`desktop-project-path-repair` 2/2 PASS）**；合计 **46/46 PASS**、**0/1,006** 工具失败、**0/644** Wire 漂移、**0** 假完成、**0** `REASONING_RUNAWAY`、**0** 相位表面违约）。
-- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`60882f8` + 本轮 `19b956b`、`7f88bbb`、`523aebd`、`43f9d14`、`ed4b70f` + 本回执文档提交）。
+- **原子提交状态**：已按模块分批提交至 `feat/loop-light-policy-optimization`（前序 `735c845`..`ed4b70f` + 本轮 `f3f3344`、`780e23f`、`1a616ed`、`1f144eb`、`dbb1bbc`、`4afb104`、`aa18a44` + 本回执文档提交）。
 - **开放债务**：[docs/DEBT.md](../../DEBT.md) 剩余 **9** 项开放债务（`DEBT-COUPLING-001` 与 `DEBT-LINK-001` 均已关闭；仍透明保留 `DEBT-ACCEPT-001` P1、`DEBT-NET-002` 非 Docker Windows OS 断网沙箱与依赖发布者正式证书密钥的 Windows 代码签名 `DEBT-RELEASE-001/002`）。
 
 完整机器可读回执见 [verification.json](verification.json)。

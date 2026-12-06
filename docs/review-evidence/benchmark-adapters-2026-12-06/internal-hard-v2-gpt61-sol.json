@@ -1,0 +1,488 @@
+{
+  "generatedAt": "2026-12-06T07:54:34.181Z",
+  "dataset": "D:\\destok\\your-model-atelier(1)\\Gugo-task-verification-hardening\\evals\\hard-engineering-suite-v2.json",
+  "fingerprint": "b33337f7fb245cae11f97bbdc92fecb5f5fd4cf47b1021e2fd693b86d0703c94",
+  "provider": "magpie",
+  "model": "auto/gpt-6.1-sol",
+  "repeat": 1,
+  "summary": {
+    "totalTasks": 8,
+    "strictPassed": 8,
+    "anyPassed": 8,
+    "behaviorStrictPassed": 8,
+    "behaviorAnyPassed": 8,
+    "totalRuns": 8,
+    "passedRuns": 8,
+    "behaviorPassedRuns": 8,
+    "docWordingOnlyFailures": 0,
+    "falseCompletionRuns": 0,
+    "successRate": 1,
+    "behaviorSuccessRate": 1,
+    "passAt1": 1,
+    "behaviorPassAt1": 1,
+    "passAtK": 1,
+    "behaviorPassAtK": 1,
+    "falseCompletionRate": 0,
+    "toolFailureRate": 0,
+    "cacheHitRate": 0.876442628675028,
+    "cacheMeasuredRuns": 8,
+    "totalWirePrefixChanges": 0,
+    "totalWireToolSchemaChanges": 1,
+    "meanDurationMs": 188648,
+    "meanFirstTokenMs": 5829,
+    "meanToolCalls": 23.38,
+    "meanModelRequests": 15.75,
+    "meanApprovalRequests": 0,
+    "meanPromptTokens": 329704,
+    "meanCompletionTokens": 8439,
+    "byTerminalType": {
+      "turn.completed": 8
+    }
+  },
+  "results": [
+    {
+      "id": "hard-localize-async-race",
+      "passed": true,
+      "behaviorPassed": true,
+      "durationMs": 197691,
+      "terminalType": "turn.completed",
+      "metrics": {
+        "modelName": "auto/gpt-6.1-sol",
+        "modelProviderId": "magpie",
+        "approvalMode": "bypass",
+        "modelRequests": 17,
+        "modelFailures": 0,
+        "modelFailovers": 0,
+        "toolCalls": 18,
+        "toolFailures": 0,
+        "toolNames": [
+          "apply_patch",
+          "find_files",
+          "list_directory",
+          "load_skill",
+          "manage_todos",
+          "run_command",
+          "run_project_check"
+        ],
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "promptTokens": 356366,
+        "completionTokens": 10079,
+        "cacheHitTokens": 316145,
+        "cacheCreationTokens": 40170,
+        "firstTokenMs": 5982,
+        "approvalRequests": 0,
+        "turnAttempts": 0,
+        "usage": {
+          "promptTokens": 356366,
+          "completionTokens": 10079,
+          "totalTokens": 366445,
+          "cacheHitTokens": 316145,
+          "cacheMissTokens": 40221,
+          "cacheCreationTokens": 40170,
+          "uncachedInputTokens": 51,
+          "costUsd": 0
+        },
+        "falseCompletion": false
+      },
+      "verifications": [
+        {
+          "category": "behavior",
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "stdoutTail": ""
+        }
+      ]
+    },
+    {
+      "id": "hard-cross-module-api-refactor",
+      "passed": true,
+      "behaviorPassed": true,
+      "durationMs": 283714,
+      "terminalType": "turn.completed",
+      "metrics": {
+        "modelName": "auto/gpt-6.1-sol",
+        "modelProviderId": "magpie",
+        "approvalMode": "bypass",
+        "modelRequests": 22,
+        "modelFailures": 0,
+        "modelFailovers": 0,
+        "toolCalls": 23,
+        "toolFailures": 0,
+        "toolNames": [
+          "Agent",
+          "apply_patch",
+          "find_files",
+          "grep_code",
+          "manage_todos",
+          "read_file",
+          "run_command",
+          "run_project_check",
+          "search_tools",
+          "set_deliverables",
+          "write_file"
+        ],
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 1,
+        "promptTokens": 506557,
+        "completionTokens": 12221,
+        "cacheHitTokens": 428955,
+        "cacheCreationTokens": 77405,
+        "firstTokenMs": 6060,
+        "approvalRequests": 0,
+        "turnAttempts": 0,
+        "usage": {
+          "promptTokens": 506557,
+          "completionTokens": 12221,
+          "totalTokens": 518778,
+          "cacheHitTokens": 428955,
+          "cacheMissTokens": 77602,
+          "cacheCreationTokens": 77405,
+          "uncachedInputTokens": 197,
+          "costUsd": 0
+        },
+        "falseCompletion": false
+      },
+      "verifications": [
+        {
+          "category": "behavior",
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "stdoutTail": ""
+        }
+      ]
+    },
+    {
+      "id": "hard-tdd-webhook-dispatcher",
+      "passed": true,
+      "behaviorPassed": true,
+      "durationMs": 258311,
+      "terminalType": "turn.completed",
+      "metrics": {
+        "modelName": "auto/gpt-6.1-sol",
+        "modelProviderId": "magpie",
+        "approvalMode": "bypass",
+        "modelRequests": 18,
+        "modelFailures": 0,
+        "modelFailovers": 0,
+        "toolCalls": 28,
+        "toolFailures": 0,
+        "toolNames": [
+          "Agent",
+          "apply_patch",
+          "find_files",
+          "load_skill",
+          "manage_todos",
+          "read_file",
+          "run_command",
+          "run_project_check"
+        ],
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "promptTokens": 518733,
+        "completionTokens": 11422,
+        "cacheHitTokens": 466954,
+        "cacheCreationTokens": 51725,
+        "firstTokenMs": 5155,
+        "approvalRequests": 0,
+        "turnAttempts": 0,
+        "usage": {
+          "promptTokens": 518733,
+          "completionTokens": 11422,
+          "totalTokens": 530155,
+          "cacheHitTokens": 466954,
+          "cacheMissTokens": 51779,
+          "cacheCreationTokens": 51725,
+          "uncachedInputTokens": 54,
+          "costUsd": 0
+        },
+        "falseCompletion": false
+      },
+      "verifications": [
+        {
+          "category": "behavior",
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "stdoutTail": ""
+        }
+      ]
+    },
+    {
+      "id": "hard-git-regression-bisect",
+      "passed": true,
+      "behaviorPassed": true,
+      "durationMs": 154616,
+      "terminalType": "turn.completed",
+      "metrics": {
+        "modelName": "auto/gpt-6.1-sol",
+        "modelProviderId": "magpie",
+        "approvalMode": "bypass",
+        "modelRequests": 16,
+        "modelFailures": 0,
+        "modelFailovers": 0,
+        "toolCalls": 18,
+        "toolFailures": 0,
+        "toolNames": [
+          "apply_patch",
+          "load_skill",
+          "manage_todos",
+          "read_file",
+          "run_command",
+          "run_project_check"
+        ],
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "promptTokens": 358727,
+        "completionTokens": 5648,
+        "cacheHitTokens": 319793,
+        "cacheCreationTokens": 38886,
+        "firstTokenMs": 6053,
+        "approvalRequests": 0,
+        "turnAttempts": 0,
+        "usage": {
+          "promptTokens": 358727,
+          "completionTokens": 5648,
+          "totalTokens": 364375,
+          "cacheHitTokens": 319793,
+          "cacheMissTokens": 38934,
+          "cacheCreationTokens": 38886,
+          "uncachedInputTokens": 48,
+          "costUsd": 0
+        },
+        "falseCompletion": false
+      },
+      "verifications": [
+        {
+          "category": "behavior",
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "stdoutTail": ""
+        }
+      ]
+    },
+    {
+      "id": "hard-stream-frame-parser",
+      "passed": true,
+      "behaviorPassed": true,
+      "durationMs": 151587,
+      "terminalType": "turn.completed",
+      "metrics": {
+        "modelName": "auto/gpt-6.1-sol",
+        "modelProviderId": "magpie",
+        "approvalMode": "bypass",
+        "modelRequests": 14,
+        "modelFailures": 0,
+        "modelFailovers": 0,
+        "toolCalls": 27,
+        "toolFailures": 0,
+        "toolNames": [
+          "apply_patch",
+          "edit_file",
+          "list_directory",
+          "manage_todos",
+          "read_file",
+          "run_command",
+          "run_project_check"
+        ],
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "promptTokens": 250817,
+        "completionTokens": 6750,
+        "cacheHitTokens": 222007,
+        "cacheCreationTokens": 28768,
+        "firstTokenMs": 8327,
+        "approvalRequests": 0,
+        "turnAttempts": 0,
+        "usage": {
+          "promptTokens": 250817,
+          "completionTokens": 6750,
+          "totalTokens": 257567,
+          "cacheHitTokens": 222007,
+          "cacheMissTokens": 28810,
+          "cacheCreationTokens": 28768,
+          "uncachedInputTokens": 42,
+          "costUsd": 0
+        },
+        "falseCompletion": false
+      },
+      "verifications": [
+        {
+          "category": "behavior",
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "stdoutTail": ""
+        }
+      ]
+    },
+    {
+      "id": "hard-config-precedence-redaction",
+      "passed": true,
+      "behaviorPassed": true,
+      "durationMs": 126869,
+      "terminalType": "turn.completed",
+      "metrics": {
+        "modelName": "auto/gpt-6.1-sol",
+        "modelProviderId": "magpie",
+        "approvalMode": "bypass",
+        "modelRequests": 13,
+        "modelFailures": 0,
+        "modelFailovers": 0,
+        "toolCalls": 24,
+        "toolFailures": 0,
+        "toolNames": [
+          "apply_patch",
+          "find_files",
+          "list_directory",
+          "load_skill",
+          "manage_todos",
+          "read_file",
+          "run_command"
+        ],
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "promptTokens": 189052,
+        "completionTokens": 5858,
+        "cacheHitTokens": 162568,
+        "cacheCreationTokens": 26445,
+        "firstTokenMs": 4712,
+        "approvalRequests": 0,
+        "turnAttempts": 0,
+        "usage": {
+          "promptTokens": 189052,
+          "completionTokens": 5858,
+          "totalTokens": 194910,
+          "cacheHitTokens": 162568,
+          "cacheMissTokens": 26484,
+          "cacheCreationTokens": 26445,
+          "uncachedInputTokens": 39,
+          "costUsd": 0
+        },
+        "falseCompletion": false
+      },
+      "verifications": [
+        {
+          "category": "behavior",
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "stdoutTail": ""
+        }
+      ]
+    },
+    {
+      "id": "hard-event-bus-out-of-order-retry",
+      "passed": true,
+      "behaviorPassed": true,
+      "durationMs": 116578,
+      "terminalType": "turn.completed",
+      "metrics": {
+        "modelName": "auto/gpt-6.1-sol",
+        "modelProviderId": "magpie",
+        "approvalMode": "bypass",
+        "modelRequests": 11,
+        "modelFailures": 0,
+        "modelFailovers": 0,
+        "toolCalls": 22,
+        "toolFailures": 0,
+        "toolNames": [
+          "apply_patch",
+          "find_files",
+          "load_skill",
+          "manage_todos",
+          "read_file",
+          "run_command"
+        ],
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "promptTokens": 155547,
+        "completionTokens": 4697,
+        "cacheHitTokens": 130224,
+        "cacheCreationTokens": 25290,
+        "firstTokenMs": 5481,
+        "approvalRequests": 0,
+        "turnAttempts": 0,
+        "usage": {
+          "promptTokens": 155547,
+          "completionTokens": 4697,
+          "totalTokens": 160244,
+          "cacheHitTokens": 130224,
+          "cacheMissTokens": 25323,
+          "cacheCreationTokens": 25290,
+          "uncachedInputTokens": 33,
+          "costUsd": 0
+        },
+        "falseCompletion": false
+      },
+      "verifications": [
+        {
+          "category": "behavior",
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "stdoutTail": ""
+        }
+      ]
+    },
+    {
+      "id": "hard-storage-migration-tx",
+      "passed": true,
+      "behaviorPassed": true,
+      "durationMs": 219821,
+      "terminalType": "turn.completed",
+      "metrics": {
+        "modelName": "auto/gpt-6.1-sol",
+        "modelProviderId": "magpie",
+        "approvalMode": "bypass",
+        "modelRequests": 15,
+        "modelFailures": 0,
+        "modelFailovers": 0,
+        "toolCalls": 27,
+        "toolFailures": 0,
+        "toolNames": [
+          "apply_patch",
+          "find_files",
+          "list_directory",
+          "load_skill",
+          "manage_todos",
+          "read_file",
+          "run_command",
+          "run_project_check"
+        ],
+        "wirePrefixChanges": 0,
+        "wireToolSchemaChanges": 0,
+        "promptTokens": 301834,
+        "completionTokens": 10839,
+        "cacheHitTokens": 265088,
+        "cacheCreationTokens": 36701,
+        "firstTokenMs": 4865,
+        "approvalRequests": 0,
+        "turnAttempts": 0,
+        "usage": {
+          "promptTokens": 301834,
+          "completionTokens": 10839,
+          "totalTokens": 312673,
+          "cacheHitTokens": 265088,
+          "cacheMissTokens": 36746,
+          "cacheCreationTokens": 36701,
+          "uncachedInputTokens": 45,
+          "costUsd": 0
+        },
+        "falseCompletion": false
+      },
+      "verifications": [
+        {
+          "category": "behavior",
+          "passed": true,
+          "code": 0,
+          "timedOut": false,
+          "stdoutTail": ""
+        }
+      ]
+    }
+  ]
+}

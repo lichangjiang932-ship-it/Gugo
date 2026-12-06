@@ -34,16 +34,24 @@ sandbox for arbitrary scripts or trusted third-party processes.
   scoped cross-turn trusted file links (`trustedSessionFileIndex.js`), and post-write disk/Git verification
 - OpenAI-compatible, Anthropic, Gemini, and local model endpoints via Settings,
   hot-reloaded `~/.gugo/settings.yaml`, or the first-party [`magpie-plugin/`](magpie-plugin/README.md)
-- Resilient coding tools & OS-contained shell: 3-tool conversational floor (`1,381 B`) and
-  7-tool artifact-only floor (`-51.5%` PPT wire bytes, on-demand `search_tools` activation),
-  indentation-tolerant `edit_file` + atomic `edits[]`, 4-tier `apply_patch` with `@@` anchors
-  and `*** Move to:` rollback, `rewind_files` snapshots, `<5ms` post-write AST/JSON/YAML
-  diagnostics, deleted-scratch-aware post-mutation disk verification (zero false completions
-  & zero deleted-scratch false negatives), default-on `SHELL_SANDBOX_MODE=auto` OS
+- Resilient coding tools & OS-contained shell: 3-tool conversational floor (`958 B`),
+  14-tool coding floor (`7,881 B`, `-41.8%`), and 7-tool artifact-only floor (`-51.5%` PPT
+  wire bytes, on-demand `search_tools` activation), GPT-5/6 & `o1/o3/o4` fixed-temperature
+  compatibility, indentation-tolerant `edit_file` + atomic `edits[]`, 4-tier `apply_patch`
+  with `@@` anchors and `*** Move to:` rollback, `rewind_files` snapshots, `<5ms` post-write
+  AST/JSON/YAML diagnostics, deleted-scratch-aware post-mutation disk verification (zero false
+  completions & zero deleted-scratch false negatives), default-on `SHELL_SANDBOX_MODE=auto` OS
   containment (auto-selecting pinned Docker `--network=none` + `:ro` for read-only
   commands, macOS Apple Seatbelt `sandbox-exec`, Linux Bubblewrap `bwrap --unshare-net`,
   or Windows Job Object process/memory/UI containment), parallel read-only `bash_exec`,
   and ANSI-stripped head/tail stream previews with `tool-logs/` readback
+- Public benchmark adapters & unified telemetry: first-class adapters for
+  [Terminal-Bench 2.0 (Harbor) & 1.x (Tmux)](benchmarks/terminal-bench/README.md)
+  (`npm run bench:terminal`), [SWE-bench Verified & 100-instance stratified slice](benchmarks/swe-bench/README.md)
+  (`npm run bench:swebench`), and [OfficeBench multi-format OOXML evaluation](benchmarks/office-bench/README.md)
+  (`npm run bench:office`), with strict provenance separation from internal `evals/` and
+  unified reporting of resolve rate, false completions, tool failures, wire drift, KV cache
+  hit rate, and TTFT
 - Full 6/6 plugin runtime ecosystem & deep local-first VS Code extension: declarative zero-JS
   runtime activation/reload/rollback for `ppt-theme`, `prompt-template`, `asset-pack`,
   `agent-template`, and `skill-bundle` alongside sandboxed `transformer`, an HTTPS-only,
