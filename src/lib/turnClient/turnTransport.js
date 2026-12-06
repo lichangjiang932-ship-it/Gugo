@@ -266,6 +266,7 @@ export async function streamServerTurnEvents({
   signal,
   onEvent,
   onActivity,
+  onApprovalResolved,
   fetchImpl = fetch,
 }) {
   const query = new URLSearchParams({
@@ -281,35 +282,78 @@ export async function streamServerTurnEvents({
   const decoder = new TextDecoder()
   let buffer = ''
   let terminal = null
-  while (!terminal) {
-    const chunk = await reader.read()
-    buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done })
-    const frames = buffer.split(/\r?\n\r?\n/)
-    buffer = frames.pop() || ''
-    if (chunk.done && buffer.trim()) {
-      frames.push(buffer)
-      buffer = ''
-    }
-    for (const rawFrame of frames) {
-      const frame = parseSseFrame(rawFrame)
-      if (frame?.eventType === 'turn_activity') {
-        await onActivity?.(parseTurnActivity(JSON.parse(frame.data)))
-        continue
-      }
-      if (frame?.eventType === 'error') throw streamFailureError(frame.data)
-      if (frame?.eventType !== 'turn_event') continue
-      const event = parseTurnEventTransportPayload(JSON.parse(frame.data))
-      await onEvent?.(event)
-      if (TERMINAL_EVENTS.has(event.type)) terminal = event
-      else if (event.type === 'turn.interrupted') {
-        try { await reader.cancel() } catch { /* stream may already be closed */ }
-        throw streamInterruptedError(event)
-      }
-    }
-    if (chunk.done) break
+  let settled = false
+  let chain = Promise.resolve()
+  let resolveStream
+  let rejectStream
+  const done = new Promise((resolve, reject) => {
+    resolveStream = resolve
+    rejectStream = reject
+  })
+  const finish = (error, value) => {
+    if (settled) return
+    settled = true
+    try { reader.cancel()?.catch?.(() => {}) } catch { /* stream may already be closed */ }
+    if (error) rejectStream(error)
+    else resolveStream(value)
   }
-  if (!terminal) throw streamTruncatedError()
-  return terminal
+  const enqueue = (task) => {
+    chain = chain.then(async () => {
+      if (settled) return
+      await task()
+    }).catch((error) => finish(error))
+  }
+  const pump = async () => {
+    try {
+      while (!settled) {
+        const chunk = await reader.read()
+        if (settled) break
+        buffer += decoder.decode(chunk.value || new Uint8Array(), { stream: !chunk.done })
+        const frames = buffer.split(/\r?\n\r?\n/)
+        buffer = frames.pop() || ''
+        if (chunk.done && buffer.trim()) {
+          frames.push(buffer)
+          buffer = ''
+        }
+        for (const rawFrame of frames) {
+          const frame = parseSseFrame(rawFrame)
+          if (!frame) continue
+          if (frame.eventType === 'turn_activity') {
+            const activity = parseTurnActivity(JSON.parse(frame.data))
+            enqueue(() => onActivity?.(activity))
+            continue
+          }
+          if (frame.eventType === 'error') {
+            const streamError = streamFailureError(frame.data)
+            enqueue(() => { throw streamError })
+            continue
+          }
+          if (frame.eventType !== 'turn_event') continue
+          const event = parseTurnEventTransportPayload(JSON.parse(frame.data))
+          if (event.type === 'approval.resolved' && event.payload?.approvalId) {
+            onApprovalResolved?.(String(event.payload.approvalId).trim())
+          }
+          enqueue(async () => {
+            await onEvent?.(event)
+            if (TERMINAL_EVENTS.has(event.type)) {
+              terminal = event
+              finish(null, event)
+            } else if (event.type === 'turn.interrupted') {
+              finish(streamInterruptedError(event))
+            }
+          })
+        }
+        if (chunk.done) break
+      }
+      enqueue(() => {
+        if (!terminal) finish(streamTruncatedError())
+      })
+    } catch (error) {
+      enqueue(() => { throw error })
+    }
+  }
+  void pump()
+  return done
 }
 
 export function defaultWebSocketFactory(url, protocols) {
@@ -335,6 +379,7 @@ export function streamServerTurnEventsWebSocket({
   signal,
   onEvent,
   onActivity,
+  onApprovalResolved,
   webSocketFactory = defaultWebSocketFactory,
   connectTimeoutMs = DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS,
   subscribeTimeoutMs = DEFAULT_WEBSOCKET_SUBSCRIBE_TIMEOUT_MS,
@@ -468,6 +513,9 @@ export function streamServerTurnEventsWebSocket({
       } catch (error) {
         finishAfterPendingEvents(error)
         return
+      }
+      if (event.type === 'approval.resolved' && event.payload?.approvalId) {
+        onApprovalResolved?.(String(event.payload.approvalId).trim())
       }
       chain = chain.then(async () => {
         await onEvent?.(event)

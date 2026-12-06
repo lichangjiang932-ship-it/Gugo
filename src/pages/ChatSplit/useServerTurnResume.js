@@ -51,6 +51,7 @@ export default function useServerTurnResume({
   abortCtrlRef,
   clearToolApprovalForOwner,
   dispatch,
+  dismissResolvedApproval,
   requestServerToolApproval,
   resolveToolApprovalForOwner,
   resumingTurnIdsRef,
@@ -197,7 +198,8 @@ export default function useServerTurnResume({
         }
       },
       onActivity: turnActivityDispatcher.onActivity,
-      onEvent: async (event) => {
+      onApprovalResolved: (approvalId) => dismissResolvedApproval?.(approvalId),
+      onEvent: async (event, eventMeta) => {
         if (event?.type === 'turn.resumed') resumeAccepted = true
         const previousAssistantText = currentAssistantText
         currentAssistantText = reduceResumedAssistantText(currentAssistantText, event)
@@ -214,6 +216,7 @@ export default function useServerTurnResume({
           taskId,
           messageTarget,
           flushToolOutput: turnActivityDispatcher.flush,
+          approvalAlreadyResolved: eventMeta?.approvalAlreadyResolved === true,
           onApproval: (request) => requestServerToolApproval(request, owner),
           onArtifact: (artifact) => appendServerArtifact(artifact, serverArtifacts, dispatchMessage),
         })
@@ -464,5 +467,5 @@ export default function useServerTurnResume({
       if (abortCtrlRef.current === controller) abortCtrlRef.current = null
       setTimeout(() => dispatch({ type: 'REMOVE_TASK', payload: taskId }), 5000)
     })
-  }, [abortCtrlRef, clearToolApprovalForOwner, dispatch, failedTurnRetry, manualRecoveryResume, onFailedTurnRetryConsumed, onFailedTurnRetrySettled, onManualRecoveryConsumed, requestServerToolApproval, resolveToolApprovalForOwner, resumingTurnIdsRef, stateActiveSessionId, stateRef, stateResumeSignal, stateTurnRunActive, t])
+  }, [abortCtrlRef, clearToolApprovalForOwner, dismissResolvedApproval, dispatch, failedTurnRetry, manualRecoveryResume, onFailedTurnRetryConsumed, onFailedTurnRetrySettled, onManualRecoveryConsumed, requestServerToolApproval, resolveToolApprovalForOwner, resumingTurnIdsRef, stateActiveSessionId, stateRef, stateResumeSignal, stateTurnRunActive, t])
 }

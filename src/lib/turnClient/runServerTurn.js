@@ -51,6 +51,7 @@ export async function runServerTurn({
   onStarted,
   onEvent,
   onActivity,
+  onApprovalResolved,
   reconnectDelayMs = 500,
   reconnectMaxDelayMs = DEFAULT_RECONNECT_MAX_DELAY_MS,
   reconnectMaxAttempts = DEFAULT_RECONNECT_MAX_ATTEMPTS,
@@ -93,6 +94,14 @@ export async function runServerTurn({
     resolveCancellationStarted = resolve
   })
 
+  const resolvedApprovalIds = new Set()
+  const noteApprovalResolved = (approvalId) => {
+    const id = String(approvalId || '').trim()
+    if (!id) return
+    resolvedApprovalIds.add(id)
+    onApprovalResolved?.(id)
+  }
+
   const notifyConnectionState = async (state) => {
     await onConnectionState?.({ turnId: activeTurnId, ...state })
   }
@@ -109,7 +118,12 @@ export async function runServerTurn({
         actualSequence: event.sequence,
       })
     }
-    await onEvent?.(event)
+    if (event.type === 'approval.resolved' && event.payload?.approvalId) {
+      noteApprovalResolved(event.payload.approvalId)
+    }
+    const approvalAlreadyResolved = event.type === 'approval.required'
+      && resolvedApprovalIds.has(String(event.payload?.approvalId || '').trim())
+    await (approvalAlreadyResolved ? onEvent?.(event, { approvalAlreadyResolved: true }) : onEvent?.(event))
     after = event.sequence
     // Any newly acknowledged event proves that the previous wake made
     // progress. A later disconnect may therefore issue one fresh wake.
@@ -200,6 +214,11 @@ export async function runServerTurn({
         signal: requestSignal,
         fetchImpl,
       }))
+      for (const event of events) {
+        if (event.type === 'approval.resolved' && event.payload?.approvalId) {
+          noteApprovalResolved(event.payload.approvalId)
+        }
+      }
       for (const event of events) {
         if (await deliverEvent(event)) delivered += 1
         if (TERMINAL_EVENTS.has(event.type) && event.sequence <= after) terminal = event
@@ -511,6 +530,7 @@ export async function runServerTurn({
           after,
           deliverEvent,
           deliverActivity,
+          onApprovalResolved: noteApprovalResolved,
           getReconnectState: () => ({
             attempts: reconnectAttempts,
             cancelRequested,

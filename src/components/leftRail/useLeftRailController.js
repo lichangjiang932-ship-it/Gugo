@@ -27,7 +27,7 @@ export function localizeLoginError(error, t) {
   return t(LOGIN_ERROR_I18N_KEYS[String(error?.code || '')] || 'errors.unknown')
 }
 
-export default function useLeftRailController({ authMode, dispatch, location, navigate, t, toast }) {
+export default function useLeftRailController({ authMode, dispatch, isLoggedIn = false, location, navigate, t, toast }) {
   const [login, setLogin] = useState(EMPTY_LOGIN)
   const [openMenuId, setOpenMenuId] = useState(null)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
@@ -69,10 +69,11 @@ export default function useLeftRailController({ authMode, dispatch, location, na
     if (!getAuthToken()) { Promise.resolve().then(() => { if (alive) setPendingApprovals(0) }); return () => { alive = false } }
     const refresh = () => fetchPendingCount().then((count) => { if (alive) setPendingApprovals(count) }).catch(() => {})
     refresh()
+    window.addEventListener('gugo:approvals-changed', refresh)
     let close
     try { close = subscribeToApprovalEvents(refresh) } catch { /* SSE is optional. */ }
-    return () => { alive = false; try { close?.() } catch { /* noop */ } }
-  }, [location.pathname])
+    return () => { alive = false; window.removeEventListener('gugo:approvals-changed', refresh); try { close?.() } catch { /* noop */ } }
+  }, [isLoggedIn, location.pathname])
 
   const navigateItem = (item) => {
     closeSessionMenu()

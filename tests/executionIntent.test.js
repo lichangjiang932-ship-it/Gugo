@@ -364,3 +364,10 @@ test('negated mutations do not create execution intent while mixed work orders r
   }), true)
   assert.equal(hasFileTargetReference('修改 src/example.js，并给我一个代码片段。'), true)
 })
+
+test('branch creation and project-enhancement imperatives require execution unless negated', () => {
+  const projectPrompt = '"D:\\destok\\teaching\\星盘"阅读这个星盘项目，建立分支，补充完善该项目，要符合星盘具体相关知识，不要滥竽充数'
+  assert.equal(hasMutationExecutionIntent(projectPrompt), true)
+  assert.equal(shouldRequireExecution({ text: projectPrompt }), true)
+  assert.equal(shouldRequireExecution({ text: '不要建立分支，也不要补充修改任何文件，只分析现状。' }), false)
+})

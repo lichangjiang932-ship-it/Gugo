@@ -70,12 +70,14 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, ownerS
     // pending would keep the session registered as running forever.
     if (!mountedRef.current) return Promise.reject(approvalPresentationClosedError())
     let approvalPromise
+    let resolveApproval
     let rejectApproval
     const presentationOwner = createApprovalOwnerGuard()
     const targetScope = resolveTargetScope(owner)
     const canNotify = () => mountedRef.current && activeApprovalRef.current?.promise === approvalPromise
       && activeApprovalRef.current.noticeEnabled === true && isCurrentApprovalScope(targetScope)
     approvalPromise = new Promise((resolve, reject) => {
+      resolveApproval = resolve
       rejectApproval = reject
       dismissApprovalNotice()
       epochGuardRef.current.advance()
@@ -104,6 +106,7 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, ownerS
       id: request.id,
       scopeKey: targetScope,
       promise: approvalPromise,
+      resolve: resolveApproval,
       reject: rejectApproval,
       presentationOwner,
       noticeEnabled: true,
@@ -134,6 +137,21 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, ownerS
     resolveToolApproval(decision)
     return true
   }, [resolveToolApproval])
+
+  const dismissResolvedApproval = useCallback((approvalId) => {
+    const id = String(approvalId || '').trim()
+    if (!id) return false
+    const active = activeApprovalRef.current
+    if (!active || active.id !== id || !toolApprovalResolveRef.current) return false
+    active.noticeEnabled = false
+    epochGuardRef.current.advance()
+    toolApprovalResolveRef.current = null
+    activeApprovalRef.current = null
+    ownerGuardRef.current.clear()
+    setToolApproval(CLOSED_APPROVAL)
+    active.resolve?.()
+    return true
+  }, [])
 
   const clearToolApprovalForOwner = useCallback((owner) => {
     const active = activeApprovalRef.current
@@ -214,6 +232,7 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, ownerS
     approvalSettings,
     changeApprovalMode,
     clearToolApprovalForOwner,
+    dismissResolvedApproval,
     requestServerToolApproval,
     resolveToolApproval,
     resolveToolApprovalForOwner,

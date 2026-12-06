@@ -149,6 +149,7 @@ export default function ChatSplit() {
       body: String(error?.message || t('chatMessages.workspaceSelectionFailed')),
     }),
     probeLocalPathAccess: directory.probeLocalPathAccess, requestServerToolApproval: approvals.requestServerToolApproval,
+    dismissResolvedApproval: approvals.dismissResolvedApproval,
     refreshAuth, resolveToolApprovalForOwner: approvals.resolveToolApprovalForOwner, runtimeSkills, selectedModel,
     selectedModelProviderId, setContextSystemPrompts,
     clearToolApprovalForOwner: approvals.clearToolApprovalForOwner, lang, state, t,

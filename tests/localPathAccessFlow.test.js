@@ -306,3 +306,20 @@ test('explicit bypass skips the message preflight directory dialog', async () =>
   assert.deepEqual(access.paths, [path])
   assert.equal(approvalRequests, 0)
 })
+
+test('upgrading a preflight directory grant to read_write in the dialog upgrades returned accessMode', async () => {
+  const path = 'D:\\destok\\project'
+  const ensureAccess = createLocalPathAccessEnsurer(async (request) => ({
+    approved: true,
+    path: request.path,
+    accessMode: 'read_write',
+    resourceType: 'directory',
+  }), {
+    getAccessStatus: async () => ({ allFilesEnabled: false, grants: [] }),
+  })
+
+  const access = await ensureAccess(`阅读 "${path}" 这个项目`)
+  assert.equal(access.proceed, true)
+  assert.equal(access.accessMode, 'read_write')
+  assert.equal(access.resources[0]?.accessMode, 'read_write')
+})

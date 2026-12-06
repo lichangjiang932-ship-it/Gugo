@@ -173,6 +173,7 @@ export default function useChatTurnRecovery({
   useServerTurnResume({
     abortCtrlRef,
     dispatch,
+    dismissResolvedApproval: approvals.dismissResolvedApproval,
     requestServerToolApproval: approvals.requestServerToolApproval,
     resolveToolApprovalForOwner: approvals.resolveToolApprovalForOwner,
     resumingTurnIdsRef,

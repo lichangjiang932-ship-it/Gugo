@@ -153,6 +153,7 @@ export async function dispatchTurnEvent(sourceEvent, {
   onArtifact,
   messageTarget,
   flushToolOutput,
+  approvalAlreadyResolved = false,
 } = {}) {
   const event = projectTurnEventForClient(sourceEvent)
   const payload = event.payload || {}
@@ -390,15 +391,17 @@ export async function dispatchTurnEvent(sourceEvent, {
     }
     cursorCommitted = true
   } else if (event.type === 'approval.required') {
-    dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel: 'Waiting for approval' } } })
-    await onApproval?.({
-      id: payload.approvalId,
-      name: payload.toolName,
-      args: payload.args || {},
-      risk: payload.risk,
-      metadataSource: payload.metadataSource === 'declared' ? 'declared' : 'fallback',
-      reason: payload.reason,
-    })
+    if (!approvalAlreadyResolved) {
+      dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel: 'Waiting for approval' } } })
+      await onApproval?.({
+        id: payload.approvalId,
+        name: payload.toolName,
+        args: payload.args || {},
+        risk: payload.risk,
+        metadataSource: payload.metadataSource === 'declared' ? 'declared' : 'fallback',
+        reason: payload.reason,
+      })
+    }
   } else if (event.type === 'approval.resolved') {
     dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel: 'Approval resolved, continuing' } } })
   } else if (event.type === 'turn.paused') {

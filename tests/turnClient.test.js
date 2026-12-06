@@ -3591,3 +3591,139 @@ test('fetchServerSessionSnapshot retries from offset zero when page revisions di
   assert.equal(snapshot.revision, 11)
   assert.deepEqual(snapshot.messages.map((message) => message.id), ['new-1', 'new-2'])
 })
+
+
+test('runServerTurn skips already-resolved replayed approvals over SSE', async () => {
+  const turnId = 'turn-approval-replay-sse'
+  const mkEvent = (sequence, type, payload = {}) => createTurnEvent({
+    id: `${turnId}-${sequence}`,
+    sessionId: 's-approval',
+    turnId,
+    sequence,
+    type,
+    payload,
+    createdAt: sequence + 1,
+  })
+  const replayEvents = [
+    mkEvent(0, 'turn.started', {}),
+    mkEvent(1, 'approval.required', { approvalId: 'appr-old', toolName: 'bash_exec', args: { command: 'git status' } }),
+    mkEvent(2, 'approval.resolved', { approvalId: 'appr-old', proceed: true, edited: false }),
+    mkEvent(3, 'approval.required', { approvalId: 'appr-live', toolName: 'bash_exec', args: { command: 'npm test' } }),
+    mkEvent(4, 'approval.resolved', { approvalId: 'appr-live', proceed: true, edited: false }),
+    mkEvent(5, 'turn.completed', { text: 'done' }),
+  ]
+
+  const resolvedNotices = []
+  const waiters = new Map()
+  const run = await runServerTurn({
+    sessionId: 's-approval',
+    turnId,
+    resume: true,
+    afterSequence: -1,
+    webSocketFactory: () => null,
+    fetchImpl: async (url) => {
+      const target = String(url)
+      if (target.includes('/resume')) return response({ turn: { sessionId: 's-approval', turnId, status: 'running' } }, 202)
+      if (target.includes('/api/turns/stream')) return sseResponse(replayEvents)
+      return response({ events: replayEvents })
+    },
+    onApprovalResolved: (id) => {
+      resolvedNotices.push(id)
+      const resolve = waiters.get(id)
+      if (resolve) {
+        waiters.delete(id)
+        resolve()
+      }
+    },
+    onEvent: async (event, meta) => {
+      await dispatchTurnEvent(event, {
+        taskId: 't-1',
+        approvalAlreadyResolved: meta?.approvalAlreadyResolved === true,
+        onApproval: (req) => new Promise((resolve) => {
+          waiters.set(req.id, resolve)
+        }),
+      })
+    },
+  })
+
+  assert.equal(run.terminal.type, 'turn.completed')
+  assert.equal(waiters.size, 0)
+  assert.ok(resolvedNotices.includes('appr-old'))
+  assert.ok(resolvedNotices.includes('appr-live'))
+})
+
+test('runServerTurn over WebSocket wakes a waiting approval when out-of-band approval.resolved arrives', async () => {
+  await withWebSocketAuth(async () => {
+    const turnId = 'turn-ws-oob-approval'
+    const socket = new FakeWebSocket()
+    let activeApproval = null
+    const presented = []
+    const runPromise = runServerTurn({
+      sessionId: 's-ws',
+      turnId,
+      resume: true,
+      afterSequence: -1,
+      webSocketFactory: () => socket,
+      fetchImpl: async (url) => {
+        if (String(url).includes('/resume')) return response({ turn: { sessionId: 's-ws', turnId, status: 'running' } }, 202)
+        return response({ events: [] })
+      },
+      onApprovalResolved: (id) => {
+        if (activeApproval?.id === id) {
+          const resolve = activeApproval.resolve
+          activeApproval = null
+          resolve()
+        }
+      },
+      onEvent: async (event, meta) => {
+        await dispatchTurnEvent(event, {
+          taskId: 't-ws',
+          approvalAlreadyResolved: meta?.approvalAlreadyResolved === true,
+          onApproval: (req) => new Promise((resolve) => {
+            presented.push(req.id)
+            activeApproval = { id: req.id, resolve }
+          }),
+        })
+      },
+    })
+
+    await new Promise((r) => setTimeout(r, 15))
+    socket.emit('open')
+    socket.emit('message', { data: JSON.stringify({ type: 'subscribed.turn', sessionId: 's-ws', turnId }) })
+    socket.emit('message', {
+      data: JSON.stringify({
+        type: 'turn.event',
+        event: createTurnEvent({
+          id: `${turnId}-0`, sessionId: 's-ws', turnId, sequence: 0, type: 'approval.required',
+          payload: { approvalId: 'appr-oob', toolName: 'bash_exec', args: { command: 'echo ok' } }, createdAt: 1,
+        }),
+      }),
+    })
+    await new Promise((r) => setTimeout(r, 15))
+    assert.deepEqual(presented, ['appr-oob'])
+    assert.ok(activeApproval, 'approval handler must be awaiting user decision')
+
+    socket.emit('message', {
+      data: JSON.stringify({
+        type: 'turn.event',
+        event: createTurnEvent({
+          id: `${turnId}-1`, sessionId: 's-ws', turnId, sequence: 1, type: 'approval.resolved',
+          payload: { approvalId: 'appr-oob', proceed: true, edited: false }, createdAt: 2,
+        }),
+      }),
+    })
+    socket.emit('message', {
+      data: JSON.stringify({
+        type: 'turn.event',
+        event: createTurnEvent({
+          id: `${turnId}-2`, sessionId: 's-ws', turnId, sequence: 2, type: 'turn.completed',
+          payload: { text: 'all done' }, createdAt: 3,
+        }),
+      }),
+    })
+
+    const result = await runPromise
+    assert.equal(result.terminal.type, 'turn.completed')
+    assert.equal(activeApproval, null)
+  })
+})

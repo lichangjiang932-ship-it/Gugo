@@ -136,3 +136,36 @@ test('approval requested by a turn started from a draft remains visible after NE
   await act(async () => { latest.resolveToolApproval({ approved: true }) })
   await act(async () => { reply(response({ ok: true, approval: { id: request.id, status: 'approved', sessionId: 'session-new-1' } })); await pending })
 })
+
+test('dismissResolvedApproval closes an out-of-band resolved approval without posting /decide and ignores in-flight clicks', async context => {
+  const f = await setup(context)
+  let pending
+  await act(async () => { pending = f.latest().requestServerToolApproval(request, owner) })
+  assert.ok(document.querySelector('[data-testid=tool-approval-card]'))
+
+  let resolved = false
+  pending.then(() => { resolved = true })
+  await act(async () => {
+    assert.equal(f.latest().dismissResolvedApproval('wrong-id'), false)
+    assert.equal(f.latest().dismissResolvedApproval(request.id), true)
+    await pending
+  })
+  assert.equal(resolved, true)
+  assert.equal(document.querySelector('[data-testid=tool-approval-card]'), null)
+  assert.equal(f.posts.length, 0)
+
+  // If the user already clicked Approve and the POST is in-flight, dismissResolvedApproval must not disrupt it.
+  let inFlight
+  await act(async () => {
+    inFlight = f.latest().requestServerToolApproval(request, owner)
+    f.latest().resolveToolApproval({ approved: true })
+  })
+  await act(async () => {
+    assert.equal(f.latest().dismissResolvedApproval(request.id), false)
+  })
+  await act(async () => {
+    f.reply({ ok: true, approval: { id: request.id, status: 'approved', sessionId: owner.sessionId } })
+    await inFlight
+  })
+  assert.equal(f.posts.length, 1)
+})

@@ -84,7 +84,11 @@ export async function decideApproval(id, decision, args = null, { fetchImpl = fe
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(payload),
   })
-  return parse(res)
+  const data = await parse(res)
+  if (typeof window !== 'undefined' && typeof CustomEvent === 'function') {
+    try { window.dispatchEvent(new CustomEvent('gugo:approvals-changed', { detail: { id, decision } })) } catch { /* noop */ }
+  }
+  return data
 }
 
 export const PERMISSION_MODES = ['normal', 'acceptEdits', 'plan', 'bypass']

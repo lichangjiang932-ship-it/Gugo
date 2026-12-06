@@ -15,6 +15,7 @@ export async function streamServerTurnRealtimeAttempt({
   after,
   deliverEvent,
   deliverActivity,
+  onApprovalResolved,
   getReconnectState,
   resetReconnectState,
   notifyConnectionState,
@@ -44,6 +45,7 @@ export async function streamServerTurnRealtimeAttempt({
       }
     },
     onActivity: deliverActivity,
+    onApprovalResolved,
   }
   let terminal = null
   if (shouldAttemptWebSocket) {

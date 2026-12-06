@@ -1012,3 +1012,19 @@ test('reporting clauses like "without claiming any change succeeded" do not trig
   })
   assert.equal(readOnlyDecision?.explicitReadOnly, true)
 })
+
+test('git branch creation prompts expose read-only git inspection and git_write in initial tools', async () => {
+  const { SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
+  const prompt = '"D:\\destok\\teaching\\星盘"阅读这个星盘项目，建立分支，补充完善该项目'
+  let decision = null
+  const selected = selectChatToolSpecs({
+    prompt,
+    userPrompt: prompt,
+    specs: SERVER_TOOL_SPECS,
+    onDecision: (value) => { decision = value },
+  }).map((item) => item.function?.name)
+  assert.equal(decision?.capabilityMode, 'execute')
+  for (const name of ['git_status', 'git_log', 'git_write', 'write_file', 'edit_file']) {
+    assert.ok(selected.includes(name), `expected ${name} in selected tools`)
+  }
+})

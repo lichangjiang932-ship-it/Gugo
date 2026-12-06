@@ -161,20 +161,23 @@ export function createLocalPathAccessEnsurer(requestDirectoryApproval, {
       // A successful grant below remains authoritative when lookup is unavailable.
     }
 
+    let accessMode = request.accessMode
     for (const path of request.paths) {
-      if (isLocalPathAuthorized(path, status, request.accessMode)) continue
+      if (isLocalPathAuthorized(path, status, accessMode)) continue
       const decision = await requestDirectoryApproval({
         path,
         suggestGrantPath: path,
-        requiredAccessMode: request.accessMode,
+        requiredAccessMode: accessMode,
         source: 'message_preflight',
       })
-      if (!decision?.approved) return { proceed: false, ...request }
+      if (!decision?.approved) return { proceed: false, ...request, accessMode }
+      const grantedMode = decision.accessMode || accessMode
+      if (grantedMode === 'read_write') accessMode = 'read_write'
       status = {
         ...(status || {}),
         grants: [...(status?.grants || []), {
           path: decision.path || path,
-          accessMode: decision.accessMode || request.accessMode,
+          accessMode: grantedMode,
           resourceType: decision.resourceType || 'directory',
           available: true,
         }],
@@ -183,6 +186,7 @@ export function createLocalPathAccessEnsurer(requestDirectoryApproval, {
     return {
       proceed: true,
       ...request,
+      accessMode,
       resources: resolveLocalPathResources(request.paths, status || {}),
     }
   }

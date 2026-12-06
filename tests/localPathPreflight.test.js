@@ -301,3 +301,18 @@ test('combined local probe failure omits nested unverified content', () => {
   assert.doesNotMatch(instruction, new RegExp(nestedMarker))
   assert.doesNotMatch(instruction, /VERIFIED LOCAL FILESYSTEM ACCESS/)
 })
+
+test('preflight detects project-enhancement and git-branch write verbs without breaking read-only prompts', () => {
+  assert.deepEqual(
+    buildLocalPathPreflight('"D:\\destok\\teaching\\星盘"阅读这个星盘项目，建立分支，补充完善该项目，要符合星盘具体相关知识'),
+    { paths: ['D:\\destok\\teaching\\星盘'], accessMode: 'read_write' },
+  )
+  assert.deepEqual(
+    buildLocalPathPreflight('Read D:\\demo\\repo and refactor the parser to fix edge cases'),
+    { paths: ['D:\\demo\\repo'], accessMode: 'read_write' },
+  )
+  assert.deepEqual(
+    buildLocalPathPreflight('阅读 "D:\\destok\\teaching\\星盘" 这个项目并总结架构'),
+    { paths: ['D:\\destok\\teaching\\星盘'], accessMode: 'read_only' },
+  )
+})

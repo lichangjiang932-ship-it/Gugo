@@ -43,7 +43,7 @@ export default function LeftRail() {
   const deleteBusy = deleteOperation?.pending === true
   const deleteError = deleteOperation?.failure
     ? t(sessionMutationFailureKey(deleteOperation.failure, state.authMode)) : ''
-  const controller = useLeftRailController({ authMode: state.authMode, dispatch, location, navigate, t, toast })
+  const controller = useLeftRailController({ authMode: state.authMode, dispatch, isLoggedIn: state.isLoggedIn, location, navigate, t, toast })
   const { closeSessionMenu, setAccountMenuOpen } = controller
   const closeRailMenus = useCallback(() => {
     closeSessionMenu()

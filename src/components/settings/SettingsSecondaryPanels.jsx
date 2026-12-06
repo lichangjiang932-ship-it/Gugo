@@ -159,6 +159,8 @@ export function SettingsPetPanel({ compact = false, t }) {
 
   const selectImage = (event) => {
     const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
     const error = validateDesktopPetImage(file)
     if (error) {
       setMessage(t(`settings.petImageError.${error}`))

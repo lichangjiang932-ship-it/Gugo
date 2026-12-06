@@ -165,6 +165,7 @@ export async function runServerChatTurn({
   onTurnAccepted,
   probeLocalPathAccess,
   requestServerToolApproval,
+  dismissResolvedApproval,
   resolveToolApprovalForOwner,
   sessionId,
   setContextSystemPrompts,
@@ -234,7 +235,7 @@ export async function runServerChatTurn({
       },
     })
   }
-  const handleTurnEvent = async (event) => {
+  const handleTurnEvent = async (event, eventMeta = null) => {
     if (event.type === 'turn.attempt' && event.payload?.resetStreaming) {
       currentAssistantText = String(event.payload?.assistantText || '')
     }
@@ -246,6 +247,7 @@ export async function runServerChatTurn({
       taskId,
       messageTarget,
       flushToolOutput: turnActivityDispatcher.flush,
+      approvalAlreadyResolved: eventMeta?.approvalAlreadyResolved === true,
       onApproval: (request) => requestServerToolApproval(request, owner),
       onArtifact: (artifact) => appendServerArtifact(artifact, serverArtifacts, dispatchMessage),
     })
@@ -300,7 +302,7 @@ export async function runServerChatTurn({
           serverLastSequence: -1,
         })
         for (const activity of pendingTurnActivities.splice(0)) turnActivityDispatcher.onActivity(activity)
-        for (const event of pendingTurnEvents.splice(0)) await handleTurnEvent(event)
+        for (const pending of pendingTurnEvents.splice(0)) await handleTurnEvent(pending.event, pending.meta)
       },
       onConnectionState: ({ status, attempt, maxAttempts }) => {
         if (!uiCommitted) return
@@ -319,9 +321,10 @@ export async function runServerChatTurn({
         if (!uiCommitted) pendingTurnActivities.push(activity)
         else turnActivityDispatcher.onActivity(activity)
       },
-      onEvent: async (event) => {
-        if (!uiCommitted) pendingTurnEvents.push(event)
-        else await handleTurnEvent(event)
+      onApprovalResolved: (approvalId) => dismissResolvedApproval?.(approvalId),
+      onEvent: async (event, eventMeta) => {
+        if (!uiCommitted) pendingTurnEvents.push({ event, meta: eventMeta })
+        else await handleTurnEvent(event, eventMeta)
       },
     })
     turnActivityDispatcher.flush()
