@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import net from 'node:net'
 import path from 'node:path'
 import { validateRuntimeStoragePath } from '../server/utils/runtimeStoragePath.js'
 import {
@@ -89,6 +90,62 @@ export function resolveDesktopPort(value) {
   return Number.isInteger(port) && port >= 1024 && port <= 65_535
     ? port
     : DEFAULT_DESKTOP_PORT
+}
+
+function hasLoopbackListener(port, host = '127.0.0.1', timeoutMs = 150) {
+  return new Promise((resolve) => {
+    let settled = false
+    const socket = net.createConnection({ host, port })
+    const finish = (occupied) => {
+      if (settled) return
+      settled = true
+      socket.destroy()
+      resolve(occupied)
+    }
+    socket.setTimeout(timeoutMs)
+    socket.once('connect', () => finish(true))
+    socket.once('timeout', () => finish(false))
+    socket.once('error', () => finish(false))
+  })
+}
+
+function canBindExclusivePort(port, host = '127.0.0.1') {
+  return new Promise((resolve) => {
+    const server = net.createServer()
+    server.unref()
+    server.once('error', () => resolve(null))
+    server.listen({ host, port, exclusive: true }, () => {
+      const address = server.address()
+      const boundPort = typeof address === 'object' && address ? address.port : null
+      server.close(() => resolve(boundPort))
+    })
+  })
+}
+
+export async function isLoopbackPortAvailable(port, host = '127.0.0.1') {
+  if (await hasLoopbackListener(port, host)) return false
+  return (await canBindExclusivePort(port, host)) === port
+}
+
+export async function resolveAvailableDesktopPort(value, {
+  host = '127.0.0.1',
+  maxFallbackOffsets = 32,
+  probePort = isLoopbackPortAvailable,
+  allocateEphemeralPort = () => canBindExclusivePort(0, host),
+} = {}) {
+  const preferred = resolveDesktopPort(value)
+  const raw = value === undefined || value === null ? '' : String(value).trim()
+  const explicitPort = raw !== '' && Number(raw) === preferred
+  if (explicitPort) return preferred
+
+  const limit = Math.max(0, Number(maxFallbackOffsets) || 0)
+  for (let offset = 0; offset <= limit; offset += 1) {
+    const candidate = preferred + offset
+    if (candidate > 65_535) break
+    if (await probePort(candidate, host)) return candidate
+  }
+  const ephemeral = await allocateEphemeralPort()
+  return Number.isInteger(ephemeral) && ephemeral >= 1024 ? ephemeral : preferred
 }
 
 export function resolveDesktopDataPaths(userData, { env = {}, cwd = process.cwd() } = {}) {

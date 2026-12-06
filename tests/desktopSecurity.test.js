@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import net from 'node:net'
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
@@ -13,7 +14,9 @@ import {
 import {
   DEFAULT_DESKTOP_PORT,
   ensureDesktopRuntimeConfigFile,
+  isLoopbackPortAvailable,
   probeDesktopRuntimeMode,
+  resolveAvailableDesktopPort,
   resolveDesktopDataPaths,
   resolveDesktopPluginRoots,
   resolveDesktopPort,
@@ -68,6 +71,32 @@ test('desktop runtime keeps a stable valid port and isolated data paths', () => 
     database: path.resolve('C:/Users/test/AppData/Roaming/Gugo/server-data/app.db'),
     artifacts: path.resolve('C:/Users/test/AppData/Roaming/Gugo/server-data/artifacts'),
   })
+})
+
+test('desktop port selection falls back when the default port is occupied while honoring explicit overrides', async () => {
+  assert.equal(await resolveAvailableDesktopPort('6200', { probePort: async () => false }), 6200)
+  assert.equal(
+    await resolveAvailableDesktopPort(undefined, { probePort: async (port) => port === DEFAULT_DESKTOP_PORT + 2 }),
+    DEFAULT_DESKTOP_PORT + 2,
+  )
+  assert.equal(
+    await resolveAvailableDesktopPort(undefined, {
+      maxFallbackOffsets: 2,
+      probePort: async () => false,
+      allocateEphemeralPort: async () => 54321,
+    }),
+    54321,
+  )
+
+  const blocker = net.createServer()
+  await new Promise((resolve) => blocker.listen({ host: '127.0.0.1', port: 0, exclusive: true }, resolve))
+  const occupiedPort = blocker.address().port
+  try {
+    assert.equal(await isLoopbackPortAvailable(occupiedPort, '127.0.0.1'), false)
+  } finally {
+    await new Promise((resolve) => blocker.close(resolve))
+  }
+  assert.equal(await isLoopbackPortAvailable(occupiedPort, '127.0.0.1'), true)
 })
 
 test('desktop runtime config is a fixed regular file inside application data', () => {

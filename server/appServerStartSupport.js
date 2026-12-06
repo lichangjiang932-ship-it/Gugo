@@ -40,7 +40,7 @@ export function createAppServerListeningReady({
       reject(error)
     }
     server.once('error', onError)
-    server.listen(port, host, () => {
+    server.listen({ port, host, exclusive: true }, () => {
       server.off('error', onError)
       if (settled) return
       try {

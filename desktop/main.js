@@ -12,9 +12,9 @@ import {
 import {
   ensureDesktopRuntimeConfigFile,
   probeDesktopRuntimeMode,
+  resolveAvailableDesktopPort,
   resolveDesktopDataPaths,
   resolveDesktopPluginRoots,
-  resolveDesktopPort,
   waitForDesktopRuntimeFiles,
 } from './runtime.js'
 import {
@@ -103,12 +103,12 @@ function sendUpdateStatus(status, details = {}) {
   mainWindow.webContents.send('desktop:update-status', { status, ...details })
 }
 
-function configureDesktopRuntime() {
+async function configureDesktopRuntime() {
   const paths = resolveDesktopDataPaths(app.getPath('userData'), {
     env: process.env,
     cwd: app.getAppPath(),
   })
-  const port = resolveDesktopPort(process.env.GUGO_DESKTOP_PORT)
+  const port = await resolveAvailableDesktopPort(process.env.GUGO_DESKTOP_PORT)
   const pluginRoots = resolveDesktopPluginRoots({
     configured: process.env.CODEX_PLUGIN_ROOTS,
     appPath: app.getAppPath(),
@@ -183,7 +183,7 @@ async function startInProcessBundledServer(origin, startupCause) {
 }
 
 async function startBundledServer() {
-  const port = configureDesktopRuntime()
+  const port = await configureDesktopRuntime()
   const origin = `http://127.0.0.1:${port}`
   const appPath = app.getAppPath()
   const entry = path.join(appPath, 'server', 'start.js')
