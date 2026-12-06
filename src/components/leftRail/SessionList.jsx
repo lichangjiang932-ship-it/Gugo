@@ -381,7 +381,7 @@ export default function SessionList({
           className="left-rail-action"
           data-new-project-chat={project.path}
         >
-          <NewChatGlyph className="h-[15px] w-[15px]" />
+          <NewChatGlyph variant="inline" className="h-[15px] w-[15px]" />
         </button>
       </div>
       <div id={regionId} hidden={isCollapsed} className="left-rail-project-sessions" data-project-sessions={project.path}>
@@ -412,7 +412,7 @@ export default function SessionList({
           <Search className="h-3.5 w-3.5" />
         </button>}
         <button type="button" onClick={() => { onMenuClose(); onNewRecent?.() }} title={t('nav.newChat')} aria-label={t('nav.newChat')} className="left-rail-action" data-new-recent-chat>
-          <NewChatGlyph className="h-[15px] w-[15px]" />
+          <NewChatGlyph variant="inline" className="h-[15px] w-[15px]" />
         </button>
       </div>
       {orderedSessions.length

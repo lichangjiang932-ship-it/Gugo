@@ -61,6 +61,20 @@ const BUILTIN_COMMANDS = [
     handler: ({ navigate }) => navigate?.('/history'),
   },
   {
+    id: 'theme',
+    name: 'theme',
+    description: 'Cycle light, white, dark, or system theme',
+    descriptionKey: 'slash.commands.theme.description',
+    kind: 'builtin',
+    args: [],
+    handler: ({ dispatch, state }) => {
+      const order = ['light', 'white', 'dark', 'system']
+      const index = order.indexOf(state?.theme)
+      const next = order[(index + 1) % order.length]
+      dispatch({ type: 'SET_THEME', payload: next })
+    },
+  },
+  {
     id: 'help',
     name: 'help',
     description: 'Insert a short help prompt into the composer',

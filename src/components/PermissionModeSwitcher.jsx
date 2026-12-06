@@ -72,9 +72,9 @@ export default function PermissionModeSwitcher({ mode = 'normal', onChange, disa
         title={t(`approvals.mode.${current.id}Hint`)}
         className={`h-7 px-2 rounded-control border border-transparent bg-ink/[0.04] hover:bg-ink/[0.075] transition-colors flex items-center gap-1.5 text-xs disabled:opacity-50 ${current.tone}`}
       >
-        <Icon className="w-3.5 h-3.5" />
+        <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
         <span>{t(`approvals.mode.${current.id}`)}</span>
-        <ChevronUp className={`w-3 h-3 transition-transform ${open ? '' : 'rotate-180'}`} />
+        <ChevronUp className={`w-3 h-3 transition-transform ${open ? '' : 'rotate-180'}`} strokeWidth={1.75} />
       </button>
 
       {open && (

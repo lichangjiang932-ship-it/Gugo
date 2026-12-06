@@ -1,4 +1,4 @@
-import { ArrowUp, Pause, Plus, Square } from 'lucide-react'
+import { ArrowUp, Paperclip, Pause, Square } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef } from 'react'
 import PopoverPortal from '../../../components/ui/PopoverPortal.jsx'
 import { isCompositionEvent } from '../../../lib/compositionEvent.js'
@@ -135,7 +135,7 @@ export default function ComposerActions({
   }, [closeContext, contextPanelOpen])
 
   return (
-    <div data-testid="chat-composer-actions" className="mt-2.5 flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+    <div data-testid="chat-composer-actions" className="mt-2.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <div className="flex shrink-0 items-center gap-1.5">
         <input
           type="file"
@@ -146,11 +146,11 @@ export default function ComposerActions({
           onChange={onFileChange}
         />
         <button type="button" onClick={() => fileInputRef.current?.click()} title={t('chatComposer.attachment')} aria-label={t('chatComposer.attachment')} className="chat-composer-action-button inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-fade transition-colors hover:bg-ink/[0.045] hover:text-ink">
-          <Plus className="h-4 w-4" />
+          <Paperclip className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         </button>
         <PermissionModeSwitcher mode={approvalMode} onChange={onApprovalModeChange} disabled={isGenerating} />
       </div>
-      <div className="ml-auto flex min-w-0 max-w-full items-end gap-1.5">
+      <div className="ml-auto flex min-w-0 max-w-full items-center gap-1.5">
         <ModelPicker
           open={modelPickerOpen}
           modelOptions={modelOptions}
@@ -223,7 +223,7 @@ export default function ComposerActions({
         >
           {primaryActionPausesTurn
             ? <Pause className="h-3.5 w-3.5" />
-            : <ArrowUp className="h-4 w-4" strokeWidth={2.4} />}
+            : <ArrowUp className="h-4 w-4" strokeWidth={2.1} />}
         </button>
       </div>
     </div>

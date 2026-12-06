@@ -124,8 +124,15 @@ export default function ChatMessages({
         </div>
       </ScrollFadeContainer>
         {showJumpToLatest && messages.length > 0 && (
-          <button data-testid="chat-jump-latest" onClick={scrollToBottom} className="chat-chrome-button absolute bottom-4 left-1/2 z-10 inline-flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-pill border border-ink/15 bg-surface/95 px-3 text-xs text-ink-soft shadow-[0_6px_20px_rgb(var(--color-shadow-rgb)/0.12)] backdrop-blur-sm hover:border-ink/30 hover:text-ink" title={t('chatMessages.backToBottom')} aria-label={t('chatMessages.backToBottom')}>
-            <ChevronDown className="h-3.5 w-3.5" />{t('chatMessages.backToBottom')}
+          <button
+            type="button"
+            data-testid="chat-jump-latest"
+            onClick={scrollToBottom}
+            className="chat-chrome-button absolute bottom-2.5 left-1/2 z-10 inline-flex h-8 -translate-x-1/2 items-center gap-1.5 rounded-pill border border-ink/15 bg-paper px-3 text-xs font-medium text-ink-soft shadow-[0_6px_20px_rgb(var(--color-shadow-rgb)/0.14),0_1px_3px_rgb(var(--color-shadow-rgb)/0.08)] hover:border-ink/25 hover:bg-surface hover:text-ink"
+            title={t('chatMessages.backToBottom')}
+            aria-label={t('chatMessages.backToBottom')}
+          >
+            <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.85} aria-hidden="true" />{t('chatMessages.backToBottom')}
           </button>
         )}
       <ChatMiniTimeline

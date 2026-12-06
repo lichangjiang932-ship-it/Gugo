@@ -189,14 +189,14 @@ export default function WorkspaceProjectPicker({
           else setPickerOpen(true)
         }}
         disabled={workspaceBusy}
-        className="group inline-flex h-7 max-w-[220px] items-center gap-1.5 rounded-pill bg-ink/[0.045] px-2 text-left text-xs text-ink-soft transition-colors hover:bg-ink/[0.075] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/25 disabled:opacity-50"
+        className="group inline-flex h-7 max-w-[220px] items-center gap-1.5 rounded-pill border border-ink/[0.09] bg-surface px-2.5 text-left text-xs text-ink-soft shadow-[0_1px_2px_rgb(var(--color-shadow-rgb)/0.04)] transition-colors hover:border-ink/20 hover:bg-paper-2/60 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/25 disabled:opacity-50"
         title={selectedWorkspacePath || t('chatMessages.workspaceDefaultHint')}
         aria-expanded={pickerOpen}
         aria-haspopup="dialog"
         aria-controls="workspace-project-popover"
         data-testid="workspace-project-trigger"
       >
-        {workspaceBusy ? <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <Folder className="h-3.5 w-3.5 shrink-0" />}
+        {workspaceBusy ? <LoaderCircle className="h-3.5 w-3.5 shrink-0 animate-spin" /> : <Folder className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />}
         <span className="min-w-0 truncate">{selectedName || t('chatMessages.workspaceSelectProject')}</span>
         <ChevronDown className={`h-3 w-3 shrink-0 text-ink-fade transition-transform ${pickerOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>

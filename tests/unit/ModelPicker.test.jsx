@@ -235,3 +235,26 @@ test('Escape and outside pointer close the picker and restore trigger focus', as
     dom.window.close()
   }
 })
+
+test('loading readiness renders neutral muted styling instead of error red', async () => {
+  const dom = installDom()
+  const rootElement = document.getElementById('root')
+  const root = createRoot(rootElement)
+  try {
+    await act(async () => root.render(React.createElement(ModelPicker, {
+      open: false,
+      modelOptions: [],
+      modelReadiness: { kind: 'loading', canSend: false },
+      selectedModel: '',
+      onClose: () => {},
+      onSelect: () => {},
+      onManage: () => {},
+    })))
+    const trigger = rootElement.querySelector('[data-testid="model-picker-trigger"]')
+    assert.ok(trigger.classList.contains('text-ink-fade'))
+    assert.equal(trigger.classList.contains('text-danger'), false)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})

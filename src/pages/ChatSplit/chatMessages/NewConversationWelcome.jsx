@@ -1,4 +1,5 @@
-import { AlertTriangle, BarChart3, Bug, FileText, FolderOpen, Globe2, GitPullRequest, Map, Presentation, Sparkles } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, BarChart3, Bug, FileText, FolderOpen, Globe2, GitPullRequest, Map, Presentation, Sparkles } from 'lucide-react'
+import BrandMark from '../../../components/BrandMark.jsx'
 import { useT } from '../../../i18n/I18nProvider.jsx'
 import { projectHue } from '../../../lib/projectGlyph.js'
 
@@ -129,13 +130,16 @@ export default function NewConversationWelcome({
                 })
               }
             }}
-            className="group flex min-w-0 items-start gap-3 rounded-card border border-ink/10 bg-surface px-3.5 py-3 text-left transition-all hover:-translate-y-px hover:border-ink/20 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+            className="group flex min-w-0 items-start gap-3 rounded-card border border-ink/[0.09] bg-surface px-3.5 py-3 text-left transition-all hover:-translate-y-px hover:border-ink/20 hover:shadow-[0_4px_14px_rgb(var(--color-shadow-rgb)/0.06)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
           >
             <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${TONE[tone]}`} aria-hidden="true">
-              <Icon className="h-4 w-4" strokeWidth={1.8} />
+              <Icon className="h-4 w-4" strokeWidth={1.75} />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-ui font-medium text-ink">{t(`welcome.${key}Title`)}</span>
+              <span className="flex items-center justify-between gap-1.5">
+                <span className="truncate text-ui font-medium text-ink">{t(`welcome.${key}Title`)}</span>
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-ink-fade opacity-0 transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0" strokeWidth={1.75} aria-hidden="true" />
+              </span>
               <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-ink-fade">{t(`welcome.${key}Desc`)}</span>
             </span>
           </button>
@@ -152,8 +156,8 @@ function ShortcutLegend({ t }) {
   const items = [
     { keys: '/', label: t('welcome.shortcutCommands') },
     { keys: isMac ? '⌘K' : 'Ctrl+K', label: t('welcome.shortcutSearch') },
-    { keys: 'Alt+N', label: t('welcome.shortcutNewChat') },
-    { keys: 'Alt+,', label: t('welcome.shortcutSettings') },
+    { keys: isMac ? '⌥N' : 'Alt+N', label: t('welcome.shortcutNewChat') },
+    { keys: isMac ? '⌥,' : 'Alt+,', label: t('welcome.shortcutSettings') },
   ]
   return (
     <div
@@ -176,14 +180,10 @@ function GugoMark() {
   return (
     <div
       data-testid="gugo-mark"
-      className="mb-4 flex h-11 w-11 items-center justify-center rounded-card bg-ink text-paper shadow-sm sm:mb-5 sm:h-12 sm:w-12"
+      className="mb-4 flex items-center justify-center drop-shadow-[0_4px_12px_rgb(var(--color-shadow-rgb)/0.10)] sm:mb-5"
       aria-hidden="true"
     >
-      <svg viewBox="0 0 56 56" className="h-8 w-8" fill="none">
-        <path d="M38.5 17.5A15 15 0 1 0 41 31H29" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round" />
-        <path d="M41 31v9" stroke="currentColor" strokeWidth="4.5" strokeLinecap="round" />
-        <circle cx="42.5" cy="13.5" r="3.5" className="fill-accent" />
-      </svg>
+      <BrandMark className="h-12 w-12 text-accent-ink sm:h-[52px] sm:w-[52px]" />
     </div>
   )
 }

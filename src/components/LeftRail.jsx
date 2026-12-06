@@ -197,8 +197,9 @@ export default function LeftRail() {
   }
 
   const isMac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '')
-  const searchShortcut = isMac ? '⌘ K' : 'Ctrl K'
-  const newChatShortcut = isMac ? '⌥ N' : 'Alt N'
+  const searchShortcut = isMac ? '⌘K' : 'Ctrl+K'
+  const newChatShortcut = isMac ? '⌥N' : 'Alt+N'
+  const isNewDraftActive = location.pathname === '/chat' && !state.activeSessionId && !draftWorkspacePath
 
   return <>
     {narrowViewport && mobileExpanded && <button type="button" data-left-rail-backdrop aria-hidden="true" tabIndex={-1} aria-label={t('chatMessages.hideSidebar')} onClick={() => closeMobileRail({ restoreFocus: true })} className="fixed inset-0 z-40 cursor-default bg-ink/20" />}
@@ -230,18 +231,37 @@ export default function LeftRail() {
       </header>
 
       <div className="mt-2 flex flex-col gap-0.5">
-        <button type="button" onClick={handleNewChat} data-sidebar-new-chat title={t('nav.newChatShortcut', { shortcut: newChatShortcut })} aria-label={t('nav.newChat')} aria-keyshortcuts="Alt+n" className={`left-rail-nav-button group flex h-9 w-full items-center rounded-control bg-ink/[0.045] text-ui font-medium text-ink transition-colors hover:bg-ink/[0.075] ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}><NewChatGlyph className="h-[18px] w-[18px] shrink-0" />{!collapsed && <><span className="min-w-0 flex-1 truncate text-left">{t('nav.newChat')}</span><kbd className="left-rail-shortcut opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" aria-hidden="true">{newChatShortcut}</kbd></>}</button>
-        <button type="button" onClick={handleSearch} data-sidebar-search aria-label={t('nav.searchPlaceholder')}
-          aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" title={t('nav.searchShortcut', { shortcut: searchShortcut })}
-          className={`left-rail-nav-button flex h-9 w-full items-center rounded-control text-ui text-ink-soft transition-colors hover:bg-ink/[0.045] hover:text-ink ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}>
-          <Search className="h-[18px] w-[18px] shrink-0" strokeWidth={1.65} aria-hidden="true" />
+        <button
+          type="button"
+          onClick={handleNewChat}
+          data-sidebar-new-chat
+          data-active={isNewDraftActive ? 'true' : undefined}
+          title={t('nav.newChatShortcut', { shortcut: newChatShortcut })}
+          aria-label={t('nav.newChat')}
+          aria-keyshortcuts="Alt+n"
+          className={`left-rail-nav-button group flex h-9 w-full items-center rounded-control text-ui transition-colors ${isNewDraftActive ? 'bg-ink/[0.06] font-medium text-ink hover:bg-ink/[0.08]' : 'text-ink-soft hover:bg-ink/[0.045] hover:text-ink'} ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}
+        >
+          <NewChatGlyph variant="compose" className="h-[17px] w-[17px] shrink-0" />
+          {!collapsed && <><span className="min-w-0 flex-1 truncate text-left">{t('nav.newChat')}</span><kbd className="left-rail-shortcut" aria-hidden="true">{newChatShortcut}</kbd></>}
+        </button>
+        <button
+          type="button"
+          onClick={handleSearch}
+          data-sidebar-search
+          aria-label={t('nav.searchPlaceholder')}
+          aria-haspopup="dialog"
+          aria-keyshortcuts="Control+k Meta+k"
+          title={t('nav.searchShortcut', { shortcut: searchShortcut })}
+          className={`left-rail-nav-button group flex h-9 w-full items-center rounded-control text-ui text-ink-soft transition-colors hover:bg-ink/[0.045] hover:text-ink ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}
+        >
+          <Search className="h-[17px] w-[17px] shrink-0" strokeWidth={1.65} aria-hidden="true" />
           {!collapsed && <><span className="min-w-0 flex-1 truncate text-left">{t('nav.searchPlaceholder')}</span><kbd className="left-rail-shortcut" aria-hidden="true">{searchShortcut}</kbd></>}
         </button>
       </div>
 
-      <div id="left-rail-history" hidden={collapsed} className="left-rail-history mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5"><SessionList sessions={sessions} storedProjects={storedProjects} activeWorkspacePath={draftWorkspacePath} activeSessionId={state.activeSessionId} openMenuId={controller.openMenuId} onMenuOpen={controller.setOpenMenuId} onMenuToggle={(id) => controller.setOpenMenuId(controller.openMenuId === id ? null : id)} onMenuClose={controller.closeSessionMenu} onNewInProject={handleNewChatInProject} onNewRecent={handleNewChat} onSearch={handleSearch} showSearchAction={false} locale={lang} onOpen={handleOpenSession} onFork={handleFork} onPinToggle={handlePinToggle} onArchiveToggle={handleArchiveToggle} onDelete={handleDelete} onRename={handleRename} t={t} /></div>
+      <div id="left-rail-history" hidden={collapsed} className="left-rail-history mt-2 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5"><SessionList sessions={sessions} storedProjects={storedProjects} activeWorkspacePath={draftWorkspacePath} activeSessionId={state.activeSessionId} openMenuId={controller.openMenuId} onMenuOpen={controller.setOpenMenuId} onMenuToggle={(id) => controller.setOpenMenuId(controller.openMenuId === id ? null : id)} onMenuClose={controller.closeSessionMenu} onNewInProject={handleNewChatInProject} onNewRecent={handleNewChat} onSearch={handleSearch} showSearchAction={false} locale={lang} onOpen={handleOpenSession} onFork={handleFork} onPinToggle={handlePinToggle} onArchiveToggle={handleArchiveToggle} onDelete={handleDelete} onRename={handleRename} t={t} /></div>
       {collapsed && <div className="min-h-0 flex-1" />}
-      <AccountArea compact={collapsed} accountMenuOpen={controller.accountMenuOpen} accountMenuRef={controller.accountMenuRef} user={state.user} localWorkspace={state.authMode !== 'multi_user'} onToggle={() => { controller.closeSessionMenu(); controller.setAccountMenuOpen((open) => !open) }} onNavigate={(item) => { closeMobileRail(); controller.navigateItem(item) }} t={t} />
+      <AccountArea compact={collapsed} accountMenuOpen={controller.accountMenuOpen} accountMenuRef={controller.accountMenuRef} user={state.user} localWorkspace={state.authMode !== 'multi_user'} theme={state.theme} onThemeChange={(nextTheme) => dispatch({ type: 'SET_THEME', payload: nextTheme })} onToggle={() => { controller.closeSessionMenu(); controller.setAccountMenuOpen((open) => !open) }} onNavigate={(item) => { closeMobileRail(); controller.navigateItem(item) }} t={t} />
     </aside>
     {state.authMode === 'multi_user' && <LoginModal login={controller.login} onChange={controller.updateLogin} onClose={() => controller.updateLogin({ open: false, target: null })} onSendCode={controller.sendCode} onVerify={controller.verify} t={t} />}
     {pendingDelete && <Modal

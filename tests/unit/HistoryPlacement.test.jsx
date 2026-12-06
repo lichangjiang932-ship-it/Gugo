@@ -21,6 +21,20 @@ test('the lower-left menu has settings but no separate history entry or spacer',
   await f.act(async () => settings.click())
   assert.deepEqual(navigations, ['/settings'])
 })
+test('account menu exposes a quick theme switcher and collapsed rail preserves the settings shortcut', async context => {
+  const f = await setup(context), { default: AccountArea } = await import('../../src/components/leftRail/AccountArea.jsx')
+  const themes = [], navigations = []
+  await f.act(async () => f.root.render(<AccountArea compact accountMenuOpen accountMenuRef={f.createRef()} localWorkspace theme="white" onThemeChange={value => themes.push(value)} user={{}} onToggle={() => {}} onNavigate={item => navigations.push(item.path)} t={f.t} />))
+  const switcher = document.querySelector('[data-testid=left-rail-theme-switcher]')
+  assert.ok(switcher)
+  assert.equal(switcher.querySelector('[data-testid=quick-theme-white]').getAttribute('aria-pressed'), 'true')
+  await f.act(async () => switcher.querySelector('[data-testid=quick-theme-dark]').click())
+  assert.deepEqual(themes, ['dark'])
+  const compactSettings = document.querySelector('[data-testid=left-rail-settings-shortcut]')
+  assert.ok(compactSettings)
+  await f.act(async () => compactSettings.click())
+  assert.deepEqual(navigations, ['/settings'])
+})
 test('history is a supported settings section with a reachable navigation choice', async context => {
   const f = await setup(context)
   const [{ default: Navigation }, routes] = await Promise.all([import('../../src/pages/settingsView/SettingsDialogNavigation.jsx'), import('../../src/lib/settingsNavigation.js')])

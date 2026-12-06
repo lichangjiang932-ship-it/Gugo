@@ -41,15 +41,15 @@ function formatCompactTokenCount(value) {
 
 export function UserMeta({ forking = false, lang, msg, onForkMessage, t }) {
   return (
-    <div className="mt-1 flex min-h-5 items-center justify-end gap-3 text-xs leading-5 text-ink-fade tabular-nums">
+    <div className="mt-1 flex min-h-6 items-center justify-end gap-2 text-xs leading-5 text-ink-fade tabular-nums">
       <span data-testid="user-message-time" className="chat-message-meta pointer-events-none opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100" title={formatMessageDateTime(msg.timestamp, lang)}>{formatMessageTime(msg.timestamp, lang)}</span>
       {!msg.meta?.streaming && (
-        <div className="chat-message-actions pointer-events-none flex items-center gap-3 opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
+        <div className="chat-message-actions pointer-events-none flex items-center gap-0.5 opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
           {typeof onForkMessage === 'function' && (
             <button
               type="button"
               onClick={() => onForkMessage(msg)}
-              className="chat-message-action inline-flex items-center gap-1 text-ink-fade hover:text-ink disabled:cursor-wait disabled:opacity-60"
+              className="chat-message-action inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-ink-fade transition-colors hover:bg-ink/[0.055] hover:text-ink disabled:cursor-wait disabled:opacity-60"
               title={t('chatMessages.forkFromMessageTitle')}
               data-testid="fork-user-message"
               disabled={forking}
@@ -92,15 +92,18 @@ export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang
       </div>
       <div className="flex-1" />
       {!isCurrentStreamingMessage && (
-        <div data-testid="assistant-message-actions" className="chat-message-actions ml-auto flex items-center gap-2 opacity-0 pointer-events-none transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
+        <div data-testid="assistant-message-actions" className="chat-message-actions ml-auto flex items-center gap-0.5 opacity-0 pointer-events-none transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
           {showTurnRewind && (
-            <RewindTurnButton sessionId={sessionId} turnId={turnId} t={t} />
+            <>
+              <RewindTurnButton sessionId={sessionId} turnId={turnId} t={t} />
+              <span className="mx-1 h-3 w-px bg-ink/10" aria-hidden="true" />
+            </>
           )}
           {typeof onForkMessage === 'function' && (
             <button
               type="button"
               onClick={() => onForkMessage(msg)}
-              className="chat-message-action inline-flex items-center gap-1 text-ink-fade hover:text-ink disabled:cursor-wait disabled:opacity-60"
+              className="chat-message-action inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-ink-fade transition-colors hover:bg-ink/[0.055] hover:text-ink disabled:cursor-wait disabled:opacity-60"
               title={t('chatMessages.forkFromMessageTitle')}
               data-testid="fork-assistant-message"
               disabled={forking}
@@ -113,7 +116,7 @@ export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang
             <button
               type="button"
               onClick={() => onRetryModelFailure(msg)}
-              className="chat-message-action inline-flex items-center gap-1 text-ink-fade hover:text-ink"
+              className="chat-message-action inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-ink-fade transition-colors hover:bg-ink/[0.055] hover:text-ink"
               title={t('chatMessages.resendMessage')}
               data-testid="retry-model-request"
             >
@@ -155,7 +158,7 @@ function CopyButton({ content, t }) {
       type="button"
       onClick={copy}
       data-testid="copy-message"
-      className={`inline-flex items-center gap-1 transition-colors hover:text-ink ${copyState === 'error' ? 'text-danger' : 'text-ink-fade'}`}
+      className={`inline-flex h-6 items-center gap-1 rounded-control px-1.5 transition-colors hover:bg-ink/[0.055] hover:text-ink ${copyState === 'error' ? 'text-danger' : 'text-ink-fade'}`}
       title={copyState === 'idle' ? t('chatMessages.copyContent') : label}
       aria-live="polite"
     >
@@ -230,7 +233,7 @@ function RewindTurnButton({ sessionId, turnId, t }) {
       onClick={() => setStatus('confirm')}
       disabled={status === 'rewinding'}
       data-testid="rewind-turn-files"
-      className="chat-message-action inline-flex items-center gap-1 text-ink-fade hover:text-ink disabled:cursor-wait disabled:opacity-60"
+      className="chat-message-action inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-ink-fade transition-colors hover:bg-ink/[0.055] hover:text-ink disabled:cursor-wait disabled:opacity-60"
       title={t('chatMessages.rewindTurnFiles')}
     >
       <Undo2 className="h-3 w-3" aria-hidden="true" />

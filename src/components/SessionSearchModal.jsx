@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '../lib/router.jsx'
-import { Bot, Search, User, X } from 'lucide-react'
+import { Bot, MessageSquare, Pin, Search, User, X } from 'lucide-react'
 import { useAppContext } from '../store/AppContext.jsx'
 import { isCompositionEvent } from '../lib/compositionEvent.js'
 import { formatMessageTime } from '../lib/messageTime.js'
@@ -26,6 +26,12 @@ function HighlightedSnippet({ value }) {
       })}
     </>
   )
+}
+
+function sessionActivityTime(session) {
+  const updated = Number(session?.updatedAt) || 0
+  const created = Number(session?.createdAt) || 0
+  return Math.max(updated, created)
 }
 
 export default function SessionSearchModal() {
@@ -75,8 +81,27 @@ export default function SessionSearchModal() {
     return () => window.clearTimeout(timer)
   }, [open])
 
-  const shownResults = query.trim() ? results : []
-  const clampedIndex = shownResults.length > 0 ? Math.min(selectedIndex, shownResults.length - 1) : -1
+  const hasQuery = Boolean(query.trim())
+  const recentSessions = useMemo(() => {
+    if (!open || hasQuery) return []
+    const items = Array.isArray(state.sessions) ? state.sessions : []
+    return items
+      .filter((session) => session?.id && !session.archivedAt)
+      .slice()
+      .sort((left, right) => {
+        const leftPinned = Number(left.pinnedAt) || 0
+        const rightPinned = Number(right.pinnedAt) || 0
+        if (leftPinned !== rightPinned) return rightPinned - leftPinned
+        return sessionActivityTime(right) - sessionActivityTime(left)
+      })
+      .slice(0, 6)
+  }, [hasQuery, open, state.sessions])
+
+  const shownResults = hasQuery ? results : []
+  const navigableItems = hasQuery
+    ? shownResults
+    : recentSessions.map((session) => ({ sessionId: session.id, messageId: '' }))
+  const clampedIndex = navigableItems.length > 0 ? Math.min(selectedIndex, navigableItems.length - 1) : -1
 
   useEffect(() => {
     if (!open || clampedIndex < 0) return
@@ -96,22 +121,22 @@ export default function SessionSearchModal() {
   }
 
   const handleInputKeyDown = (event) => {
-    if (isCompositionEvent(event) || shownResults.length === 0) return
+    if (isCompositionEvent(event) || navigableItems.length === 0) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
-      setSelectedIndex((current) => (current + 1) % shownResults.length)
+      setSelectedIndex((current) => (current + 1) % navigableItems.length)
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
-      setSelectedIndex((current) => (current - 1 + shownResults.length) % shownResults.length)
+      setSelectedIndex((current) => (current - 1 + navigableItems.length) % navigableItems.length)
     } else if (event.key === 'Home') {
       event.preventDefault()
       setSelectedIndex(0)
     } else if (event.key === 'End') {
       event.preventDefault()
-      setSelectedIndex(shownResults.length - 1)
+      setSelectedIndex(navigableItems.length - 1)
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      const chosen = shownResults[clampedIndex >= 0 ? clampedIndex : 0]
+      const chosen = navigableItems[clampedIndex >= 0 ? clampedIndex : 0]
       if (chosen) openResult(chosen)
     }
   }
@@ -125,7 +150,7 @@ export default function SessionSearchModal() {
       className="max-w-2xl border-ink/10 overflow-hidden"
     >
         <div className="session-search-field h-12 px-4 border-b border-ink-fade/30 flex items-center gap-3">
-          <Search className="w-4 h-4 text-ink-fade" />
+          <Search className="w-4 h-4 text-ink-fade" strokeWidth={1.7} />
           <input
             ref={inputRef}
             type="search"
@@ -154,11 +179,49 @@ export default function SessionSearchModal() {
           {loading && (
             <div className="px-3 py-6 text-center text-xs text-ink-fade">{t('common.loading')}</div>
           )}
-          {!loading && query.trim() && shownResults.length === 0 && (
+          {!loading && hasQuery && shownResults.length === 0 && (
             <div className="px-3 py-8 text-center text-xs text-ink-fade">{t('sessionSearch.empty')}</div>
           )}
-          {!loading && !query.trim() && (
+          {!loading && !hasQuery && recentSessions.length === 0 && (
             <div className="px-3 py-8 text-center text-xs text-ink-fade">{t('sessionSearch.hint')}</div>
+          )}
+          {!loading && !hasQuery && recentSessions.length > 0 && (
+            <div data-testid="session-search-recent">
+              <div className="flex items-center justify-between gap-2 px-3 pb-1.5 pt-1 text-xs text-ink-fade">
+                <span className="font-medium text-ink-soft">{t('sessionSearch.recentHeading')}</span>
+                <span className="truncate">{t('sessionSearch.hint')}</span>
+              </div>
+              {recentSessions.map((session, index) => {
+                const selected = index === clampedIndex
+                const timestamp = sessionActivityTime(session)
+                const title = String(session.title || '').trim() || t('nav.untitledSession')
+                const isPinned = Number(session.pinnedAt) > 0
+                return (
+                  <button
+                    key={session.id}
+                    id={`session-search-option-${index}`}
+                    data-search-index={index}
+                    data-testid="session-search-recent-item"
+                    role="option"
+                    aria-selected={selected}
+                    type="button"
+                    onMouseEnter={() => setSelectedIndex(index)}
+                    onClick={() => openResult({ sessionId: session.id, messageId: '' })}
+                    className={`flex w-full items-center gap-3 rounded-control px-3 py-2 text-left transition-colors ${selected ? 'bg-ink/[0.06] text-ink' : 'text-ink-soft hover:bg-paper-2'}`}
+                  >
+                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-ink/10 text-ink-fade">
+                      {isPinned ? <Pin className="h-3.5 w-3.5" strokeWidth={1.65} /> : <MessageSquare className="h-3.5 w-3.5" strokeWidth={1.65} />}
+                    </div>
+                    <span className="min-w-0 flex-1 truncate text-sm text-ink">{title}</span>
+                    {timestamp > 0 && (
+                      <span className="shrink-0 text-xs text-ink-fade tabular-nums">
+                        {formatMessageTime(timestamp, lang) || new Date(timestamp).toLocaleDateString()}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
           )}
           {!loading && shownResults.map((result, index) => {
             const Icon = result.role === 'user' ? User : Bot
@@ -194,6 +257,11 @@ export default function SessionSearchModal() {
               </button>
             )
           })}
+        </div>
+        <div className="flex items-center gap-3 border-t border-ink/10 bg-paper-2/40 px-4 py-2 text-xs text-ink-fade">
+          <span><kbd className="font-mono">↑↓</kbd> {t('slash.navigate')}</span>
+          <span><kbd className="font-mono">Enter</kbd> {t('sessionSearch.footerOpen')}</span>
+          <span className="ml-auto"><kbd className="font-mono">Esc</kbd> {t('slash.close')}</span>
         </div>
         {error && (
           <div className="px-4 py-2 border-t border-ink-fade/30 text-xs text-ink-fade">

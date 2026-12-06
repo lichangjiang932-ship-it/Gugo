@@ -214,3 +214,15 @@ for (const closeWith of ['Escape', 'close button']) {
     assert.equal(document.activeElement, view.input(), 'the modal can be opened and auto-focused again')
   })
 }
+
+test('empty query surfaces recent sessions for immediate keyboard or click navigation', async context => {
+  const view = await mount(context)
+  await view.open()
+  const recent = view.dialog().querySelector('[data-testid="session-search-recent"]')
+  assert.ok(recent, 'recent sessions list renders before typing a query')
+  const items = [...recent.querySelectorAll('[data-testid="session-search-recent-item"]')]
+  assert.equal(items.length, 3)
+  await view.press(view.input(), 'Enter')
+  assert.equal(view.dialog(), null)
+  assert.equal(view.state().activeSessionId, 'search-orchard')
+})

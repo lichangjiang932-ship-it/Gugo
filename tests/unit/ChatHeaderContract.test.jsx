@@ -34,3 +34,20 @@ test('real header controls preserve independent plan/workbench/preview state, cl
     await act(async () => root.render(<Harness todos={[{ ...todos[0], status: 'completed' }]} />)); assert.equal(state().plan, true)
   } finally { await act(async () => root.unmount()); dom.window.close() }
 })
+
+test('header hides empty conversation view tabs on a brand-new draft and restores them once messages exist', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/#/chat' })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, localStorage: dom.window.localStorage, HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(document.getElementById('root'))
+  try {
+    await act(async () => root.render(<Header activeSession={null} hasMessages={false} viewTab="chat" onViewTabChange={() => {}} t={t} />))
+    assert.equal(document.querySelector('[data-testid=chat-tab-conversation]'), null)
+    assert.equal(document.querySelector('[data-testid=chat-tab-trace]'), null)
+    assert.equal(document.querySelector('[data-testid=chat-tab-stats]'), null)
+
+    await act(async () => root.render(<Header activeSession={{ title: 'Active' }} hasMessages viewTab="chat" onViewTabChange={() => {}} t={t} />))
+    assert.ok(document.querySelector('[data-testid=chat-tab-conversation]'))
+    assert.ok(document.querySelector('[data-testid=chat-tab-trace]'))
+    assert.ok(document.querySelector('[data-testid=chat-tab-stats]'))
+  } finally { await act(async () => root.unmount()); dom.window.close() }
+})
