@@ -1,5 +1,4 @@
 import {
-  ImagePlus,
   Mic,
   RotateCcw,
   Shield,
@@ -8,7 +7,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { readDesktopPetVisible, writeDesktopPetVisible } from '../../lib/chatUiPreferences.js'
-import { readDesktopPetPreferences, validateDesktopPetImage, writeDesktopPetPreferences } from '../../lib/desktopPetPreferences.js'
+import { hydrateDesktopPetPreferences, readDesktopPetPreferences, validateDesktopPetImage, writeDesktopPetPreferences } from '../../lib/desktopPetPreferences.js'
 import IntegrationsPanel from '../IntegrationsPanel.jsx'
 import {
   SettingsGroup,
@@ -120,18 +119,27 @@ export function SettingsPetPanel({ compact = false, t }) {
   const [message, setMessage] = useState('')
 
   useEffect(() => {
+    let alive = true
     const sync = () => setVisible(readDesktopPetVisible())
     const onCustom = (event) => {
       if (typeof event?.detail?.visible === 'boolean') setVisible(event.detail.visible)
       else sync()
     }
+    void hydrateDesktopPetPreferences().then((next) => {
+      if (alive && next) setPreferences(next)
+    })
     window.addEventListener('storage', sync)
     window.addEventListener('gugo:desktop-pet-visibility', onCustom)
     const unsubDesktop = window.gugoDesktop?.onPetVisibility?.((next) => setVisible(Boolean(next)))
+    const unsubPrefs = window.gugoDesktop?.onPetPreferences?.((next) => {
+      if (alive && next) setPreferences(next)
+    })
     return () => {
+      alive = false
       window.removeEventListener('storage', sync)
       window.removeEventListener('gugo:desktop-pet-visibility', onCustom)
       unsubDesktop?.()
+      unsubPrefs?.()
     }
   }, [])
 
@@ -179,10 +187,25 @@ export function SettingsPetPanel({ compact = false, t }) {
           <img
             src={preferences.customImage}
             alt={t('settings.petPreview')}
-            className="h-8 w-8 rounded object-contain"
+            className="h-9 w-9 rounded object-contain"
             style={{ transform: `scale(${Math.min(preferences.scale, 1.2)})` }}
           />
-        ) : <ImagePlus className="h-4 w-4 text-ink-fade" aria-hidden="true" />}
+        ) : (
+          <span
+            role="img"
+            aria-label={t('settings.petDefault')}
+            title={t('settings.petDefault')}
+            className="inline-block shrink-0 rounded bg-no-repeat"
+            style={{
+              width: 36,
+              height: 39,
+              backgroundImage: 'url(/pets/boba/spritesheet.webp)',
+              backgroundPosition: '0 0',
+              backgroundSize: '288px 351px',
+              imageRendering: 'pixelated',
+            }}
+          />
+        )}
         <label className="settings-action-button cursor-pointer">
           {t('settings.petChoose')}
           <input type="file" accept="image/png,image/webp,image/gif" className="sr-only" onChange={selectImage} />

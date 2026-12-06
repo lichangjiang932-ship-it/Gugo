@@ -30,6 +30,7 @@ import { clampPetBounds } from './petBounds.js'
 import { createDesktopHosts } from './desktopHosts.js'
 import { configureDesktopApplicationMenu } from './desktopMenu.js'
 import { registerClipboardIpc } from './clipboardIpc.js'
+import { registerPetPreferencesIpc } from './petPreferencesIpc.js'
 import {
   configureDesktopMainWindowPermissions,
   createDesktopMainWindow,
@@ -390,6 +391,7 @@ function registerDesktopIpc() {
   desktopFileActions.register(() => ({ mainWindow, applicationOrigin }))
   desktopHosts.register()
   registerClipboardIpc({ ipcMain, assertTrusted: assertTrustedIpc, getMainWindow: () => mainWindow })
+  registerPetPreferencesIpc({ app, ipcMain, assertTrusted: assertTrustedIpc, getMainWindow: () => mainWindow, getPetWindow: () => petWindow })
   ipcMain.handle('desktop:select-directory', async (event, payload = {}) => {
     assertTrustedIpc(event)
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {

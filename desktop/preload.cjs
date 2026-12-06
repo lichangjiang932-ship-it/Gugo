@@ -4,6 +4,7 @@ const UPDATE_STATUS_CHANNEL = 'desktop:update-status'
 const PET_STATE_CHANNEL = 'desktop:pet-state'
 const PET_VISIBILITY_CHANNEL = 'desktop:pet-visibility'
 const PET_DRAG_CANCEL_CHANNEL = 'desktop:pet-drag-cancel'
+const PET_PREFERENCES_CHANNEL = 'desktop:pet-preferences'
 const BROWSER_UPDATED_CHANNEL = 'desktop:browser-updated'
 const TERMINAL_DATA_CHANNEL = 'desktop:terminal-data'
 const TERMINAL_EXIT_CHANNEL = 'desktop:terminal-exit'
@@ -36,6 +37,11 @@ contextBridge.exposeInMainWorld('gugoDesktop', Object.freeze({
   }),
   updatePetStatus: (status) => ipcRenderer.invoke('desktop:update-pet-status', status),
   getPetState: () => ipcRenderer.invoke('desktop:get-pet-state'),
+  getPetPreferences: () => ipcRenderer.invoke('desktop:get-pet-preferences'),
+  setPetPreferences: ({ customImage = '', scale = 1 } = {}) => ipcRenderer.invoke('desktop:set-pet-preferences', {
+    customImage: String(customImage ?? ''),
+    scale: Number(scale),
+  }),
   hidePet: () => ipcRenderer.invoke('desktop:hide-pet'),
   showPetMenu: () => ipcRenderer.invoke('desktop:show-pet-menu'),
   // A real shell in the desktop app. The main process owns the pty; the panel only
@@ -99,6 +105,12 @@ contextBridge.exposeInMainWorld('gugoDesktop', Object.freeze({
     const listener = () => callback()
     ipcRenderer.on(PET_DRAG_CANCEL_CHANNEL, listener)
     return () => ipcRenderer.removeListener(PET_DRAG_CANCEL_CHANNEL, listener)
+  },
+  onPetPreferences(callback) {
+    if (typeof callback !== 'function') return () => {}
+    const listener = (_event, preferences) => callback(preferences)
+    ipcRenderer.on(PET_PREFERENCES_CHANNEL, listener)
+    return () => ipcRenderer.removeListener(PET_PREFERENCES_CHANNEL, listener)
   },
   onUpdateStatus(callback) {
     if (typeof callback !== 'function') return () => {}

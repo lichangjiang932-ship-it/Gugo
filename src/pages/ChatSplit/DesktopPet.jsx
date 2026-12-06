@@ -14,6 +14,7 @@ const DRAG_THRESHOLD = 5
 // Codex 标准 8×9 精灵表：8 列 × 9 行，每格 192×208
 const SPRITESHEET_URL = '/pets/boba/spritesheet.webp'
 const SPRITE_COLS = 8
+const SPRITE_ROW_FRAMES = [6, 8, 8, 4, 5, 8, 6, 6, 6]
 const SPRITE_ROW_HEIGHT = 208
 const SPRITE_FRAME_W = 192
 const SPRITE_FRAME_H = 208
@@ -53,6 +54,7 @@ const FRAME_INTERVAL_MS = 110
  */
 function PetSprite({ status }) {
   const row = STATUS_ROW[status] ?? 0
+  const rowFrames = SPRITE_ROW_FRAMES[row] || SPRITE_COLS
   const [frame, setFrame] = useState(0)
 
   useEffect(() => {
@@ -60,10 +62,10 @@ function PetSprite({ status }) {
       return undefined
     }
     const timer = window.setInterval(() => {
-      setFrame((current) => (current + 1) % SPRITE_COLS)
+      setFrame((current) => (current + 1) % rowFrames)
     }, FRAME_INTERVAL_MS)
     return () => window.clearInterval(timer)
-  }, [row])
+  }, [row, rowFrames])
 
   return (
     <span

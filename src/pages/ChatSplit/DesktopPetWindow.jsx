@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { readDesktopPetPreferences } from '../../lib/desktopPetPreferences.js'
+import { hydrateDesktopPetPreferences, readDesktopPetPreferences, writeDesktopPetPreferences } from '../../lib/desktopPetPreferences.js'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import { resolveDesktopPetLayout } from '../../../shared/desktopPetLayout.js'
 
@@ -7,6 +7,8 @@ const DEFAULT_SPRITE = '/pets/boba/spritesheet.webp'
 const STATUS_ROW = { idle: 0, thinking: 7, tool: 6, completed: 4, failed: 5 }
 const SPRITE_FRAMES = 8
 const SPRITE_ROWS = 9
+// Exact populated frame count per row in public/pets/boba/spritesheet.webp (avoids blank trailing cells).
+const SPRITE_ROW_FRAMES = [6, 8, 8, 4, 5, 8, 6, 6, 6]
 const FRAME_INTERVAL_MS = 110
 const DRAG_THRESHOLD = 5
 const INTERACTION_ROWS = [3, 8, 2]
@@ -59,15 +61,26 @@ export default function DesktopPetWindow() {
   }, [])
 
   useEffect(() => {
-    const refresh = () => setPreferences((current) => {
-      const next = readDesktopPetPreferences()
-      return current.customImage === next.customImage && current.scale === next.scale ? current : next
-    })
+    let alive = true
+    const apply = (next) => {
+      if (!alive || !next) return
+      setPreferences((current) => (
+        current.customImage === next.customImage && current.scale === next.scale ? current : next
+      ))
+    }
+    const refresh = () => apply(readDesktopPetPreferences())
+    void hydrateDesktopPetPreferences().then(apply)
     window.addEventListener('storage', refresh)
     window.addEventListener('gugo:desktop-pet-preferences', refresh)
+    const unsubDesktop = window.gugoDesktop?.onPetPreferences?.((next) => {
+      writeDesktopPetPreferences(next, { syncDesktop: false })
+      apply(next)
+    })
     return () => {
+      alive = false
       window.removeEventListener('storage', refresh)
       window.removeEventListener('gugo:desktop-pet-preferences', refresh)
+      unsubDesktop?.()
     }
   }, [])
 
@@ -84,6 +97,7 @@ export default function DesktopPetWindow() {
   useEffect(() => {
     const sprite = spriteRef.current
     if (!sprite || preferences.customImage) return undefined
+    const rowFrames = SPRITE_ROW_FRAMES[activeRow] || SPRITE_FRAMES
     let frame = 0
     const drawFrame = () => {
       sprite.style.backgroundPositionX = `-${frame * layout.contentWidth}px`
@@ -91,7 +105,7 @@ export default function DesktopPetWindow() {
     drawFrame()
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
     const timer = window.setInterval(() => {
-      frame = (frame + 1) % SPRITE_FRAMES
+      frame = (frame + 1) % rowFrames
       drawFrame()
     }, FRAME_INTERVAL_MS)
     return () => window.clearInterval(timer)

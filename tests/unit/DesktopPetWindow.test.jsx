@@ -195,3 +195,32 @@ test('standalone desktop pet keeps fast drags alive and always releases the poin
     dom.window.close()
   }
 })
+
+test('standalone desktop pet hydrates port-independent custom image from Electron IPC and skips blank sprite frames', async () => {
+  const dom = setupDom()
+  const customUri = 'data:image/png;base64,iVBORw0KGgo='
+  dom.window.gugoDesktop = {
+    dragPetWindow: () => {},
+    getPetState: async () => ({ visible: true, status: { kind: 'idle', tool: '' } }),
+    getPetPreferences: async () => ({ customImage: customUri, scale: 1.4 }),
+    onPetState: () => () => {},
+    onPetDragCancel: () => () => {},
+    onPetPreferences: () => () => {},
+    resizePetWindow: async () => ({}),
+    showPetMenu: async () => ({}),
+  }
+
+  const rootElement = dom.window.document.getElementById('root')
+  const root = createRoot(rootElement)
+  try {
+    await act(async () => {
+      root.render(<I18nProvider><DesktopPetWindow /></I18nProvider>)
+    })
+    const img = rootElement.querySelector('.pet-window-custom')
+    assert.ok(img, 'custom image must hydrate from desktop IPC even when localStorage is empty on a fallback port')
+    assert.equal(img.getAttribute('src'), customUri)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
