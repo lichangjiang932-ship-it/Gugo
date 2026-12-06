@@ -4,6 +4,51 @@ All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases
 follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+Unsigned Windows release (`0.11.76`). Carries major agent loop hardening, token-economy and tool
+surface slimming, OS-level shell isolation, IDE/plugin/benchmark ecosystem upgrades, and a full
+UI/UX refinement pass on top of `0.11.75`.
+
+### Added
+
+- **Shell isolation & security**: Windows Job Object sandboxing enabled by default (`auto` mode,
+  process/memory limits), read-only `:ro` Docker bind mounts for read-only commands, and Ed25519
+  signed remote plugin registry support with DNS pinning and zip-slip protection.
+- **Runtime plugin coverage**: All 6 controllable plugin types can now be activated at runtime,
+  alongside an official VS Code extension companion (`extensions/vscode-gugo`).
+- **Public benchmark adapters**: Added provenance-enforced adapters and CLI scripts for
+  Terminal-Bench 2.0 Harbor / 1.x tmux (`bench:terminal`), SWE-bench Verified (`bench:swebench`),
+  and OfficeBench (`bench:office`).
+- **UI productivity upgrades**: Added a 2×2 quick theme switcher (Light / White / Dark / System) in
+  the lower-left account menu plus `/theme` command-palette cycling, instant recent conversations
+  in `Ctrl+K` session search before typing a query, and a persistent Settings shortcut when the
+  left sidebar is collapsed.
+
+### Changed
+
+- **Tool surface & token economy**: Slimmed conversational tool floor to 3 tools (`958 B`) and
+  coding-turn tool schemas by `-41.8%` (`guided`) / `-35.7%` (`light`), plus GPT-5/6 and
+  `o1`/`o3`/`o4` reasoning request compatibility (`max_completion_tokens` & temperature omission).
+- **Agent loop simplification**: Reduced loop module count and dependency surface while preserving
+  strict disk SHA-256 verification, cross-turn file indexing, subagent worktree isolation, and
+  entropy/coverage-guarded reasoning early-stop protection.
+- **UI & iconography polish**: Replaced the boxy bubble-plus glyph with crisp Lucide `SquarePen`
+  for the primary "New chat" entry and `Plus` for project/section inline quick-create actions;
+  unified the welcome brand mark with `BrandMark`; hid empty `Chat | Trace | Stats` tabs on new
+  drafts; aligned header icon optical sizes (`16×16`) and composer toolbar controls (`0px` offset);
+  switched attachment button to `Paperclip`; refined the scroll-to-bottom pill and message action
+  bar.
+
+### Fixed
+
+- Fixed `ModelPicker` flashing red while loading model readiness and removed the phantom flex gap
+  before the dropdown chevron on long provider prefixes.
+- Reconciled `apply_patch *** Delete File:` and inline Python/Node scratch-file cleanup inside disk
+  mutation verification to eliminate false-negative verification blocks.
+- Isolated per-batch temp roots and tuned Windows test batch sizing for deterministic full-suite
+  reproducibility on Node 22 LTS.
+
 ## [0.11.75] - 2026-10-17
 
 Unsigned Windows release. It carries the model-context, task-list, terminal and interaction

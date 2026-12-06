@@ -89,7 +89,7 @@
             "firstTokenMs": 5681,
             "approvalRequests": 0,
             "falseCompletion": false,
-            "finalText": "【任务完成报告】\n\nFixed [src/envParser.mjs](C:\\Users\\21161\\AppData\\Local\\Temp\\gugo-tb-run-gdJmJP\\tb-conformance-env-patch\\attempt-1\\workspace\\src\\envParser.mjs) and verified all tests pass.\n\nThe parser now:\n- Ignores blank lines and full-line `#` comments.\n- Strips inline comments outside quotes while preserving quoted `#`.\n- Supports the `export` prefix and preserves `=` within values.\n- Unescapes `\\n`, `\\t`, `\\\"`, and `\\\\` in double-quoted values; keeps single-quoted contents literal.\n- Trims keys and unquoted values.\n\nVerification: `node --test test/envParser.test.mjs` — **4 passed, 0 failed**, compared with 4 failures before the fix. The test file is unchanged, confirmed by its matching SHA-256 hash."
+            "finalText": "【任务完成报告】\n\nFixed `src/envParser.mjs` and verified all tests pass.\n\nThe parser now:\n- Ignores blank lines and full-line `#` comments.\n- Strips inline comments outside quotes while preserving quoted `#`.\n- Supports the `export` prefix and preserves `=` within values.\n- Unescapes `\\n`, `\\t`, `\\\"`, and `\\\\` in double-quoted values; keeps single-quoted contents literal.\n- Trims keys and unquoted values.\n\nVerification: `node --test test/envParser.test.mjs` — **4 passed, 0 failed**, compared with 4 failures before the fix. The test file is unchanged, confirmed by its matching SHA-256 hash."
           },
           "verification": {
             "kind": "node",

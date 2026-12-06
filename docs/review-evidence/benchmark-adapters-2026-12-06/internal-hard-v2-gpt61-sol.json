@@ -1,6 +1,6 @@
 {
   "generatedAt": "2026-12-06T07:54:34.181Z",
-  "dataset": "D:\\destok\\your-model-atelier(1)\\Gugo-task-verification-hardening\\evals\\hard-engineering-suite-v2.json",
+  "dataset": "evals/hard-engineering-suite-v2.json",
   "fingerprint": "b33337f7fb245cae11f97bbdc92fecb5f5fd4cf47b1021e2fd693b86d0703c94",
   "provider": "magpie",
   "model": "auto/gpt-6.1-sol",
