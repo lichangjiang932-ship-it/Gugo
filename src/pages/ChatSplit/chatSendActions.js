@@ -5,6 +5,8 @@ import { attachmentSendState } from '../../lib/chatAttachmentUpload.js'
 import { applyAcceptedChatDraft } from './chatAcceptedDraft.js'
 import { isChatCompositionEvent, shouldSubmitChatKey } from './chatComposerKeyGuard.js'
 
+const LOCAL_UI_SLASH_COMMANDS = new Set(['pet', 'status', 'mcp'])
+
 export function useChatSendActions({
   attachments,
   attachmentsRef,
@@ -51,6 +53,13 @@ export function useChatSendActions({
       return
     }
     if (showPendingDirectoryGuidance(typedContent)) return
+    const parsedSlash = parseSlashCommandInput(typedContent)
+    const slashEntry = parsedSlash ? slashRegistry?.getCommand?.(parsedSlash.name) : null
+    if (slashEntry && slashEntry.kind !== 'skill' && LOCAL_UI_SLASH_COMMANDS.has(slashEntry.name)) {
+      setInput('')
+      executeSlashEntry(slashEntry, parsedSlash.args)
+      return
+    }
     if (isGenerating) {
       if (!typedContent) {
         setWorkbenchMessage(t('chatSteering.textOnly'))
@@ -76,8 +85,6 @@ export function useChatSendActions({
       toast?.info?.(t('chatAttachments.removeFailed'))
       return
     }
-    const parsedSlash = parseSlashCommandInput(typedContent)
-    const slashEntry = parsedSlash ? slashRegistry.getCommand(parsedSlash.name) : null
     if (slashEntry && slashEntry.kind !== 'skill') {
       if (slashEntry.requiresModel && !modelReadiness.canSend) {
         showModelUnavailable(modelReadiness)

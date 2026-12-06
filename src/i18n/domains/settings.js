@@ -191,6 +191,8 @@ const translations = {
     "appearance": "外观",
     "pet": "宠物",
     "petSubtitle": "自定义独立桌面宠物；Gugo 最小化后仍会显示。",
+    "petVisible": "显示桌面宠物",
+    "petVisibleHint": "开启后在桌面显示独立悬浮宠物；也可在聊天中输入 /pet 随时切换。",
     "petImage": "宠物图片",
     "petImageHint": "支持最大 4 MB 的透明 PNG、WebP 和 GIF。",
     "petImageError": {
@@ -437,6 +439,8 @@ const translations = {
     "appearance": "Appearance",
     "pet": "Pet",
     "petSubtitle": "Customize the independent desktop pet, which remains visible when Gugo is minimized.",
+    "petVisible": "Show desktop pet",
+    "petVisibleHint": "Display the floating desktop pet; you can also toggle it anytime with /pet in chat.",
     "petImage": "Pet image",
     "petImageHint": "Transparent PNG, WebP, and GIF files up to 4 MB are supported.",
     "petImageError": {

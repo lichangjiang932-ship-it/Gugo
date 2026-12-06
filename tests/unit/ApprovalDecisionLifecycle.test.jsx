@@ -91,3 +91,48 @@ test('late receipt cannot show in another presentation scope, including backend/
   assert.deepEqual(f.messages, [])
   assert.equal(f.posts.length, 1)
 })
+
+test('approval requested by a turn started from a draft remains visible after NEW_SESSION updates the active session', async context => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  for (const key of ['window', 'document', 'HTMLElement', 'SVGElement', 'localStorage']) globalThis[key] = key === 'window' ? dom.window : dom.window[key]
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  let latest
+  let reply
+  context.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).endsWith('/settings')) return response({ mode: 'normal', rememberedTools: [] })
+    return new Promise((resolve) => { reply = resolve })
+  })
+  const ownerScope = 'local-default'
+  function DraftToSessionHarness({ sessionId = null }) {
+    latest = useChatApprovals({
+      ownerScope,
+      presentationScope: JSON.stringify([ownerScope, sessionId || '__draft__']),
+      setWorkbenchMessage: () => {},
+      toast: {},
+      t: (key) => key,
+    })
+    return <I18nProvider><ToolApprovalCard {...latest.toolApproval} onDecide={latest.resolveToolApproval} /></I18nProvider>
+  }
+  const root = createRoot(document.getElementById('root'))
+  await act(async () => root.render(<DraftToSessionHarness sessionId={null} />))
+  context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+
+  // Capture the callback BEFORE NEW_SESSION (exactly as useChatSendFlow does on first send).
+  const capturedRequestApproval = latest.requestServerToolApproval
+  await act(async () => root.render(<DraftToSessionHarness sessionId="session-new-1" />))
+
+  let pending
+  await act(async () => {
+    pending = capturedRequestApproval(request, { sessionId: 'session-new-1', turnId: 'turn-1' })
+  })
+  assert.ok(document.querySelector('[data-testid=tool-approval-card]'), 'approval card must be visible after draft -> session transition')
+
+  // Switching to another session hides it; returning shows it again.
+  await act(async () => root.render(<DraftToSessionHarness sessionId="session-other-2" />))
+  assert.equal(document.querySelector('[data-testid=tool-approval-card]'), null)
+  await act(async () => root.render(<DraftToSessionHarness sessionId="session-new-1" />))
+  assert.ok(document.querySelector('[data-testid=tool-approval-card]'))
+
+  await act(async () => { latest.resolveToolApproval({ approved: true }) })
+  await act(async () => { reply(response({ ok: true, approval: { id: request.id, status: 'approved', sessionId: 'session-new-1' } })); await pending })
+})

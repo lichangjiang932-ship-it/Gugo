@@ -119,3 +119,23 @@ test('an uploading attachment blocks the send with a visible reason', async () =
     await harness.unmount()
   }
 })
+
+test('local UI slash commands such as /pet execute even while a turn is generating', async () => {
+  const executed = []
+  const petEntry = { name: 'pet', kind: 'core' }
+  const harness = await mountActions({
+    input: '/pet',
+    inputRef: { current: '/pet' },
+    isGenerating: true,
+    slashRegistry: { getCommand: (name) => (name === 'pet' ? petEntry : null) },
+    executeSlashEntry: (entry, args) => { executed.push({ entry, args }) },
+  })
+  try {
+    await act(async () => { await harness.actionsRef.current.handleSend() })
+    assert.equal(harness.counters.steers, 0)
+    assert.equal(executed.length, 1)
+    assert.equal(executed[0].entry.name, 'pet')
+  } finally {
+    await harness.unmount()
+  }
+})

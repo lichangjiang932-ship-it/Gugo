@@ -330,18 +330,17 @@ function applyPetVisibility(visible) {
   if (!petState.visible) {
     const window = petWindow
     cancelPetDrag({ notifyRenderer: false })
-    // A hidden Chromium window can retain pointer capture on Windows. Reusing
-    // that renderer makes the next pet impossible to drag and can swallow
-    // clicks intended for other applications. Destroying the tiny independent
-    // window releases the OS capture deterministically; the next show creates
-    // a fresh renderer while preserving the saved desktop position.
+    // Destroy the tiny pet window when hidden so Chromium releases Windows pointer capture deterministically.
     if (window && !window.isDestroyed()) window.destroy()
     return
   }
   cancelPetDrag({ notifyRenderer: false })
   const window = createPetWindow()
-  if (window.webContents.isLoading()) window.once('ready-to-show', () => window.showInactive())
-  else window.showInactive()
+  const showPet = () => { if (petState.visible && !window.isDestroyed() && !window.isVisible()) window.showInactive() }
+  if (window.webContents.isLoading()) {
+    window.once('ready-to-show', showPet)
+    window.webContents.once('did-finish-load', () => setTimeout(showPet, 120))
+  } else showPet()
   sendPetState()
 }
 

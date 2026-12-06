@@ -6,7 +6,8 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { readDesktopPetVisible, writeDesktopPetVisible } from '../../lib/chatUiPreferences.js'
 import { readDesktopPetPreferences, validateDesktopPetImage, writeDesktopPetPreferences } from '../../lib/desktopPetPreferences.js'
 import IntegrationsPanel from '../IntegrationsPanel.jsx'
 import {
@@ -114,8 +115,33 @@ export function SettingsAppearancePanel({ t, state, dispatch }) {
 }
 
 export function SettingsPetPanel({ compact = false, t }) {
+  const [visible, setVisible] = useState(readDesktopPetVisible)
   const [preferences, setPreferences] = useState(readDesktopPetPreferences)
   const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    const sync = () => setVisible(readDesktopPetVisible())
+    const onCustom = (event) => {
+      if (typeof event?.detail?.visible === 'boolean') setVisible(event.detail.visible)
+      else sync()
+    }
+    window.addEventListener('storage', sync)
+    window.addEventListener('gugo:desktop-pet-visibility', onCustom)
+    const unsubDesktop = window.gugoDesktop?.onPetVisibility?.((next) => setVisible(Boolean(next)))
+    return () => {
+      window.removeEventListener('storage', sync)
+      window.removeEventListener('gugo:desktop-pet-visibility', onCustom)
+      unsubDesktop?.()
+    }
+  }, [])
+
+  const toggleVisible = (next) => {
+    const enabled = Boolean(next)
+    writeDesktopPetVisible(enabled)
+    setVisible(enabled)
+    window.dispatchEvent(new CustomEvent('gugo:desktop-pet-visibility', { detail: { visible: enabled } }))
+    window.gugoDesktop?.setPetVisible?.(enabled)?.catch?.(() => {})
+  }
 
   const update = (next) => {
     const value = { ...preferences, ...next }
@@ -141,6 +167,13 @@ export function SettingsPetPanel({ compact = false, t }) {
 
   const content = (
     <SettingsGroup title={t('settings.pet')} description={t('settings.petSubtitle')}>
+      <SettingsRow title={t('settings.petVisible')} description={t('settings.petVisibleHint')}>
+        <SettingsToggle
+          checked={visible}
+          label={t('settings.petVisible')}
+          onChange={toggleVisible}
+        />
+      </SettingsRow>
       <SettingsRow title={t('settings.petImage')} description={t('settings.petImageHint')}>
         {preferences.customImage ? (
           <img

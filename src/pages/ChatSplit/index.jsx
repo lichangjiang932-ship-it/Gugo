@@ -85,7 +85,14 @@ export default function ChatSplit() {
     sessionId: activeSessionId,
     enabled: state.inputHistoryNavigationEnabled !== false,
   })
-  const approvals = useChatApprovals({ setWorkbenchMessage, toast, t, presentationScope: JSON.stringify([streamResumeOwnerScope(state), activeSessionId || '__draft__']) })
+  const approvalOwnerScope = streamResumeOwnerScope(state)
+  const approvals = useChatApprovals({
+    setWorkbenchMessage,
+    toast,
+    t,
+    ownerScope: approvalOwnerScope,
+    presentationScope: JSON.stringify([approvalOwnerScope, activeSessionId || '__draft__']),
+  })
   const directory = useDirectoryApproval({ lang, t, toast })
   const { handleVoice, voiceState } = useVoiceRecognition({ dispatch, input, lang, permissions: state.permissions, setInput, setMessage: setWorkbenchMessage, t })
   const { abortSessionIdRef, attachmentsRef, inputRef } = useChatSessionLifecycle({

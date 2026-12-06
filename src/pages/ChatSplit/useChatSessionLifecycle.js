@@ -50,6 +50,13 @@ export default function useChatSessionLifecycle({
   useEffect(() => { window.gugoDesktop?.setPetVisible(desktopPetVisible).catch(() => {}) }, [desktopPetVisible])
   useEffect(() => window.gugoDesktop?.onPetVisibility((visible) => setDesktopPetVisible(visible)), [setDesktopPetVisible])
   useEffect(() => {
+    const onVisibility = (event) => {
+      if (typeof event?.detail?.visible === 'boolean') setDesktopPetVisible(event.detail.visible)
+    }
+    window.addEventListener('gugo:desktop-pet-visibility', onVisibility)
+    return () => window.removeEventListener('gugo:desktop-pet-visibility', onVisibility)
+  }, [setDesktopPetVisible])
+  useEffect(() => {
     window.gugoDesktop?.updatePetStatus(deriveDesktopPetStatus({ isGenerating, messages, tasks: state.tasks, toolApproval })).catch(() => {})
   }, [isGenerating, messages, state.tasks, toolApproval])
   useEffect(() => {

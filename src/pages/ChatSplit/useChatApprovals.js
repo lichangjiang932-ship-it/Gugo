@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   decideApproval as decideApprovalApi,
   fetchApprovalSettings,
@@ -19,7 +19,7 @@ function approvalPresentationClosedError() {
   return error
 }
 
-export default function useChatApprovals({ setWorkbenchMessage, toast, t, presentationScope = '' }) {
+export default function useChatApprovals({ setWorkbenchMessage, toast, t, ownerScope = '', presentationScope = '' }) {
   const [toolApproval, setToolApproval] = useState(CLOSED_APPROVAL)
   const { approvalNotice, dismissApprovalNotice, isCurrentApprovalScope, publishApprovalNotice } = useApprovalDecisionNotice(presentationScope)
   const [approvalSettings, setApprovalSettings] = useState({ mode: 'normal', rememberedTools: [] })
@@ -28,6 +28,19 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, presen
   const mountedRef = useRef(true)
   const ownerGuardRef = useRef(createApprovalOwnerGuard())
   const epochGuardRef = useRef(createApprovalEpochGuard())
+  const ownerScopeRef = useRef(ownerScope)
+  const presentationScopeRef = useRef(presentationScope)
+  useLayoutEffect(() => {
+    ownerScopeRef.current = ownerScope
+    presentationScopeRef.current = presentationScope
+  }, [ownerScope, presentationScope])
+  const resolveTargetScope = useCallback((owner) => {
+    const targetSessionId = typeof owner?.sessionId === 'string' ? owner.sessionId.trim() : ''
+    if (ownerScopeRef.current && targetSessionId) {
+      return JSON.stringify([ownerScopeRef.current, targetSessionId])
+    }
+    return presentationScopeRef.current
+  }, [])
 
   const resolveToolApproval = useCallback((decision) => {
     const resolve = toolApprovalResolveRef.current
@@ -59,8 +72,9 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, presen
     let approvalPromise
     let rejectApproval
     const presentationOwner = createApprovalOwnerGuard()
+    const targetScope = resolveTargetScope(owner)
     const canNotify = () => mountedRef.current && activeApprovalRef.current?.promise === approvalPromise
-      && activeApprovalRef.current.noticeEnabled === true && isCurrentApprovalScope(presentationScope)
+      && activeApprovalRef.current.noticeEnabled === true && isCurrentApprovalScope(targetScope)
     approvalPromise = new Promise((resolve, reject) => {
       rejectApproval = reject
       dismissApprovalNotice()
@@ -70,13 +84,13 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, presen
       toolApprovalResolveRef.current = async (decision) => {
         try {
           const result = await decideApprovalApi(request.id, decision?.approved ? 'approve' : 'deny', null, { remember: !!decision?.remember })
-          if (canNotify()) publishApprovalNotice(decisionReceiptNotice(result, request, owner), request, presentationScope)
+          if (canNotify()) publishApprovalNotice(decisionReceiptNotice(result, request, owner), request, targetScope)
           const noticeKey = approvalDecisionNoticeKey(result)
           if (noticeKey && canNotify()) setWorkbenchMessage(t(noticeKey))
           resolve()
         } catch (error) {
           if (canNotify()) {
-            publishApprovalNotice(decisionFailureNotice(error), request, presentationScope)
+            publishApprovalNotice(decisionFailureNotice(error), request, targetScope)
             setWorkbenchMessage(localizeApprovalError(error, t))
           }
           reject(error)
@@ -84,18 +98,18 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, presen
           if (activeApprovalRef.current?.promise === approvalPromise) activeApprovalRef.current = null
         }
       }
-      setToolApproval({ open: true, request, busy: false, scopeKey: presentationScope })
+      setToolApproval({ open: true, request, busy: false, scopeKey: targetScope })
     })
     activeApprovalRef.current = {
       id: request.id,
-      scopeKey: presentationScope,
+      scopeKey: targetScope,
       promise: approvalPromise,
       reject: rejectApproval,
       presentationOwner,
       noticeEnabled: true,
     }
     return approvalPromise
-  }, [dismissApprovalNotice, isCurrentApprovalScope, presentationScope, publishApprovalNotice, setWorkbenchMessage, t])
+  }, [dismissApprovalNotice, isCurrentApprovalScope, publishApprovalNotice, resolveTargetScope, setWorkbenchMessage, t])
 
   const requestServerToolApproval = useCallback((request, owner) => {
     // approval.required is durable and may be delivered again after an SSE
