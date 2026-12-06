@@ -276,14 +276,23 @@ function collectDeletionTimeline(messages = [], { userId = null, projectDirector
     try { parsed = JSON.parse(String(message.content || '{}')) } catch { /* ignore */ }
     if (!parsed || parsed.ok === false) continue
     if (DIGEST_MUTATION_TOOLS.has(name)) {
+      const patchChanges = Array.isArray(parsed.changes) ? parsed.changes : []
+      const deletedPatchPaths = new Set()
+      for (const change of patchChanges) {
+        if (change?.op === 'delete') {
+          lastDeletionCommandIndex = index
+          if (change.path) deletedPatchPaths.add(normalizeKey(change.path, projectDirectory))
+        } else if (change && typeof change === 'object') {
+          recordWrite(change.movedTo || change.path, index)
+        }
+      }
       if (parsed.path) recordWrite(parsed.path, index)
-      for (const item of Array.isArray(parsed.changedPaths) ? parsed.changedPaths : []) recordWrite(item, index)
-      for (const change of Array.isArray(parsed.changes) ? parsed.changes : []) {
-        if (change && typeof change === 'object') recordWrite(change.movedTo || change.path, index)
+      for (const item of Array.isArray(parsed.changedPaths) ? parsed.changedPaths : []) {
+        if (!deletedPatchPaths.has(normalizeKey(item, projectDirectory))) recordWrite(item, index)
       }
     } else if (SHELL_EXECUTION_TOOLS.has(name)) {
       const recordedCall = message.tool_call_id ? callsById.get(message.tool_call_id) : null
-      const command = recordedCall?.args?.command || parsed.command || ''
+      const command = recordedCall?.args?.command || recordedCall?.args?.cmd || parsed.command || ''
       for (const item of Array.isArray(parsed.changedPaths) ? parsed.changedPaths : []) recordWrite(item, index)
       if (looksLikeDeletionCommand(command)) lastDeletionCommandIndex = index
       else if (isVerificationCall(recordedCall || { name, args: { command } }, { userId })) postShellVerificationObserved = true

@@ -14,6 +14,28 @@ export function looksLikeDeletionCommand(command) {
   const source = unwrapStaticWindowsCommand(command)
   return /(?:^|[;&|\r\n])\s*(?:rm|unlink|rmdir|del|erase|rd|remove-item)(?:\.exe)?\b/i.test(source)
     || /^\s*(?:powershell|pwsh)(?:\.exe)?\b[\s\S]*\bremove-item\b/i.test(source)
+    || /\b(?:os\.(?:remove|unlink|rmdir)|shutil\.rmtree|fs\.(?:rm|rmSync|unlink|unlinkSync|rmdir|rmdirSync))\s*\(/i.test(source)
+    || /\bPath\s*\([^)]*\)\.unlink\s*\(/i.test(source)
+}
+
+export function extractPatchDeletionTargets(call, result = null) {
+  const deletions = new Set()
+  if (!['apply_patch', 'patch_file'].includes(String(call?.name || ''))) return deletions
+  if (Array.isArray(result?.changes)) {
+    for (const change of result.changes) {
+      if (change?.op === 'delete') {
+        const normalized = normalizeMutationTarget(change.path)
+        if (normalized) deletions.add(normalized)
+      }
+    }
+    return deletions
+  }
+  const patch = String(call?.args?.patch || '')
+  for (const match of patch.matchAll(/^\*\*\* Delete File:\s*(.+)$/gm)) {
+    const normalized = normalizeMutationTarget(match[1])
+    if (normalized) deletions.add(normalized)
+  }
+  return deletions
 }
 
 export function unwrapStaticWindowsCommand(command) {
@@ -344,17 +366,33 @@ export function extractMutationTargets(call, result) {
       add(entry?.outputPath, { reportedByExecutor: true })
     }
   }
+  const hasStructuredPatchChanges = Array.isArray(result?.changes)
+    && result.changes.some((change) => change && typeof change === 'object' && typeof change.op === 'string')
+  const deletedOnlyPatchPaths = new Set()
+  if (hasStructuredPatchChanges) {
+    const nonDeleted = new Set()
+    for (const change of result.changes) {
+      const normalized = normalizeMutationTarget(change?.movedTo || change?.path)
+      if (!normalized) continue
+      if (change?.op === 'delete') deletedOnlyPatchPaths.add(normalized)
+      else nonDeleted.add(normalized)
+    }
+    for (const pathKey of nonDeleted) deletedOnlyPatchPaths.delete(pathKey)
+  }
   const hasAuthoritativeChangedPaths = Array.isArray(result?.changedPaths)
   for (const path of hasAuthoritativeChangedPaths ? result.changedPaths : []) {
+    const normalized = normalizeMutationTarget(path)
+    if (normalized && deletedOnlyPatchPaths.has(normalized)) continue
     add(path, { reportedByExecutor: true })
   }
   for (const change of Array.isArray(result?.changes) ? result.changes : []) {
-    add(change?.path, { reportedByExecutor: true })
+    if (change?.op === 'delete') continue
+    add(change?.movedTo || change?.path, { reportedByExecutor: true })
   }
   // expected_outputs verification deliberately returns changedPaths, including
   // an empty list when nothing changed. In that case the executor's evidence is
   // authoritative: do not turn unchanged/missing declarations into mutations.
-  if (targets.size > 0 || hasAuthoritativeChangedPaths) return targets
+  if (targets.size > 0 || hasAuthoritativeChangedPaths || hasStructuredPatchChanges) return targets
   if (['write_file', 'edit_file'].includes(call?.name)) add(call?.args?.path)
   if (call?.name === 'multi_edit') {
     add(call?.args?.path)

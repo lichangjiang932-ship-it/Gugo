@@ -216,3 +216,58 @@ test('runToolsLoop completes without post_mutation_verification_missing when a b
   assert.equal(res.text, 'Fixed app.js and verified all tests pass.')
   assert.equal(turn, 4, 'should complete immediately without false-negative retry loop')
 })
+
+test('apply_patch Delete File and inline Python/Node removal reconcile deleted scratch files cleanly', async (t) => {
+  const {
+    extractMutationTargets,
+    extractPatchDeletionTargets,
+    looksLikeDeletionCommand,
+  } = await import('../server/services/loop/heuristics/deletionTargets.js')
+
+  assert.equal(looksLikeDeletionCommand('python -c "import os; os.remove(\'tmp_harness.py\')"'), true)
+  assert.equal(looksLikeDeletionCommand('python -c "from pathlib import Path; Path(\'tmp.py\').unlink()"'), true)
+  assert.equal(looksLikeDeletionCommand('node -e "fs.unlinkSync(\'tmp.mjs\')"'), true)
+
+  const patchCall = {
+    name: 'apply_patch',
+    args: { patch: '*** Begin Patch\n*** Update File: app.py\n@@\n-1\n+2\n*** Delete File: tmp_harness.py\n*** End Patch' },
+  }
+  const patchResult = {
+    ok: true,
+    changedPaths: ['app.py', 'tmp_harness.py'],
+    changes: [
+      { op: 'update', path: 'app.py', sha256: sha256('2\n') },
+      { op: 'delete', path: 'tmp_harness.py' },
+    ],
+  }
+  const deletions = extractPatchDeletionTargets(patchCall, patchResult)
+  const mutations = extractMutationTargets(patchCall, patchResult)
+  assert.deepEqual([...deletions], ['tmp_harness.py'])
+  assert.deepEqual([...mutations], ['app.py'])
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-patch-del-scratch-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const appPy = path.join(dir, 'app.py')
+  const tmpPy = path.join(dir, 'tmp_harness.py')
+  fs.writeFileSync(appPy, 'x = 2\n', 'utf8')
+
+  const pending = new Set([appPy, tmpPy])
+  const verified = await verifyLightModePendingMutations({
+    loopPolicyMode: 'light',
+    verificationProjectDirectory: dir,
+    pendingMutationTargets: pending,
+    pendingDeletionTargets: new Set([tmpPy]),
+    exactWorkspaceTargetPaths: [],
+    requestedMutationContract: createRequestedMutationContract({ text: '', scope: { projectDirectory: dir }, enabled: false }),
+    convo: [
+      { role: 'assistant', content: '', tool_calls: [{ id: 'w1', type: 'function', function: { name: 'write_file', arguments: JSON.stringify({ path: tmpPy }) } }] },
+      { role: 'tool', name: 'write_file', tool_call_id: 'w1', content: JSON.stringify({ ok: true, path: tmpPy, sha256: sha256('pass') }) },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'p1', type: 'function', function: { name: 'apply_patch', arguments: JSON.stringify(patchCall.args) } }] },
+      { role: 'tool', name: 'apply_patch', tool_call_id: 'p1', content: JSON.stringify({ ok: true, changedPaths: [appPy, tmpPy], changes: [{ op: 'update', path: appPy, sha256: sha256('x = 2\n') }, { op: 'delete', path: tmpPy }] }) },
+    ],
+    job: { userId: null },
+    hasPendingTaskVerificationRepair: () => false,
+  })
+  assert.equal(verified.failedTargets.length, 0)
+  assert.equal(pending.size, 0)
+})

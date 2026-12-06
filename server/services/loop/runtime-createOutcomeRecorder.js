@@ -10,6 +10,7 @@ import { resolveArtifactToolForSkillId } from '../../../shared/artifactIntent.js
 import { toolStopBoundary } from './runtimeToolStop.js'
 import { activateSearchedTools } from './runtimeToolStop.js'
 import { targetIsWithinDirectory } from './heuristics/mutationClassification.js'
+import { extractPatchDeletionTargets } from './heuristics/deletionTargets.js'
 import { buildToolResultMessageBundle, isSubstantiveToolCall, normalizeToolResult } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
@@ -300,13 +301,16 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
         role: 'system', content: s.taskVerificationRepairPrompt(),
       })
     }
-    const commandIsDeletion = looksLikeDeletionCommand(executedCall?.args?.command)
+    const commandText = executedCall?.args?.command || executedCall?.args?.cmd
+    const commandIsDeletion = looksLikeDeletionCommand(commandText)
+    const patchDeletions = extractPatchDeletionTargets(executedCall, outcome.result)
     const deletions = commandIsDeletion
       ? staticDeletionTargets(executedCall, outcome.result)
       : null
+    if (patchDeletions.size > 0) applyStaticDeletionTargets(s, patchDeletions)
     if (deletions?.size) {
       applyStaticDeletionTargets(s, deletions)
-    } else {
+    } else if (currentTargets.size > 0 || patchDeletions.size === 0) {
       if (commandIsDeletion) s.unattributedDeletionObserved = true
       s.mutationContentBinding.observe([...currentTargets].filter((target) => target !== PROJECT_SCOPE_TARGET), outcome.result)
       for (const target of currentTargets) {
