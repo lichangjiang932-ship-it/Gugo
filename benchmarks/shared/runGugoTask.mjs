@@ -45,12 +45,13 @@ export function spawnCaptured(command, args, {
   env = process.env,
   timeoutMs = 10 * 60 * 1000,
   input = null,
+  shell = false,
 } = {}) {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd,
       env,
-      shell: false,
+      shell,
       windowsHide: true,
       stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })

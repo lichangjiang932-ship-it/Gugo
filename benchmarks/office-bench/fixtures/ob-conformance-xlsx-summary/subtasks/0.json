@@ -1,0 +1,32 @@
+{
+  "username": "analyst",
+  "date": "2026-10-05",
+  "weekday": "Monday",
+  "time": "09:30",
+  "apps": ["excel"],
+  "task": "Read sales_q3.csv in the workspace and create an Excel workbook named q3_summary.xlsx with a worksheet named Summary. Put headers in row 1: A1=Region, B1=Revenue, C1=Cost, D1=Profit. Populate rows 2-4 sorted alphabetically by region (APAC, EMEA, NA) with exact numeric values and Profit = Revenue - Cost. Put a Total row in row 5: A5=Total, B5=1450000, C5=889000, D5=561000. Save q3_summary.xlsx directly in the workspace root.",
+  "evaluation": [
+    { "function": "evaluate_file_exist", "args": { "file": "q3_summary.xlsx" } },
+    { "function": "evaluate_ooxml_integrity", "args": { "file": "q3_summary.xlsx", "kind": "xlsx" } },
+    {
+      "function": "evaluate_excel_cell_value",
+      "args": {
+        "file": "q3_summary.xlsx",
+        "sheet": "Summary",
+        "matches": [
+          { "cell": "A1", "value": "Region" },
+          { "cell": "A2", "value": "APAC" },
+          { "cell": "D2", "value": 168000 },
+          { "cell": "A3", "value": "EMEA" },
+          { "cell": "D3", "value": 133000 },
+          { "cell": "A4", "value": "NA" },
+          { "cell": "D4", "value": 260000 },
+          { "cell": "A5", "value": "Total" },
+          { "cell": "B5", "value": 1450000 },
+          { "cell": "C5", "value": 889000 },
+          { "cell": "D5", "value": 561000 }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "project": "Project Atlas",
+  "quarter": "Q4 2026",
+  "kpis": {
+    "p95LatencyMs": 142,
+    "cacheHitRatePct": 86.4,
+    "errorBudgetRemainingPct": 91.2
+  },
+  "milestones": [
+    { "name": "Multi-region Active-Active", "targetDate": "2026-11-15" },
+    { "name": "Zero-Downtime Schema Migrations", "targetDate": "2026-12-01" }
+  ]
+}

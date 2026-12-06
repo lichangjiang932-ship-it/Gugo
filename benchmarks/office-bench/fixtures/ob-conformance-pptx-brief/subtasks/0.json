@@ -1,0 +1,29 @@
+{
+  "username": "product_director",
+  "date": "2026-10-07",
+  "weekday": "Wednesday",
+  "time": "15:00",
+  "apps": ["powerpoint"],
+  "task": "Read roadmap_metrics.json in the workspace and create a 4-slide executive PowerPoint deck saved directly as roadmap_brief.pptx in the workspace root covering Project Atlas (Q4 2026): Slide 1 title, Slide 2 KPI snapshot (142 ms p95 latency, 86.4% cache hit rate, 91.2% error budget remaining), Slide 3 milestones (Multi-region Active-Active by 2026-11-15 and Zero-Downtime Schema Migrations by 2026-12-01), Slide 4 execution risks and next steps.",
+  "evaluation": [
+    { "function": "evaluate_file_exist", "args": { "file": "roadmap_brief.pptx" } },
+    { "function": "evaluate_ooxml_integrity", "args": { "file": "roadmap_brief.pptx", "kind": "pptx" } },
+    { "function": "evaluate_pptx_slide_count", "args": { "file": "roadmap_brief.pptx", "min_slides": 4, "max_slides": 6 } },
+    {
+      "function": "evaluate_contain",
+      "args": {
+        "file": "roadmap_brief.pptx",
+        "keywords": [
+          "Project Atlas",
+          "142",
+          "86.4%",
+          "91.2%",
+          "Multi-region Active-Active",
+          "2026-11-15",
+          "Zero-Downtime Schema Migrations",
+          "2026-12-01"
+        ]
+      }
+    }
+  ]
+}

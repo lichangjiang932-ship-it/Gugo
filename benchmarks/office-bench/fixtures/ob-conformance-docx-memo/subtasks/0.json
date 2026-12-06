@@ -1,0 +1,29 @@
+{
+  "username": "sre_lead",
+  "date": "2026-10-06",
+  "weekday": "Tuesday",
+  "time": "11:00",
+  "apps": ["word"],
+  "task": "Read incident_notes.txt in the workspace and write a clean executive postmortem Word document saved directly as postmortem.docx in the workspace root. Include the incident ID (INC-2026-418), affected service (checkout-gateway), duration (23 minutes), customer impact (4.8%), root cause (connection pool exhaustion / Redis primary failover), remediation (exponential backoff with full jitter, pool raised to 96), and follow-up owner & deadline (Payments Reliability Team, 2026-10-12).",
+  "evaluation": [
+    { "function": "evaluate_file_exist", "args": { "file": "postmortem.docx" } },
+    { "function": "evaluate_ooxml_integrity", "args": { "file": "postmortem.docx", "kind": "docx" } },
+    {
+      "function": "evaluate_contain",
+      "args": {
+        "file": "postmortem.docx",
+        "keywords": [
+          "INC-2026-418",
+          "checkout-gateway",
+          "23 minutes",
+          "4.8%",
+          "Redis",
+          "jitter",
+          "96",
+          "Payments Reliability Team",
+          "2026-10-12"
+        ]
+      }
+    }
+  ]
+}

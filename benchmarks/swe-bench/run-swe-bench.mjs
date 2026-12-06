@@ -230,9 +230,7 @@ export async function runSweBenchSuite({
         })
         modelPatch = await extractCleanGitDiff(workspace)
         if (verifyCmd) {
-          const shell = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh'
-          const shellArgs = process.platform === 'win32' ? ['/d', '/s', '/c', verifyCmd] : ['-lc', verifyCmd]
-          const v = await spawnCaptured(shell, shellArgs, { cwd: workspace, timeoutMs: 120_000 })
+          const v = await spawnCaptured(verifyCmd, [], { cwd: workspace, shell: true, timeoutMs: 120_000 })
           localVerifyPassed = v.code === 0 && !v.timedOut
         }
       } catch (error) {

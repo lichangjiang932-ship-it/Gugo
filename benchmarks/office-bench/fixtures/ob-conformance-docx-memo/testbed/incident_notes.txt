@@ -1,0 +1,8 @@
+Incident ID: INC-2026-418
+Service: checkout-gateway
+Duration: 23 minutes (14:12 UTC to 14:35 UTC)
+Impact: 4.8% of EU card authorizations returned HTTP 503.
+Root Cause: Connection pool exhaustion after retry storm triggered by Redis primary failover without jittered backoff.
+Remediation: Enabled exponential backoff with full jitter and increased pool maxConnections from 32 to 96.
+Owner: Payments Reliability Team
+Follow-up Deadline: 2026-10-12
