@@ -44,6 +44,7 @@ import { trustedInternalLoopPrincipal } from '../server/services/loop/internalEx
 import { validateReadBeforeOverwrite } from '../server/services/loop/readBeforeWriteGuard.js'
 import { prepareBackgroundPromptContext } from '../server/services/turnPromptContext.js'
 import {
+  collectExpectedMutationDigests,
   verifyLightModePendingMutations,
   verifySingleDeletionTargetOnDisk,
   verifySingleMutationTargetOnDisk,
@@ -632,7 +633,10 @@ test('lightMutationDiskVerifier enforces real host disk SHA-256 and Office integ
   process.env.WORKSPACE_SHARED_TRUSTED = '1'
   try {
     const okWrite = await writeFileTool({ path: 'good.txt', content: 'verified content\n' })
-    const expectedDigests = new Map([[path.join(tmpDir, 'good.txt').toLowerCase(), okWrite.sha256]])
+    const expectedDigests = collectExpectedMutationDigests(
+      [{ role: 'tool', name: 'write_file', content: JSON.stringify(okWrite) }],
+      { projectDirectory: tmpDir },
+    )
     assert.equal(
       (await verifySingleMutationTargetOnDisk('good.txt', { expectedDigests, projectDirectory: tmpDir })).verified,
       true,

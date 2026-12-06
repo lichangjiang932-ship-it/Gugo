@@ -163,7 +163,7 @@ test('chat chrome stays focused on conversations and essential composer controls
   assert.match(welcome, /starters\.map/)
   assert.match(composerActions, /<PermissionModeSwitcher/)
   assert.match(composerActions, /<ModelPicker/)
-  assert.match(composerActions, /<Plus/)
+  assert.match(composerActions, /<Paperclip/)
   assert.match(composerActions, /data-testid="context-ring"/)
   assert.match(composerActions, /<ArrowUp/)
   assert.doesNotMatch(composer, /QUICK_SKILLS|SlashAutocomplete|local-files-chat-action|onContextClick/)

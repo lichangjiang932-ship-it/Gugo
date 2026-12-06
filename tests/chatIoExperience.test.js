@@ -213,7 +213,7 @@ test('user messages stay right-aligned in a soft bubble while metadata remains o
   assert.match(bubble, /chat-user-message/)
   assert.doesNotMatch(bubble, /user-message-time|chat-message-actions/)
   assert.match(messageRowSource, /flex max-w-\[min\(620px,72%\)\] flex-col items-end/)
-  assert.match(messageRowSource, /mt-1 flex min-h-5[\s\S]{0,180}leading-5[\s\S]{0,80}tabular-nums/)
+  assert.match(messageRowSource, /mt-1 flex min-h-6[\s\S]{0,180}leading-5[\s\S]{0,80}tabular-nums/)
   assert.match(stylesSource, /\.chat-user-message\s*\{[\s\S]*?border-radius:\s*1\.125rem;[\s\S]*?background:\s*rgb\(var\(--color-paper-2-rgb\)[\s\S]*?padding:\s*0\.62rem 0\.9rem;[\s\S]*?box-shadow:\s*none;/)
 })
 

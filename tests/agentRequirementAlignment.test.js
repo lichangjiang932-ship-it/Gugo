@@ -1,5 +1,6 @@
 import '../scripts/testEnvironment.mjs'
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import test from 'node:test'
 
 import { parseAgentReportSections } from '../shared/agentReportSections.js'
@@ -37,7 +38,7 @@ test('priorTurnOutcome preserves structured incompleteReason, missingRequirement
             ],
           },
         },
-        verifiedLocalFiles: [{ id: 'v1', path: 'D:\\work\\deck.pptx', filename: 'deck.pptx' }],
+        verifiedLocalFiles: [{ id: 'v1', path: path.resolve('work', 'deck.pptx'), filename: 'deck.pptx' }],
       },
     },
     { id: 'u2', role: 'user', content: '继续' },
@@ -54,26 +55,31 @@ test('priorTurnOutcome preserves structured incompleteReason, missingRequirement
 })
 
 test('buildSessionDeliverablesContextBlock summarizes unique verified and retained files newest-first', () => {
+  const planPath = path.resolve('work', 'plan.docx')
+  const deckPath = path.resolve('work', 'deck.pptx')
   const block = buildSessionDeliverablesContextBlock([
     {
       role: 'assistant',
       modelContext: {
-        verifiedLocalFiles: [{ id: 'f1', path: 'D:\\work\\plan.docx', filename: 'plan.docx' }],
+        verifiedLocalFiles: [{ id: 'f1', path: planPath, filename: 'plan.docx' }],
       },
     },
     {
       role: 'assistant',
       modelContext: {
-        verifiedLocalFiles: [{ id: 'f2', path: 'D:\\work\\deck.pptx', filename: 'deck.pptx' }],
-        retainedLocalFiles: [{ id: 'f1-ret', path: 'D:\\work\\plan.docx', filename: 'plan.docx' }],
+        verifiedLocalFiles: [{ id: 'f2', path: deckPath, filename: 'deck.pptx' }],
+        retainedLocalFiles: [{ id: 'f1-ret', path: planPath, filename: 'plan.docx' }],
       },
     },
   ])
   assert.ok(block)
   assert.equal(block.role, 'system')
   assert.match(block.content, /\[SESSION DELIVERABLES\]/)
-  assert.match(block.content, /deck\.pptx: D:\\work\\deck\.pptx \(verified\)/)
-  assert.match(block.content, /plan\.docx: D:\\work\\plan\.docx/)
+  const deckLine = `- deck.pptx: ${deckPath} (verified)`
+  const planLine = `- plan.docx: ${planPath}`
+  assert.ok(block.content.includes(deckLine))
+  assert.ok(block.content.includes(planLine))
+  assert.ok(block.content.indexOf(deckLine) < block.content.indexOf(planLine))
 })
 
 test('extractCompactionState captures patch_file, changedPaths, artifact outputs, and prior turn outcomes', () => {

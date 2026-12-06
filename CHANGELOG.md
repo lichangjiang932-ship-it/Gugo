@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases
 follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.11.76] - 2026-12-06
 
 Unsigned Windows release (`0.11.76`). Carries major agent loop hardening, token-economy and tool
 surface slimming, OS-level shell isolation, IDE/plugin/benchmark ecosystem upgrades, and a full
