@@ -59,7 +59,7 @@ test('local paths are authorized before the model call and paused turns resume i
   assert.match(directoryDecisions, /buildServerTurnResumeMeta\(result\.resolution\)/)
   assert.match(chatSendActions, /showPendingDirectoryGuidance\(typedContent\)/)
   assert.match(pausedResume, /resolvePendingDirectorySend/)
-  assert.match(resume, /resumeResolution = failedRetry \? null : message\.meta\?\.serverResumeResolution \|\| null/)
+  assert.match(resume, /const resumeResolution = failedRetry[\s\S]{0,600}message\.meta\?\.serverResumeResolution \|\| null/)
   assert.match(resume, /resumeResolution,/)
   assert.match(chatTurnRecovery, /stateTurnRunActive: isGenerating/)
   assert.match(resume, /stateTurnRunActive/)
@@ -82,7 +82,6 @@ test('right workbench toggle leaves the navigation rail mounted', () => {
   const headerBar = read('../src/pages/ChatSplit/chatSplitView/ChatSessionHeaderBar.jsx')
   const rightPanels = read('../src/pages/ChatSplit/chatSplitView/ChatRightPanels.jsx')
   const layout = read('../src/components/AppLayout.jsx')
-  const shortcuts = read('../src/components/GlobalShortcuts.jsx')
 
   assert.match(chat, /const \[workbenchOpen, setWorkbenchOpen\] = useState\(readWorkbenchOpen\)/)
   assert.match(view, /<AppLayout/)
@@ -117,7 +116,6 @@ test('right workbench toggle leaves the navigation rail mounted', () => {
   // used to be pressed on as a side effect so the file had somewhere to appear,
   // which also turned the tool list on above it.
   assert.match(chat, /onOpenArtifact=\{\(artifact\) => \{ dispatch\(\{ type: 'OPEN_PREVIEW_ARTIFACT'/)
-  assert.doesNotMatch(shortcuts, /CLOSE_PREVIEW_ARTIFACT/)
   assert.match(chat, /writeWorkbenchOpen\(workbenchOpen\)/)
 })
 

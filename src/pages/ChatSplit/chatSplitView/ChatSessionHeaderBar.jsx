@@ -104,8 +104,8 @@ export default function ChatSessionHeaderBar({
           </button>
         </nav>
       )}
-      <div className="ml-auto flex shrink-0 items-center gap-0.5">
-        <button type="button" data-testid="header-plan-toggle" data-has-progress={todoProgress ? true : undefined} aria-pressed={planVisible || undefined} onClick={() => (planVisible ? onClosePlan?.() : onOpenPlan?.())} onKeyDown={(event) => { if (event.key === 'Escape' && planVisible) { event.preventDefault(); onClosePlan?.() } }} title={planTitle} aria-label={planTitle} className={`chat-chrome-button inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-control px-1.5 text-xs text-ink-soft hover:bg-ink/[0.05] hover:text-ink ${todoProgress ? 'chat-plan-chip text-ink' : ''}`}>
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <button type="button" data-testid="header-plan-toggle" data-has-progress={todoProgress ? true : undefined} aria-pressed={planVisible || undefined} onClick={() => (planVisible ? onClosePlan?.() : onOpenPlan?.())} onKeyDown={(event) => { if (event.key === 'Escape' && planVisible) { event.preventDefault(); onClosePlan?.() } }} title={planTitle} aria-label={planTitle} className={`chat-chrome-button inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-control text-xs text-ink/75 hover:bg-ink/[0.06] hover:text-ink ${todoProgress ? 'chat-plan-chip px-2.5 text-ink' : 'w-8'}`}>
           {todoProgress
             ? <TodoProgressRing done={todosDone} total={todoList.length} />
             : <ListChecks className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />}

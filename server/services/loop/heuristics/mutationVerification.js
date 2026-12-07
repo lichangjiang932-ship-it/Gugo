@@ -39,22 +39,29 @@ export function readResultCanVerifyMutation(result, call = null) {
 export function decodeGitQuotedPath(raw) {
   const text = String(raw || '').trim()
   if (!text || !text.includes('\\')) return text
+  const isQuoted = text.length >= 2 && text.startsWith('"') && text.endsWith('"')
+  if (!isQuoted && (/^[A-Za-z]:\\/.test(text) || !/\\[0-7]{3}/.test(text))) {
+    return text
+  }
+  const inner = isQuoted ? text.slice(1, -1) : text
   const bytes = []
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i]
-    if (ch === '\\' && i + 1 < text.length) {
-      const oct = text.slice(i + 1, i + 4)
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]
+    if (ch === '\\' && i + 1 < inner.length) {
+      const oct = inner.slice(i + 1, i + 4)
       if (/^[0-7]{3}$/.test(oct)) {
         bytes.push(parseInt(oct, 8))
         i += 3
         continue
       }
-      const next = text[i + 1]
-      const map = { '"': 0x22, '\\': 0x5c, n: 0x0a, r: 0x0d, t: 0x09 }
-      if (Object.hasOwn(map, next)) {
-        bytes.push(map[next])
-        i += 1
-        continue
+      if (isQuoted) {
+        const next = inner[i + 1]
+        const map = { '"': 0x22, '\\': 0x5c, n: 0x0a, r: 0x0d, t: 0x09 }
+        if (Object.hasOwn(map, next)) {
+          bytes.push(map[next])
+          i += 1
+          continue
+        }
       }
     }
     const encoded = Buffer.from(ch, 'utf8')

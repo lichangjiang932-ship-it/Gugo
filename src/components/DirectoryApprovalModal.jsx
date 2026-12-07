@@ -164,9 +164,8 @@ export default function DirectoryApprovalModal({ open, request, busy, error, onA
           <button
             type="button"
             onClick={onReject}
-            disabled={!!busy}
             data-testid="directory-approval-cancel"
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-ink/15 bg-paper px-4 text-sm text-ink-soft transition-colors hover:text-ink disabled:opacity-40"
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-ink/15 bg-paper px-4 text-sm text-ink-soft transition-colors hover:text-ink"
           >
             <X className="h-4 w-4" />
             {t('taskSteering.cancelDirectoryAuthorization')}

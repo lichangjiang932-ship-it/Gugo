@@ -23,7 +23,7 @@ test('project and recent new-chat actions use the inline plus glyph and preserve
 
 test('new chat renders crisp Lucide compose and inline-plus variants with consistent stroke geometry', () => {
   for (const [variant, expectedGlyph, expectedClass] of [
-    ['compose', 'compose', 'lucide-square-pen'],
+    ['compose', 'compose', 'lucide-message-square-plus'],
     ['inline', 'inline-plus', 'lucide-plus'],
   ]) {
     const dom = new JSDOM(renderToStaticMarkup(<NewChatGlyph variant={variant} className="h-[17px] w-[17px]" />))

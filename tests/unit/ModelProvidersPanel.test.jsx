@@ -1171,6 +1171,10 @@ test('a deleted provider still broadcasts catalog changes when the follow-up ref
       document.querySelector('button[aria-label="删除 Provider"]').click()
       await new Promise((resolve) => setTimeout(resolve, 0))
     })
+    await act(async () => {
+      document.querySelector('[data-testid="confirm-dialog-confirm"]').click()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
 
     assert.equal(deleteCount, 1)
     assert.equal(getCount, 2)

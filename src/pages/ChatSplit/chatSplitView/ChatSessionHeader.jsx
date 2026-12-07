@@ -30,7 +30,7 @@ export function ChatWorkbenchToggle({ open, ...buttonAttributes }) {
     {...buttonAttributes}
     type="button"
     data-open={open || undefined}
-    className="chat-chrome-button inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-soft hover:bg-ink/[0.05] hover:text-ink"
+    className="chat-chrome-button inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink/75 hover:bg-ink/[0.06] hover:text-ink"
   >
     <PanelRight className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
   </button>
@@ -48,7 +48,7 @@ export function ChatPreviewButton({ label, open, shortcut, ...buttonAttributes }
     {...buttonAttributes}
     type="button"
     data-open={open || undefined}
-    className="chat-chrome-button group relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-soft hover:bg-ink/[0.05] hover:text-ink"
+    className="chat-chrome-button group relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink/75 hover:bg-ink/[0.06] hover:text-ink"
   >
     <Play className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
     <span role="tooltip" data-testid="chat-preview-tip" className="chat-chrome-tip">

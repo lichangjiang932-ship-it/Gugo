@@ -9,7 +9,7 @@ test('slash menu arrows wrap through available actions', () => {
   assert.deepEqual(resolveSlashMenuKey('ArrowUp', 0, 3), { handled: true, selectedIndex: 2 })
 })
 
-test('slash menu Enter and Tab select while Escape only dismisses', () => {
+test('slash menu Enter selects, Tab completes, and Escape only dismisses', () => {
   assert.deepEqual(resolveSlashMenuKey('Enter', 1, 3), {
     handled: true,
     selectIndex: 1,
@@ -17,7 +17,7 @@ test('slash menu Enter and Tab select while Escape only dismisses', () => {
   })
   assert.deepEqual(resolveSlashMenuKey('Tab', 0, 2), {
     handled: true,
-    selectIndex: 0,
+    completeIndex: 0,
     dismiss: true,
   })
   assert.deepEqual(resolveSlashMenuKey('Escape', 0, 0), {

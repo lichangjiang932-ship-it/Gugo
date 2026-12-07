@@ -225,19 +225,14 @@ function MessageRow({
     && msg.meta?.serverConnectionState !== 'reconnecting'
     && (msg.meta?.serverConnectionState === 'blocked' || !isPreExecutionFailure(msg))
 
-  const normalizedIncompleteReason = normalizeIncompleteReasonCode(serverFailure?.incompleteReason)
   const hasStructuredVerificationChecks = Array.isArray(serverFailure?.taskVerification?.checks)
     && serverFailure.taskVerification.checks.length > 0
-  const hasLocalFileReceipts = verifiedLocalFileReferences.length + retainedLocalFileReferences.length > 0
-  const isGenericOrPostMutationIncomplete = !normalizedIncompleteReason
-    || normalizedIncompleteReason === 'post_mutation_verification_missing'
   const compactIncomplete = showIncompleteTaskNotice
     && !showSideEffectRecoveryCard && !showModelRequestRecoveryCard
     && !hasStructuredVerificationChecks
-    && hasLocalFileReceipts
-    && isGenericOrPostMutationIncomplete
     && msg.meta?.cancelled !== true && msg.meta?.paused !== true && msg.meta?.interrupted !== true
     && msg.meta?.serverConnectionState !== 'blocked'
+    && !['model_request_outcome_unknown', 'side_effect_outcome_unknown'].includes(normalizeIncompleteReasonCode(serverFailure?.incompleteReason))
 
   const explicitProviderFailureSummary = (() => {
     const code = String(serverFailure?.code || '').trim().toUpperCase()

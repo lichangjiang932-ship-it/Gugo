@@ -59,7 +59,7 @@ test('HTTP listener starts before the lifecycle barrier while required failures 
   assert.match(source, /prepareRuntimeCapabilitySnapshot\(\{ env: runtimeEnv, cwd \}\)/)
   assert.match(source, /bootstrap\(\{[\s\S]*?runtimeEnv,\s+cwd,\s+\}\)/)
   assert.match(source, /entry\.capability\.startFailure === 'fail'/)
-  assert.match(startSupport, /server\.listen\(port, host/)
+  assert.match(startSupport, /server\.listen\(\{ port, host, exclusive: true \}/)
   assert.match(source, /const listeningReady = createAppServerListeningReady\(\{/)
   assert.ok(
     source.indexOf('const listeningReady = createAppServerListeningReady')
@@ -105,7 +105,7 @@ test('HTTP listener starts before the lifecycle barrier while required failures 
   assert.match(source, /runtimeReadiness\.markFailed\(error\)/)
   assert.match(
     startSupport,
-    /server\.listen\(port, host, \(\) => \{[\s\S]*?startupAbortGuard\.assertNotRequested\(\)[\s\S]*?onReady/,
+    /server\.listen\(\{ port, host, exclusive: true \}, \(\) => \{[\s\S]*?startupAbortGuard\.assertNotRequested\(\)[\s\S]*?onReady/,
     'an aborted startup must not announce a late listener as running',
   )
   assert.match(source, /startupAbortGuard\.assertNotRequested\(\)\s*\n\s*const startup = bootstrap/)

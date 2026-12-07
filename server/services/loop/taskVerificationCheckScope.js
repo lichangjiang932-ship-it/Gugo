@@ -207,39 +207,31 @@ function extendedCommandCheckDescriptor(value) {
   return null
 }
 
+function hasDisallowedCheckFlag(segment, value) {
+  return /(?:^|\s)CARGO_TARGET_DIR=/iu.test(segment)
+    || (/^go\s+test\b/iu.test(value) && /(?:^|\s)-(?:coverprofile|cpuprofile|memprofile|trace)(?:=|\s|$)/iu.test(value))
+    || (/^(?:mypy|(?:python(?:3)?|py)(?:\.exe)?\s+-m\s+mypy)\b/iu.test(value) && /(?:^|\s)--cache-dir(?:=|\s|$)/iu.test(value))
+    || (/^tsc\b/iu.test(value) && /(?:^|\s)(?:--incremental|--tsbuildinfofile)(?:=|\s|$)/iu.test(value))
+    || (/^cargo\s+(?:test|check|clippy|build)\b/iu.test(value) && /(?:^|\s)--target-dir(?:=|\s|$)/iu.test(value))
+    || (/^(?:\.?[\\/])?(?:gradlew|gradle)(?:\.cmd|\.bat)?\b/iu.test(value) && /(?:^|\s)(?:--gradle-user-home|-g|--project-cache-dir)(?:=|\s|$)/iu.test(value))
+    || (/^(?:\.?[\\/])?(?:mvnw|mvn)(?:\.cmd|\.bat)?\b/iu.test(value) && /(?:^|\s)-D(?:surefire|failsafe)\.reportsDirectory=/iu.test(value))
+    || NON_VERDICT_OR_MUTATING_ARGUMENT.test(value)
+    || /(?:^|\s)(?:--watch(?:all)?)(?:[=\s]|$)/iu.test(value)
+    || (/^vitest\b/iu.test(value) && /(?:^|\s)-w(?:[=\s]|$)/iu.test(value))
+    || (/^go\s+(?:build|vet)\b/iu.test(value) && /(?:^|\s)-n(?:\s|$)/iu.test(value))
+    || (/^(?:mvn|mvnw|dotnet\s+test)\b/iu.test(value) && /(?:^|\s)-l(?:[=\s]|$)/u.test(value))
+    || (/^(?:bundle\s+exec\s+)?rubocop\b/iu.test(value) && /(?:^|\s)(?:-[aA]|--auto-?correct(?:-all)?)(?:\s|$)/u.test(value))
+    || (/^ktlint\b/iu.test(value) && /(?:^|\s)-F(?:\s|$)/u.test(value))
+    || (/^(?:dotnet\s+)?msbuild\b/iu.test(value) && /(?:^|\s)[/-]t(?:arget)?:(?:clean|restore|pack|publish)(?:\s|$)/iu.test(value))
+    || /(?:^|\s)(?:clean|deploy|install|publish)(?:\s|$)/iu.test(value)
+}
+
 function commandCheckDescriptor(segment) {
   const environment = stripInlineEnvironmentPrefix(segment)
   if (!environment.trusted) return null
   const runner = stripToolRunnerPrefix(environment.value)
-  const value = runner.value
-    .replace(/--watch(?:all)?=(?:false|0)\b/giu, '')
-    .replace(/\s+/gu, ' ')
-    .trim()
-  if (/(?:^|\s)CARGO_TARGET_DIR=/iu.test(segment)
-    || (/^go\s+test\b/iu.test(value)
-      && /(?:^|\s)-(?:coverprofile|cpuprofile|memprofile|trace)(?:=|\s|$)/iu.test(value))
-    || (/^(?:mypy|(?:python(?:3)?|py)(?:\.exe)?\s+-m\s+mypy)\b/iu.test(value)
-      && /(?:^|\s)--cache-dir(?:=|\s|$)/iu.test(value))
-    || (/^tsc\b/iu.test(value)
-      && /(?:^|\s)(?:--incremental|--tsbuildinfofile)(?:=|\s|$)/iu.test(value))
-    || (/^cargo\s+(?:test|check|clippy|build)\b/iu.test(value)
-      && /(?:^|\s)--target-dir(?:=|\s|$)/iu.test(value))
-    || (/^(?:\.?[\\/])?(?:gradlew|gradle)(?:\.cmd|\.bat)?\b/iu.test(value)
-      && /(?:^|\s)(?:--gradle-user-home|-g|--project-cache-dir)(?:=|\s|$)/iu.test(value))
-    || (/^(?:\.?[\\/])?(?:mvnw|mvn)(?:\.cmd|\.bat)?\b/iu.test(value)
-      && /(?:^|\s)-D(?:surefire|failsafe)\.reportsDirectory=/iu.test(value))) return null
-  if (NON_VERDICT_OR_MUTATING_ARGUMENT.test(value)
-    || /(?:^|\s)(?:--watch(?:all)?)(?:[=\s]|$)/iu.test(value)
-    || (/^vitest\b/iu.test(value) && /(?:^|\s)-w(?:[=\s]|$)/iu.test(value))
-    || (/^go\s+(?:build|vet)\b/iu.test(value) && /(?:^|\s)-n(?:\s|$)/iu.test(value))
-    || (/^(?:mvn|mvnw|dotnet\s+test)\b/iu.test(value)
-      && /(?:^|\s)-l(?:[=\s]|$)/u.test(value))
-    || (/^(?:bundle\s+exec\s+)?rubocop\b/iu.test(value)
-      && /(?:^|\s)(?:-[aA]|--auto-?correct(?:-all)?)(?:\s|$)/u.test(value))
-    || (/^ktlint\b/iu.test(value) && /(?:^|\s)-F(?:\s|$)/u.test(value))
-    || (/^(?:dotnet\s+)?msbuild\b/iu.test(value)
-      && /(?:^|\s)[/-]t(?:arget)?:(?:clean|restore|pack|publish)(?:\s|$)/iu.test(value))
-    || /(?:^|\s)(?:clean|deploy|install|publish)(?:\s|$)/iu.test(value)) return null
+  const value = runner.value.replace(/--watch(?:all)?=(?:false|0)\b/giu, '').replace(/\s+/gu, ' ').trim()
+  if (hasDisallowedCheckFlag(segment, value)) return null
   const packageScript = value.match(
     /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?((?:test|lint|build|check|typecheck)(?::[a-z0-9][a-z0-9:_-]{0,63})?)((?:\s+[^\r\n]*)?)$/iu,
   )

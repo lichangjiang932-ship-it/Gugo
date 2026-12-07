@@ -7,6 +7,7 @@ import { getRecentCommands, recordCommandUse } from '../lib/commandHistory.js'
 import { isCompositionEvent } from '../lib/compositionEvent.js'
 import { useT } from '../i18n/I18nProvider.jsx'
 import Modal from './Modal.jsx'
+import SkillCommandsSync from './SkillCommandsSync.jsx'
 
 function KindIcon({ kind }) {
   if (kind === 'skill') return <Sparkles className="w-3.5 h-3.5" />
@@ -120,10 +121,19 @@ export default function CommandPalette() {
     return t('slash.sourceCore')
   }
 
-  if (!open) return message ? <div className="sr-only" aria-live="polite">{message}</div> : null
+  if (!open) {
+    return (
+      <>
+        <SkillCommandsSync />
+        {message ? <div className="sr-only" aria-live="polite">{message}</div> : null}
+      </>
+    )
+  }
 
   return (
-    <Modal
+    <>
+      <SkillCommandsSync />
+      <Modal
       onClose={() => setOpen(false)}
       initialFocusRef={inputRef}
       ariaLabel={t('slash.menuLabel')}
@@ -188,6 +198,7 @@ export default function CommandPalette() {
           <span><kbd className="font-mono">Enter</kbd> {t('slash.select')}</span>
           <span className="ml-auto">{filtered.length} / {allCommands.length}</span>
         </div>
-    </Modal>
+      </Modal>
+    </>
   )
 }

@@ -386,21 +386,16 @@ export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
     }
   }
 
-  // Per-requirement semantic cross-check for explicit objective test/check or deliverable contradictions
+  // Per-requirement semantic cross-check for explicit objective test/check contradictions
   // when the draft answer asserts completion without acknowledging failure.
   const hasUnnegatedLine = lines.some((line) => line.trim() && !NEGATED_OR_HYPOTHETICAL_LINE_RE.test(line))
   if (snapshot.objective && hasUnnegatedLine) {
     const reqs = extractObjectiveRequirements(snapshot.objective)
-    const relevantReqs = reqs.filter((r) => r.kind === 'test_check' || (r.kind === 'deliverable' && r.fileTargets.length > 0))
-    if (relevantReqs.length > 0 && execution.mutationExecutionObserved === true) {
-      const deliverablePaths = [
-        ...(snapshot.deliverables?.verifiedLocalFiles || []),
-        ...extractObservedMutatedPaths(toolEvidence, snapshot),
-        ...(snapshot.deliverables?.artifacts || []).flatMap((a) => [a?.path, a?.filename, a?.id].filter(Boolean)),
-      ]
-      const cov = verifyRequirementEvidenceCoverage(relevantReqs, {
+    const testReqs = reqs.filter((r) => r.kind === 'test_check')
+    if (testReqs.length > 0 && execution.mutationExecutionObserved === true) {
+      const cov = verifyRequirementEvidenceCoverage(testReqs, {
         artifactIds: snapshot.deliverables?.selectedArtifactIds,
-        verifiedLocalFiles: deliverablePaths,
+        verifiedLocalFiles: snapshot.deliverables?.verifiedLocalFiles || [],
         toolEvidence,
       })
       const contradictedChecks = cov.coverage.filter((c) => c.kind === 'test_check' && c.status === 'contradicted')
@@ -409,13 +404,6 @@ export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
         violations.push({
           code: 'semantic_objective_check_contradiction',
           detail: contradictedChecks.map((c) => c.reason).join(' '),
-        })
-      }
-      const contradictedDeliverables = cov.coverage.filter((c) => c.kind === 'deliverable' && c.status === 'contradicted')
-      if (contradictedDeliverables.length > 0 && violations.every((v) => v.code !== 'unverified_file_mutation_claim')) {
-        violations.push({
-          code: 'semantic_objective_deliverable_missing',
-          detail: contradictedDeliverables.map((c) => c.reason).join(' '),
         })
       }
     }

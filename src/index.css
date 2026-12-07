@@ -574,14 +574,6 @@ html[data-animations="false"] *::after {
   margin-bottom: 0.65rem;
 }
 
-.chat-task-duration::after,
-.chat-execution-toggle::after {
-  flex: 1;
-  height: 1px;
-  content: "";
-  background: rgb(var(--color-ink-rgb) / 0.09);
-}
-
 .chat-execution-disclosure {
   margin-bottom: 0.75rem;
 }
@@ -1222,7 +1214,7 @@ html[data-animations="false"] .chat-markdown-streaming > :last-child::after {
   /* No side padding and no rail: the steps start at the same left edge as the
      answer below them, so the process and the result read as peers. */
   padding: 0.22rem 0 0.32rem;
-  border-top: 1px solid rgb(var(--color-ink-rgb) / 0.08);
+  border-top: 0;
   transform-origin: top;
 }
 
@@ -2094,12 +2086,14 @@ html[data-animations="false"] .chat-markdown-streaming > :last-child::after {
    surface so they read as status, not as just another icon button. */
 .chat-plan-chip,
 .chat-changes-chip {
+  border: 1px solid rgb(var(--color-ink-rgb) / 0.08);
   background: rgb(var(--color-ink-rgb) / 0.045);
 }
 
 .chat-plan-chip:hover,
 .chat-changes-chip:hover {
-  background: rgb(var(--color-ink-rgb) / 0.075);
+  border-color: rgb(var(--color-ink-rgb) / 0.14);
+  background: rgb(var(--color-ink-rgb) / 0.08);
 }
 
 /* A file's type badge: the format's letters on its own colour, drawn here so
@@ -4077,9 +4071,7 @@ html:has(.pet-window-root) #root {
 }
 
 .chat-execution-disclosure + .chat-assistant-answer {
-  margin-top: 1.05rem;
-  padding-top: 0.85rem;
-  border-top: 1px solid rgb(var(--color-ink-rgb) / 0.085);
+  margin-top: 0.65rem;
 }
 
 /* Parallel Subagent Live Visualization */

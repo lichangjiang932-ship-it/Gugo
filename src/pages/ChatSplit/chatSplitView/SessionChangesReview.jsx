@@ -45,7 +45,7 @@ export default function SessionChangesReview({ review, t }) {
         aria-label={t('chat.changes.toggle')}
         title={count > 0 ? t('chat.changes.toggleCount', { count }) : t('chat.changes.toggle')}
         data-testid="session-changes-toggle"
-        className={`chat-chrome-button inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control px-1.5 text-xs text-ink-soft hover:bg-ink/[0.05] hover:text-ink ${count > 0 ? 'chat-changes-chip text-ink' : ''}`}
+        className={`chat-chrome-button inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-control text-xs text-ink/75 hover:bg-ink/[0.06] hover:text-ink ${count > 0 ? 'chat-changes-chip px-2.5 text-ink' : 'w-8'}`}
       >
         <FileDiff className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
         {/* Codex's diff stat: the size of what changed, in the colours of a diff. */}

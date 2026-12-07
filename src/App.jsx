@@ -14,7 +14,7 @@ import PreviewBanner from './components/PreviewBanner.jsx'
 import StoragePersistenceNotice from './components/StoragePersistenceNotice.jsx'
 import CommandPalette from './components/CommandPalette.jsx'
 import DesktopPetGlobalSync from './components/DesktopPetGlobalSync.jsx'
-import SkillCommandsSync from './components/SkillCommandsSync.jsx'
+import GlobalApprovalOverlay from './components/GlobalApprovalOverlay.jsx'
 import './plugins/firstPartyUiContributions.js'
 import { UiContributionRenderer, useUiContributions } from './plugins/uiContributionRegistry.js'
 
@@ -76,7 +76,7 @@ function App() {
     <ErrorBoundary>
       <StoragePersistenceNotice />
       <DesktopPetGlobalSync />
-      <SkillCommandsSync />
+      <GlobalApprovalOverlay />
       <CommandPalette />
       <SessionSearchModal />
       <Suspense fallback={<Fallback />}>

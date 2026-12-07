@@ -384,23 +384,6 @@ async function finishModelBudgetFailure(s, error) {
 
 async function finishReasoningRunaway(s, error) {
   const i = s.iteration
-  const retries = Number(s.reasoningRunawayRetries || 0)
-  if (retries < 1 && s.iter + 1 < s.maxIters) {
-    s.reasoningRunawayRetries = retries + 1
-    s.modelInvocation = null
-    s.restoredModelInvocation = null
-    s.convo.push({
-      role: 'system',
-      content: '[REASONING CONVERGENCE RETRY] Your previous attempt looped inside internal reasoning without emitting a concrete action or answer. Keep reasoning brief and immediately emit the next concise tool call or direct final answer.',
-    })
-    await s.persistTurn({ boundary: 'reasoning-runaway-retry' })
-    if (i.steeringLeaseId && typeof s.steeringController?.acknowledge === 'function') {
-      await s.steeringController.acknowledge(i.steeringLeaseId)
-      i.steeringLeaseId = null
-    }
-    return { kind: 'continue' }
-  }
-
   if (i.steeringLeaseId && typeof s.releaseSteering === 'function') {
     await s.releaseSteering(i.steeringLeaseId)
   }

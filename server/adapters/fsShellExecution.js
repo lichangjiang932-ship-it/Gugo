@@ -347,6 +347,24 @@ async function finalizeShellExecution({
   return { ok: true, exitCode: 0, ...common }
 }
 
+function unwrapOuterCmdQuoteEnvelope(command) {
+  const trimmed = String(command || '').trim()
+  if (trimmed.length < 4 || !trimmed.startsWith('"') || !trimmed.endsWith('"')) return trimmed
+  const inner = trimmed.slice(1, -1)
+  if (!inner.includes('"')) return trimmed
+  let quoteCount = 0
+  for (let i = 0; i < inner.length; i += 1) {
+    if (inner[i] !== '"') continue
+    if (quoteCount % 2 === 0) {
+      if (i > 0 && !/[\s=,(]/.test(inner[i - 1])) return trimmed
+    } else if (i + 1 < inner.length && !/[\s),;&|<>]/.test(inner[i + 1])) {
+      return trimmed
+    }
+    quoteCount += 1
+  }
+  return quoteCount > 0 && quoteCount % 2 === 0 ? inner : trimmed
+}
+
 function resolveLocalShellInvocation({
   sandbox,
   command,
@@ -408,18 +426,58 @@ function resolveLocalShellInvocation({
       workspaceAccess: bwrap.workspaceAccess,
     }
   }
+  const winCmd = isWin ? unwrapOuterCmdQuoteEnvelope(command) : command
   return {
     shellPath: isWin ? (env.COMSPEC || 'cmd.exe') : '/bin/sh',
     shellArgs: isWin
       // Wrap in one outer quote pair so `cmd /d /s /c` strips only our wrapper
       // and preserves quoted paths containing spaces or parentheses, while
       // switching the console output code page to UTF-8 (65001) to avoid CP936 mojibake.
-      ? ['/d', '/s', '/c', `"chcp 65001 >nul 2>nul & ${command}"`]
+      ? ['/d', '/s', '/c', `"chcp 65001 >nul 2>nul & ${winCmd}"`]
       : buildPosixRlimitShellArgs(command, posixRlimits),
     windowsJobLimits,
     osContainment,
     effectiveIsolation,
     workspaceAccess: null,
+  }
+}
+
+function validateShellExecRequest({ command, session, env_keys, userId, permissionToolName }) {
+  assertToolPermitted(userId, effectivePermissionToolName(permissionToolName, 'bash_exec'))
+  if (typeof command !== 'string' || !command.trim()) throw badReq('command 必填')
+  if (command.length > 10_000) throw badReq('command 过长', 413)
+  const sessionMode = normalizeShellSession(session)
+  const inheritedEnvKeys = normalizeShellEnvKeys(env_keys)
+  const sensitiveEnvValues = requestedEnvValues(inheritedEnvKeys)
+  const danger = checkBashCommandDanger(command)
+  if (danger) {
+    auditExecution(userId, { command }, 'denied')
+    throw badReq(`命令被安全策略拦截:${danger.reason}`, 403)
+  }
+  const networkDenial = checkShellNetworkPolicy(command)
+  if (networkDenial) {
+    auditExecution(userId, { command }, 'denied')
+    throw badReq(`命令被网络策略拦截:${networkDenial.reason}`, 403)
+  }
+  if (userId && !bashLimiter.tryConsume(userId, 'bash_exec')) {
+    auditExecution(userId, { command }, 'denied')
+    throw badReq('bash_exec 限流:超过 30 次/分钟,请稍后重试', 429)
+  }
+  return { sessionMode, inheritedEnvKeys, sensitiveEnvValues }
+}
+
+function assertReuseModeSupported({ sandbox, sessionMode, isWin, invocation }) {
+  if (sandbox && sessionMode === 'reuse') {
+    const error = badReq('Docker-isolated Shell does not support persistent session reuse.', 400)
+    error.code = 'SHELL_SANDBOX_SESSION_REUSE_UNSUPPORTED'
+    throw error
+  }
+  const posixContainmentEnforced = !isWin
+    && (invocation.osContainment?.kind === 'seatbelt' || invocation.osContainment?.kind === 'bwrap')
+  if (sessionMode === 'reuse' && posixContainmentEnforced && resolveShellSandboxMode() === 'os') {
+    const error = badReq('OS-sandboxed persistent Shell reuse is not supported on this platform.', 400)
+    error.code = 'SHELL_SANDBOX_SESSION_REUSE_UNSUPPORTED'
+    throw error
   }
 }
 
@@ -438,47 +496,24 @@ export async function bashExecTool({
   runProcessWithGroupFn = runProcessWithGroup,
   cleanupDockerShellSandboxFn = cleanupDockerShellSandbox,
 } = {}) {
-  assertToolPermitted(userId, effectivePermissionToolName(permissionToolName, 'bash_exec'))
-  if (typeof command !== 'string' || !command.trim()) throw badReq('command 必填')
-  if (command.length > 10_000) throw badReq('command 过长', 413)
-  const sessionMode = normalizeShellSession(session)
-  const inheritedEnvKeys = normalizeShellEnvKeys(env_keys)
-  const sensitiveEnvValues = requestedEnvValues(inheritedEnvKeys)
-
-  const danger = checkBashCommandDanger(command)
-  if (danger) {
-    auditExecution(userId, { command }, 'denied')
-    throw badReq(`命令被安全策略拦截:${danger.reason}`, 403)
-  }
-  const networkDenial = checkShellNetworkPolicy(command)
-  if (networkDenial) {
-    auditExecution(userId, { command }, 'denied')
-    throw badReq(`命令被网络策略拦截:${networkDenial.reason}`, 403)
-  }
-  if (userId && !bashLimiter.tryConsume(userId, 'bash_exec')) {
-    auditExecution(userId, { command }, 'denied')
-    throw badReq('bash_exec 限流:超过 30 次/分钟,请稍后重试', 429)
-  }
-
+  const { sessionMode, inheritedEnvKeys, sensitiveEnvValues } = validateShellExecRequest({
+    command, session, env_keys, userId, permissionToolName,
+  })
   const resolvedCwd = resolveShellCwdForCommand(rawCwd, { command, userId })
   const cwd = resolvedCwd.fullPath
   let displayCwd = resolvedCwd.displayPath
   if (!fs.statSync(cwd).isDirectory()) throw badReq('cwd 不是目录')
   const sandbox = resolveDockerShellSandbox({
-    command,
-    cwd,
-    rootPath: resolvedCwd.rootPath || cwd,
-    inheritedEnvKeys,
+    command, cwd, rootPath: resolvedCwd.rootPath || cwd, inheritedEnvKeys,
   })
-  if (sandbox && sessionMode === 'reuse') {
-    const error = badReq('Docker-isolated Shell does not support persistent session reuse.', 400)
-    error.code = 'SHELL_SANDBOX_SESSION_REUSE_UNSUPPORTED'
-    throw error
-  }
+  const isWin = process.platform === 'win32'
+  const invocation = resolveLocalShellInvocation({
+    sandbox, command, cwd, rootPath: resolvedCwd.rootPath || cwd, isWin,
+  })
+  assertReuseModeSupported({ sandbox, sessionMode, isWin, invocation })
   let expectedTargets = []
   let inferredTargets = []
   let executionCwd = null
-
   const prepareExecution = async (effectiveCwd) => {
     if (!fs.statSync(effectiveCwd).isDirectory()) throw badReq('持久 Shell 当前 cwd 不是目录')
     expectedTargets = await prepareExpectedOutputs(expected_outputs, { cwd: effectiveCwd, userId })
@@ -490,99 +525,41 @@ export async function bashExecTool({
       cwd: path.resolve(effectiveCwd),
       expectedTargets: [...expectedTargets, ...inferredTargets],
     })
-    // In reuse mode this callback runs when the queued command is admitted,
-    // after earlier commands have updated the live session cwd.
     executionCwd = path.resolve(effectiveCwd)
   }
-
-  const timeout = Math.min(
-    Math.max(Number(timeout_ms) || SHELL_DEFAULT_TIMEOUT_MS, 1000),
-    SHELL_MAX_TIMEOUT_MS,
-  )
-  const isWin = process.platform === 'win32'
-  const invocation = resolveLocalShellInvocation({
-    sandbox,
-    command,
-    cwd,
-    rootPath: resolvedCwd.rootPath || cwd,
-    isWin,
-  })
-  const posixContainmentEnforced = !isWin
-    && (invocation.osContainment?.kind === 'seatbelt' || invocation.osContainment?.kind === 'bwrap')
-  if (sessionMode === 'reuse' && posixContainmentEnforced && resolveShellSandboxMode() === 'os') {
-    const error = badReq('OS-sandboxed persistent Shell reuse is not supported on this platform.', 400)
-    error.code = 'SHELL_SANDBOX_SESSION_REUSE_UNSUPPORTED'
-    throw error
-  }
+  const timeout = Math.min(Math.max(Number(timeout_ms) || SHELL_DEFAULT_TIMEOUT_MS, 1000), SHELL_MAX_TIMEOUT_MS)
   const startedAt = Date.now()
   const outputLogPath = sensitiveEnvValues.length > 0 ? null : createShellOutputLogPath()
   let rawResult
   if (sessionMode === 'reuse') {
     rawResult = await runShellSessionCommand({
-      userId,
-      rootPath: resolvedCwd.rootPath || cwd,
-      cwd,
-      command,
-      env: buildCodeExecutionEnv(sanitizeChildEnv()),
-      timeout,
-      maxBuffer: SHELL_MAX_OUTPUT,
+      userId, rootPath: resolvedCwd.rootPath || cwd, cwd, command,
+      env: buildCodeExecutionEnv(sanitizeChildEnv()), timeout, maxBuffer: SHELL_MAX_OUTPUT,
       ...(isWin && invocation.windowsJobLimits ? { jobLimits: invocation.windowsJobLimits } : {}),
-      signal,
-      fullOutputPath: outputLogPath,
-      onOutput,
+      signal, fullOutputPath: outputLogPath, onOutput,
       beforeExecute: async ({ cwd: effectiveCwd }) => {
         await prepareExecution(effectiveCwd)
-        return {
-          ephemeralEnv: Object.fromEntries(inheritedEnvKeys.map((key) => [key, process.env[key]])),
-        }
+        return { ephemeralEnv: Object.fromEntries(inheritedEnvKeys.map((key) => [key, process.env[key]])) }
       },
     })
     if (rawResult.currentCwd) displayCwd = displayShellCwd(resolvedCwd, rawResult.currentCwd)
   } else {
     await prepareExecution(cwd)
     rawResult = await runProcessWithGroupFn({
-      shellPath: invocation.shellPath,
-      shellArgs: invocation.shellArgs,
-      cwd,
+      shellPath: invocation.shellPath, shellArgs: invocation.shellArgs, cwd,
       env: buildCodeExecutionEnv(sanitizeChildEnv({}, { inheritKeys: inheritedEnvKeys })),
-      inheritEnvKeys: inheritedEnvKeys,
-      timeout,
-      maxBuffer: SHELL_MAX_OUTPUT,
-      windowsHide: true,
+      inheritEnvKeys: inheritedEnvKeys, timeout, maxBuffer: SHELL_MAX_OUTPUT, windowsHide: true,
       windowsVerbatimArguments: sandbox?.windowsVerbatimArguments ?? isWin,
       ...(invocation.windowsJobLimits ? { jobLimits: invocation.windowsJobLimits } : {}),
-      signal,
-      overflowMode: 'tail',
-      fullOutputPath: outputLogPath,
-      onOutput,
+      signal, overflowMode: 'tail', fullOutputPath: outputLogPath, onOutput,
     })
-    rawResult = await applyDockerCleanup(
-      rawResult,
-      sandbox,
-      cleanupDockerShellSandboxFn,
-    )
+    rawResult = await applyDockerCleanup(rawResult, sandbox, cleanupDockerShellSandboxFn)
   }
   return finalizeShellExecution({
-    rawResult,
-    sensitiveEnvValues,
-    startedAt,
-    command,
-    displayCwd,
-    executionCwd,
-    sessionMode,
-    inheritedEnvKeys,
-    expectedTargets,
-    inferredTargets,
-    timeout,
-    userId,
-    isolation: sessionMode === 'reuse'
-      ? (isWin && invocation.windowsJobLimits ? 'os' : null)
-      : invocation.effectiveIsolation,
-    workspaceAccess: sessionMode === 'reuse'
-      ? null
-      : (invocation.workspaceAccess || sandbox?.workspaceAccess || null),
-    osContainment: sessionMode === 'reuse'
-      ? (isWin ? invocation.windowsJobLimits : null)
-      : invocation.osContainment,
+    rawResult, sensitiveEnvValues, startedAt, command, displayCwd, executionCwd, sessionMode,
+    inheritedEnvKeys, expectedTargets, inferredTargets, timeout, userId,
+    isolation: sessionMode === 'reuse' ? (isWin && invocation.windowsJobLimits ? 'os' : null) : invocation.effectiveIsolation,
+    workspaceAccess: sessionMode === 'reuse' ? null : (invocation.workspaceAccess || sandbox?.workspaceAccess || null),
+    osContainment: sessionMode === 'reuse' ? (isWin ? invocation.windowsJobLimits : null) : invocation.osContainment,
   })
 }

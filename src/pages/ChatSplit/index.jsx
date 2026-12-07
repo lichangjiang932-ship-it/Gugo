@@ -25,8 +25,8 @@ import useChatSendFlow from './useChatSendFlow.js'
 import useTurnSteering, { createRefusalWithFeedback } from './useTurnSteering.js'
 import useSlashCommandExecution from './useSlashCommandExecution.js'
 import { readSessionDraft } from '../../lib/chatDrafts.js'
-import { isCompositionEvent } from '../../lib/compositionEvent.js'
 import { getVisibleModelErrorMessage } from '../../lib/chatFlowGuards.js'
+import useChatEscapePause from './useChatEscapePause.js'
 import { useChatAttachmentActions } from './chatAttachmentActions.js'
 import useChatCatalogState from './useChatCatalogState.js'
 import { useChatReplayActions } from './chatReplayActions.js'
@@ -187,84 +187,23 @@ export default function ChatSplit() {
   const slashQuery = input.match(/^\/([^\s/]*)$/i)?.[1]
   const slashCommands = slashQuery === undefined ? [] : slashRegistry.listCommands({ query: slashQuery })
   const { handleKeyDown, handleSend, handleWorkbenchSend } = useChatSendActions({
-    attachments,
-    attachmentsRef,
-    continueSameTaskAvailable,
-    directoryApprovalOpen: directory.directoryApproval.open,
-    dispatch,
-    executeSlashEntry,
-    handleContinueSameTask,
-    input,
-    inputRef,
-    isGenerating,
-    lang,
-    modelReadiness,
-    navigateInputHistory,
-    setAttachments,
-    setInput,
-    setWorkbenchMessage,
-    showAuthenticationRequired,
-    showModelUnavailable,
-    showPendingDirectoryGuidance,
-    slashRegistry,
-    state,
-    stateRef,
-    steerActiveTurn,
-    t,
-    toast,
-    triggerSendFlow,
+    attachments, attachmentsRef, continueSameTaskAvailable, directoryApprovalOpen: directory.directoryApproval.open,
+    dispatch, executeSlashEntry, handleContinueSameTask, input, inputRef, isGenerating, lang, modelReadiness,
+    navigateInputHistory, setAttachments, setInput, setWorkbenchMessage, showAuthenticationRequired,
+    showModelUnavailable, showPendingDirectoryGuidance, slashRegistry, state, stateRef, steerActiveTurn,
+    t, toast, triggerSendFlow,
   })
-  const {
-    handleRetryModelFailure, handleResumeOrReplay, handleAnswerClarification,
-  } = useChatReplayActions({
-    dispatch,
-    handleDismissResume,
-    handleResume,
-    isGenerating,
-    lang,
-    modelReadiness,
-    setShowModelPicker,
-    showModelUnavailable,
-    stateRef,
-    triggerSendFlow,
+  const { handleRetryModelFailure, handleResumeOrReplay, handleAnswerClarification } = useChatReplayActions({
+    dispatch, handleDismissResume, handleResume, isGenerating, lang, modelReadiness,
+    setShowModelPicker, showModelUnavailable, stateRef, triggerSendFlow,
   })
-  useEffect(() => {
-    if (!isGenerating) return undefined
-    const onEscapePause = (event) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isCompositionEvent(event)) return
-      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
-      if (approvals.toolApproval?.open || directory.directoryApproval?.open
-        || showContextPanel || showModelPicker || slashInlinePanel || slashCommands.length > 0) return
-      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return
-      const target = event.target
-      const tag = target?.tagName
-      if (target?.isContentEditable || tag === 'INPUT' || tag === 'SELECT') return
-      if (tag === 'TEXTAREA' && target !== inputRef.current) return
-      event.preventDefault()
-      handlePause()
-    }
-    window.addEventListener('keydown', onEscapePause)
-    return () => window.removeEventListener('keydown', onEscapePause)
-  }, [
-    approvals.toolApproval?.open, directory.directoryApproval?.open, handlePause, inputRef,
-    isGenerating, showContextPanel, showModelPicker, slashCommands.length, slashInlinePanel,
-  ])
-  useEffect(() => {
-    const handler = (event) => {
-      const { choiceId, choiceTitle } = event.detail || {}
-      if (choiceId && choiceTitle) triggerSendFlow(`[[choice:${choiceId}]] ${choiceTitle}`)
-    }
-    window.addEventListener('choice-selected', handler)
-    return () => window.removeEventListener('choice-selected', handler)
-  }, [triggerSendFlow])
+  useChatEscapePause({
+    directoryApprovalOpen: directory.directoryApproval?.open, handlePause, inputRef, isGenerating,
+    showContextPanel, showModelPicker, slashCommandsLength: slashCommands.length,
+    slashInlinePanel, toolApprovalOpen: approvals.toolApproval?.open, triggerSendFlow,
+  })
   const { handleExpandCompaction, handleFileChange } = useChatAttachmentActions({
-    attachments,
-    dispatch,
-    preserveAttachmentsForSessionRef,
-    setAttachments,
-    setWorkbenchMessage,
-    state,
-    t,
+    attachments, dispatch, preserveAttachmentsForSessionRef, setAttachments, setWorkbenchMessage, state, t,
   })
   const { handleManageModels, handlePermAllow, handlePermDeny } = useChatHeaderActions({ dispatch, navigate, state, t })
   const { forkingMessageId, handleForkMessage, handleOpenSessionBranch } = useChatSessionBranches(

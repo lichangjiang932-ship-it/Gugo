@@ -55,22 +55,25 @@ function contextRoleCounts(messages = []) {
 export { addSemanticCompactionSummary } from './contextSemanticSummaryExecution.js'
 
 async function archiveCompaction(result, { userId, sessionId, compactionArchivePort, priorArchive }) {
-  if (!result?.compacted || !userId || !sessionId) return null
+  if (!result?.compacted || !userId || !sessionId) return { archive: null, error: null }
   try {
     if (priorArchive?.id && priorArchive.source?.sha256 === result.summaryMessage?.meta?.compactCheckpointSource?.sha256) {
       const existing = await getCompactionArchive({ userId, id: priorArchive.id }, { compactionArchivePort })
       if (existing?.sessionId === sessionId
-        && validateCompactCheckpointSource(priorArchive.source, existing.archivedMessages).ok) return existing
+        && validateCompactCheckpointSource(priorArchive.source, existing.archivedMessages).ok) {
+        return { archive: existing, error: null }
+      }
     }
-    return await createCompactionArchive({
+    const created = await createCompactionArchive({
       userId,
       sessionId,
       archivedMessages: result.archivedMessages,
       summaryText: result.summaryText,
     }, { compactionArchivePort })
+    return { archive: created, error: null }
   } catch (error) {
     if (error?.name === 'AbortError') throw error
-    return null
+    return { archive: null, error: String(error?.message || error || 'compaction_archive_failed') }
   }
 }
 
@@ -181,8 +184,7 @@ async function finalizeCompactionResult(convergence, {
   let { result } = convergence
   const { fit, passes, semanticTelemetry } = convergence
   const messageBoundary = compactionMessageBoundary(result)
-  const archiveAttempted = Boolean(result?.compacted && userId && sessionId)
-  const archive = await archiveCompaction(result, {
+  const { archive, error: archiveError } = await archiveCompaction(result, {
     userId,
     sessionId,
     compactionArchivePort,
@@ -219,12 +221,13 @@ async function finalizeCompactionResult(convergence, {
     replacedMessageCount: result.replacedMessageCount,
     archiveId: archive?.id || null,
     archivePersisted: Boolean(archive),
+    ...(archiveError ? { archiveError } : {}),
     compactCheckpointSource: result.summaryMessage?.meta?.compactCheckpointSource || null,
     ...messageBoundary,
     semanticSummary: semanticTelemetry,
     rollingToolResultsCompacted: outbound.compactedCount,
     runtimeStrategy: strategy.provenance,
-  }, (archive || !archiveAttempted) ? result.outboundMessages : sourceMessages)
+  }, archive ? result.outboundMessages : sourceMessages)
 }
 
 function prepareRollingCompactionInput({

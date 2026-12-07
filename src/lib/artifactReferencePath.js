@@ -75,7 +75,7 @@ export function normalizeArtifactLocalPath(value = '') {
   const unc = raw.match(/^\/\/([^/]+)\/([^/]+)(?:\/(.*))?$/)
   const posix = !drive && !unc ? raw.match(/^\/([^/].*)$/) : null
   if (!drive && !unc && !posix) return ''
-  if (posix && /^api\//i.test(posix[1])) return ''
+  if (posix && /^(?:api|__local-file-reference__)\//i.test(posix[1])) return ''
 
   const root = drive
     ? `${drive[1].toLowerCase()}:/`

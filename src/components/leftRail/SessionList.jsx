@@ -134,7 +134,14 @@ export default function SessionList({
       menuOriginRef.current?.focus?.({ preventScroll: true })
     }
     const closeOnViewportChange = (event) => {
-      if (event?.type === 'scroll' && listRef.current && event.target !== document && !listRef.current.contains(event.target)) {
+      if (
+        event?.type === 'scroll'
+        && listRef.current
+        && event.target !== document
+        && event.target !== window
+        && !listRef.current.contains(event.target)
+        && !(typeof event.target?.contains === 'function' && event.target.contains(listRef.current))
+      ) {
         return
       }
       if (!menuRef.current?.contains(event.target)) onMenuClose()
@@ -156,7 +163,7 @@ export default function SessionList({
       const request = restoreMenuFocusRef.current
       if (!request) return
       restoreMenuFocusRef.current = null
-      if (renamingId != null) return
+      if (listRef.current?.querySelector('[data-session-rename-input]')) return
       const rows = [...(listRef.current?.querySelectorAll('[data-session-open]') || [])]
         .filter((element) => !element.closest('[hidden]'))
       const target = request.origin?.isConnected && !request.origin.closest('[hidden]') ? request.origin
@@ -179,7 +186,7 @@ export default function SessionList({
       menuRef.current.style.top = `${position.top}px`
     }
     menuRef.current?.querySelector('[role="menuitem"]')?.focus({ preventScroll: true })
-  }, [openMenuId, contextMenu, renamingId])
+  }, [openMenuId, contextMenu])
 
   const closeMenuAfterAction = ({ restoreFocus = true } = {}) => {
     if (restoreFocus) {

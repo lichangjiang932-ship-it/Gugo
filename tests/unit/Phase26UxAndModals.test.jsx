@@ -31,18 +31,24 @@ async function loadUiModules() {
     { default: ComposerActions },
     { default: ToolApprovalCard },
     { default: AccountArea },
+    { default: GlobalApprovalOverlay },
     { default: ConfirmDialog },
     { default: useModalFocusTrap },
     { I18nProvider },
+    { HashRouter },
+    { AppProvider },
   ] = await Promise.all([
     import('react'),
     import('react-dom/client'),
     import('../../src/pages/ChatSplit/chatComposer/ComposerActions.jsx'),
     import('../../src/components/ToolApprovalCard.jsx'),
     import('../../src/components/leftRail/AccountArea.jsx'),
+    import('../../src/components/GlobalApprovalOverlay.jsx'),
     import('../../src/components/ui/ConfirmDialog.jsx'),
     import('../../src/lib/useModalFocusTrap.js'),
     import('../../src/i18n/I18nProvider.jsx'),
+    import('../../src/lib/router.jsx'),
+    import('../../src/store/AppContext.jsx'),
   ])
   return {
     act,
@@ -52,9 +58,12 @@ async function loadUiModules() {
     ComposerActions,
     ToolApprovalCard,
     AccountArea,
+    GlobalApprovalOverlay,
     ConfirmDialog,
     useModalFocusTrap,
     I18nProvider,
+    HashRouter,
+    AppProvider,
   }
 }
 
@@ -238,12 +247,11 @@ test('useModalFocusTrap stacks nested modals cleanly for Escape, Tab, overflow, 
   assert.equal(document.activeElement?.hasAttribute?.('data-launcher'), true)
 })
 
-test('AccountArea surfaces Approvals entry and pending count badge', async (tContext) => {
+test('AccountArea keeps approvals out of the settings menu while GlobalApprovalOverlay handles inline popups', async (tContext) => {
   const dom = setupDom()
   const { act, createRoot, AccountArea } = await loadUiModules()
   const rootEl = document.getElementById('root')
   const root = createRoot(rootEl)
-  const navigated = []
   tContext.after(async () => { await act(async () => root.unmount()); dom.window.close() })
 
   await act(async () => {
@@ -251,23 +259,18 @@ test('AccountArea surfaces Approvals entry and pending count badge', async (tCon
       <AccountArea
         accountMenuOpen
         accountMenuRef={{ current: null }}
-        pendingApprovals={3}
         user={{ name: 'Tester', email: 't@example.com' }}
         onToggle={() => {}}
-        onNavigate={(item) => navigated.push(item)}
+        onNavigate={() => {}}
         t={(key) => key}
       />,
     )
   })
 
-  const triggerBadge = rootEl.querySelector('[data-testid="account-pending-approvals-badge"]')
-  assert.equal(triggerBadge?.textContent, '3')
+  assert.equal(rootEl.querySelector('[data-testid="account-pending-approvals-badge"]'), null)
   const approvalsBtn = [...rootEl.querySelectorAll('[data-left-rail-account-menu] button')]
     .find((btn) => btn.textContent.includes('approvals.nav'))
-  assert.ok(approvalsBtn)
-  assert.ok(approvalsBtn.textContent.includes('3'))
-  await act(async () => approvalsBtn.click())
-  assert.deepEqual(navigated, [{ path: '/approvals', requiresLogin: true }])
+  assert.equal(approvalsBtn, undefined)
 })
 
 test('normalizeServerSessionSnapshot marks existing paused assistant row streaming when activeTurnId matches', () => {
@@ -324,4 +327,73 @@ test('ConfirmDialog invokes confirm and cancel callbacks cleanly', async (tConte
   await act(async () => { document.querySelector('[data-testid="confirm-dialog-cancel"]').click() })
   assert.equal(confirmed, 1)
   assert.equal(cancelled, 1)
+})
+
+test('GlobalApprovalOverlay pops pending approvals inline and approves without leaving the view', async (tContext) => {
+  const dom = setupDom()
+  globalThis.CustomEvent = dom.window.CustomEvent
+  const prevFetch = globalThis.fetch
+  globalThis.fetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ authMode: 'local', authenticated: true, user: { id: 'u1', name: 'Tester' } }),
+  })
+  const { act, createRoot, GlobalApprovalOverlay, I18nProvider, HashRouter, AppProvider } = await loadUiModules()
+  const rootEl = document.getElementById('root')
+  const root = createRoot(rootEl)
+  const decided = []
+  let queue = [
+    { id: 'appr-chat-dup', origin: 'chat', toolName: 'read_file', args: { path: 'a.js' }, risk: 'low' },
+    { id: 'appr-job-1', origin: 'job', toolName: 'bash_exec', args: { command: 'npm test' }, risk: 'medium', reason: 'Run tests' },
+  ]
+  const fetchApprovalsImpl = async () => queue
+  const decideApprovalImpl = async (id, decision, _args, opts) => {
+    decided.push({ id, decision, opts })
+    queue = queue.filter((item) => item.id !== id)
+    return { ok: true }
+  }
+  const subscribeImpl = () => () => {}
+  const hasAuthTokenImpl = () => true
+  tContext.after(async () => {
+    await act(async () => root.unmount())
+    globalThis.fetch = prevFetch
+    dom.window.close()
+  })
+
+  window.location.hash = '#/chat'
+  await act(async () => {
+    root.render(
+      <HashRouter>
+        <AppProvider>
+          <I18nProvider>
+            <GlobalApprovalOverlay
+              fetchApprovalsImpl={fetchApprovalsImpl}
+              decideApprovalImpl={decideApprovalImpl}
+              subscribeImpl={subscribeImpl}
+              hasAuthTokenImpl={hasAuthTokenImpl}
+            />
+          </I18nProvider>
+        </AppProvider>
+      </HashRouter>,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 60))
+  })
+
+  const overlay = rootEl.querySelector('[data-testid="global-inline-approval-overlay"]')
+  assert.ok(overlay, 'background job approval must pop inline over /chat')
+  assert.match(overlay.textContent, /bash_exec/)
+  assert.doesNotMatch(overlay.textContent, /read_file/)
+
+  const approveBtn = overlay.querySelector('button[data-approval-action="approve"]')
+    || [...overlay.querySelectorAll('button')].find((btn) => /允许|Approve/i.test(btn.textContent || ''))
+  assert.ok(approveBtn, 'inline overlay must expose an approve button')
+  await act(async () => {
+    approveBtn.click()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  })
+
+  assert.equal(decided.length, 1)
+  assert.equal(decided[0].id, 'appr-job-1')
+  assert.equal(decided[0].decision, 'approve')
+  assert.equal(rootEl.querySelector('[data-testid="global-inline-approval-overlay"]'), null)
 })
