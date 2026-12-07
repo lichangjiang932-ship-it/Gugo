@@ -397,3 +397,46 @@ test('GlobalApprovalOverlay pops pending approvals inline and approves without l
   assert.equal(decided[0].decision, 'approve')
   assert.equal(rootEl.querySelector('[data-testid="global-inline-approval-overlay"]'), null)
 })
+
+test('GlobalApprovalOverlay with default props keeps stable effect identity without re-fetch loops', async (tContext) => {
+  const dom = setupDom()
+  globalThis.CustomEvent = dom.window.CustomEvent
+  const prevFetch = globalThis.fetch
+  let approvalFetches = 0
+  globalThis.fetch = async (url) => {
+    const href = String(url || '')
+    if (href.includes('/api/approvals')) {
+      approvalFetches += 1
+      return { ok: true, status: 200, json: async () => ({ approvals: [] }) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ authMode: 'local', authenticated: true, user: { id: 'u1', name: 'Tester' } }),
+    }
+  }
+  const { act, createRoot, GlobalApprovalOverlay, I18nProvider, HashRouter, AppProvider } = await loadUiModules()
+  const rootEl = document.getElementById('root')
+  const root = createRoot(rootEl)
+  tContext.after(async () => {
+    await act(async () => root.unmount())
+    globalThis.fetch = prevFetch
+    dom.window.close()
+  })
+
+  window.location.hash = '#/chat'
+  await act(async () => {
+    root.render(
+      <HashRouter>
+        <AppProvider>
+          <I18nProvider>
+            <GlobalApprovalOverlay />
+          </I18nProvider>
+        </AppProvider>
+      </HashRouter>,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 120))
+  })
+
+  assert.ok(approvalFetches <= 2, `default GlobalApprovalOverlay must not loop (got ${approvalFetches} fetches)`)
+})

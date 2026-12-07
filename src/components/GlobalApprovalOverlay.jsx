@@ -6,6 +6,8 @@ import { decideApproval, fetchApprovals, subscribeToApprovalEvents } from '../li
 import { useT } from '../i18n/I18nProvider.jsx'
 import ToolApprovalCard from './ToolApprovalCard.jsx'
 
+const defaultHasAuthToken = () => Boolean(getAuthToken())
+
 function toCardRequest(approval) {
   return {
     id: approval.id,
@@ -29,7 +31,7 @@ export default function GlobalApprovalOverlay({
   fetchApprovalsImpl = fetchApprovals,
   decideApprovalImpl = decideApproval,
   subscribeImpl = subscribeToApprovalEvents,
-  hasAuthTokenImpl = () => Boolean(getAuthToken()),
+  hasAuthTokenImpl = defaultHasAuthToken,
 } = {}) {
   const location = useLocation()
   const { state } = useAppContext()
