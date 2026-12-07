@@ -11,16 +11,19 @@ import {
 
 const t = (key) => key
 
-test('confirmed cancellation with absent or generic reason is stopped, never unknown or successful', () => {
+test('confirmed cancellation with absent or generic reason is stopped, concise, never unknown or successful', () => {
   for (const incompleteReason of [undefined, 'turn_incomplete']) {
     const result = buildIncompleteTaskPresentation({ meta: { cancelled: true, serverConnectionState: 'cancelled',
       serverFailure: { code: 'TURN_CANCELLED', incompleteReason, missingRequirements: ['remaining_task_steps'] },
     } }, t)
+    assert.equal(result.cancelled, true)
+    assert.equal(result.concise, true)
     assert.equal(result.reason, 'chatMessages.incompleteReasonCancelled')
     assert.equal(result.titleKey, 'chatMessages.toolStopped')
     assert.equal(result.code, 'TURN_CANCELLED')
     assert.equal(result.retryable, false)
-    assert.deepEqual(result.missing, ['chatMessages.incompleteRequirementRemainingSteps'])
+    assert.deepEqual(result.missing, [])
+    assert.equal(result.nextStep, '')
   }
 })
 

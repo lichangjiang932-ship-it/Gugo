@@ -41,6 +41,7 @@ export default function AssistantAnswer({
   canPresentDeliverables,
   completionSummary = '',
   deliveryArtifacts,
+  hideCancelledFallback = false,
   isCurrentStreamingMessage,
   isMessageComplete,
   msg,
@@ -148,7 +149,7 @@ export default function AssistantAnswer({
     || (msg.meta?.paused === true
       ? getVisibleTurnClarification(msg.meta?.serverClarification, t)
       : '')
-    || (msg.meta?.cancelled === true
+    || (msg.meta?.cancelled === true && !hideCancelledFallback
       ? t('chat.serverTurn.cancelled')
       : ((!recoveryBlocked && (msg.meta?.failed === true || msg.meta?.interrupted === true)) || genericRecoveryBlocked)
         && hasStructuredFailure
@@ -161,7 +162,7 @@ export default function AssistantAnswer({
   // like it lost the reply. When there *are* steps, they are shown instead and
   // this notice stays out of the way.
   const emptyAnswerNotice = !visibleAnswer && !hasExecution && isMessageComplete
-    && !modelSetupFailure && !runtimeRestartRequired && !preExecutionFailure
+    && !modelSetupFailure && !runtimeRestartRequired && !preExecutionFailure && !hideCancelledFallback
     ? t('chat.serverTurn.emptyAnswer')
     : ''
 

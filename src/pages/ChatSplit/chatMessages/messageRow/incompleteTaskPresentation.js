@@ -332,19 +332,22 @@ export function buildIncompleteTaskPresentation(msg, t, {
       'recovery_attempts_exhausted',
     ].includes(reasonCode)
   return {
+    cancelled,
     titleKey: cancelled
       ? 'chatMessages.toolStopped'
       : connectionLost ? 'chatMessages.connectionLostTitle' : 'chatMessages.incompleteTitle',
     code: cancelled ? 'TURN_CANCELLED' : incompleteReasonCode.toUpperCase()
       || normalizePublicFailureCode(failure.code, 'TURN_INCOMPLETE'),
-    missing: connectionLost ? [] : missing,
-    nextStep: connectionLost ? '' : translated(t, (reasonCode === 'model_request_outcome_unknown' ? 'modelRequestRecovery.nextVerifyModel' : verificationNextStepKey) || (retryable
+    missing: cancelled || connectionLost ? [] : missing,
+    nextStep: cancelled || connectionLost ? '' : translated(t, (reasonCode === 'model_request_outcome_unknown' ? 'modelRequestRecovery.nextVerifyModel' : verificationNextStepKey) || (retryable
       ? 'chatMessages.incompleteNextRetry'
       : manualRetryable
         ? 'chatMessages.incompleteNextManualRecovery'
         : 'chatMessages.incompleteNextAdjust')),
     reason: connectionLost ? t('chatMessages.connectionLostBody') : reason,
-    concise: (connectionLost && verifiedCount === 0 && retainedCount === 0) || conciseModelStop,
+    concise: (cancelled && verifiedCount === 0 && retainedCount === 0 && verificationChecks.length === 0)
+      || (connectionLost && verifiedCount === 0 && retainedCount === 0)
+      || conciseModelStop,
     retainedCount,
     retryable,
     manualRetryable,

@@ -39,9 +39,16 @@ for (const lang of ['zh', 'en']) {
       const reason = element.querySelector('[data-testid="incomplete-task-reason"]').textContent
       assert.ok(reason.includes(t('chatMessages.incompleteReasonCancelled')))
       assert.equal(reason.includes(t('chatMessages.incompleteReasonFallback')), false)
-      assert.match(element.querySelector('[data-testid="incomplete-task-notice"]').textContent, /TURN_CANCELLED/u)
+      assert.equal(element.querySelector('[data-testid="incomplete-task-missing"]'), null)
+      assert.equal(element.querySelector('[data-testid="incomplete-task-next-step"]'), null)
+      assert.doesNotMatch(element.querySelector('[data-testid="incomplete-task-notice"]').textContent, /TURN_CANCELLED/u)
       assert.match(element.textContent, /55/u)
       assert.equal(element.querySelector('.chat-tool-list'), null)
+      // When no partial text exists yet, do not render a duplicate "已中断" answer above the concise stopped notice.
+      await act(async () => root.render(<I18nProvider><MessageRow msg={{ ...msg, content: '', meta: { ...msg.meta, serverPartialText: '' } }} rowKey="cancel-empty"
+        generatingMessageId="" lang={lang} t={t} /></I18nProvider>))
+      assert.equal(element.querySelector('.chat-assistant-answer'), null)
+      assert.equal(element.querySelector('[data-testid="reply-completion-state"]').textContent, t('chatMessages.toolStopped'))
       for (const [index, [incompleteReason, reasonKey]] of [
         ['side_effect_outcome_unknown', 'chatMessages.sideEffectUnknownBody'],
         ['model_request_outcome_unknown', 'chatMessages.modelRequestUnknownBody'],

@@ -35,6 +35,25 @@ export default function IncompleteTaskNotice({
     retainedCount,
     verifiedCount,
   })
+  if (presentation.cancelled) {
+    return (
+      <div className="mt-2 space-y-2 text-xs text-ink-fade" data-testid="incomplete-task-notice" role="status">
+        <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 leading-5">
+          <span className="font-medium text-ink-soft" data-testid="reply-completion-state">
+            {t(presentation.titleKey)}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span data-testid="incomplete-task-reason">{presentation.reason}</span>
+        </p>
+        {presentation.verifiedCount > 0 || presentation.retainedCount > 0 ? (
+          <div className="space-y-1.5" data-testid="incomplete-task-file-state">
+            <FileStatusRows files={verifiedLocalFileReferences} onOpenArtifact={onOpenArtifact} pending={false} t={t} />
+            <FileStatusRows files={retainedLocalFileReferences} onOpenArtifact={onOpenArtifact} pending t={t} />
+          </div>
+        ) : null}
+      </div>
+    )
+  }
   // A dropped connection is one line, in red, and nothing else: no icon, no
   // rule, no code chip, no breakdown. Everything the fuller card carries is for
   // failures the reader has to diagnose; this one they already understand.

@@ -107,13 +107,13 @@ for (const kind of ['completed', 'cancelled']) {
         generatingMessageId="" lang="en" t={translate} /></I18nProvider>))
       const segments = [...element.querySelectorAll('[data-message-body="true"] .chat-markdown, [data-message-body="true"] .chat-run-timeline')]
       assert.deepEqual(segments.map((entry) => entry.classList.contains('chat-markdown') ? 'text' : 'tools'),
-        ['text', 'tools', 'text', 'tools', 'text'])
+        kind === 'cancelled' ? ['text', 'tools', 'text', 'tools'] : ['text', 'tools', 'text', 'tools', 'text'])
       assert.equal(element.textContent.split('Inspect 👩‍💻').length - 1, 1)
       assert.equal(element.textContent.split('Verify').length - 1, 1)
       assert.doesNotMatch(element.textContent, /PRIVATE-REASONING|UNTRUSTED-LOOP|must not replace/)
       if (kind === 'cancelled') {
         assert.equal(merged.meta.cancelled, true)
-        assert.equal(segments.at(-1).textContent, translate('chat.serverTurn.cancelled'), 'a real cancellation notice remains visible after the partial transcript')
+        assert.equal(element.querySelector('[data-testid="reply-completion-state"]')?.textContent, translate('chatMessages.toolStopped'), 'a concise cancellation notice remains visible after the partial transcript')
       }
     } finally { await act(async () => root.unmount()); dom.window.close() }
     assert.equal(getSessionSnapshot({ ...scope, userId: 'another-owner' }), null)

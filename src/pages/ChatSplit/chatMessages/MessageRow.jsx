@@ -278,6 +278,7 @@ function MessageRow({
           ) : (
             <AssistantAnswer
               completionSummary={explicitProviderFailureSummary || (compactIncomplete ? t('chatMessages.replyPartiallyCompleted') : '')}
+              hideCancelledFallback={showIncompleteTaskNotice}
               artifactPreview={artifactPreview}
               artifactReferences={artifactReferences}
               inlineArtifactReferences={inlineArtifactReferences}
