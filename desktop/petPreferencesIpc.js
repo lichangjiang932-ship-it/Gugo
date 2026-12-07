@@ -26,6 +26,10 @@ function readStoredPreferences(filePath) {
   }
 }
 
+export function readStoredDesktopPetPreferences(userData) {
+  return readStoredPreferences(path.join(userData, 'pet-preferences.json'))
+}
+
 /** Port-independent persistence for desktop pet image and scale inside userData. */
 export function registerPetPreferencesIpc({
   app,

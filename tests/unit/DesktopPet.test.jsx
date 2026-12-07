@@ -73,10 +73,41 @@ test('desktop pet derives idle, thinking, tool, completed, and failed work state
     }).kind,
     'failed',
   )
+  assert.equal(
+    deriveDesktopPetStatus({
+      toolApproval: { open: true, request: { name: 'bash_exec' } },
+    }).kind,
+    'approval',
+  )
+  assert.equal(
+    deriveDesktopPetStatus({
+      directoryApproval: { open: true },
+    }).kind,
+    'approval',
+  )
+  assert.equal(
+    deriveDesktopPetStatus({
+      messages: [{ role: 'assistant', meta: { paused: true, streaming: false } }],
+    }).kind,
+    'paused',
+  )
+  assert.equal(
+    deriveDesktopPetStatus({
+      tasks: [{ sessionId: 'other-session', status: 'failed' }],
+      activeSessionId: 'current-session',
+    }).kind,
+    'idle',
+  )
+  assert.equal(
+    deriveDesktopPetStatus({
+      messages: [{ role: 'assistant', ts: Date.now() - 600_000, meta: { streaming: false } }],
+    }).kind,
+    'idle',
+  )
 })
 
 test('desktop pet status and accessibility copy exists in both supported languages', () => {
-  const expectedStatuses = ['completed', 'failed', 'idle', 'thinking', 'tool']
+  const expectedStatuses = ['approval', 'completed', 'failed', 'idle', 'paused', 'thinking', 'tool']
   for (const language of ['zh', 'en']) {
     const copy = translations[language].desktopPet
     assert.equal(typeof copy.close, 'string')

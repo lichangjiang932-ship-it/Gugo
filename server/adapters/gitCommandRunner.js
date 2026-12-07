@@ -28,7 +28,11 @@ export function workspaceRoot(env = getRuntimeEnv()) {
 // ★ P0:统一从 sanitizeChildEnv 取,自动覆盖所有 *_API_KEY / *_TOKEN / *_SECRET / *_PASSWORD
 // 老实现只屏蔽 3 个固定 key,换用户配 ANTHROPIC_API_KEY/GITHUB_TOKEN 就漏了
 export function commandEnv() {
-  return sanitizeChildEnv()
+  return {
+    ...sanitizeChildEnv(),
+    GIT_TERMINAL_PROMPT: '0',
+    GCM_INTERACTIVE: 'never',
+  }
 }
 
 // Windows can return EBUSY right after another process tree was force-killed
@@ -46,6 +50,7 @@ export function runFile(file, args, {
   cwd = workspaceRoot(),
   timeout = DEFAULT_TIMEOUT,
   rejectOnError = true,
+  signal = null,
   // Injectable for the same reason the terminal host injects its pty: the retry
   // policy is the interesting part, and a real EBUSY cannot be summoned on demand.
   execFileImpl = runFileOnce,
@@ -57,6 +62,7 @@ export function runFile(file, args, {
     maxBuffer: MAX_OUTPUT,
     windowsHide: true,
     env: commandEnv(),
+    ...(signal ? { signal } : {}),
   }
   const maxAttempts = 1 + (platform === 'win32' ? EBUSY_RETRY_DELAYS_MS.length : 0)
 

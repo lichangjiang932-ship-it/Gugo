@@ -236,11 +236,39 @@ export function removeVerifiedLocalFilesFromRetained(
   })
 }
 
+function resolveManagedHtmlPreviewUrl({
+  type,
+  retained,
+  referenced,
+  relatedArtifactIds,
+  serverArtifacts,
+  deliveryArtifactIds,
+}) {
+  if (type !== 'html' || retained || referenced || relatedArtifactIds.length === 0) return ''
+  const artifacts = Array.isArray(serverArtifacts) ? serverArtifacts : []
+  if (artifacts.length === 0) return ''
+  const allowedIds = Array.isArray(deliveryArtifactIds)
+    ? new Set(deliveryArtifactIds.map((id) => String(id || '').trim()).filter(Boolean))
+    : null
+  const byId = new Map(artifacts
+    .filter((artifact) => artifact?.id && typeof artifact?.url === 'string')
+    .map((artifact) => [String(artifact.id).trim(), artifact]))
+  for (const id of relatedArtifactIds) {
+    if (allowedIds && !allowedIds.has(id)) continue
+    const artifact = byId.get(id)
+    const artifactUrl = String(artifact?.url || '').trim()
+    if (/^\/api\/artifacts\/[^/?#]+$/i.test(artifactUrl)) return artifactUrl
+  }
+  return ''
+}
+
 function referencesFromReceipts(receipts, {
   changeStats = new Map(),
+  deliveryArtifactIds = null,
   kind = 'verified',
   messageId = '',
   mutations = new Map(),
+  serverArtifacts = [],
   turnId = '',
 } = {}) {
   const references = []
@@ -275,6 +303,14 @@ function referencesFromReceipts(receipts, {
       : referenced
         ? { referencedLocalFile: true }
         : { verifiedLocalFile: true }
+    const managedPreviewUrl = resolveManagedHtmlPreviewUrl({
+      type,
+      retained,
+      referenced,
+      relatedArtifactIds,
+      serverArtifacts,
+      deliveryArtifactIds,
+    })
     references.push({
       id: `local-file:${id}`,
       identity,
@@ -284,6 +320,7 @@ function referencesFromReceipts(receipts, {
       path,
       fullPath: path,
       url,
+      ...(managedPreviewUrl ? { managedPreviewUrl } : {}),
       ...kindFlags,
       ...(mutation?.toolCallId ? { toolCallId: mutation.toolCallId } : {}),
       ...(relatedArtifactIds.length > 0 ? { relatedArtifactIds } : {}),
@@ -301,6 +338,7 @@ function referencesFromReceipts(receipts, {
           title: filename,
           type,
           url,
+          ...(managedPreviewUrl ? { managedPreviewUrl } : {}),
           path,
           ...(retained ? { retainedLocalFile: true, verificationPending: true } : {}),
           ...(referenced ? { referencedLocalFile: true } : {}),
@@ -322,6 +360,8 @@ function referencesFromReceipts(receipts, {
 export function buildVerifiedLocalFileReferences({
   toolCalls = [],
   verifiedLocalFiles,
+  serverArtifacts = [],
+  deliveryArtifactIds = null,
   messageId = '',
   turnId = '',
 } = {}) {
@@ -331,8 +371,10 @@ export function buildVerifiedLocalFileReferences({
   if (Array.isArray(verifiedLocalFiles)) {
     return referencesFromReceipts(verifiedLocalFiles, {
       changeStats,
+      deliveryArtifactIds,
       messageId,
       mutations,
+      serverArtifacts,
       turnId,
     })
   }

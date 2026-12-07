@@ -13,6 +13,8 @@ import { ToastProvider } from './components/Toast.jsx'
 import PreviewBanner from './components/PreviewBanner.jsx'
 import StoragePersistenceNotice from './components/StoragePersistenceNotice.jsx'
 import CommandPalette from './components/CommandPalette.jsx'
+import DesktopPetGlobalSync from './components/DesktopPetGlobalSync.jsx'
+import SkillCommandsSync from './components/SkillCommandsSync.jsx'
 import './plugins/firstPartyUiContributions.js'
 import { UiContributionRenderer, useUiContributions } from './plugins/uiContributionRegistry.js'
 
@@ -73,6 +75,8 @@ function App() {
     <ActiveAgentProvider>
     <ErrorBoundary>
       <StoragePersistenceNotice />
+      <DesktopPetGlobalSync />
+      <SkillCommandsSync />
       <CommandPalette />
       <SessionSearchModal />
       <Suspense fallback={<Fallback />}>

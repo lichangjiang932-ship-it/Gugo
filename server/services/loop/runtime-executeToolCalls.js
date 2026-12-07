@@ -37,9 +37,10 @@ import { installToolFailureRecovery } from './executeToolCalls.js'
 
 async function prepareToolCallExecution(s, call) {
   if (s.signal?.aborted) {
-    const error = new Error('Turn cancelled')
-    error.name = 'AbortError'
-    throw error
+    const reason = s.signal.reason
+    throw reason instanceof Error
+      ? reason
+      : Object.assign(new Error('Turn cancelled'), { name: 'AbortError' })
   }
   const inputResolutionError = call.parseError || (s.explicitToolFree ? null : preparePptxRepairToolInput(s, call))
   const automaticVerification = Boolean(call.verificationRecoveryKey)
@@ -247,12 +248,27 @@ function applyToolExecutionGuards(s, context) {
   if (!context.result) {
     // Scope/intent denial and original JSON errors take precedence over the
     // specialized authoring schema. Full PPT validation still precedes approval.
-    const validationError = pptxExecutionInputError(name, args, s.locale) || validateToolCall(call, s.activeToolSpecs, {
+    const validationSpecs = call?.verificationRecoveryKey && name === 'git_status'
+      && !s.activeToolSpecs.some((spec) => toolNameFromSpec(spec) === name)
+      ? [...s.activeToolSpecs, ...s.eligibleFallbackToolSpecs]
+      : s.activeToolSpecs
+    const validationError = pptxExecutionInputError(name, args, s.locale) || validateToolCall(call, validationSpecs, {
       allowUnknown: s.executeTool !== executeServerTool,
     })
     context.result = withDeferredToolActivationHint(s, name, validationError)
   }
   if (!context.result) context.result = s.explicitReadOnlyValidationError(name, args)
+  if (!context.result && s.job?.origin === 'chat' && !context.resumedExecutingSideEffect) {
+    context.result = validateReadBeforeOverwrite({
+      toolName: name,
+      args,
+      messages: s.convo,
+      extraKnownPaths: s.knownReadOrOwnedPaths,
+      userId: s.job?.userId || null,
+      projectDirectory: s.verificationProjectDirectory || '',
+      locale: s.locale,
+    })
+  }
   if (!context.result && name === 'request_directory' && s.hasVerifiedDirectoryResolution) {
     context.result = {
       ok: false,
@@ -297,6 +313,12 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
   const resolved = resumed
     ? await resolveResumedAuthorization(s, context, authorization)
     : await resolveFreshAuthorization(s, i, context, authorization)
+  if (s.signal?.aborted && !resolved.gate?.proceed) {
+    const reason = s.signal.reason
+    throw reason instanceof Error
+      ? reason
+      : Object.assign(new Error('Turn cancelled'), { name: 'AbortError' })
+  }
   let { effectiveArgs, gate } = resolved
   if (context.result) return
   gate = revalidateAuthorization(s, context, authorization, effectiveArgs, gate)
@@ -320,18 +342,22 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
           }
         : null,
     })
+    const finalValidationSpecs = context.call?.verificationRecoveryKey && context.name === 'git_status'
+      && !s.activeToolSpecs.some((spec) => toolNameFromSpec(spec) === context.name)
+      ? [...s.activeToolSpecs, ...s.eligibleFallbackToolSpecs]
+      : s.activeToolSpecs
     const finalValidationError = context.dynamicRegistrationValidationError(executionArgs)
       || pptxExecutionInputError(context.name, executionArgs, s.locale)
       || s.redundantImageGenerationGuard(context.name)
       || validateToolCall(
         { ...context.call, args: executionArgs },
-        s.activeToolSpecs,
+        finalValidationSpecs,
         { allowUnknown: s.executeTool !== executeServerTool },
       )
       || s.explicitReadOnlyValidationError(context.name, executionArgs)
       || s.artifactReplacementValidationError(context.name, executionArgs)
       || s.workspaceTargetValidationError(context.name, executionArgs)
-      || (s.job?.origin === 'chat' && !context.resumedExecutingSideEffect
+      || (s.job?.origin === 'chat' && !context.resumedExecutingSideEffect && executionArgs !== context.args
         ? validateReadBeforeOverwrite({
             toolName: context.name,
             args: executionArgs,
@@ -397,9 +423,10 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
 
 async function executeOneToolCall(s, call, { durableExecution = true } = {}) {
   if (s.signal?.aborted) {
-    const error = new Error('Turn cancelled')
-    error.name = 'AbortError'
-    throw error
+    const reason = s.signal.reason
+    throw reason instanceof Error
+      ? reason
+      : Object.assign(new Error('Turn cancelled'), { name: 'AbortError' })
   }
   if (call.modelOutputTruncated) return truncatedToolOutcome(s, call)
   const context = await prepareToolCallExecution(s, call)

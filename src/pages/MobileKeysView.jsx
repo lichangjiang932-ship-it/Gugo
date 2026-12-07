@@ -9,6 +9,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Plus, Trash2, MonitorSmartphone, Copy, Check, X } from 'lucide-react'
 import AppLayout from '../components/AppLayout.jsx'
 import Modal from '../components/Modal.jsx'
+import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { useT } from '../i18n/I18nProvider.jsx'
 import {
   listMobileKeysApi,
@@ -43,6 +44,8 @@ export default function MobileKeysView() {
   const [newTtlHours, setNewTtlHours] = useState('') // 空 = 永久
   const [revealed, setRevealed] = useState(null) // { rawKey, keyId, label }
   const [copied, setCopied] = useState(false)
+  const [pendingRevokeId, setPendingRevokeId] = useState(null)
+  const [revoking, setRevoking] = useState(false)
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -80,13 +83,23 @@ export default function MobileKeysView() {
     }
   }
 
-  const onRevoke = async (id) => {
-    if (!window.confirm(t('mobile.confirmRevoke'))) return
+  const onRevoke = (id) => {
+    if (!id) return
+    setPendingRevokeId(id)
+  }
+
+  const confirmRevoke = async () => {
+    const id = pendingRevokeId
+    if (!id) return
+    setRevoking(true)
     try {
       await revokeMobileKeyApi(id)
+      setPendingRevokeId(null)
       await reload()
     } catch (e) {
       setErr(e.message || String(e))
+    } finally {
+      setRevoking(false)
     }
   }
 
@@ -252,6 +265,14 @@ export default function MobileKeysView() {
               </div>
           </Modal>
         )}
+        <ConfirmDialog
+          open={!!pendingRevokeId}
+          title={t('mobile.confirmRevoke')}
+          confirmLabel={t('common.confirm')}
+          busy={revoking}
+          onConfirm={confirmRevoke}
+          onCancel={() => setPendingRevokeId(null)}
+        />
     </AppLayout>
   )
 }

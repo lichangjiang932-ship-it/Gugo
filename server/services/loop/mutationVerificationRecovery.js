@@ -72,7 +72,10 @@ function canUseTool(s, name, args) {
     const filename = String(args?.path || '').replaceAll('\\', '/').split('/').at(-1) || ''
     if (/^(?:\.env(?:\..*)?|\.?credentials(?:\..*)?|settings\.ya?ml|.*\.(?:pem|key|pfx|p12))$/iu.test(filename)) return false
   }
-  if (!s.activeToolSpecs?.some((spec) => toolNameFromSpec(spec) === name)
+  const inActiveSpecs = s.activeToolSpecs?.some((spec) => toolNameFromSpec(spec) === name)
+  const inFallbackGitStatus = name === 'git_status'
+    && s.eligibleFallbackToolSpecs?.some((spec) => toolNameFromSpec(spec) === name)
+  if ((!inActiveSpecs && !inFallbackGitStatus)
     || s.disabledToolValidationError?.(name)) return false
   try {
     return canonicalReadbackTool(s, name, args)
@@ -203,7 +206,8 @@ export async function scheduleMutationVerificationRecovery(s, {
     ])).digest('hex').slice(0, 32)
     return { id, type: 'function', function: { name, arguments: JSON.stringify(args) }, verificationRecoveryKey: fingerprint }
   })
-  s.checkpointCalls = normalizeToolCalls(calls, { toolSpecs: s.activeToolSpecs }).map((call, index) => ({
+  const recoverySpecs = [...(s.activeToolSpecs || []), ...(s.eligibleFallbackToolSpecs || [])]
+  s.checkpointCalls = normalizeToolCalls(calls, { toolSpecs: recoverySpecs }).map((call, index) => ({
     ...call,
     verificationRecoveryKey: calls[index].verificationRecoveryKey,
     idempotencyKey: buildJobToolIdempotencyKey({ jobId: s.job?.id, stepId: s.step?.id, toolCallId: call.id }),

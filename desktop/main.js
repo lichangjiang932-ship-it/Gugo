@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electron'
 import updaterPackage from 'electron-updater'
@@ -17,16 +17,18 @@ import {
   resolveDesktopPluginRoots,
   waitForDesktopRuntimeFiles,
 } from './runtime.js'
+import { resolveDesktopPetLayout } from '../shared/desktopPetLayout.js'
 import {
-  DEFAULT_DESKTOP_PET_LAYOUT,
-  resolveDesktopPetLayout,
-} from '../shared/desktopPetLayout.js'
-import { normalizeProductLanguage } from '../shared/productLanguage.js'
-import {
-  createDesktopPetDragSession,
-  resolveDesktopPetDragMove,
-} from './petDrag.js'
-import { clampPetBounds } from './petBounds.js'
+  buildDesktopPetMenuTemplate,
+  clampPetWindowToDisplay,
+  closePetWindowWithMain,
+  computeResizedPetBounds,
+  createPetBoundsPersister,
+  ensureMainWindowVisible,
+  normalizePetStatusPayload,
+  resolveInitialPetWindowBounds,
+} from './petWindowLifecycle.js'
+import { createDesktopPetDragSession, resolveDesktopPetDragMove } from './petDrag.js'
 import { createDesktopHosts } from './desktopHosts.js'
 import { configureDesktopApplicationMenu } from './desktopMenu.js'
 import { registerClipboardIpc } from './clipboardIpc.js'
@@ -75,18 +77,24 @@ function hideDesktopPet() {
   mainWindow?.webContents.send('desktop:pet-visibility', false)
 }
 
-function desktopPetCloseLabel(locale = app.getLocale()) {
-  return normalizeProductLanguage(locale, 'en') === 'zh' ? '关闭宠物' : 'Close pet'
+function showMainWindowFromPet() {
+  return ensureMainWindowVisible({
+    getMainWindow: () => mainWindow,
+    setMainWindow: (next) => { mainWindow = next },
+    createMainWindow,
+    applicationOrigin,
+  })
 }
 
 function showDesktopPetMenu() {
   const window = petWindow
   if (!window || window.isDestroyed() || !window.isVisible()) return false
   cancelPetDrag()
-  Menu.buildFromTemplate([{
-    label: desktopPetCloseLabel(),
-    click: hideDesktopPet,
-  }]).popup({ window })
+  Menu.buildFromTemplate(buildDesktopPetMenuTemplate({
+    locale: app.getLocale(),
+    onShowMainWindow: showMainWindowFromPet,
+    onHidePet: hideDesktopPet,
+  })).popup({ window })
   return true
 }
 
@@ -259,7 +267,10 @@ function createMainWindow() {
     preloadPath,
   })
   window.on('closed', () => {
-    if (mainWindow === window) mainWindow = null
+    if (mainWindow === window) {
+      mainWindow = null
+      closePetWindowWithMain(petWindow)
+    }
   })
   return window
 }
@@ -267,18 +278,8 @@ function createMainWindow() {
 function createPetWindow() {
   if (petWindow && !petWindow.isDestroyed()) return petWindow
   const stored = app.getPath('userData')
-  const defaultBounds = {
-    x: 80,
-    y: 80,
-    width: DEFAULT_DESKTOP_PET_LAYOUT.windowWidth,
-    height: DEFAULT_DESKTOP_PET_LAYOUT.windowHeight,
-  }
-  let bounds = defaultBounds
-  try {
-    const saved = JSON.parse(readFileSync(path.join(stored, 'pet-window.json'), 'utf8'))
-    if (Number.isFinite(saved?.x) && Number.isFinite(saved?.y)) bounds = { ...defaultBounds, x: saved.x, y: saved.y }
-  } catch { /* use the safe default */ }
-  bounds = clampPetBounds(bounds, screen.getDisplayMatching(bounds))
+  const bounds = resolveInitialPetWindowBounds(stored, screen)
+  const boundsPersister = createPetBoundsPersister(stored)
 
   const window = new BrowserWindow({
     ...bounds,
@@ -310,11 +311,9 @@ function createPetWindow() {
   secureDesktopWebContents(window.webContents, { applicationOrigin })
   window.on('blur', () => cancelPetDrag())
   window.on('hide', () => cancelPetDrag())
-  window.on('moved', () => {
-    const next = window.getBounds()
-    void import('node:fs/promises').then(({ writeFile }) => writeFile(path.join(stored, 'pet-window.json'), JSON.stringify({ x: next.x, y: next.y }))).catch(() => {})
-  })
+  window.on('moved', () => boundsPersister.schedule(window.getBounds()))
   window.on('closed', () => {
+    boundsPersister.flush()
     cancelPetDrag({ notifyRenderer: false })
     if (petWindow === window) petWindow = null
   })
@@ -358,6 +357,7 @@ function handlePetDrag(event, payload = {}) {
 
   if (phase === 'end') {
     cancelPetDrag({ notifyRenderer: false })
+    clampPetWindowToDisplay(window, screen)
     return
   }
   if (phase === 'start') {
@@ -477,25 +477,21 @@ function registerDesktopIpc() {
     const window = petWindow
     if (!window || window.isDestroyed() || event.sender !== window.webContents) return layout
     cancelPetDrag()
-    const current = window.getBounds()
-    if (current.width === layout.windowWidth && current.height === layout.windowHeight) return layout
-    const next = clampPetBounds({
-      x: Math.round(current.x + (current.width - layout.windowWidth) / 2),
-      y: current.y + current.height - layout.windowHeight,
-      width: layout.windowWidth,
-      height: layout.windowHeight,
-    }, screen.getDisplayMatching(current))
-    window.setBounds(next)
+    const next = computeResizedPetBounds(window.getBounds(), layout, screen)
+    if (next) window.setBounds(next)
     return layout
   })
   ipcMain.handle('desktop:update-pet-status', (event, status) => {
     assertTrustedIpc(event)
-    const kind = ['idle', 'thinking', 'tool', 'completed', 'failed'].includes(status?.kind) ? status.kind : 'idle'
-    const tool = kind === 'tool' ? String(status?.tool || '').slice(0, 80) : ''
+    const { kind, tool } = normalizePetStatusPayload(status)
     if (petState.status.kind === kind && petState.status.tool === tool) return petState.status
     petState = { ...petState, status: { kind, tool } }
     sendPetState()
     return petState.status
+  })
+  ipcMain.handle('desktop:focus-main-window', (event) => {
+    assertTrustedIpc(event)
+    return { focused: Boolean(showMainWindowFromPet()) }
   })
   ipcMain.handle('desktop:get-pet-state', (event) => {
     assertTrustedIpc(event)
@@ -557,10 +553,7 @@ async function stopBackend() {
 
 if (hasSingleInstanceLock) {
   app.on('second-instance', () => {
-    if (!mainWindow) return
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
+    showMainWindowFromPet()
   })
 
   app.whenReady().then(async () => {

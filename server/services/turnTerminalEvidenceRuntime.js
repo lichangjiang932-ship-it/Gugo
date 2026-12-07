@@ -77,13 +77,14 @@ function stateSnapshot(runtime) {
   return state && typeof state === 'object' ? state : {}
 }
 
-function verifiedLocalFilesAt(runtime, verifiedAt = runtime.ports.now()) {
+function verifiedLocalFilesAt(runtime, verifiedAt = runtime.ports.now(), { hostVerifiedPaths = [] } = {}) {
   const state = stateSnapshot(runtime)
   return extractVerifiedLocalFiles(state.checkpointMessages, {
     userId: runtime.scope.userId,
     binaryArtifactEvidence: createTurnBinaryArtifactEvidence({ scope: runtime.scope, replayEvents: runtime.ports.replayEvents }),
     baselineToolCallIds: state.baselineToolCallIds,
     verifiedAt,
+    hostVerifiedPaths,
   })
 }
 
@@ -401,7 +402,7 @@ export function createTurnTerminalEvidenceRuntime({
   return Object.freeze({
     emitter: ports.emitter,
     atomicTurnBoundary: runtime.atomicTurnBoundary,
-    verifiedLocalFilesAt: (at) => verifiedLocalFilesAt(runtime, at),
+    verifiedLocalFilesAt: (at, options) => verifiedLocalFilesAt(runtime, at, options),
     retainedLocalFilesAt: (at, files) => retainedLocalFilesAt(runtime, at, files),
     referencedLocalFilesAt: (options) => referencedLocalFilesAt(runtime, options),
     projectEvidence: (options) => projectEvidence(runtime, options),

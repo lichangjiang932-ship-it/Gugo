@@ -187,7 +187,9 @@ function createFinishTerminalResult(s, { formatIncompleteTerminalText, sourceHan
       reason: result?.reason || null,
     })
     if (!completion.closed) return null
-    if (result?.incomplete === true || result?.paused === true || result?.interrupted === true) {
+    const isUserPaused = result?.paused === true
+      && String(result?.clarification?.reason_code || result?.clarification?.reasonCode || '').trim().toLowerCase() === 'user_paused'
+    if (result?.incomplete === true || result?.interrupted === true || (result?.paused === true && !isUserPaused)) {
       s.suppressTerminalArtifacts()
     }
     if (!completion.prepared && text && appendTextToConversation) {

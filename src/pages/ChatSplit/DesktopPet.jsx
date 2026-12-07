@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { useT } from '../../i18n/I18nProvider.jsx'
+import { readDesktopPetPreferences } from '../../lib/desktopPetPreferences.js'
 import {
   clampDesktopPetPosition,
   desktopPetViewport,
@@ -25,6 +26,8 @@ const STATUS_ROW = {
   idle: 0,
   thinking: 7,
   tool: 6,
+  approval: 6,
+  paused: 3,
   completed: 4,
   failed: 5,
 }
@@ -33,6 +36,8 @@ const STATUS_DOT_CLASS = {
   idle: 'bg-ink-fade',
   thinking: 'bg-cyan',
   tool: 'bg-warning',
+  approval: 'bg-warning',
+  paused: 'bg-ink-fade',
   completed: 'bg-success',
   failed: 'bg-danger',
 }
@@ -41,6 +46,8 @@ const STATUS_ACCENT_CLASS = {
   idle: 'text-ink-fade',
   thinking: 'text-cyan',
   tool: 'text-warning',
+  approval: 'text-warning',
+  paused: 'text-ink-fade',
   completed: 'text-success',
   failed: 'text-danger',
 }
@@ -49,33 +56,56 @@ const FRAME_INTERVAL_MS = 110
 
 /**
  * Codex 风格精灵表动画播放器。
- * 从 8×9 精灵表中按状态取一行，循环播放该行的 8 帧。
- * prefers-reduced-motion 时停在第 0 帧（静态展示）。
+ * 从 8×9 精灵表中按状态取一行，循环播放该行的有效帧。
+ * prefers-reduced-motion 或关闭动画时停在第 0 帧（静态展示）。
  */
-function PetSprite({ status }) {
+function PetSprite({ status, preferences, animationsEnabled = true }) {
   const row = STATUS_ROW[status] ?? 0
   const rowFrames = SPRITE_ROW_FRAMES[row] || SPRITE_COLS
-  const [frame, setFrame] = useState(0)
+  const [frameState, setFrameState] = useState({ row, frame: 0 })
+  const scale = Math.min(1.8, Math.max(0.6, Number(preferences?.scale) || 1))
+  const customImage = preferences?.customImage || ''
+  const effectiveFrame = frameState.row === row ? (frameState.frame % rowFrames) : 0
 
   useEffect(() => {
+    if (customImage || !animationsEnabled) return undefined
     if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       return undefined
     }
     const timer = window.setInterval(() => {
-      setFrame((current) => (current + 1) % rowFrames)
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      setFrameState((current) => ({
+        row,
+        frame: current.row === row ? ((current.frame + 1) % rowFrames) : 1 % rowFrames,
+      }))
     }, FRAME_INTERVAL_MS)
     return () => window.clearInterval(timer)
-  }, [row, rowFrames])
+  }, [animationsEnabled, customImage, row, rowFrames])
+
+  const spriteScale = SPRITE_SCALE * scale
+  if (customImage) {
+    const size = Math.round(72 * scale)
+    return (
+      <img
+        src={customImage}
+        alt=""
+        draggable="false"
+        aria-hidden="true"
+        className="desktop-pet-custom block object-contain pointer-events-none"
+        style={{ width: size, height: size }}
+      />
+    )
+  }
 
   return (
     <span
       className="desktop-pet-sprite block overflow-hidden"
       style={{
-        width: SPRITE_FRAME_W * SPRITE_SCALE,
-        height: SPRITE_FRAME_H * SPRITE_SCALE,
+        width: SPRITE_FRAME_W * spriteScale,
+        height: SPRITE_FRAME_H * spriteScale,
         backgroundImage: `url(${SPRITESHEET_URL})`,
-        backgroundSize: `${SPRITE_FRAME_W * SPRITE_COLS * SPRITE_SCALE}px ${SPRITE_ROW_HEIGHT * 9 * SPRITE_SCALE}px`,
-        backgroundPosition: `-${frame * SPRITE_FRAME_W * SPRITE_SCALE}px -${row * SPRITE_ROW_HEIGHT * SPRITE_SCALE}px`,
+        backgroundSize: `${SPRITE_FRAME_W * SPRITE_COLS * spriteScale}px ${SPRITE_ROW_HEIGHT * 9 * spriteScale}px`,
+        backgroundPosition: `-${effectiveFrame * SPRITE_FRAME_W * spriteScale}px -${row * SPRITE_ROW_HEIGHT * spriteScale}px`,
         imageRendering: 'pixelated',
       }}
       aria-hidden="true"
@@ -84,25 +114,48 @@ function PetSprite({ status }) {
 }
 
 export default function DesktopPet({
+  activeSessionId = null,
+  animationsEnabled = true,
+  directoryApproval = null,
   onClose,
   isGenerating = false,
   messages = [],
+  permRequest = null,
   tasks = [],
   toolApproval = null,
 }) {
   const { t } = useT()
   const [hiddenStatus, setHiddenStatus] = useState(null)
   const [position, setPosition] = useState(readDesktopPetPosition)
+  const [preferences, setPreferences] = useState(readDesktopPetPreferences)
   const [dragging, setDragging] = useState(false)
   const dragRef = useRef(null)
   const suppressClickRef = useRef(false)
-  const status = deriveDesktopPetStatus({ isGenerating, messages, tasks, toolApproval })
+  const status = deriveDesktopPetStatus({
+    isGenerating,
+    messages,
+    tasks,
+    activeSessionId,
+    toolApproval,
+    directoryApproval,
+    permRequest,
+  })
   const statusKey = `desktopPet.status.${status.kind}`
   const statusLabel = status.kind === 'tool'
     ? t(statusKey, { tool: status.tool || t('desktopPet.unknownTool') })
     : t(statusKey)
   const activityLabel = t(`desktopPet.activity.${status.kind}`)
   const speaking = hiddenStatus !== status.kind
+
+  useEffect(() => {
+    const refreshPrefs = () => setPreferences(readDesktopPetPreferences())
+    window.addEventListener('gugo:desktop-pet-preferences', refreshPrefs)
+    window.addEventListener('storage', refreshPrefs)
+    return () => {
+      window.removeEventListener('gugo:desktop-pet-preferences', refreshPrefs)
+      window.removeEventListener('storage', refreshPrefs)
+    }
+  }, [])
 
   useEffect(() => {
     const keepVisible = () => {
@@ -224,8 +277,8 @@ export default function DesktopPet({
         title={t('desktopPet.handle', { status: statusLabel })}
         className={`desktop-pet-handle relative flex touch-none items-center justify-center bg-transparent p-0 text-current transition-transform hover:-translate-y-0.5 active:translate-y-0 ${dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
       >
-        <PetSprite status={status.kind} />
-        <span className={`absolute bottom-1.5 right-1.5 h-3 w-3 rounded-full border-2 border-paper ${STATUS_DOT_CLASS[status.kind]}`} aria-hidden="true" />
+        <PetSprite status={status.kind} preferences={preferences} animationsEnabled={animationsEnabled} />
+        <span className={`absolute bottom-1.5 right-1.5 h-3 w-3 rounded-full border-2 border-paper ${STATUS_DOT_CLASS[status.kind] || 'bg-ink-fade'}`} aria-hidden="true" />
       </button>
 
       <button

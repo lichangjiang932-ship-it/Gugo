@@ -1,6 +1,22 @@
 import { useEffect, useRef } from 'react'
 import { isCompositionEvent } from './compositionEvent.js'
 
+const ACTIVE_MODAL_STACK = []
+let savedBodyOverflow = null
+let restoreCurrentBackgroundIsolation = null
+
+function syncModalBackgroundIsolation() {
+  if (typeof restoreCurrentBackgroundIsolation === 'function') {
+    const restore = restoreCurrentBackgroundIsolation
+    restoreCurrentBackgroundIsolation = null
+    restore()
+  }
+  const topDialog = ACTIVE_MODAL_STACK[ACTIVE_MODAL_STACK.length - 1] || null
+  if (topDialog && topDialog.isConnected) {
+    restoreCurrentBackgroundIsolation = isolateModalBackground(topDialog)
+  }
+}
+
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'button:not([disabled])',
@@ -86,14 +102,20 @@ export default function useModalFocusTrap({
     const dialog = dialogRef.current
     if (!dialog) return undefined
     const previouslyFocused = document.activeElement
-    const previousBodyOverflow = document.body.style.overflow
+    if (ACTIVE_MODAL_STACK.length === 0) {
+      savedBodyOverflow = document.body.style.overflow
+    }
+    ACTIVE_MODAL_STACK.push(dialog)
     document.body.style.overflow = 'hidden'
-    const restoreBackground = isolateModalBackground(dialog)
+    syncModalBackgroundIsolation()
+
+    const isTopModal = () => ACTIVE_MODAL_STACK[ACTIVE_MODAL_STACK.length - 1] === dialog
 
     const initialFocus = initialFocusRef?.current || getModalFocusableElements(dialog)[0] || dialog
     focusWithoutScrolling(initialFocus)
 
     const keepFocusInside = (event) => {
+      if (!isTopModal()) return
       if (dialog.contains(event.target)) return
       const next = initialFocusRef?.current || getModalFocusableElements(dialog)[0] || dialog
       focusWithoutScrolling(next)
@@ -101,6 +123,7 @@ export default function useModalFocusTrap({
 
     // Escape runs after inner React/menu handlers; Tab retains capture-phase trapping.
     const onEscape = (event) => {
+      if (!isTopModal()) return
       if (event.key === 'Escape' && !event.defaultPrevented && !isCompositionEvent(event)) {
         const nestedDialog = event.target?.closest?.('[data-modal-layer="nested"][role="dialog"]')
         if (nestedDialog && nestedDialog !== dialog && dialog.contains(nestedDialog)) return
@@ -110,6 +133,7 @@ export default function useModalFocusTrap({
       }
     }
     const onKeyDown = (event) => {
+      if (!isTopModal()) return
       if (event.key !== 'Tab' || isCompositionEvent(event)) return
 
       const focusable = getModalFocusableElements(dialog)
@@ -141,17 +165,24 @@ export default function useModalFocusTrap({
       document.removeEventListener('keydown', onKeyDown, true)
       document.removeEventListener('keydown', onEscape)
       document.removeEventListener('focusin', keepFocusInside, true)
-      restoreBackground()
-      document.body.style.overflow = previousBodyOverflow
+      const stackIndex = ACTIVE_MODAL_STACK.lastIndexOf(dialog)
+      if (stackIndex >= 0) ACTIVE_MODAL_STACK.splice(stackIndex, 1)
+      syncModalBackgroundIsolation()
+      if (ACTIVE_MODAL_STACK.length === 0) {
+        document.body.style.overflow = savedBodyOverflow ?? ''
+        savedBodyOverflow = null
+      }
       scheduledRestoreRef.current = scheduleRestore(() => {
+        const topRemaining = ACTIVE_MODAL_STACK[ACTIVE_MODAL_STACK.length - 1] || null
         const canRestorePrevious = previouslyFocused
           && previouslyFocused !== document.body
           && previouslyFocused !== document.documentElement
           && previouslyFocused.isConnected
           && !dialog.contains(previouslyFocused)
-        const fallback = restoreFocusSelector
-          ? document.querySelector(restoreFocusSelector)
-          : null
+          && (!topRemaining || topRemaining.contains(previouslyFocused))
+        const fallback = topRemaining
+          ? (getModalFocusableElements(topRemaining)[0] || topRemaining)
+          : (restoreFocusSelector ? document.querySelector(restoreFocusSelector) : null)
         focusWithoutScrolling(canRestorePrevious ? previouslyFocused : fallback)
         scheduledRestoreRef.current = null
       })

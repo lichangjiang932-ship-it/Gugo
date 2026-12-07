@@ -92,6 +92,13 @@ export function filterAuthorizedDirectoryResolutions(value, grants, {
     .filter((resolution) => hasMatchingDirectoryGrant(grants, resolution, normalizePath))
 }
 
+export function isUserPausedEvent(event) {
+  if (event?.type !== 'turn.paused') return false
+  const clarification = event?.payload?.clarification
+  if (!isRecord(clarification)) return false
+  return String(clarification.reason_code || clarification.reasonCode || '').trim().toLowerCase() === 'user_paused'
+}
+
 function normalizeTurnResolution(value) {
   if (!isRecord(value)) {
     throw new TurnEngineError('TURN_RESOLUTION_INVALID', 'resolution must be a structured object', 400)
@@ -105,6 +112,14 @@ function normalizeTurnResolution(value) {
     )
   }
   const type = String(value.type || '').trim()
+  if (type === 'user_paused_resume') {
+    const response = String(value.response ?? value.answer ?? value.content ?? '').trim()
+    return {
+      type: 'user_paused_resume',
+      paused_sequence: pausedSequence,
+      ...(response ? { response } : {}),
+    }
+  }
   const rawPath = String(value.path || '').trim()
   const resourceType = String(value.resource_type || value.resourceType || '').trim()
   const directoryResolution = type === 'directory_authorization'
@@ -170,7 +185,18 @@ function validateResolutionForPause(resolution, pausedEvent) {
     ? String(clarification.request_type || clarification.requestType || '').trim()
     : ''
   const directoryRequest = requestType === 'directory'
-  if (directoryRequest !== (resolution.type === 'directory_authorization')) {
+  const userPaused = isUserPausedEvent(pausedEvent)
+  if (userPaused) {
+    if (resolution.type !== 'user_paused_resume' && resolution.type !== 'clarification_response') {
+      throw new TurnEngineError(
+        'TURN_RESOLUTION_TYPE_MISMATCH',
+        'resolution type does not match the pending user pause',
+        409,
+      )
+    }
+    return
+  }
+  if (resolution.type === 'user_paused_resume' || directoryRequest !== (resolution.type === 'directory_authorization')) {
     throw new TurnEngineError(
       'TURN_RESOLUTION_TYPE_MISMATCH',
       'resolution type does not match the pending clarification',
@@ -217,6 +243,13 @@ export function createTurnResolutionRuntime({ normalizePath } = {}) {
         'If a later operation fails, handle the concrete new error instead of treating this verified grant as missing.',
       ].join(' ')
     }
+    if (resolution.type === 'user_paused_resume') {
+      return [
+        marker,
+        `The user resumed the paused turn with additional guidance: ${JSON.stringify(resolution.response)}.`,
+        'Incorporate this guidance and continue the original task from the durable checkpoint.',
+      ].join(' ')
+    }
     return [
       marker,
       `The user answered the pending clarification: ${JSON.stringify(resolution.response)}.`,
@@ -233,7 +266,9 @@ export function createTurnResolutionRuntime({ normalizePath } = {}) {
     const resolutionRole = resumeContext.resolution.type === 'directory_authorization'
       ? 'system'
       : 'user'
-    if (!messages.some((message) => (
+    const shouldAppendMessage = resumeContext.resolution.type !== 'user_paused_resume'
+      || Boolean(String(resumeContext.resolution.response || '').trim())
+    if (shouldAppendMessage && !messages.some((message) => (
       message?.role === resolutionRole && String(message?.content || '').includes(marker)
     ))) {
       messages.push({
@@ -242,6 +277,15 @@ export function createTurnResolutionRuntime({ normalizePath } = {}) {
       })
     }
     const restored = { ...state, messages }
+    if (resumeContext.resolution.type === 'user_paused_resume'
+      && isRecord(restored.modelInvocation)
+      && restored.modelInvocation.status === 'in_flight') {
+      restored.modelInvocation = {
+        ...restored.modelInvocation,
+        status: 'failed',
+        errorCode: 'TURN_PAUSE_REQUESTED',
+      }
+    }
     if (resumeContext.resolution.type === 'directory_authorization'
       && resumeContext.resolution.approved === true) {
       const directoryResolution = {

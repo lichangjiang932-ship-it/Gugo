@@ -67,7 +67,10 @@ import { assertSelectedFilesAreCommittable } from './gitCommitPathGuard.js'
 import { normalizeGitBase, parseNumstat } from './gitWorkbenchBase.js'
 
 export async function runGit(args, opts = {}) {
-  return runFile('git', args, opts)
+  const list = Array.isArray(args) ? args : []
+  const hasQuotePath = list.some((arg) => typeof arg === 'string' && /core\.quotepath/i.test(arg))
+  const finalArgs = hasQuotePath ? list : ['-c', 'core.quotepath=false', ...list]
+  return runFile('git', finalArgs, opts)
 }
 
 export function npmCommandArgs(scriptName, {

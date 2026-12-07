@@ -68,12 +68,18 @@ export default function ChatMessages({
   )
 
   return (
-    <div className="chat-messages-shell relative min-h-0 flex-1">
-      <ScrollFadeContainer ref={bindContainer} onContentResize={onContentResize} className="chat-scroll-region relative h-full overflow-y-auto px-4 py-5 sm:px-7 sm:py-7">
+    <div className="chat-messages-shell relative flex min-h-0 flex-1 flex-col">
+      {workbenchMessage && (
+        <div
+          role="status"
+          data-testid="workbench-message-banner"
+          className="z-10 mx-auto w-full max-w-[780px] shrink-0 px-4 pt-3 sm:px-7"
+        >
+          <div className="rounded-card border border-ink/10 bg-paper-2/85 px-3 py-2 text-xs text-ink-soft backdrop-blur-sm">{workbenchMessage}</div>
+        </div>
+      )}
+      <ScrollFadeContainer ref={bindContainer} onContentResize={onContentResize} className="chat-scroll-region relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-7">
         <div className="chat-conversation-column mx-auto flex min-h-full w-full max-w-[780px] flex-col gap-0">
-        {workbenchMessage && (
-          <div className="rounded-card border border-ink/10 bg-paper-2/55 px-3 py-2 text-xs text-ink-soft">{workbenchMessage}</div>
-        )}
         {messages.length > 0 ? (
           <>
             {hiddenCount > 0 && (

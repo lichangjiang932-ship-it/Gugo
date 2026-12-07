@@ -44,6 +44,7 @@ contextBridge.exposeInMainWorld('gugoDesktop', Object.freeze({
   }),
   hidePet: () => ipcRenderer.invoke('desktop:hide-pet'),
   showPetMenu: () => ipcRenderer.invoke('desktop:show-pet-menu'),
+  focusMainWindow: () => ipcRenderer.invoke('desktop:focus-main-window'),
   // A real shell in the desktop app. The main process owns the pty; the panel only
   // sends keystrokes and receives output.
   terminal: Object.freeze({

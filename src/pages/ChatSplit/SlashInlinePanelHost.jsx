@@ -10,12 +10,23 @@ import {
   showGoalPlanApi,
 } from '../../lib/goalPlanClient.js'
 import { getSlashActionCopy } from '../../lib/slashCoreCommands.js'
+import { isCompositionEvent } from '../../lib/compositionEvent.js'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import ChatStatusCard from './ChatStatusCard.jsx'
 
 function PanelShell({ testId, icon: Icon, title, closeLabel, onClose, children }) {
   return (
-    <section data-testid={testId} className="rounded-card border border-ink/[0.12] bg-paper px-4 py-3.5 shadow-[0_12px_34px_rgb(var(--color-shadow-rgb)/0.12)]">
+    <section
+      data-testid={testId}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && !isCompositionEvent(event)) {
+          event.preventDefault()
+          event.stopPropagation()
+          onClose?.()
+        }
+      }}
+      className="rounded-card border border-ink/[0.12] bg-paper px-4 py-3.5 shadow-[0_12px_34px_rgb(var(--color-shadow-rgb)/0.12)]"
+    >
       <div className="flex items-center gap-2.5">
         <Icon className="h-[18px] w-[18px] text-ink-soft" strokeWidth={1.8} />
         <h2 className="flex-1 text-sm font-medium text-ink">{title}</h2>
@@ -181,12 +192,17 @@ function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
     const objective = value.trim()
     if (!objective) return
     setValue('')
-    return run(() => createGoalPlanApi({ objective, steps: [{ title: objective }], sessionId: sessionId || null }))
+    return run(async () => {
+      const created = await createGoalPlanApi({ objective, steps: [{ title: objective }], sessionId: sessionId || null })
+      if (!sessionId && created?.plan) {
+        setState((current) => ({ ...current, plan: created.plan }))
+      }
+    })
   }
 
   return (
     <PanelShell testId="slash-goals-panel" icon={Target} title={copy.title} closeLabel={copy.close} onClose={onClose}>
-      <div className="mt-3 flex gap-2"><input autoFocus value={value} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); createPlan() } }} placeholder={copy.placeholder} className="h-9 min-w-0 flex-1 rounded-control border border-ink/[0.12] bg-paper-2/60 px-3 text-[0.8125rem] text-ink outline-none placeholder:text-ink-fade focus:border-ink/25" /><button type="button" onClick={createPlan} disabled={!value.trim() || state.busy} className="rounded-control bg-ink px-3 text-xs text-paper hover:bg-ink/85 disabled:opacity-35">{copy.add}</button></div>
+      <div className="mt-3 flex gap-2"><input autoFocus value={value} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !isCompositionEvent(event)) { event.preventDefault(); createPlan() } }} placeholder={copy.placeholder} className="h-9 min-w-0 flex-1 rounded-control border border-ink/[0.12] bg-paper-2/60 px-3 text-[0.8125rem] text-ink outline-none placeholder:text-ink-fade focus:border-ink/25" /><button type="button" onClick={createPlan} disabled={!value.trim() || state.busy} className="rounded-control bg-ink px-3 text-xs text-paper hover:bg-ink/85 disabled:opacity-35">{copy.add}</button></div>
       {state.error ? <p data-testid="slash-goals-error" className="mt-3 text-xs text-danger">{state.error}</p> : null}
       {loading ? <p className="mt-3 text-xs text-ink-fade">{copy.loading}</p> : null}
       {!loading && !plan && !legacy.length ? <div className="mt-3 rounded-card bg-ink/[0.035] px-3 py-4 text-center text-xs text-ink-fade">{copy.empty}</div> : null}
@@ -225,7 +241,7 @@ function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
             })}
           </div>
           <p className="mt-2 text-xs text-ink-fade">{copy.doneNeedsEvidence}</p>
-          <button type="button" onClick={reload} className="mt-2 text-xs text-ink-fade underline hover:text-ink">{copy.title}</button>
+          <button type="button" onClick={reload} className="mt-2 text-xs text-ink-fade underline hover:text-ink">{copy.refresh || copy.title}</button>
         </div>
       ) : null}
       {legacy.length > 0 ? (

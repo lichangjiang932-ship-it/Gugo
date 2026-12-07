@@ -277,8 +277,9 @@ export default function ChatSplitView({
         selectedWorkspacePath={selectedWorkspacePath}
       />
 
-      <ChatDesktopPetHost isGenerating={isGenerating} messages={messages} onClose={onCloseDesktopPet}
-        tasks={tasks} toolApproval={toolApproval} visible={desktopPetVisible} />
+      <ChatDesktopPetHost activeSessionId={state.activeSessionId} animationsEnabled={state.animationsEnabled !== false}
+        directoryApproval={directoryApproval} isGenerating={isGenerating} messages={messages} onClose={onCloseDesktopPet}
+        permRequest={state.permRequest} tasks={tasks} toolApproval={toolApproval} visible={desktopPetVisible} />
     </AppLayout>
   )
 }

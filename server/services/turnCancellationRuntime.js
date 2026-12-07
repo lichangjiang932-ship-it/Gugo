@@ -397,8 +397,9 @@ export function createTurnCancellationRuntime({
       }
       const running = ports.readActiveTurn(scope)
       if (running) {
+        // Keep persisted pending approvals intact so resuming continues waiting
+        // on the same approval; aborting the controller releases the in-memory wait.
         ports.abortActiveTurn(running, pauseAbortError())
-        ports.releaseApproval(scope)
         return pausingProjection(ports.getTurn, scope)
       }
       const last = await ports.lastEvent(scope)

@@ -5,6 +5,7 @@ import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
 
 export const MAX_FS_BASELINE_FILES = 5_000
 export const MAX_FS_BASELINE_DEPTH = 10
+export const DEFAULT_FS_BASELINE_MAX_DURATION_MS = 1_500
 const MAX_GIT_BASELINE_ENTRIES = 20_000
 const GIT_TOPLEVEL_TIMEOUT_MS = 2_500
 const GIT_STATUS_TIMEOUT_MS = 4_000
@@ -54,12 +55,20 @@ function sameRoot(left, right) {
     : normLeft === normRight
 }
 
-function scanWorkspaceFiles(rootDir, { maxFiles = MAX_FS_BASELINE_FILES, maxDepth = MAX_FS_BASELINE_DEPTH } = {}) {
+function scanWorkspaceFiles(rootDir, {
+  maxFiles = MAX_FS_BASELINE_FILES,
+  maxDepth = MAX_FS_BASELINE_DEPTH,
+  maxDurationMs = DEFAULT_FS_BASELINE_MAX_DURATION_MS,
+} = {}) {
   const files = {}
   const pending = [{ dir: rootDir, rel: '', depth: 0 }]
+  const deadline = Number.isFinite(Number(maxDurationMs)) && Number(maxDurationMs) > 0
+    ? Date.now() + Number(maxDurationMs)
+    : Number.POSITIVE_INFINITY
   let count = 0
 
   while (pending.length > 0) {
+    if (Date.now() > deadline) return { truncated: true, files: {} }
     const { dir, rel, depth } = pending.pop()
     let entries
     try {
@@ -82,6 +91,59 @@ function scanWorkspaceFiles(rootDir, { maxFiles = MAX_FS_BASELINE_FILES, maxDept
       if (count > maxFiles) return { truncated: true, files: {} }
       try {
         const stat = fs.lstatSync(fullPath)
+        const key = baselineKey(entryRel)
+        if (key) {
+          files[key] = [
+            entryRel,
+            Number(stat.size) || 0,
+            Math.trunc(Number(stat.mtimeMs) || 0),
+            Math.trunc(Number(stat.ctimeMs) || 0),
+          ]
+        }
+      } catch {
+        return { truncated: true, files: {} }
+      }
+    }
+  }
+  return { truncated: false, files }
+}
+
+async function scanWorkspaceFilesAsync(rootDir, {
+  maxFiles = MAX_FS_BASELINE_FILES,
+  maxDepth = MAX_FS_BASELINE_DEPTH,
+  maxDurationMs = DEFAULT_FS_BASELINE_MAX_DURATION_MS,
+} = {}) {
+  const files = {}
+  const pending = [{ dir: rootDir, rel: '', depth: 0 }]
+  const deadline = Number.isFinite(Number(maxDurationMs)) && Number(maxDurationMs) > 0
+    ? Date.now() + Number(maxDurationMs)
+    : Number.POSITIVE_INFINITY
+  let count = 0
+
+  while (pending.length > 0) {
+    if (Date.now() > deadline) return { truncated: true, files: {} }
+    const { dir, rel, depth } = pending.pop()
+    let entries
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true })
+    } catch {
+      return { truncated: true, files: {} }
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      const entryRel = rel ? `${rel}/${entry.name}` : entry.name
+      const fullPath = path.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        if (IGNORED_DIRS.has(entry.name)) continue
+        if (depth + 1 > maxDepth) return { truncated: true, files: {} }
+        pending.push({ dir: fullPath, rel: entryRel, depth: depth + 1 })
+        continue
+      }
+      if (!entry.isFile()) continue
+      count += 1
+      if (count > maxFiles) return { truncated: true, files: {} }
+      try {
+        const stat = await fs.promises.lstat(fullPath)
         const key = baselineKey(entryRel)
         if (key) {
           files[key] = [
@@ -127,6 +189,27 @@ export function captureWorkspaceFsBaseline(projectDirectory, options = {}) {
     const normalizedRoot = normalizeMutationTarget(resolvedRoot)
     if (!normalizedRoot) return null
     const scan = scanWorkspaceFiles(resolvedRoot, options)
+    return {
+      version: 1,
+      root: normalizedRoot,
+      truncated: scan.truncated,
+      files: scan.truncated ? {} : scan.files,
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function captureWorkspaceFsBaselineAsync(projectDirectory, options = {}) {
+  if (typeof projectDirectory !== 'string' || !path.isAbsolute(projectDirectory)) return null
+  try {
+    const stat = await fs.promises.stat(projectDirectory)
+    if (!stat.isDirectory()) return null
+    if (hasAncestorGitMarker(projectDirectory)) return null
+    const resolvedRoot = path.resolve(projectDirectory)
+    const normalizedRoot = normalizeMutationTarget(resolvedRoot)
+    if (!normalizedRoot) return null
+    const scan = await scanWorkspaceFilesAsync(resolvedRoot, options)
     return {
       version: 1,
       root: normalizedRoot,

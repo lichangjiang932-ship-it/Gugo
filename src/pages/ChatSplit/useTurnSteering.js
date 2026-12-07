@@ -22,13 +22,19 @@ export function mergeSteeringDraft(sentContent, currentDraft) {
  * through.
  */
 export function createRefusalWithFeedback({ resolveToolApproval, steerActiveTurn }) {
+  let inFlight = false
   return (decision) => {
     const feedback = decision?.approved === false ? normalizeText(decision.feedback) : ''
     if (!feedback) return resolveToolApproval(decision)
-    void Promise.resolve(steerActiveTurn(feedback, { keepDraft: true }))
-      .catch(() => false)
-      .finally(() => resolveToolApproval({ approved: false }))
-    return true
+    if (inFlight) return false
+    inFlight = true
+    return Promise.resolve(steerActiveTurn(feedback, { keepDraft: true }))
+      .then((sent) => {
+        if (sent === false) return false
+        return resolveToolApproval({ approved: false })
+      })
+      .catch(() => resolveToolApproval({ approved: false }))
+      .finally(() => { inFlight = false })
   }
 }
 

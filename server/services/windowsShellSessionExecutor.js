@@ -175,6 +175,7 @@ export async function executeWindowsShellRequest(record, request, prepared, {
       inheritEnvKeys: Object.keys(executionEnv),
       timeout: request.timeout,
       maxBuffer: request.maxBuffer,
+      ...(request.jobLimits ? { jobLimits: request.jobLimits } : {}),
       signal: internalAbortController.signal,
       overflowMode: 'tail',
       fullOutputPath: request.fullOutputPath,

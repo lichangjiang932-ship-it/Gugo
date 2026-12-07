@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from '../lib/hostMotion.js'
-import { RefreshCw, ShieldAlert, Check, X, Pencil, Terminal, FilePen, FileText, Globe, MousePointerClick } from 'lucide-react'
+import { RefreshCw, ShieldAlert, Check, X, Pencil, Terminal, FilePen, FileText, Globe, MousePointerClick, ExternalLink } from 'lucide-react'
 import AppLayout from '../components/AppLayout.jsx'
 import { useT } from '../i18n/I18nProvider.jsx'
+import { useNavigate, useSearchParams } from '../lib/router.jsx'
+import { useAppContext } from '../store/AppContext'
 import { decideApproval, fetchApprovals, subscribeToApprovalEvents } from '../lib/approvalClient'
 import { approvalDecisionNoticeKey, approvalErrorKey } from '../lib/approvalErrorPresentation.js'
 
@@ -31,7 +33,7 @@ function formatTime(ts) {
   }
 }
 
-export function ApprovalCard({ approval, onDecide, busy, t }) {
+export function ApprovalCard({ approval, onDecide, onOpenOrigin = null, highlighted = false, busy, t }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(() => JSON.stringify(approval.args ?? {}, null, 2))
   const [jsonError, setJsonError] = useState(null)
@@ -40,6 +42,7 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
   const Icon = TOOL_ICON[approval.toolName] || ShieldAlert
   const metadataSource = approval.metadataSource === 'declared' ? 'declared' : 'fallback'
   const editable = approval.toolName !== 'permission_mode_change'
+  const hasOriginLink = Boolean(onOpenOrigin && (approval.jobId || approval.sessionId))
 
   const submitEdit = () => {
     let parsed
@@ -59,9 +62,12 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
 
   return (
     <motion.div
+      id={`approval-card-${approval.id}`}
+      data-approval-id={approval.id}
+      data-highlighted={highlighted ? 'true' : undefined}
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      className={`p-4 border rounded-md bg-paper ${tone.border}`}
+      className={`p-4 border rounded-md bg-paper ${tone.border} ${highlighted ? 'ring-2 ring-focus/40' : ''}`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
@@ -88,6 +94,17 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
             </p>
           </div>
         </div>
+        {hasOriginLink && (
+          <button
+            type="button"
+            data-testid="approval-open-origin"
+            onClick={() => onOpenOrigin(approval)}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-ink/15 px-2.5 text-xs text-ink-soft transition-colors hover:border-ink/30 hover:text-ink"
+          >
+            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            {approval.jobId ? t('approvals.inbox.openJob') : t('approvals.inbox.openSession')}
+          </button>
+        )}
       </div>
 
       {editing ? (
@@ -113,6 +130,7 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
         {editing ? (
           <>
             <button
+              type="button"
               onClick={submitEdit}
               disabled={busy}
               className="h-8 px-3 border border-success/60 rounded-md font-semibold text-sm text-success hover:bg-success/10 transition-colors flex items-center gap-1.5 disabled:opacity-50"
@@ -121,6 +139,7 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
               {t('approvals.inbox.approveEdited')}
             </button>
             <button
+              type="button"
               onClick={() => { setEditing(false); setJsonError(null); setDraft(JSON.stringify(approval.args ?? {}, null, 2)) }}
               disabled={busy}
               className="h-8 px-3 border border-dashed border-ink-fade/60 rounded-md font-semibold text-sm text-ink-soft hover:border-ink-fade transition-colors disabled:opacity-50"
@@ -131,6 +150,7 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
         ) : (
           <>
             <button
+              type="button"
               onClick={() => onDecide(approval.id, 'approve')}
               disabled={busy}
               className="h-8 px-3 border border-success/60 rounded-md font-semibold text-sm text-success hover:bg-success/10 transition-colors flex items-center gap-1.5 disabled:opacity-50"
@@ -139,6 +159,7 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
               {t('approvals.inbox.approve')}
             </button>
             <button
+              type="button"
               onClick={() => onDecide(approval.id, 'deny')}
               disabled={busy}
               className="h-8 px-3 border border-danger/60 rounded-md font-semibold text-sm text-danger hover:bg-danger/10 transition-colors flex items-center gap-1.5 disabled:opacity-50"
@@ -148,6 +169,7 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
             </button>
             {editable && (
               <button
+                type="button"
                 onClick={() => setEditing(true)}
                 disabled={busy}
                 className="h-8 px-3 border border-dashed border-ink-fade/60 rounded-md font-semibold text-sm text-ink-soft hover:border-ink-fade transition-colors flex items-center gap-1.5 disabled:opacity-50"
@@ -165,10 +187,15 @@ export function ApprovalCard({ approval, onDecide, busy, t }) {
 
 export default function ApprovalsInbox() {
   const { t } = useT()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const { dispatch } = useAppContext()
+  const focusedApprovalId = String(searchParams.get('id') || '').trim()
+  const scrolledFocusRef = useRef('')
   const [approvals, setApprovals] = useState([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
-  const [busyId, setBusyId] = useState(null)
+  const [busyIds, setBusyIds] = useState(() => new Set())
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -201,21 +228,63 @@ export default function ApprovalsInbox() {
     }
   }, [load])
 
+  useEffect(() => {
+    if (!focusedApprovalId || scrolledFocusRef.current === focusedApprovalId) return
+    if (!approvals.some((item) => String(item.id) === focusedApprovalId)) return
+    scrolledFocusRef.current = focusedApprovalId
+    document.getElementById(`approval-card-${focusedApprovalId}`)?.scrollIntoView?.({
+      behavior: 'smooth',
+      block: 'center',
+    })
+  }, [approvals, focusedApprovalId])
+
+  const handleOpenOrigin = useCallback((approval) => {
+    if (approval?.jobId) {
+      navigate(`/tasks?job=${encodeURIComponent(approval.jobId)}`)
+      return
+    }
+    if (approval?.sessionId) {
+      dispatch({ type: 'SWITCH_SESSION', payload: approval.sessionId })
+      navigate('/chat')
+    }
+  }, [dispatch, navigate])
+
   const handleDecide = useCallback(async (id, decision, args) => {
-    setBusyId(id)
-    // 乐观移除
-    const snapshot = approvals
-    setApprovals((prev) => prev.filter((a) => a.id !== id))
+    setBusyIds((prev) => {
+      const next = new Set(prev)
+      next.add(id)
+      return next
+    })
+    let removedItem = null
+    let removedIndex = -1
+    setApprovals((prev) => {
+      removedIndex = prev.findIndex((a) => a.id === id)
+      removedItem = removedIndex >= 0 ? prev[removedIndex] : null
+      return prev.filter((a) => a.id !== id)
+    })
     try {
       const result = await decideApproval(id, decision, args)
       setError(approvalDecisionNoticeKey(result))
     } catch (err) {
-      setApprovals(snapshot)
+      if (removedItem) {
+        setApprovals((prev) => {
+          if (prev.some((a) => a.id === id)) return prev
+          const next = [...prev]
+          const insertAt = removedIndex >= 0 ? Math.min(removedIndex, next.length) : 0
+          next.splice(insertAt, 0, removedItem)
+          return next
+        })
+      }
       setError(approvalErrorKey(err))
     } finally {
-      setBusyId(null)
+      setBusyIds((prev) => {
+        if (!prev.has(id)) return prev
+        const next = new Set(prev)
+        next.delete(id)
+        return next
+      })
     }
-  }, [approvals])
+  }, [])
 
   const counts = useMemo(() => ({
     total: approvals.length,
@@ -231,6 +300,7 @@ export default function ApprovalsInbox() {
             <p className="font-semibold text-base text-ink-soft mt-1">{t('approvals.inbox.subtitle')}</p>
           </div>
           <button
+            type="button"
             onClick={load}
             disabled={loading}
             className="h-9 px-4 border border-dashed border-ink-fade/60 rounded-md font-semibold text-sm text-ink-soft hover:border-ink-fade transition-colors flex items-center gap-1.5 disabled:opacity-50"
@@ -270,7 +340,9 @@ export default function ApprovalsInbox() {
                 key={approval.id}
                 approval={approval}
                 onDecide={handleDecide}
-                busy={busyId === approval.id}
+                onOpenOrigin={handleOpenOrigin}
+                highlighted={focusedApprovalId === String(approval.id)}
+                busy={busyIds.has(approval.id)}
                 t={t}
               />
             ))}

@@ -199,18 +199,61 @@ export function extractAbsoluteShellPaths(command, { platform = process.platform
   return [...new Map(found.map((value) => [normalize(value), value])).values()]
 }
 
+function stripBenignForLoopVariables(command) {
+  const safeVars = new Set()
+  const loopDeclRe = /\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([^;\r\n]+?)(?:;|\r?\n|\s+do\b)/gi
+  for (const match of command.matchAll(loopDeclRe)) {
+    const varName = match[1]
+    const items = String(match[2] || '').trim()
+    if (!items) continue
+    if (HOME_EXPANSION_RE.test(items) || DYNAMIC_PATH_RE.test(items) || PARENT_PATH_RE.test(items)) continue
+    if (/(?:^|[\s"'=,(])(?:\/|[A-Za-z]:[\\/]|\\\\|\$)/.test(items)) continue
+    safeVars.add(varName)
+  }
+  if (safeVars.size === 0) return command
+  let scrubbed = command
+  for (const varName of safeVars) {
+    const varPathRe = new RegExp(`\\$\\{?${varName}\\}?(?=[\\\\/])`, 'g')
+    scrubbed = scrubbed.replace(varPathRe, 'LOOP_VAR')
+  }
+  return scrubbed
+}
+
+/**
+ * Extract relative path tokens containing `..` so callers with a known cwd can
+ * resolve and authorize every target against the user's allowed roots.
+ */
+export function extractRelativeParentPaths(command) {
+  const source = String(command || '')
+  const found = []
+  const tokenRe = /"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'<>|;&,]+)/g
+  for (const match of source.matchAll(tokenRe)) {
+    const raw = String(match[1] ?? match[2] ?? match[3] ?? '').trim()
+    if (!raw) continue
+    const equalsAt = raw.indexOf('=')
+    const candidate = equalsAt >= 0 && raw.startsWith('-') ? raw.slice(equalsAt + 1) : raw
+    if (candidate && /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(candidate)) {
+      found.push(candidate)
+    }
+  }
+  return [...new Set(found)]
+}
+
 /**
  * Reject path expressions that cannot be resolved and authorized before the
  * child process starts. Literal absolute paths are allowed and validated by
- * fsShellTools; dynamic/home/device paths and parent traversal are not.
+ * fsShellTools; dynamic/home/device paths and unverified parent traversal are not.
  */
-export function checkShellPathSyntax(command, { platform = process.platform } = {}) {
+export function checkShellPathSyntax(command, { platform = process.platform, allowParentTraversal = false } = {}) {
   if (typeof command !== 'string' || !command.trim()) return null
   if (WINDOWS_DEVICE_PATH_RE.test(command)) return { reason: '不允许访问 Windows 设备路径' }
-  if (HOME_EXPANSION_RE.test(command) || DYNAMIC_PATH_RE.test(command)) {
+  const dynamicCheckSource = stripBenignForLoopVariables(command)
+  if (HOME_EXPANSION_RE.test(command) || DYNAMIC_PATH_RE.test(dynamicCheckSource)) {
     return { reason: '路径必须使用可预检的字面量，不能使用环境变量或主目录展开' }
   }
-  if (PARENT_PATH_RE.test(command)) return { reason: '命令路径不能包含父目录跳转（..）' }
+  if (!allowParentTraversal && PARENT_PATH_RE.test(command)) {
+    return { reason: '命令路径不能包含父目录跳转（..）' }
+  }
   if (platform === 'win32') {
     const unquoted = command.replace(/"[^"\r\n]*"|'[^'\r\n]*'/g, (value) => ' '.repeat(value.length))
     const match = UNQUOTED_WINDOWS_PAREN_PATH_RE.exec(unquoted)

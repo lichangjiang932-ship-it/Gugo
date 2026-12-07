@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Brain, ChevronUp, Link2, Monitor, Moon, Settings, Sun, SunMedium, Wrench } from 'lucide-react'
+import { Brain, ChevronUp, Link2, Monitor, Moon, Settings, ShieldCheck, Sun, SunMedium, Wrench } from 'lucide-react'
 import BrandMark from '../BrandMark.jsx'
 import DesktopUpdateCard from '../DesktopUpdateCard.jsx'
 import { UiContributionRenderer, useUiContributions } from '../../plugins/uiContributionRegistry.js'
@@ -16,6 +16,7 @@ export default function AccountArea({
   accountMenuOpen,
   accountMenuRef,
   localWorkspace = false,
+  pendingApprovals = 0,
   theme = '',
   onThemeChange = null,
   user,
@@ -45,6 +46,7 @@ export default function AccountArea({
       triggerRef.current?.focus({ preventScroll: true })
     }} className={`absolute bottom-full z-30 mb-2 w-56 max-w-[calc(100vw-16px)] max-h-[calc(100dvh-72px)] overflow-y-auto rounded-card border border-ink/15 bg-paper p-1.5 shadow-xl ${compact ? 'left-0' : 'left-0 right-0'}`}>
       <MenuButton icon={Link2} label={t('access.title')} onClick={() => onNavigate({ path: '/access', requiresLogin: true })} />
+      <MenuButton icon={ShieldCheck} label={t('approvals.nav')} badge={pendingApprovals} onClick={() => onNavigate({ path: '/approvals', requiresLogin: true })} />
       <MenuButton icon={Settings} label={t('nav.settings')} onClick={() => onNavigate({ path: '/settings', requiresLogin: true })} />
       <MenuButton icon={Wrench} label={t('nav.skills')} onClick={() => onNavigate({ path: '/skills' })} />
       {/* Memory is listed here because it has no other entry point: the rail's
@@ -115,9 +117,19 @@ export default function AccountArea({
           <Settings className="h-[17px] w-[17px]" strokeWidth={1.65} aria-hidden="true" />
         </button>
       )}
-      <button ref={triggerRef} type="button" data-settings-focus-return onClick={onToggle} title={compact ? label : undefined} aria-label={label} aria-expanded={accountMenuOpen} className={`flex h-11 min-w-0 items-center rounded-control text-left transition-colors hover:bg-paper-2 ${compact ? 'w-full justify-center px-0' : 'flex-1 gap-2.5 px-2'}`}>
-        <BrandMark className="h-8 w-8 shrink-0 text-accent-ink" />
-        {!compact && <><span className="min-w-0 flex-1"><span className="block truncate text-ui font-medium text-ink">{label}</span>{sublabel && <span className="block truncate text-xs text-ink-fade">{sublabel}</span>}</span><ChevronUp className={`h-4 w-4 text-ink-fade transition-transform ${accountMenuOpen ? '' : 'rotate-180'}`} strokeWidth={1.65} /></>}
+      <button ref={triggerRef} type="button" data-settings-focus-return onClick={onToggle} title={compact ? label : undefined} aria-label={label} aria-expanded={accountMenuOpen} className={`relative flex h-11 min-w-0 items-center rounded-control text-left transition-colors hover:bg-paper-2 ${compact ? 'w-full justify-center px-0' : 'flex-1 gap-2.5 px-2'}`}>
+        <span className="relative inline-flex shrink-0">
+          <BrandMark className="h-8 w-8 shrink-0 text-accent-ink" />
+          {compact && pendingApprovals > 0 && (
+            <span
+              data-testid="account-pending-approvals-badge"
+              className="absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-pill bg-accent px-1 text-[0.625rem] font-medium leading-none text-accent-contrast"
+            >
+              {pendingApprovals > 99 ? '99+' : pendingApprovals}
+            </span>
+          )}
+        </span>
+        {!compact && <><span className="min-w-0 flex-1"><span className="block truncate text-ui font-medium text-ink">{label}</span>{sublabel && <span className="block truncate text-xs text-ink-fade">{sublabel}</span>}</span>{pendingApprovals > 0 && <span data-testid="account-pending-approvals-badge" data-compact-numeric-badge className="rounded-pill bg-accent px-1.5 text-[0.625rem] text-accent-contrast">{pendingApprovals > 99 ? '99+' : pendingApprovals}</span>}<ChevronUp className={`h-4 w-4 text-ink-fade transition-transform ${accountMenuOpen ? '' : 'rotate-180'}`} strokeWidth={1.65} /></>}
       </button>
       {!compact && (
         <button

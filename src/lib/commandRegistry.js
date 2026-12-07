@@ -6,10 +6,9 @@ const BUILTIN_COMMANDS = [
     descriptionKey: 'slash.commands.clear.description',
     kind: 'builtin',
     args: [],
-    handler: ({ dispatch, t }) => {
-      const prompt = t?.('slash.confirmClear') || 'Clear the current conversation? This cannot be undone.'
-      const ok = typeof window === 'undefined' || window.confirm?.(prompt)
-      if (ok) dispatch({ type: 'CLEAR_CURRENT_SESSION' })
+    handler: ({ navigate }) => {
+      navigate?.('/chat')
+      return '/clear'
     },
   },
   {
@@ -19,10 +18,48 @@ const BUILTIN_COMMANDS = [
     descriptionKey: 'slash.commands.new.description',
     kind: 'builtin',
     args: [],
-    handler: ({ dispatch, navigate }) => {
-      dispatch({ type: 'START_NEW_DRAFT' })
+    handler: ({ dispatch, navigate, state }) => {
+      const current = (state?.sessions || []).find((s) => s.id === state?.activeSessionId)
+      const workspacePath = current?.workspacePath || ''
+      dispatch(workspacePath ? { type: 'START_NEW_DRAFT', payload: { workspacePath } } : { type: 'START_NEW_DRAFT' })
       navigate?.('/chat')
     },
+  },
+  {
+    id: 'status',
+    name: 'status',
+    description: 'Show chat ID, context, model, and running tasks',
+    descriptionKey: 'slash.commands.status.description',
+    kind: 'builtin',
+    args: [],
+    handler: ({ navigate }) => { navigate?.('/chat'); return '/status' },
+  },
+  {
+    id: 'model',
+    name: 'model',
+    description: 'Open the model list or switch models directly',
+    descriptionKey: 'slash.commands.model.description',
+    kind: 'builtin',
+    args: [],
+    handler: ({ navigate }) => { navigate?.('/chat'); return '/model ' },
+  },
+  {
+    id: 'context',
+    name: 'context',
+    description: 'Show or hide the context usage bar',
+    descriptionKey: 'slash.commands.context.description',
+    kind: 'builtin',
+    args: [],
+    handler: ({ navigate }) => { navigate?.('/chat'); return '/context' },
+  },
+  {
+    id: 'copy',
+    name: 'copy',
+    description: 'Copy the latest assistant reply',
+    descriptionKey: 'slash.commands.copy.description',
+    kind: 'builtin',
+    args: [],
+    handler: ({ navigate }) => { navigate?.('/chat'); return '/copy' },
   },
   {
     id: 'compress',

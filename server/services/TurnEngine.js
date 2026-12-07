@@ -417,7 +417,7 @@ export class TurnEngine {
       throw projectRecoveryDeadLetterError({ recovery: currentRecovery, event: last })
     }
     if (scope?.retryRecovery === true) await this.deps.clearRecoveryState(scope)
-    const outcome = await this.recoverTurn(scope)
+    const outcome = await this.recoverTurn({ ...scope, allowUserPauseResume: true })
     if (outcome?.terminal || outcome?.scheduled || outcome?.locallyActive) {
       await this.deps.clearRecoveryState(scope)
     }

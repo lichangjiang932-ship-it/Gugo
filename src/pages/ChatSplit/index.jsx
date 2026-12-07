@@ -25,6 +25,7 @@ import useChatSendFlow from './useChatSendFlow.js'
 import useTurnSteering, { createRefusalWithFeedback } from './useTurnSteering.js'
 import useSlashCommandExecution from './useSlashCommandExecution.js'
 import { readSessionDraft } from '../../lib/chatDrafts.js'
+import { isCompositionEvent } from '../../lib/compositionEvent.js'
 import { getVisibleModelErrorMessage } from '../../lib/chatFlowGuards.js'
 import { useChatAttachmentActions } from './chatAttachmentActions.js'
 import useChatCatalogState from './useChatCatalogState.js'
@@ -96,7 +97,7 @@ export default function ChatSplit() {
   const directory = useDirectoryApproval({ lang, t, toast })
   const { handleVoice, voiceState } = useVoiceRecognition({ dispatch, input, lang, permissions: state.permissions, setInput, setMessage: setWorkbenchMessage, t })
   const { abortSessionIdRef, attachmentsRef, inputRef } = useChatSessionLifecycle({
-    abortCtrlRef, attachments, desktopPetVisible, dispatch, input, isGenerating, messages, preserveAttachmentsForSessionRef, setAttachments, setDesktopPetVisible,
+    abortCtrlRef, attachments, desktopPetVisible, directoryApproval: directory.directoryApproval, dispatch, input, isGenerating, messages, preserveAttachmentsForSessionRef, setAttachments, setDesktopPetVisible,
     setInput, setIsGenerating, setWorkbenchMessage, showContextUsage, state, toolApproval: approvals.toolApproval,
     workbenchOpen,
   })
@@ -149,6 +150,7 @@ export default function ChatSplit() {
       body: String(error?.message || t('chatMessages.workspaceSelectionFailed')),
     }),
     probeLocalPathAccess: directory.probeLocalPathAccess, requestServerToolApproval: approvals.requestServerToolApproval,
+    dismissPendingApprovalForOwner: approvals.dismissPendingApprovalForOwner,
     dismissResolvedApproval: approvals.dismissResolvedApproval,
     refreshAuth, resolveToolApprovalForOwner: approvals.resolveToolApprovalForOwner, runtimeSkills, selectedModel,
     selectedModelProviderId, setContextSystemPrompts,
@@ -157,15 +159,6 @@ export default function ChatSplit() {
   const steerActiveTurn = useTurnSteering({
     dispatch, inputRef, setInput, setWorkbenchMessage, stateRef, t,
   })
-  const executeSlashEntry = useSlashCommandExecution({
-    changeApprovalMode: approvals.changeApprovalMode, dispatch, modelName: effectiveSelectedModel,
-    modelConfigRevision: modelReadiness.configRevision,
-    modelProviderId: effectiveSelectedModelProviderId, modelReadiness, navigate, onModelUnavailable: showModelUnavailable,
-    setDesktopPetVisible, setInput,
-    setSlashInlinePanel, setWorkbenchMessage, slashRegistry, stateRef, triggerSendFlow,
-  })
-  const slashQuery = input.match(/^\/([^\s/]*)$/i)?.[1]
-  const slashCommands = slashQuery === undefined ? [] : slashRegistry.listCommands({ query: slashQuery })
   const setModelForActiveSession = (modelName, modelProviderId = '') => {
     const normalized = String(modelName || '').trim()
     if (!normalized) return
@@ -180,12 +173,27 @@ export default function ChatSplit() {
       })
     }
   }
+  const executeSlashEntry = useSlashCommandExecution({
+    changeApprovalMode: approvals.changeApprovalMode, dispatch, isGenerating, lang,
+    modelName: effectiveSelectedModel, modelOptions,
+    modelConfigRevision: modelReadiness.configRevision,
+    modelProviderId: effectiveSelectedModelProviderId, modelReadiness, navigate,
+    onModelUnavailable: showModelUnavailable,
+    onOpenModelPicker: () => setShowModelPicker(true),
+    onSelectModel: setModelForActiveSession,
+    setDesktopPetVisible, setInput, setShowContextUsage,
+    setSlashInlinePanel, setWorkbenchMessage, slashRegistry, stateRef, triggerSendFlow,
+  })
+  const slashQuery = input.match(/^\/([^\s/]*)$/i)?.[1]
+  const slashCommands = slashQuery === undefined ? [] : slashRegistry.listCommands({ query: slashQuery })
   const { handleKeyDown, handleSend, handleWorkbenchSend } = useChatSendActions({
     attachments,
     attachmentsRef,
+    continueSameTaskAvailable,
     directoryApprovalOpen: directory.directoryApproval.open,
     dispatch,
     executeSlashEntry,
+    handleContinueSameTask,
     input,
     inputRef,
     isGenerating,
@@ -220,6 +228,27 @@ export default function ChatSplit() {
     stateRef,
     triggerSendFlow,
   })
+  useEffect(() => {
+    if (!isGenerating) return undefined
+    const onEscapePause = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || isCompositionEvent(event)) return
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+      if (approvals.toolApproval?.open || directory.directoryApproval?.open
+        || showContextPanel || showModelPicker || slashInlinePanel || slashCommands.length > 0) return
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return
+      const target = event.target
+      const tag = target?.tagName
+      if (target?.isContentEditable || tag === 'INPUT' || tag === 'SELECT') return
+      if (tag === 'TEXTAREA' && target !== inputRef.current) return
+      event.preventDefault()
+      handlePause()
+    }
+    window.addEventListener('keydown', onEscapePause)
+    return () => window.removeEventListener('keydown', onEscapePause)
+  }, [
+    approvals.toolApproval?.open, directory.directoryApproval?.open, handlePause, inputRef,
+    isGenerating, showContextPanel, showModelPicker, slashCommands.length, slashInlinePanel,
+  ])
   useEffect(() => {
     const handler = (event) => {
       const { choiceId, choiceTitle } = event.detail || {}

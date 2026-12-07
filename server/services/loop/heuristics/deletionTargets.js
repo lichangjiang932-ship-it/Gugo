@@ -23,10 +23,10 @@ export function extractPatchDeletionTargets(call, result = null) {
   if (!['apply_patch', 'patch_file'].includes(String(call?.name || ''))) return deletions
   if (Array.isArray(result?.changes)) {
     for (const change of result.changes) {
-      if (change?.op === 'delete') {
-        const normalized = normalizeMutationTarget(change.path)
-        if (normalized) deletions.add(normalized)
-      }
+      const oldPath = normalizeMutationTarget(change?.path)
+      const movedTo = normalizeMutationTarget(change?.movedTo)
+      const isMoved = change?.op === 'update' && movedTo && oldPath && oldPath !== movedTo
+      if ((change?.op === 'delete' || isMoved) && oldPath) deletions.add(oldPath)
     }
     return deletions
   }
@@ -34,6 +34,11 @@ export function extractPatchDeletionTargets(call, result = null) {
   for (const match of patch.matchAll(/^\*\*\* Delete File:\s*(.+)$/gm)) {
     const normalized = normalizeMutationTarget(match[1])
     if (normalized) deletions.add(normalized)
+  }
+  for (const match of patch.matchAll(/^\*\*\* Update File:\s*(.+)\r?\n\*\*\* Move to:\s*(.+)$/gm)) {
+    const oldPath = normalizeMutationTarget(match[1])
+    const newPath = normalizeMutationTarget(match[2])
+    if (oldPath && newPath && oldPath !== newPath) deletions.add(oldPath)
   }
   return deletions
 }
@@ -372,10 +377,16 @@ export function extractMutationTargets(call, result) {
   if (hasStructuredPatchChanges) {
     const nonDeleted = new Set()
     for (const change of result.changes) {
-      const normalized = normalizeMutationTarget(change?.movedTo || change?.path)
-      if (!normalized) continue
-      if (change?.op === 'delete') deletedOnlyPatchPaths.add(normalized)
-      else nonDeleted.add(normalized)
+      const oldNormalized = normalizeMutationTarget(change?.path)
+      const targetNormalized = normalizeMutationTarget(change?.movedTo || change?.path)
+      if (change?.op === 'delete') {
+        if (oldNormalized) deletedOnlyPatchPaths.add(oldNormalized)
+      } else {
+        if (targetNormalized) nonDeleted.add(targetNormalized)
+        if (change?.op === 'update' && oldNormalized && targetNormalized && oldNormalized !== targetNormalized) {
+          deletedOnlyPatchPaths.add(oldNormalized)
+        }
+      }
     }
     for (const pathKey of nonDeleted) deletedOnlyPatchPaths.delete(pathKey)
   }

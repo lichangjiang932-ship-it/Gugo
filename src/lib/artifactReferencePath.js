@@ -73,10 +73,16 @@ export function normalizeArtifactLocalPath(value = '') {
   if (/^\/[a-z]:\//i.test(raw)) raw = raw.slice(1)
   const drive = raw.match(/^([a-z]):\/(.*)$/i)
   const unc = raw.match(/^\/\/([^/]+)\/([^/]+)(?:\/(.*))?$/)
-  if (!drive && !unc) return ''
+  const posix = !drive && !unc ? raw.match(/^\/([^/].*)$/) : null
+  if (!drive && !unc && !posix) return ''
+  if (posix && /^api\//i.test(posix[1])) return ''
 
-  const root = drive ? `${drive[1].toLowerCase()}:/` : `//${unc[1].toLowerCase()}/${unc[2].toLowerCase()}/`
-  const tail = drive ? drive[2] : (unc[3] || '')
+  const root = drive
+    ? `${drive[1].toLowerCase()}:/`
+    : unc
+      ? `//${unc[1].toLowerCase()}/${unc[2].toLowerCase()}/`
+      : '/'
+  const tail = drive ? drive[2] : unc ? (unc[3] || '') : posix[1]
   const segments = []
   for (const segment of tail.split('/')) {
     if (!segment || segment === '.') continue

@@ -134,6 +134,9 @@ export default function SessionList({
       menuOriginRef.current?.focus?.({ preventScroll: true })
     }
     const closeOnViewportChange = (event) => {
+      if (event?.type === 'scroll' && listRef.current && event.target !== document && !listRef.current.contains(event.target)) {
+        return
+      }
       if (!menuRef.current?.contains(event.target)) onMenuClose()
     }
     document.addEventListener('pointerdown', closeOutside)
@@ -153,6 +156,7 @@ export default function SessionList({
       const request = restoreMenuFocusRef.current
       if (!request) return
       restoreMenuFocusRef.current = null
+      if (renamingId != null) return
       const rows = [...(listRef.current?.querySelectorAll('[data-session-open]') || [])]
         .filter((element) => !element.closest('[hidden]'))
       const target = request.origin?.isConnected && !request.origin.closest('[hidden]') ? request.origin
@@ -175,13 +179,17 @@ export default function SessionList({
       menuRef.current.style.top = `${position.top}px`
     }
     menuRef.current?.querySelector('[role="menuitem"]')?.focus({ preventScroll: true })
-  }, [openMenuId, contextMenu])
+  }, [openMenuId, contextMenu, renamingId])
 
-  const closeMenuAfterAction = () => {
-    const origin = menuOriginRef.current
-    const rows = [...(listRef.current?.querySelectorAll('[data-session-row]') || [])]
-      .filter((element) => !element.closest('[hidden]'))
-    restoreMenuFocusRef.current = { origin, index: rows.indexOf(origin?.closest('[data-session-row]')) }
+  const closeMenuAfterAction = ({ restoreFocus = true } = {}) => {
+    if (restoreFocus) {
+      const origin = menuOriginRef.current
+      const rows = [...(listRef.current?.querySelectorAll('[data-session-row]') || [])]
+        .filter((element) => !element.closest('[hidden]'))
+      restoreMenuFocusRef.current = { origin, index: rows.indexOf(origin?.closest('[data-session-row]')) }
+    } else {
+      restoreMenuFocusRef.current = null
+    }
     onMenuClose()
   }
 
@@ -310,7 +318,7 @@ export default function SessionList({
         <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); closeMenuAfterAction(); onFork?.(session) }} className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-xs text-ink-soft hover:bg-paper-2 focus:bg-paper-2 focus:outline-none">
           <GitFork className="h-3.5 w-3.5" />{t('nav.forkSession')}
         </button>
-        <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); closeMenuAfterAction(); beginRename(session, title) }} className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-xs text-ink-soft hover:bg-paper-2 focus:bg-paper-2 focus:outline-none">
+        <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); closeMenuAfterAction({ restoreFocus: false }); beginRename(session, title) }} className="flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-xs text-ink-soft hover:bg-paper-2 focus:bg-paper-2 focus:outline-none">
           <PenLine className="h-3.5 w-3.5" aria-hidden="true" />{t('nav.renameSession')}
         </button>
         <button type="button" role="menuitem" onClick={(event) => { event.stopPropagation(); closeMenuAfterAction(); onDelete(session) }} className="left-rail-menu-danger flex w-full items-center gap-2 rounded-control px-2.5 py-2 text-xs focus:outline-none">

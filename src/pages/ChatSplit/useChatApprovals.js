@@ -153,6 +153,19 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, ownerS
     return true
   }, [])
 
+  const dismissPendingApprovalForOwner = useCallback((owner) => {
+    const active = activeApprovalRef.current
+    if (!active || !ownerGuardRef.current.matches(owner) || !toolApprovalResolveRef.current) return false
+    active.noticeEnabled = false
+    epochGuardRef.current.advance()
+    toolApprovalResolveRef.current = null
+    activeApprovalRef.current = null
+    ownerGuardRef.current.clear()
+    setToolApproval(CLOSED_APPROVAL)
+    active.resolve?.()
+    return true
+  }, [])
+
   const clearToolApprovalForOwner = useCallback((owner) => {
     const active = activeApprovalRef.current
     // Submission has already released the interactive owner guard. A later
@@ -232,6 +245,7 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, ownerS
     approvalSettings,
     changeApprovalMode,
     clearToolApprovalForOwner,
+    dismissPendingApprovalForOwner,
     dismissResolvedApproval,
     requestServerToolApproval,
     resolveToolApproval,

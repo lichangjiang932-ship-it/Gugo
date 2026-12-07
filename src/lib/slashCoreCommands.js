@@ -18,6 +18,7 @@ function localized(lang) {
     mcpPanel: { ...SLASH_ACTION_COPY.en.mcpPanel, ...(local.mcpPanel || {}) },
     feedbackPanel: { ...SLASH_ACTION_COPY.en.feedbackPanel, ...(local.feedbackPanel || {}) },
     goalsPanel: { ...SLASH_ACTION_COPY.en.goalsPanel, ...(local.goalsPanel || {}) },
+    continuePrefix: local.continuePrefix || SLASH_ACTION_COPY.en.continuePrefix,
     petGreeting: local.petGreeting || SLASH_ACTION_COPY.en.petGreeting,
   }
 }
@@ -47,31 +48,35 @@ export function buildCoreSlashCommands(_t, lang = 'en') {
       return ''
     }),
     command('init', copy, async (_args, ctx = {}) => {
-      await ctx.triggerSendFlow?.(copy.prompts.init)
+      const started = await ctx.triggerSendFlow?.(copy.prompts.init)
+      if (started === false) return copy.notices.initFailed
       return copy.notices.init
     }, { requiresModel: true }),
-    command('compact', copy, async (_args, ctx = {}) => {
+    command('compact', copy, async (args, ctx = {}) => {
       const session = currentSession(ctx)
-      if (!session || (session.messages || []).length <= 8) return copy.notices.compactEmpty
+      const instruction = textArg(args)
+      const minMessages = instruction ? 2 : 9
+      if (!session || (session.messages || []).length < minMessages) return copy.notices.compactEmpty
       if (typeof ctx.compactSession === 'function') {
         const result = await ctx.compactSession({
           sessionId: session.id,
           messages: session.messages,
           keepMessages: 6,
           semantic: true,
+          ...(instruction ? { compactPrompt: instruction } : {}),
         })
         const messages = Array.isArray(result?.messages)
           ? result.messages
           : result?.outboundMessages
         if (result?.ok !== true || !Array.isArray(messages)) {
-          throw new Error(result?.error || 'Context compaction failed.')
+          throw new Error(result?.error || copy.notices.compactFailed)
         }
         ctx.dispatch?.({ type: 'COMPACT_SESSION', payload: { sessionId: session.id, messages } })
         return result.compacted === false ? copy.notices.compactEmpty : copy.notices.compact
       }
       ctx.dispatch?.({ type: 'COMPRESS_CURRENT_SESSION' })
       return copy.notices.compact
-    }),
+    }, { hint: '[focus]' }),
     command('feedback', copy, async (args, ctx = {}) => {
       const value = textArg(args)
       if (!value) {
@@ -90,17 +95,37 @@ export function buildCoreSlashCommands(_t, lang = 'en') {
         const role = message.role === 'user' ? 'User' : 'Assistant'
         return `${role}: ${String(message.content || '').slice(0, 1200)}`
       }).join('\n\n')
-      ctx.dispatch?.({ type: 'NEW_SESSION', payload: { id, title: `${session.title || copy.new[0]} · ${copy.continue[0]}` } })
-      ctx.dispatch?.({ type: 'SET_SESSION_DRAFT', payload: { sessionId: id, text: `Continue from this prior context:\n\n${carried}\n\n` } })
+      ctx.dispatch?.({
+        type: 'NEW_SESSION',
+        payload: {
+          id,
+          title: `${session.title || copy.new[0]} · ${copy.continue[0]}`,
+          ...(session.workspacePath ? { workspacePath: session.workspacePath } : {}),
+        },
+      })
+      const draftText = `${copy.continuePrefix}${carried}\n\n`
+      ctx.dispatch?.({ type: 'SET_SESSION_DRAFT', payload: { sessionId: id, text: draftText } })
       ctx.navigate?.('/chat')
       return copy.notices.continue
     }),
-    command('pet', copy, async (_args, ctx = {}) => {
+    command('pet', copy, async (args, ctx = {}) => {
+      const value = textArg(args).toLowerCase()
+      if (['on', 'show', 'open', 'true', '1', '\u5f00', '\u5f00\u542f', '\u663e\u793a'].includes(value)) {
+        ctx.setPetVisible?.(true)
+        return copy.notices.petShown
+      }
+      if (['off', 'hide', 'close', 'false', '0', '\u5173', '\u5173\u95ed', '\u9690\u85cf'].includes(value)) {
+        ctx.setPetVisible?.(false)
+        return copy.notices.petHidden
+      }
       ctx.togglePet?.()
       return ''
-    }),
+    }, { hint: '[on|off]' }),
     command('new', copy, async (_args, ctx = {}) => {
-      ctx.dispatch?.({ type: 'START_NEW_DRAFT' })
+      const workspacePath = currentSession(ctx)?.workspacePath || ''
+      ctx.dispatch?.(workspacePath
+        ? { type: 'START_NEW_DRAFT', payload: { workspacePath } }
+        : { type: 'START_NEW_DRAFT' })
       ctx.navigate?.('/chat')
       return copy.notices.new
     }),
@@ -134,15 +159,88 @@ export function buildCoreSlashCommands(_t, lang = 'en') {
       return copy.notices.goal.replace('{goal}', goal)
     }, { hint: '<goal>' }),
     command('plan', copy, async (_args, ctx = {}) => {
-      await ctx.setApprovalMode?.('plan')
+      const ok = await ctx.setApprovalMode?.('plan')
+      if (ok === false) return copy.notices.planFailed
       return copy.notices.plan
     }),
   ]
   return commands.map((entry, order) => ({ ...entry, meta: { ...entry.meta, order } }))
 }
 
+const VALID_APPROVAL_MODES = new Set(['normal', 'acceptEdits', 'plan', 'bypass'])
+
+export function buildUtilitySlashCommands(_t, lang = 'en') {
+  const copy = localized(lang)
+  const baseOrder = CORE_SLASH_COMMANDS.length
+  const list = [
+    command('help', copy, async (_args, ctx = {}) => {
+      const names = (ctx.listCommands?.() || []).map((item) => `/${item.name}`)
+      const summary = names.length > 0 ? names.join(' ') : CORE_SLASH_COMMANDS.map((n) => `/${n}`).join(' ')
+      return copy.notices.helpList.replace('{commands}', summary)
+    }),
+    command('model', copy, async (args, ctx = {}) => {
+      const query = textArg(args)
+      if (!query) {
+        ctx.openModelPicker?.()
+        return ''
+      }
+      const options = Array.isArray(ctx.modelOptions) ? ctx.modelOptions : []
+      const lower = query.toLowerCase()
+      const match = options.find((item) => String(item?.name || '').toLowerCase() === lower)
+        || options.find((item) => String(item?.name || '').toLowerCase().includes(lower))
+      if (!match) return copy.notices.modelNotFound.replace('{model}', query)
+      ctx.selectModel?.(match.name, match.provider || '')
+      return copy.notices.modelSwitched.replace('{model}', match.name)
+    }, { hint: '[name]' }),
+    command('mode', copy, async (args, ctx = {}) => {
+      const raw = textArg(args)
+      const normalized = raw.toLowerCase() === 'acceptedits' ? 'acceptEdits' : raw
+      if (!VALID_APPROVAL_MODES.has(normalized)) return copy.notices.modeUsage
+      const ok = await ctx.setApprovalMode?.(normalized)
+      if (ok === false) return copy.notices.planFailed
+      return copy.notices.modeChanged.replace('{mode}', copy.statusPanel[normalized] || normalized)
+    }, { hint: '<normal|acceptEdits|plan|bypass>' }),
+    command('context', copy, async (args, ctx = {}) => {
+      const value = textArg(args).toLowerCase()
+      if (['hide', 'off', 'close', '\u9690\u85cf'].includes(value)) {
+        ctx.setContextUsageVisible?.(false)
+        return copy.notices.contextHidden
+      }
+      if (['show', 'on', 'open', '\u663e\u793a'].includes(value)) {
+        ctx.setContextUsageVisible?.(true)
+        return copy.notices.contextShown
+      }
+      const next = ctx.toggleContextUsage?.()
+      return next === false ? copy.notices.contextHidden : copy.notices.contextShown
+    }, { hint: '[show|hide]' }),
+    command('copy', copy, async (_args, ctx = {}) => {
+      const session = currentSession(ctx)
+      const latest = [...(session?.messages || [])].reverse().find((msg) => msg?.role === 'assistant' && String(msg.content || '').trim())
+      if (!latest) return copy.notices.copyEmpty
+      await globalThis.navigator?.clipboard?.writeText?.(String(latest.content))
+      return copy.notices.copyDone
+    }),
+    command('clear', copy, async (_args, ctx = {}) => {
+      const session = currentSession(ctx)
+      if (!session) return copy.notices.noSession
+      if (typeof ctx.requestClearSession === 'function') {
+        const cleared = await ctx.requestClearSession(session)
+        return cleared === false ? '' : copy.notices.clearDone
+      }
+      ctx.dispatch?.({ type: 'CLEAR_CURRENT_SESSION' })
+      return copy.notices.clearDone
+    }),
+  ]
+  return list.map((entry, idx) => ({ ...entry, meta: { ...entry.meta, order: baseOrder + idx } }))
+}
+
 export function registerCoreSlashCommands(registry, { t, lang } = {}) {
   for (const entry of buildCoreSlashCommands(t, lang)) registry.register(entry, 'core')
+  return registry
+}
+
+export function registerUtilitySlashCommands(registry, { t, lang } = {}) {
+  for (const entry of buildUtilitySlashCommands(t, lang)) registry.register(entry, 'utility')
   return registry
 }
 

@@ -83,11 +83,35 @@ function resolveInWorkspace(rawPath, { userId = null } = {}) {
   return resolved
 }
 
-function toRelative(absPath) {
+function isInsideRoot(root, candidate) {
+  const rel = path.relative(root, candidate)
+  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel))
+}
+
+function resolveSearchAnchor(target) {
+  const root = getWorkspaceRoot()
+  let rootReal = root
+  try { rootReal = fs.realpathSync(root) } catch { /* use resolved root */ }
+  if (isInsideRoot(rootReal, target)) {
+    return { cwd: rootReal, rgTarget: path.relative(rootReal, target) || '.', displayRoot: rootReal, external: false }
+  }
+  let isDir = false
+  try { isDir = fs.statSync(target).isDirectory() } catch { /* fallback to parent */ }
+  const baseDir = isDir ? target : path.dirname(target)
+  return { cwd: baseDir, rgTarget: isDir ? '.' : path.basename(target), displayRoot: baseDir, external: true }
+}
+
+function toRelative(absPath, displayRoot = null) {
+  if (displayRoot) {
+    const rel = path.relative(displayRoot, absPath)
+    if (rel === '') return '.'
+    if (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel)) return rel
+    return absPath
+  }
   const root = getWorkspaceRoot()
   try {
     const rootReal = fs.realpathSync(root)
-    return path.relative(rootReal, absPath) || '.'
+    return isInsideRoot(rootReal, absPath) ? (path.relative(rootReal, absPath) || '.') : absPath
   } catch {
     return absPath
   }
@@ -301,9 +325,10 @@ export async function grepCodeTool({
     if (typeof glob !== 'string' || glob.length > 200) throw badReq('glob 非法')
     args.push(`--glob=${glob}`)
   }
-  args.push('--', pattern, toRelative(target) || '.')
+  const anchor = resolveSearchAnchor(target)
+  args.push('--', pattern, anchor.rgTarget)
 
-  const result = await runRg(args)
+  const result = await runRg(args, { cwd: anchor.cwd })
   if (!result.ok) {
     if (isRgUnavailable(result)) {
       const matches = searchFilesFallback({
@@ -319,7 +344,7 @@ export async function grepCodeTool({
       return {
         ok: true,
         pattern,
-        searched_path: toRelative(target),
+        searched_path: anchor.external ? target : toRelative(target),
         total: matches.length,
         truncated: matches.length >= limit,
         matches,
@@ -331,7 +356,7 @@ export async function grepCodeTool({
   return {
     ok: true,
     pattern,
-    searched_path: toRelative(target),
+    searched_path: anchor.external ? target : toRelative(target),
     total: matches.length,
     truncated: matches.length >= limit,
     matches,
@@ -349,8 +374,8 @@ export async function grepCodeTool({
  * describe (class and object methods). Non-JavaScript files cannot be parsed, so
  * their candidate lines are filtered by the definition pattern exactly as before.
  */
-function confirmSymbolMatches(matches, { name, kind, definitionRegex }) {
-  const root = getWorkspaceRoot()
+function confirmSymbolMatches(matches, { name, kind, definitionRegex, baseDir = null }) {
+  const root = baseDir || getWorkspaceRoot()
   const fromAst = refineSymbolMatches(matches, {
     name,
     kind,
@@ -400,9 +425,10 @@ export async function findSymbolTool({
     if (!/^[a-z0-9+-]+$/i.test(String(language))) throw badReq('language 非法')
     args.push(`--type=${language}`)
   }
-  args.push('--', mentionRegexSource(name), toRelative(target) || '.')
+  const anchor = resolveSearchAnchor(target)
+  args.push('--', mentionRegexSource(name), anchor.rgTarget)
 
-  const result = await runRg(args)
+  const result = await runRg(args, { cwd: anchor.cwd })
   if (!result.ok) {
     if (isRgUnavailable(result)) {
       const matches = confirmSymbolMatches(searchFilesFallback({
@@ -412,12 +438,12 @@ export async function findSymbolTool({
         context: 1,
         fileType: language,
         caseSensitive: true,
-      }), { name, kind, definitionRegex }).slice(0, limit)
+      }), { name, kind, definitionRegex, baseDir: anchor.displayRoot }).slice(0, limit)
       return {
         ok: true,
         name,
         kind,
-        searched_path: toRelative(target),
+        searched_path: anchor.external ? target : toRelative(target),
         total: matches.length,
         truncated: matches.length >= limit,
         symbols: matches.map((m) => ({
@@ -431,12 +457,12 @@ export async function findSymbolTool({
     return { ok: false, error: result.error, symbols: [] }
   }
   const candidates = parseRgJson(result.stdout, Math.min(limit * 4, 400))
-  const matches = confirmSymbolMatches(candidates, { name, kind, definitionRegex }).slice(0, limit)
+  const matches = confirmSymbolMatches(candidates, { name, kind, definitionRegex, baseDir: anchor.displayRoot }).slice(0, limit)
   return {
     ok: true,
     name,
     kind,
-    searched_path: toRelative(target),
+    searched_path: anchor.external ? target : toRelative(target),
     total: matches.length,
     truncated: matches.length >= limit,
     symbols: matches.map((m) => ({
@@ -520,18 +546,16 @@ export async function findFilesTool({
   const target = resolveInWorkspace(rawPath, { userId })
   const limit = Math.min(Math.max(Number(max_results) || DEFAULT_MAX_RESULTS, 1), HARD_MAX_RESULTS)
 
-  // rg --files respects .gitignore; explicit excludes keep the usual noise out.
-  // The name matching happens here in JS (not rg --glob) so case handling and the
-  // basename-or-path glob semantics are identical to the no-ripgrep fallback.
+  const anchor = resolveSearchAnchor(target)
   const args = ['--files', '--hidden']
   for (const dir of EXCLUDED_DIRS) args.push(`--glob=!${dir}/**`)
-  args.push(toRelative(target) || '.')
+  args.push(anchor.rgTarget)
 
-  const result = await runRg(args)
+  const result = await runRg(args, { cwd: anchor.cwd })
   let listed
   if (result.ok) {
     listed = result.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
-  } else if (isRgUnavailable(result)) {
+  } else if (isRgUnavailable(result) || result.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') {
     listed = walkFiles(target)
   } else {
     return { ok: false, error: result.error, files: [] }
@@ -541,16 +565,14 @@ export async function findFilesTool({
     ? matchesGlob(rel, glob)
     : matchesGlob(rel.toLowerCase(), String(glob || '').toLowerCase()))
   const files = listed
-    .map((file) => (path.isAbsolute(file) ? toRelative(file) : file))
-    // Normalize to forward slashes and drop a leading "./": a model reads these
-    // back into globs and other tools, so one portable form beats platform-native.
+    .map((file) => (path.isAbsolute(file) ? toRelative(file, anchor.displayRoot) : file))
     .map((rel) => rel.replace(/\\/g, '/').replace(/^\.\//, ''))
     .filter((rel) => nameMatches(rel) && matchesFileType(rel, file_type))
   const sorted = [...new Set(files)].sort()
   return {
     ok: true,
     glob: glob || null,
-    searched_path: toRelative(target),
+    searched_path: anchor.external ? target : toRelative(target),
     total: sorted.length,
     truncated: sorted.length > limit,
     files: sorted.slice(0, limit),

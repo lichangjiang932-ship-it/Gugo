@@ -4,6 +4,11 @@ const VERIFICATION_FAILURE = /(未通过|不通过|未能|没能|无法(?:完成
 const VERIFICATION_NEEDS_USER = /(需要(?:用户|你)(?:提供|补充|确认|选择|授权)|等待(?:用户|你)|缺少(?:凭据|授权|输入|信息)|needs?\s+(?:user|input|approval)|waiting\s+for\s+(?:user|approval))/i
 const VERIFICATION_BLOCKED = /(外部(?:服务|依赖).*?(?:不可用|阻塞)|权限不足|环境(?:不可用|缺失)|无法在当前环境|blocked\s+by|environment\s+(?:is\s+)?unavailable|missing\s+(?:dependency|credential|permission))/i
 const ACCEPTANCE_VERDICTS = new Set(['pass', 'fixable', 'blocked', 'needs_user'])
+import {
+  extractObjectiveRequirements,
+  verifyRequirementEvidenceCoverage,
+} from './semanticGoalAcceptance.js'
+
 const COMPLETED_TASK_VERIFICATION_STATUSES = new Set([
   'pass',
   'passed',
@@ -155,11 +160,62 @@ function findContradictingFailureEvidence(evidenceList = []) {
   ))
 }
 
+function applyDeterministicSemanticGate(acceptance, {
+  job = null,
+  step = null,
+  evidence = [],
+  artifactIds = [],
+  verifiedLocalFiles = [],
+  toolEvidence = [],
+  taskVerification = null,
+} = {}) {
+  if (!acceptance || acceptance.verdict !== 'pass') return acceptance
+  const objective = String(job?.prompt || '').trim()
+  const criteria = Array.isArray(step?.input?.acceptance) ? step.input.acceptance : []
+  if (!objective && criteria.length === 0) return acceptance
+  const requirements = extractObjectiveRequirements(objective, criteria)
+  if (requirements.length === 0) return acceptance
+  const coverageResult = verifyRequirementEvidenceCoverage(requirements, {
+    evidence,
+    artifactIds,
+    verifiedLocalFiles,
+    toolEvidence,
+    taskVerification,
+    expectedScope: {
+      jobId: job?.id,
+      sessionId: job?.sessionId,
+    },
+  })
+  const contradicted = coverageResult.coverage.filter((item) => item.status === 'contradicted')
+  if (contradicted.length === 0) {
+    return { ...acceptance, requirementCoverage: coverageResult.coverage }
+  }
+  return {
+    ...acceptance,
+    verdict: 'fixable',
+    summary: '结构化需求与宿主客观证据存在冲突，不能判定通过',
+    issues: [
+      ...(Array.isArray(acceptance.issues) ? acceptance.issues : []),
+      ...contradicted.map((item) => `[${item.id}] ${item.reason}`),
+    ],
+    requirementCoverage: coverageResult.coverage,
+  }
+}
+
 /**
  * Default TaskEvaluator SPI. A runtime plugin may replace this function via
  * createDefaultExecuteStep({ taskEvaluator }) without changing orchestration.
  */
-export function evaluateTaskAcceptance({ text = '', evidence = [], taskVerification = null } = {}) {
+export function evaluateTaskAcceptance({
+  job = null,
+  step = null,
+  text = '',
+  evidence = [],
+  artifactIds = [],
+  verifiedLocalFiles = [],
+  toolEvidence = [],
+  taskVerification = null,
+} = {}) {
   const hostVerification = evaluateTaskVerificationAcceptance({ taskVerification, evidence })
   if (hostVerification) return hostVerification
 
@@ -187,10 +243,10 @@ export function evaluateTaskAcceptance({ text = '', evidence = [], taskVerificat
         }
       }
     }
-    return {
+    return applyDeterministicSemanticGate({
       ...structured,
       evidence: mergedEvidence,
-    }
+    }, { job, step, evidence: mergedEvidence, artifactIds, verifiedLocalFiles, toolEvidence, taskVerification })
   }
 
   const conclusion = stripEchoedAcceptance(text)
@@ -250,11 +306,11 @@ export function evaluateTaskAcceptance({ text = '', evidence = [], taskVerificat
       source: 'fallback',
     }
   }
-  return {
+  return applyDeterministicSemanticGate({
     verdict: 'pass',
     summary: '任务已通过验收',
     issues: [],
     evidence: normalizedEvidence,
     source: 'fallback',
-  }
+  }, { job, step, evidence: normalizedEvidence, artifactIds, verifiedLocalFiles, toolEvidence, taskVerification })
 }

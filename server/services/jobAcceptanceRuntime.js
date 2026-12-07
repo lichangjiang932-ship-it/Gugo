@@ -74,7 +74,10 @@ export async function buildToolStepResult({
         text: result.text,
         evidence: output.evidence,
         artifactIds: result.artifactIds,
+        verifiedLocalFiles: output.verifiedLocalFiles || [],
+        toolEvidence: Array.isArray(result.toolEvidence) ? result.toolEvidence : [],
         taskVerification: output.taskVerification || null,
+        requireExplicitRequirementVerdicts: true,
       })
     : null
   const hostVerificationAcceptance = step.kind === 'verify' && !truncated

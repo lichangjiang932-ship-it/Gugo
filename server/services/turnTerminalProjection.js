@@ -28,6 +28,8 @@ const INCOMPLETE_REASON_REQUIREMENTS = Object.freeze({
   directory_resume_not_converged: ['authorized_directory'],
   empty_model_response: ['model_response'],
   execution_evidence_missing: ['execution_evidence'],
+  external_application_window: ['external_app_verification'],
+  final_answer_evidence_contradiction: ['grounded_verification_evidence'],
   final_answer_evidence_review_missing: ['final_answer_consistency_review'],
   iteration_limit_reached: ['remaining_task_steps'],
   local_html_delivery_validation_failed: ['html_resource_validation'],
@@ -99,7 +101,7 @@ export function normalizeTaskVerificationDetails(value) {
         commandScope,
         coverage: entry.coverage === 'targeted' ? 'targeted' : 'cwd',
         code: normalizePublicFailureCode(entry.code, 'VERIFICATION_INDETERMINATE'),
-        failures: Math.max(0, Math.min(3, Math.floor(Number(entry.failures) || 0))),
+        failures: Math.max(0, Math.min(10, Math.floor(Number(entry.failures) || 0))),
         requiredEpoch: Math.max(0, Math.floor(Number(entry.requiredEpoch) || 0)),
         ...(mutationTargets.length > 0 ? { mutationTargets } : {}),
         ...(diagnostic ? { diagnostic } : {}),
@@ -109,10 +111,10 @@ export function normalizeTaskVerificationDetails(value) {
   if (checks.length === 0) return null
   return {
     version: 1,
-    maxFailures: Math.max(1, Math.min(3, Math.floor(Number(value.maxFailures) || 3))),
+    maxFailures: Math.max(1, Math.min(10, Math.floor(Number(value.maxFailures) || 3))),
     consecutiveFailures: Math.max(
       0,
-      Math.min(3, Math.floor(Number(value.consecutiveFailures) || 0)),
+      Math.min(10, Math.floor(Number(value.consecutiveFailures) || 0)),
     ),
     checks,
   }

@@ -174,6 +174,7 @@ export default function useChatTurnRecovery({
     abortCtrlRef,
     dispatch,
     dismissResolvedApproval: approvals.dismissResolvedApproval,
+    dismissPendingApprovalForOwner: approvals.dismissPendingApprovalForOwner,
     requestServerToolApproval: approvals.requestServerToolApproval,
     resolveToolApprovalForOwner: approvals.resolveToolApprovalForOwner,
     resumingTurnIdsRef,
@@ -213,26 +214,34 @@ export default function useChatTurnRecovery({
     }
     if (!cancelTurnRun(activeSessionId)) abortCtrlRef.current?.abort()
   }, [abortCtrlRef, activeSessionId, dismissSessionResume])
-  // Pause must reach the server so the turn is persisted as resumable; the
-  // local abort below only detaches this client's stream. Cancelling here
-  // instead would make the turn terminal and unresumable.
+  // Pause must reach the server so the turn is persisted as resumable.
+  // Never call cancelTurnRun here: aborting the local run controller sends
+  // POST /cancel and turns a resumable pause into a terminal cancellation.
   const handlePause = useCallback(() => {
     const run = getTurnRun(activeSessionId)
     if (run?.turnId) {
-      pauseServerTurn({ sessionId: activeSessionId, turnId: run.turnId }).catch(() => {})
+      approvals.dismissPendingApprovalForOwner?.({ sessionId: activeSessionId, turnId: run.turnId })
+      pauseServerTurn({ sessionId: activeSessionId, turnId: run.turnId }).catch((error) => {
+        if (error?.message) setWorkbenchMessage?.(error.message)
+      })
+      return
     }
-    if (!cancelTurnRun(activeSessionId) && !run?.turnId) abortCtrlRef.current?.abort()
-  }, [abortCtrlRef, activeSessionId])
+    if (!cancelTurnRun(activeSessionId)) abortCtrlRef.current?.abort()
+  }, [abortCtrlRef, activeSessionId, approvals, setWorkbenchMessage])
   // A hand-paused turn is continued only when the user asks for it: it is not
   // recoverable-on-its-own, so nothing resumes it automatically.
   const pausedTurn = useMemo(() => latestUserPausedTurn(messages), [messages])
   const continueSameTaskAvailable = !!pausedTurn && !isGenerating
-  const handleContinueSameTask = useCallback(() => {
+  const handleContinueSameTask = useCallback((options = {}) => {
     if (!pausedTurn) return
+    const response = typeof options === 'string'
+      ? options.trim()
+      : String(options?.response || '').trim()
     setFailedTurnRetry({
       sessionId: activeSessionId,
       turnId: pausedTurn.turnId,
       code: USER_PAUSED_TURN_CODE,
+      ...(response ? { response } : {}),
     })
   }, [activeSessionId, pausedTurn, setFailedTurnRetry])
   const handleDismissResume = useCallback(() => {

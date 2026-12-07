@@ -86,7 +86,7 @@ function cssReferences(source) {
   return references
 }
 
-function scriptReferences(source) {
+export function scriptReferences(source) {
   const references = []
   const patterns = [
     [/\b(?:import\s+(?:[^"'();]*?\s+from\s+)?|export\s+[^"'();]*?\s+from\s+)["']([^"']+)["']/gi, 'script'],
@@ -97,7 +97,7 @@ function scriptReferences(source) {
     // JS-driven media galleries declare filenames in array literals and
     // assign them later from variables; static property scans cannot see the
     // files, so collect bare media strings following an array open or comma.
-    [/(?:[[,])\s*["']([^"'\s]+\\.(?:avif|bmp|gif|jpe?g|png|svg|webp))["']/gi, 'image'],
+    [/(?:[[,])\s*["']([^"'\s]+\.(?:avif|bmp|gif|jpe?g|png|svg|webp))["']/gi, 'image'],
   ]
   for (const [pattern, kind] of patterns) {
     for (const match of String(source || '').matchAll(pattern)) {

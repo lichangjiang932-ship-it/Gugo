@@ -149,32 +149,69 @@ async function verifyConcreteFileOnDisk(target, { expectedDigests = new Map(), u
       return { verified: false, reason: 'office_format_invalid', target, detail: error?.message || error?.code || 'invalid_office_package' }
     }
   }
-  return { verified: true, observedSha256, bytes: bytes.byteLength }
+  return { verified: true, fullPath, observedSha256, bytes: bytes.byteLength }
+}
+
+function isPathInsideOrEqual(candidatePath, rootPath) {
+  if (!candidatePath || !rootPath) return false
+  const left = path.resolve(candidatePath)
+  const right = path.resolve(rootPath)
+  const rel = path.relative(
+    process.platform === 'win32' ? right.toLowerCase() : right,
+    process.platform === 'win32' ? left.toLowerCase() : left,
+  )
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
+function resolveGitRepoRoot(projectDirectory, workspaceGitBaseline = null) {
+  if (!projectDirectory) return ''
+  const baselineRoot = typeof workspaceGitBaseline?.root === 'string' ? workspaceGitBaseline.root.trim() : ''
+  if (baselineRoot && path.isAbsolute(baselineRoot) && isPathInsideOrEqual(projectDirectory, baselineRoot)) {
+    return path.resolve(baselineRoot)
+  }
+  if (fs.existsSync(path.join(projectDirectory, '.git'))) return path.resolve(projectDirectory)
+  try {
+    const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+      cwd: projectDirectory, encoding: 'utf8', timeout: 2000, windowsHide: true,
+    }).trim()
+    if (topLevel && path.isAbsolute(topLevel) && isPathInsideOrEqual(projectDirectory, topLevel)) {
+      return path.resolve(topLevel)
+    }
+  } catch { /* not inside a git worktree */ }
+  return ''
 }
 
 async function verifyGitWorktreeChanges({ projectDirectory, expectedDigests, userId, workspaceGitBaseline = null }) {
-  if (!projectDirectory || !fs.existsSync(path.join(projectDirectory, '.git'))) return { verified: false, reason: 'not_a_git_repo' }
+  const repoRoot = resolveGitRepoRoot(projectDirectory, workspaceGitBaseline)
+  if (!repoRoot) return { verified: false, reason: 'not_a_git_repo' }
   let output
   try {
-    output = execFileSync('git', ['status', '--porcelain=v1', '-z', '-uall'], { cwd: projectDirectory, encoding: 'utf8', timeout: 3000, windowsHide: true })
+    output = execFileSync('git', ['status', '--porcelain=v1', '-z', '-uall'], { cwd: repoRoot, encoding: 'utf8', timeout: 3000, windowsHide: true })
   } catch { return { verified: false, reason: 'git_status_failed' } }
-  let checkedCount = 0
-  for (const entry of parsePorcelainZEntries(output).slice(0, 64)) {
-    const candidate = path.resolve(projectDirectory, entry.path)
+  const changedEntries = []
+  for (const entry of parsePorcelainZEntries(output)) {
+    const candidate = path.resolve(repoRoot, entry.path)
     if (workspaceGitBaseline && isUnchangedFromWorkspaceGitBaseline(entry.path, entry.status, candidate, workspaceGitBaseline)) continue
+    changedEntries.push({ entry, candidate })
+    if (changedEntries.length >= 64) break
+  }
+  let checkedCount = 0
+  const verifiedPaths = []
+  for (const { entry, candidate } of changedEntries) {
     if (entry.status.includes('D')) {
       if (fs.existsSync(candidate)) return { verified: false, reason: 'still_exists_on_disk', target: entry.path, fullPath: candidate }
       checkedCount += 1
       continue
     }
     if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) continue
-    const check = await verifyConcreteFileOnDisk(candidate, { expectedDigests, userId, projectDirectory })
+    const check = await verifyConcreteFileOnDisk(candidate, { expectedDigests, userId, projectDirectory: repoRoot })
     if (!check.verified) return check
+    if (check.fullPath) verifiedPaths.push(check.fullPath)
     checkedCount += 1
   }
   return checkedCount === 0
     ? { verified: false, reason: 'no_git_changes_detected' }
-    : { verified: true, reason: 'git_worktree_verified', filesChecked: checkedCount }
+    : { verified: true, reason: 'git_worktree_verified', filesChecked: checkedCount, verifiedPaths }
 }
 
 async function verifyNonGitWorkspaceChanges({ projectDirectory, expectedDigests, userId, workspaceFsBaseline = null }) {
@@ -183,9 +220,11 @@ async function verifyNonGitWorkspaceChanges({ projectDirectory, expectedDigests,
   if (diff.changed.length === 0 && diff.deleted.length === 0) return { verified: false, reason: 'no_non_git_workspace_changes_detected' }
   if (diff.changed.length + diff.deleted.length > 64) return { verified: false, reason: 'non_git_workspace_changes_exceed_limit' }
   let filesChecked = 0
+  const verifiedPaths = []
   for (const relPath of diff.changed) {
     const check = await verifyConcreteFileOnDisk(path.resolve(projectDirectory, relPath), { expectedDigests, userId, projectDirectory })
     if (!check.verified) return check
+    if (check.fullPath) verifiedPaths.push(check.fullPath)
     filesChecked += 1
   }
   for (const relPath of diff.deleted) {
@@ -193,18 +232,20 @@ async function verifyNonGitWorkspaceChanges({ projectDirectory, expectedDigests,
     if (fs.existsSync(candidate)) return { verified: false, reason: 'still_exists_on_disk', target: relPath, fullPath: candidate }
     filesChecked += 1
   }
-  return { verified: true, reason: 'non_git_fs_baseline_verified', filesChecked }
+  return { verified: true, reason: 'non_git_fs_baseline_verified', filesChecked, verifiedPaths }
 }
 
 async function verifyProjectScopeMutation({ messages, expectedDigests, userId, projectDirectory, workspaceGitBaseline = null, workspaceFsBaseline = null }) {
   const shell = collectShellEvidence(messages, { userId })
-  if (shell.postShellVerificationObserved) return { verified: true, reason: 'post_shell_verification_observed' }
+  if (shell.postShellVerificationObserved) return { verified: true, reason: 'post_shell_verification_observed', verifiedPaths: [] }
   if (shell.declaredOutputs.length > 0) {
+    const verifiedPaths = []
     for (const outputTarget of shell.declaredOutputs) {
       const check = await verifyConcreteFileOnDisk(outputTarget, { expectedDigests, userId, projectDirectory })
       if (!check.verified) return check
+      if (check.fullPath) verifiedPaths.push(check.fullPath)
     }
-    return { verified: true, reason: 'shell_outputs_verified_on_disk' }
+    return { verified: true, reason: 'shell_outputs_verified_on_disk', verifiedPaths }
   }
   const gitCheck = await verifyGitWorktreeChanges({ projectDirectory, expectedDigests, userId, workspaceGitBaseline })
   if (gitCheck.verified) return gitCheck
@@ -227,12 +268,35 @@ export async function verifySingleMutationTargetOnDisk(target, {
 }
 
 export function verifySingleDeletionTargetOnDisk(target, {
-  messages = [], userId = null, projectDirectory = '', projectScopeTarget = PROJECT_SCOPE_TARGET, workspaceFsBaseline = null,
+  messages = [], userId = null, projectDirectory = '', projectScopeTarget = PROJECT_SCOPE_TARGET, workspaceGitBaseline = null, workspaceFsBaseline = null,
 } = {}) {
   if (!target) return { verified: false, reason: 'empty_target' }
   if (target === projectScopeTarget) {
     if (collectShellEvidence(messages, { userId }).postShellVerificationObserved) {
       return { verified: true, reason: 'post_shell_verification_observed' }
+    }
+    const repoRoot = resolveGitRepoRoot(projectDirectory, workspaceGitBaseline)
+    if (repoRoot) {
+      try {
+        const output = execFileSync('git', ['status', '--porcelain=v1', '-z', '-uall'], { cwd: repoRoot, encoding: 'utf8', timeout: 3000, windowsHide: true })
+        const entries = parsePorcelainZEntries(output)
+        let deletedCount = 0
+        for (const entry of entries) {
+          if (!entry.status.includes('D')) continue
+          const candidate = path.resolve(repoRoot, entry.path)
+          if (workspaceGitBaseline && isUnchangedFromWorkspaceGitBaseline(entry.path, entry.status, candidate, workspaceGitBaseline)) continue
+          if (fs.existsSync(candidate)) return { verified: false, reason: 'still_exists_on_disk', target: entry.path, fullPath: candidate }
+          deletedCount += 1
+        }
+        if (deletedCount === 0 && Array.isArray(workspaceGitBaseline?.entries)) {
+          for (const baseEntry of workspaceGitBaseline.entries) {
+            if (!baseEntry?.path || String(baseEntry.status || '').includes('D')) continue
+            const candidate = path.resolve(repoRoot, baseEntry.path)
+            if (!fs.existsSync(candidate)) deletedCount += 1
+          }
+        }
+        if (deletedCount > 0) return { verified: true, reason: 'git_deletion_verified', deletedCount }
+      } catch { /* fall through to non-git baseline */ }
     }
     if (workspaceFsBaseline && projectDirectory) {
       const diff = diffWorkspaceFsBaseline(projectDirectory, workspaceFsBaseline)
@@ -283,6 +347,12 @@ function collectDeletionTimeline(messages = [], { userId = null, projectDirector
           lastDeletionCommandIndex = index
           if (change.path) deletedPatchPaths.add(normalizeKey(change.path, projectDirectory))
         } else if (change && typeof change === 'object') {
+          const oldKey = change.path ? normalizeKey(change.path, projectDirectory) : ''
+          const newKey = change.movedTo ? normalizeKey(change.movedTo, projectDirectory) : ''
+          if (change.op === 'update' && oldKey && newKey && oldKey !== newKey) {
+            lastDeletionCommandIndex = index
+            deletedPatchPaths.add(oldKey)
+          }
           recordWrite(change.movedTo || change.path, index)
         }
       }
@@ -321,6 +391,7 @@ export async function verifyLightModePendingMutations(s) {
   const expectedDigests = collectExpectedMutationDigests(s.convo, { userId, projectDirectory })
   const timeline = collectDeletionTimeline(s.convo, { userId, projectDirectory })
   let verifiedCount = 0
+  const verifiedPaths = []
   const failedTargets = []
   const missingScratchCandidates = []
 
@@ -328,7 +399,21 @@ export async function verifyLightModePendingMutations(s) {
     const check = await verifySingleMutationTargetOnDisk(target, {
       expectedDigests, messages: s.convo, userId, projectDirectory, projectScopeTarget: PROJECT_SCOPE_TARGET, workspaceGitBaseline, workspaceFsBaseline,
     })
-    if (check.verified) { s.pendingMutationTargets.delete(target); verifiedCount += 1; continue }
+    if (check.verified) {
+      s.pendingMutationTargets.delete(target)
+      verifiedCount += 1
+      if (check.fullPath) {
+        verifiedPaths.push(check.fullPath)
+        s.hostVerifiedLocalPaths?.add(check.fullPath)
+      }
+      if (Array.isArray(check.verifiedPaths)) {
+        for (const p of check.verifiedPaths) {
+          verifiedPaths.push(p)
+          s.hostVerifiedLocalPaths?.add(p)
+        }
+      }
+      continue
+    }
     if (check.reason === 'missing_on_disk' && target !== PROJECT_SCOPE_TARGET && check.fullPath) {
       const writeIndex = Math.max(
         timeline.lastWriteIndexByPath.get(normalizeKey(check.fullPath)) ?? -1,
@@ -342,7 +427,7 @@ export async function verifyLightModePendingMutations(s) {
     failedTargets.push(check)
   }
   for (const target of pendingDeletions) {
-    const check = verifySingleDeletionTargetOnDisk(target, { messages: s.convo, userId, projectDirectory, projectScopeTarget: PROJECT_SCOPE_TARGET, workspaceFsBaseline })
+    const check = verifySingleDeletionTargetOnDisk(target, { messages: s.convo, userId, projectDirectory, projectScopeTarget: PROJECT_SCOPE_TARGET, workspaceGitBaseline, workspaceFsBaseline })
     if (check.verified) { s.pendingDeletionTargets.delete(target); verifiedCount += 1 } else failedTargets.push(check)
   }
   if (missingScratchCandidates.length > 0) {
@@ -351,5 +436,5 @@ export async function verifyLightModePendingMutations(s) {
       if (hasVerifiedOutcome) { s.pendingMutationTargets.delete(target); verifiedCount += 1 } else failedTargets.push(check)
     }
   }
-  return { verifiedCount, failedTargets }
+  return { verifiedCount, failedTargets, verifiedPaths }
 }

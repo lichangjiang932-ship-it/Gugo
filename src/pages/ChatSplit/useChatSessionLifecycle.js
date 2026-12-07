@@ -8,6 +8,7 @@ export default function useChatSessionLifecycle({
   abortCtrlRef,
   attachments,
   desktopPetVisible,
+  directoryApproval,
   dispatch,
   input,
   isGenerating,
@@ -28,6 +29,8 @@ export default function useChatSessionLifecycle({
   const newDraftVersionRef = useRef(state.newDraftVersion)
   const previousSessionIdRef = useRef(state.activeSessionId)
   const activeSessionIdRef = useRef(state.activeSessionId)
+  const lastPetVisibleRef = useRef(desktopPetVisible)
+  const lastPetStatusKeyRef = useRef('')
   const inputRef = useRef(input)
   const attachmentsRef = useRef(attachments)
   useEffect(() => { inputRef.current = input }, [input])
@@ -46,19 +49,37 @@ export default function useChatSessionLifecycle({
   }, [dispatch])
   useEffect(() => writeContextUsageVisible(showContextUsage), [showContextUsage])
   useEffect(() => writeWorkbenchOpen(workbenchOpen), [workbenchOpen])
-  useEffect(() => writeDesktopPetVisible(desktopPetVisible), [desktopPetVisible])
-  useEffect(() => { window.gugoDesktop?.setPetVisible(desktopPetVisible).catch(() => {}) }, [desktopPetVisible])
-  useEffect(() => window.gugoDesktop?.onPetVisibility((visible) => setDesktopPetVisible(visible)), [setDesktopPetVisible])
+  useEffect(() => {
+    if (lastPetVisibleRef.current === desktopPetVisible) return
+    lastPetVisibleRef.current = desktopPetVisible
+    writeDesktopPetVisible(desktopPetVisible)
+    window.gugoDesktop?.setPetVisible(desktopPetVisible).catch(() => {})
+  }, [desktopPetVisible])
   useEffect(() => {
     const onVisibility = (event) => {
-      if (typeof event?.detail?.visible === 'boolean') setDesktopPetVisible(event.detail.visible)
+      if (typeof event?.detail?.visible === 'boolean') {
+        lastPetVisibleRef.current = event.detail.visible
+        setDesktopPetVisible(event.detail.visible)
+      }
     }
     window.addEventListener('gugo:desktop-pet-visibility', onVisibility)
     return () => window.removeEventListener('gugo:desktop-pet-visibility', onVisibility)
   }, [setDesktopPetVisible])
   useEffect(() => {
-    window.gugoDesktop?.updatePetStatus(deriveDesktopPetStatus({ isGenerating, messages, tasks: state.tasks, toolApproval })).catch(() => {})
-  }, [isGenerating, messages, state.tasks, toolApproval])
+    const status = deriveDesktopPetStatus({
+      isGenerating,
+      messages,
+      tasks: state.tasks,
+      activeSessionId: state.activeSessionId,
+      toolApproval,
+      directoryApproval,
+      permRequest: state.permRequest,
+    })
+    const statusKey = `${status.kind}:${status.tool || ''}`
+    if (lastPetStatusKeyRef.current === statusKey) return
+    lastPetStatusKeyRef.current = statusKey
+    window.gugoDesktop?.updatePetStatus(status).catch(() => {})
+  }, [directoryApproval, isGenerating, messages, state.activeSessionId, state.permRequest, state.tasks, toolApproval])
   useEffect(() => {
     if (newDraftVersionRef.current === state.newDraftVersion) return
     newDraftVersionRef.current = state.newDraftVersion

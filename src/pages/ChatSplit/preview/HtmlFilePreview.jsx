@@ -23,6 +23,10 @@ export function InteractiveHtmlFilePreview({ file, t, url }) {
   if (isManagedArtifactPreviewUrl(url)) {
     return <ManagedHtmlArtifactPreview file={file} t={t} url={url} />
   }
+  const managedPreviewUrl = typeof file?.managedPreviewUrl === 'string' ? file.managedPreviewUrl : ''
+  if (managedPreviewUrl && isManagedArtifactPreviewUrl(managedPreviewUrl)) {
+    return <ManagedHtmlArtifactPreview file={file} t={t} url={managedPreviewUrl} />
+  }
   if (isLocalReceiptFileUrl(url)) {
     return <LocalReceiptHtmlPreview file={file} t={t} url={url} />
   }

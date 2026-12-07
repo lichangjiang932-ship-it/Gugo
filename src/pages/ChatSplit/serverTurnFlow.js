@@ -165,8 +165,8 @@ export async function runServerChatTurn({
   onTurnAccepted,
   probeLocalPathAccess,
   requestServerToolApproval,
+  dismissPendingApprovalForOwner,
   dismissResolvedApproval,
-  resolveToolApprovalForOwner,
   sessionId,
   setContextSystemPrompts,
   skill,
@@ -204,7 +204,8 @@ export async function runServerChatTurn({
   const turnActivityDispatcher = createBufferedTurnActivityDispatcher({ dispatch, taskId, messageTarget })
   controller.signal.addEventListener('abort', () => {
     turnActivityDispatcher.flush()
-    resolveToolApprovalForOwner(owner, { approved: false })
+    if (typeof dismissPendingApprovalForOwner === 'function') dismissPendingApprovalForOwner(owner)
+    else clearToolApprovalForOwner?.(owner)
   }, { once: true })
   const commitTurnUi = (turn) => {
     if (uiCommitted) return
@@ -456,7 +457,6 @@ export async function runServerChatTurn({
     if (!uiCommitted) return { failed: true, error, rejectedBeforeStart: true }
     const completedAt = turnEventTimestamp(error?.turnCompletedAt)
     if (isUserStopped(error)) {
-      dispatchMessage('APPEND_TO_LAST_MESSAGE', `\n\n${t('chat.serverTurn.stoppedMarker')}`)
       dispatchMessage('UPDATE_LAST_MESSAGE_META', {
         streaming: false,
         cancelled: true,

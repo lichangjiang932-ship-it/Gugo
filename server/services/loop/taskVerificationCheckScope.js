@@ -11,6 +11,7 @@ import {
   MAKE_ARGUMENTS,
   MAKE_NON_VERDICT_OR_MUTATING_ARGUMENT,
   MAVEN_ARGUMENTS,
+  monorepoCommandCheckDescriptor,
   MYPY_ARGUMENTS,
   scanVerificationArguments,
   NODE_TEST_ARGUMENTS,
@@ -250,9 +251,13 @@ function commandCheckDescriptor(segment) {
       ...(packageScript[1].includes(':') ? { verifierFamily: packageScriptFamily(value.split(/\s/u)[0], packageScript[1]), coverage: 'targeted' } : {}),
     }
   }
+  const monorepo = monorepoCommandCheckDescriptor(value, { normalizeCheckKind, packageScriptFamily })
+  if (monorepo) {
+    return { kind: monorepo.kind, verifierFamily: monorepo.verifierFamily, coverage: monorepo.coverage, targetPaths: normalizedTargetPaths(monorepo.rawTargetPaths || []) }
+  }
   const extended = extendedCommandCheckDescriptor(value)
   if (extended) return extended
-  const testCommand = value.match(/^(?:pytest|vitest|jest)((?:\s+[^\r\n]*)?)$/iu)
+  const testCommand = value.match(/^(?:pytest|vitest(?:\s+run)?|jest)((?:\s+[^\r\n]*)?)$/iu)
     || value.match(/^(?:python(?:3)?|py)(?:\.exe)?\s+-m\s+(?:pytest|unittest)((?:\s+[^\r\n]*)?)$/iu)
     || value.match(/^node(?:\.exe)?\s+--test((?:\s+[^\r\n]*)?)$/iu)
     || value.match(/^cargo\s+test((?:\s+[^\r\n]*)?)$/iu)
@@ -468,8 +473,8 @@ export function commandCheckDescriptors(command) {
       const prelude = commandPrelude(segment)
       if (prelude) {
         preludes.push(segment)
-        cwdSuffix = prelude.cwdSuffix
-        environmentPrelude = prelude.kind === 'environment'
+        if (prelude.kind === 'cwd') cwdSuffix = cwdSuffix ? scopePathWithSuffix(cwdSuffix, prelude.cwdSuffix) : prelude.cwdSuffix
+        if (prelude.kind === 'environment') environmentPrelude = true
         continue
       }
     }

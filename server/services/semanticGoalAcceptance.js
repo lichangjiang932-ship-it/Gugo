@@ -6,7 +6,7 @@ const TEST_CHECK_RE = /(?:\b(?:tests?|unit\s+tests?|integration\s+tests?|npm\s+t
 const DELIVERABLE_RE = /(?:\b(?:report|artifact|document|deck|slides?|workbook|spreadsheet|file|export|output|summary\s+file)\b|\.[a-z0-9]{2,6}\b|报告|文档|产物|交付物|导出|生成.*?(?:文件|报告|文档|表格|演示|页面|PDF|PPT|DOCX|XLSX|HTML))/iu
 const ERROR_CODE_RE = /\b(?:ERR_[A-Z0-9_]{2,}|E_[A-Z0-9_]{2,}|HTTP\s+[45]\d\d|[A-Z]{2,}_(?:ERROR|FAILED|DENIED|INVALID|REQUIRED|TIMEOUT|MISMATCH))\b/gu
 const PRESERVE_RE = /(?:\b(?:preserve|keep|retain|do\s+not\s+(?:break|modify|change|remove)|don't\s+(?:break|modify)|backward\s+compatib|unchanged)\b|保留|不要(?:破坏|修改|删除)|保持兼容|不得改动)/iu
-const FILE_TARGET_RE = /(?:^|[\s`"'([:（：])([A-Za-z0-9_./\\-]+\.(?:md|txt|json|yaml|yml|js|mjs|cjs|ts|tsx|jsx|py|html|htm|pdf|docx|pptx|xlsx|csv|sql|css|sh))\b/giu
+const FILE_TARGET_RE = /(?:^|[\s`"'([:（：《])([\p{L}\p{N}_./\\-]+\.(?:md|txt|json|yaml|yml|toml|js|mjs|cjs|ts|tsx|jsx|py|html|htm|pdf|docx|pptx|xlsx|csv|sql|css|sh))(?=$|[\s`"'`),.;:!?，。；：！？》])/giu
 const EVIDENCE_FAIL_RE = /(?:exit(?:Code)?\s*[=:]\s*[1-9]\d*|\b(?:[1-9]\d*\s+failed|tests?\s+failed|build\s+failed|lint\s+failed|assertion(?:error)?\s+failed|status["']?\s*[:=]\s*["']?fail(?:ed)?)\b|测试失败|构建失败|检查失败|验证失败|未通过)/iu
 const EVIDENCE_PASS_RE = /(?:\b(?:pass(?:ed|es|ing)?|succeeded|exit(?:Code)?\s*[=:]\s*0|0\s+failed|fail(?:ed)?\s*[:=]\s*0|all\s+\d+\s+tests?\s+pass|ok\s*:\s*true)\b|全部通过|测试通过|验证通过|构建成功|已通过)/iu
 const VALID_REVIEW_STATUSES = new Set(['satisfied', 'missing', 'contradicted', 'unverifiable'])
@@ -53,9 +53,11 @@ function splitObjectiveClauses(objective = '') {
     .filter(Boolean)
   const clauses = []
   for (const line of lines) {
-    for (const part of line.split(/[;；]/u)) {
+    const parts = line.split(/[;；。]+|(?:[,，]\s*(?=(?:并且|而且|同时|且|并|不要|不得|保留|确保|保证)))/u)
+    for (const part of parts) {
       const cleaned = clean(part)
-      if (cleaned.length >= 6) clauses.push(cleaned)
+      const minLen = /[\u3400-\u9fff]/u.test(cleaned) ? 4 : 6
+      if (cleaned.length >= minLen) clauses.push(cleaned)
     }
   }
   return clauses.slice(0, MAX_OBJECTIVE_CLAUSES)
@@ -145,18 +147,83 @@ function isFailingText(text) {
   return EVIDENCE_FAIL_RE.test(text) && !/\b0\s+failed\b|fail(?:ed)?\s*[:=]\s*0\b/iu.test(text)
 }
 
+function extractStructuredPathsFromToolEntry(entry) {
+  const out = []
+  const add = (value) => {
+    const str = String(value || '').trim().replaceAll('\\', '/').replace(/^\.\//u, '')
+    if (str) out.push(str)
+  }
+  const tryParse = (raw) => {
+    if (raw && typeof raw === 'object') return raw
+    try { return JSON.parse(String(raw || '')) } catch { return null }
+  }
+  const args = tryParse(entry?.arguments)
+  const res = tryParse(entry?.result)
+  if (args) {
+    add(args.path)
+    add(args.output_path)
+  }
+  if (res) {
+    add(res.path)
+    add(res.output_path)
+    add(res.localPath)
+    for (const item of Array.isArray(res.changedPaths) ? res.changedPaths : []) add(item)
+    for (const change of Array.isArray(res.changes) ? res.changes : []) add(change?.movedTo || change?.path)
+  }
+  if (out.length === 0) {
+    for (const target of extractFileTargets(`${String(entry?.arguments || '')} ${String(entry?.result || '')}`)) {
+      add(target)
+    }
+  }
+  return out
+}
+
+function extractGitDiffChangedPaths(toolEvidence = []) {
+  const paths = []
+  let observed = false
+  for (const entry of toolEvidence) {
+    if (entry?.succeeded !== true) continue
+    const tool = String(entry?.tool || '')
+    const argsStr = String(entry?.arguments || '')
+    const isGitNameOnly = (tool === 'git_diff' || tool === 'git_status')
+      || (['bash_exec', 'run_command'].includes(tool) && /\bgit\s+diff\b.*--name-only\b/iu.test(argsStr))
+    if (!isGitNameOnly) continue
+    observed = true
+    let parsed
+    try { parsed = JSON.parse(String(entry?.result || '')) } catch { parsed = null }
+    if (Array.isArray(parsed?.files)) {
+      for (const f of parsed.files) if (f?.path) paths.push(String(f.path).replaceAll('\\', '/'))
+    }
+    const text = String(parsed?.stdout || parsed?.diff || entry?.result || '')
+    for (const line of text.split(/\r?\n/u)) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith('diff ') || trimmed.startsWith('---') || trimmed.startsWith('+++') || trimmed.startsWith('@@')) continue
+      if (/^[\p{L}\p{N}_./\\-]+\.[A-Za-z0-9]{1,8}$/u.test(trimmed)) {
+        paths.push(trimmed.replaceAll('\\', '/'))
+      }
+    }
+  }
+  return { observed, paths }
+}
+
 function targetMatchedInPaths(target, paths) {
-  const norm = target.toLowerCase()
+  const norm = String(target || '').replaceAll('\\', '/').replace(/^\.\//u, '').toLowerCase()
   const base = norm.split('/').pop() || norm
+  const hasDirectory = norm.includes('/')
   return paths.some((candidate) => {
-    const lower = String(candidate || '').replaceAll('\\', '/').toLowerCase()
-    return lower === norm || lower.endsWith(`/${norm}`) || lower.endsWith(`/${base}`) || lower.includes(base)
+    const lower = String(candidate || '').replaceAll('\\', '/').replace(/^\.\//u, '').toLowerCase()
+    if (!lower) return false
+    if (lower === norm || lower.endsWith(`/${norm}`)) return true
+    if (!hasDirectory && (lower === base || lower.endsWith(`/${base}`))) return true
+    return false
   })
 }
 
 function evaluateSingleRequirementCoverage(req, signals) {
   const {
     deliverablePool,
+    mutatedPaths = [],
+    gitDiffObserved = false,
     toolEvidence,
     latestCheckTool,
     failedHostChecks,
@@ -262,6 +329,26 @@ function evaluateSingleRequirementCoverage(req, signals) {
     })
   }
 
+  if (req.kind === 'preserve' && req.fileTargets.length > 0) {
+    const touched = req.fileTargets.filter((target) => targetMatchedInPaths(target, mutatedPaths))
+    if (touched.length > 0) {
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'contradicted',
+        reason: `Preserved file target(s) were modified: ${touched.join(', ')}.`,
+      })
+    }
+    if (gitDiffObserved || mutatedPaths.length > 0) {
+      return Object.freeze({
+        id: req.id,
+        kind: req.kind,
+        status: 'verified',
+        reason: `Preserved file target(s) remained unmodified (${req.fileTargets.join(', ')}).`,
+      })
+    }
+  }
+
   return Object.freeze({
     id: req.id,
     kind: req.kind,
@@ -299,7 +386,8 @@ export function verifyRequirementEvidenceCoverage(requirements = [], context = {
     .map((file) => clean(typeof file === 'string' ? file : (file?.path || file?.filename || ''), 300)).filter(Boolean)
   const mutationPaths = toolEvidence
     .filter((entry) => entry?.succeeded === true && /^(?:write_file|edit_file|patch_file|apply_patch|multi_edit|create_)/u.test(String(entry?.tool || '')))
-    .map((entry) => `${String(entry?.arguments || '')} ${String(entry?.result || '')}`)
+    .flatMap(extractStructuredPathsFromToolEntry)
+  const gitDiffInfo = extractGitDiffChangedPaths(toolEvidence)
   const checkToolEntries = toolEvidence.filter((entry) => (
     ['run_project_check', 'run_test'].includes(String(entry?.tool || ''))
     || (['bash_exec', 'run_command', 'docker_exec'].includes(String(entry?.tool || ''))
@@ -308,6 +396,8 @@ export function verifyRequirementEvidenceCoverage(requirements = [], context = {
   const isPassStatus = (s) => ['pass', 'passed', 'success', 'succeeded', 'complete', 'completed', 'ok'].includes(String(s || '').toLowerCase())
   const signals = {
     deliverablePool: [...artifactIds, ...verifiedFiles, ...mutationPaths],
+    mutatedPaths: [...verifiedFiles, ...mutationPaths, ...gitDiffInfo.paths],
+    gitDiffObserved: gitDiffInfo.observed,
     toolEvidence,
     latestCheckTool: checkToolEntries.at(-1) || null,
     failedHostChecks: trustedChecks.filter((check) => !isPassStatus(check.status)),

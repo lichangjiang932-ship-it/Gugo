@@ -327,11 +327,13 @@ const PROJECT_SOURCE_EXTENSIONS = new Set([
   '.cs', '.css', '.dart', '.go', '.java', '.js', '.jsx', '.kt', '.kts',
   '.less', '.lua', '.m', '.mm', '.mjs', '.cjs', '.php', '.pl', '.pm',
   '.ps1', '.py', '.pyi', '.r', '.rb', '.rs', '.sass', '.scala', '.scss',
-  '.sh', '.sol', '.sql', '.swift', '.ts', '.tsx', '.vue', '.svelte', '.zig',
+  '.sh', '.sol', '.sql', '.swift', '.toml', '.ts', '.tsx', '.vue', '.svelte',
+  '.yaml', '.yml', '.zig',
 ])
 
 const PROJECT_SOURCE_FILENAMES = new Set([
-  'dockerfile', 'gemfile', 'makefile', 'rakefile',
+  'cargo.toml', 'dockerfile', 'gemfile', 'go.mod', 'jsconfig.json',
+  'makefile', 'package.json', 'pyproject.toml', 'rakefile', 'tsconfig.json',
 ])
 
 function isProjectSourceMutationTarget(target) {

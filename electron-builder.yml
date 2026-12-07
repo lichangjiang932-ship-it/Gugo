@@ -59,6 +59,7 @@ files:
   - desktop/updateSetup.js
   - desktop/petDrag.js
   - desktop/petPreferencesIpc.js
+  - desktop/petWindowLifecycle.js
   - desktop/petBounds.js
   - desktop/preload.cjs
   - desktop/runtime.js

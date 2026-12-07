@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { TRUNCATED_TOOL_RESULT_METADATA_KEY } from '../utils/toolCallHarness.js'
-import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
+import { getProjectDirectory, resolveAuthorizedLocalPath } from './localFileAccessService.js'
 import { listTurnBinaryArtifactCandidates, readTurnBinaryArtifactEvidence } from './turnBinaryArtifactEvidence.js'
 
 export const SOURCE_BEARING_ARTIFACT_TOOLS = new Set([
@@ -68,17 +68,24 @@ function resolveVerifiedLocalPath(rawPath, { userId, resolvePath }) {
     if (!resolvedFullPath || !path.isAbsolute(resolvedFullPath)) return null
     const fullPath = path.normalize(resolvedFullPath)
 
-    // Relative tool paths are workspace-relative by contract. Keep that
-    // boundary even when approval bypass is enabled, otherwise ../outside
-    // or a workspace symlink could silently turn into a trusted receipt.
+    // Relative tool paths must stay inside the authorized root that resolved
+    // them (either WORKSPACE_ROOT or the user-granted project directory).
     if (!path.isAbsolute(raw)) {
-      let root = workspaceRoot()
-      // Match localFileAccessService's canonical representation. On Windows,
-      // mixing realpathSync.native() with realpathSync() can compare the long
-      // temp path against its 8.3 alias (for example RUNNER~1) and reject a
-      // file that is actually inside the authorized workspace.
-      try { root = fs.realpathSync(root) } catch { root = path.resolve(root) }
-      if (!isInsidePath(root, fullPath)) return null
+      const candidateRoots = [
+        resolved?.rootPath,
+        getProjectDirectory({ userId }),
+        workspaceRoot(),
+      ].filter((value) => typeof value === 'string' && value.trim())
+      const insideAnyAllowedRoot = candidateRoots.some((candidateRoot) => {
+        let root = candidateRoot
+        // Match localFileAccessService's canonical representation. On Windows,
+        // mixing realpathSync.native() with realpathSync() can compare the long
+        // temp path against its 8.3 alias (for example RUNNER~1) and reject a
+        // file that is actually inside the authorized root.
+        try { root = fs.realpathSync(root) } catch { root = path.resolve(root) }
+        return isInsidePath(root, fullPath)
+      })
+      if (!insideAnyAllowedRoot) return null
     }
     return fullPath
   } catch {
@@ -144,13 +151,32 @@ function mutationResultPaths(call, result) {
       || call.args?.dry_run === true)) return []
 
   const values = []
-  if (Array.isArray(evidence.changedPaths)) values.push(...evidence.changedPaths)
+  const deletedOrMovedFrom = new Set()
+  if (Array.isArray(evidence.changes)) {
+    for (const change of evidence.changes) {
+      if (!change || typeof change !== 'object') continue
+      if (change.op === 'delete' && typeof change.path === 'string') {
+        deletedOrMovedFrom.add(change.path)
+      } else if (change.op === 'update' && typeof change.movedTo === 'string' && change.movedTo.trim()
+        && typeof change.path === 'string' && change.path !== change.movedTo) {
+        deletedOrMovedFrom.add(change.path)
+      }
+    }
+  }
+  if (Array.isArray(evidence.changedPaths)) {
+    for (const entry of evidence.changedPaths) {
+      if (typeof entry === 'string' && !deletedOrMovedFrom.has(entry)) values.push(entry)
+    }
+  }
   if (!COMMAND_MUTATION_TOOLS.has(call.name)) {
     if (typeof evidence.path === 'string') values.push(evidence.path)
     if (Array.isArray(evidence.changes)) {
       for (const change of evidence.changes) {
         if (call.name === 'apply_patch' && change?.op === 'delete') continue
-        if (typeof change?.path === 'string') values.push(change.path)
+        const targetPath = typeof change?.movedTo === 'string' && change.movedTo.trim()
+          ? change.movedTo
+          : change?.path
+        if (typeof targetPath === 'string') values.push(targetPath)
       }
     }
     if ((call.name === 'write_file' || call.name === 'edit_file') && typeof call.args?.path === 'string') {
@@ -166,7 +192,9 @@ function completeReadEvidence(call, result) {
   const evidence = retainedMetadata || result
   if (retainedMetadata) {
     if (retainedMetadata.contentPresent !== true) return null
-  } else if (typeof result.content !== 'string' || result.truncated === true) {
+  } else if (typeof result.content !== 'string') {
+    return null
+  } else if (result.truncated === true && result.formatValidated !== true && result.extractionStatus !== 'text') {
     return null
   }
   const offset = Number(evidence.offset ?? call.args?.offset ?? 0)
@@ -271,12 +299,20 @@ function extractVerifiedLocalFilesWithReadEvidence(messages, {
   resolvePath = resolveAuthorizedLocalPath,
   statFile = fs.statSync,
   binaryArtifactEvidence = null,
+  hostVerifiedPaths = [],
 } = {}, readEvidenceForCall = completeReadEvidence) {
   const calls = new Map()
   const mutatedAt = new Map()
+  const mutatedFullPaths = new Map()
   const latestMutationCalls = new Map()
   const receipts = new Map()
   let sequence = 0
+
+  const promoteMutatedPath = (key, fullPath) => {
+    if (!key || !fullPath || receipts.has(key)) return
+    const receipt = localFileReceipt(fullPath, { statFile, verifiedAt })
+    if (receipt) receipts.set(key, receipt)
+  }
 
   for (const message of Array.isArray(messages) ? messages : []) {
     sequence += 1
@@ -333,8 +369,26 @@ function extractVerifiedLocalFilesWithReadEvidence(messages, {
         if (!fullPath) continue
         const key = canonicalLocalPath(fullPath)
         mutatedAt.set(key, sequence)
+        mutatedFullPaths.set(key, fullPath)
         latestMutationCalls.set(key, call.id)
         receipts.delete(key)
+      }
+      continue
+    }
+    if ((call.name === 'run_project_check' || call.name === 'run_test')
+      && result.ok === true && result.passed !== false && result.verificationVerdict !== 'failed') {
+      for (const [key, mutatedSeq] of mutatedAt) {
+        if (mutatedSeq < sequence) promoteMutatedPath(key, mutatedFullPaths.get(key))
+      }
+      continue
+    }
+    if (call.name === 'git_diff' && result.ok === true && typeof result.diff === 'string' && result.diff.trim()) {
+      const diffText = result.diff.replaceAll('\\', '/').toLowerCase()
+      for (const [key, mutatedSeq] of mutatedAt) {
+        if (mutatedSeq >= sequence) continue
+        const fullPath = mutatedFullPaths.get(key)
+        const base = fullPath ? path.basename(fullPath).toLowerCase() : ''
+        if (base && diffText.includes(base)) promoteMutatedPath(key, fullPath)
       }
       continue
     }
@@ -364,6 +418,14 @@ function extractVerifiedLocalFilesWithReadEvidence(messages, {
       verifiedAt, relatedArtifactIds: binary.relatedArtifactIds,
     })
     if (receipt) receipts.set(key, receipt)
+  }
+  if (Array.isArray(hostVerifiedPaths) && hostVerifiedPaths.length > 0) {
+    for (const rawPath of hostVerifiedPaths) {
+      const fullPath = resolveVerifiedLocalPath(rawPath, { userId, resolvePath })
+      if (!fullPath) continue
+      const key = canonicalLocalPath(fullPath)
+      if (mutatedFullPaths.has(key)) promoteMutatedPath(key, fullPath)
+    }
   }
   return normalizedVerifiedLocalFiles([...receipts.values()].slice(-MAX_VERIFIED_LOCAL_FILES))
 }

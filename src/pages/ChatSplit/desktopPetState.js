@@ -62,8 +62,22 @@ function latestAssistant(messages = []) {
   return [...list].reverse().find((message) => message?.role === 'assistant') || null
 }
 
-export function deriveDesktopPetStatus({ isGenerating = false, messages = [], tasks = [], toolApproval } = {}) {
-  const taskList = Array.isArray(tasks) ? tasks : []
+const RECENT_COMPLETION_WINDOW_MS = 120_000
+
+export function deriveDesktopPetStatus({
+  isGenerating = false,
+  messages = [],
+  tasks = [],
+  activeSessionId = null,
+  toolApproval = null,
+  directoryApproval = null,
+  permRequest = null,
+  now = Date.now(),
+} = {}) {
+  const rawTasks = Array.isArray(tasks) ? tasks : []
+  const taskList = activeSessionId
+    ? rawTasks.filter((item) => !item?.sessionId || item.sessionId === activeSessionId)
+    : rawTasks
   const task = taskList.at?.(-1) || taskList[taskList.length - 1] || null
   const assistant = latestAssistant(messages)
   const calls = Array.isArray(assistant?.meta?.toolCalls) ? assistant.meta.toolCalls : []
@@ -71,19 +85,35 @@ export function deriveDesktopPetStatus({ isGenerating = false, messages = [], ta
   const failedCall = [...calls].reverse().find((call) => call?.status === TOOL_CALL_STATUS.ERROR)
   const activelyWorking = isGenerating || task?.status === TASK_STATUS.RUNNING
 
+  if (toolApproval?.open || directoryApproval?.open || Boolean(permRequest)) {
+    return {
+      kind: 'approval',
+      tool: toolApproval?.request?.name || toolApproval?.request?.toolName || permRequest?.toolName || '',
+    }
+  }
+  if (!activelyWorking && (
+    assistant?.meta?.paused === true
+    || assistant?.meta?.serverClarification?.reason_code === 'user_paused'
+  )) {
+    return { kind: 'paused' }
+  }
   if (task?.status === TASK_STATUS.FAILED || assistant?.meta?.failed || (!activelyWorking && failedCall)) {
     return { kind: 'failed' }
   }
-  if (task?.status === TASK_STATUS.CANCELLED) return { kind: 'idle' }
-  if (activelyWorking && (toolApproval?.open || activeCall)) {
+  if (task?.status === TASK_STATUS.CANCELLED || assistant?.meta?.cancelled === true) return { kind: 'idle' }
+  if (activelyWorking && activeCall) {
     return {
       kind: 'tool',
-      tool: toolApproval?.request?.name || toolApproval?.request?.toolName || activeCall?.name || '',
+      tool: activeCall?.name || '',
     }
   }
   if (activelyWorking) return { kind: 'thinking' }
-  if (task?.status === TASK_STATUS.COMPLETED || (assistant && assistant.meta?.streaming === false)) {
-    return { kind: 'completed' }
+  if (task?.status === TASK_STATUS.COMPLETED) return { kind: 'completed' }
+  if (assistant && assistant.meta?.streaming === false && !assistant.meta?.incomplete) {
+    const completedAt = Number(assistant.meta?.completedAt ?? assistant.ts)
+    if (!Number.isFinite(completedAt) || Math.abs(now - completedAt) <= RECENT_COMPLETION_WINDOW_MS) {
+      return { kind: 'completed' }
+    }
   }
   return { kind: 'idle' }
 }

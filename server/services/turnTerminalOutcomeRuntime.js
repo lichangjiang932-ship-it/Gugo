@@ -7,6 +7,7 @@ import {
   isExplicitTurnCancellation,
   isManualRecoveryBlock,
   isRecord,
+  isTurnPauseRequest,
   lostTurnLease,
 } from './turnEnginePolicy.js'
 import {
@@ -295,7 +296,9 @@ async function settleCompletedResult(runtime, context) {
   const artifactIds = normalizeArtifactIds(result?.artifactIds ?? state.checkpointArtifactIds)
   const deliveryArtifactIds = optionalDeliveryArtifactIds(result, state.checkpointDeliveryArtifactIds)
   const completedAt = runtime.ports.now()
-  const verifiedLocalFiles = evidence.verifiedLocalFilesAt(completedAt)
+  const verifiedLocalFiles = evidence.verifiedLocalFilesAt(completedAt, {
+    hostVerifiedPaths: Array.isArray(result?.hostVerifiedLocalPaths) ? result.hostVerifiedLocalPaths : [],
+  })
   const retainedLocalFiles = evidence.retainedLocalFilesAt(completedAt, verifiedLocalFiles)
   const referencedLocalFiles = typeof evidence.referencedLocalFilesAt === 'function'
     ? evidence.referencedLocalFilesAt({ assistantText: text, verifiedLocalFiles, retainedLocalFiles })
@@ -372,9 +375,34 @@ async function settleCompletedResult(runtime, context) {
   }
 }
 
+function buildUserPausedResult(state, fallbackResult = null) {
+  const clarification = isRecord(fallbackResult?.clarification)
+    ? fallbackResult.clarification
+    : { reason_code: 'user_paused' }
+  return {
+    text: publicIncompleteText(state.streamedAssistantText, '') || String(fallbackResult?.text || ''),
+    paused: true,
+    clarification,
+    artifactIds: normalizeArtifactIds(fallbackResult?.artifactIds ?? state.checkpointArtifactIds),
+    ...deliveryArtifactFields(
+      optionalDeliveryArtifactIds(fallbackResult, normalizeArtifactIds(state.checkpointDeliveryArtifactIds)),
+    ),
+    iterations: Math.max(1, Number(fallbackResult?.iterations) || state.checkpointIterations || 1),
+    recovery: fallbackResult?.recovery || state.checkpointRecovery,
+  }
+}
+
 async function settleResult(runtime, context) {
   if (context.signal.aborted) {
     if (lostTurnLease(context.signal)) throw context.signal.reason
+    if (isTurnPauseRequest(context.signal)) {
+      return settlePausedResult(runtime, {
+        ...context,
+        result: context.result?.paused
+          ? context.result
+          : buildUserPausedResult(context.state, context.result),
+      })
+    }
     return settleCancelledResult(runtime, context)
   }
   context.result = normalizedIncompleteResult(context.result)
@@ -389,6 +417,9 @@ async function settleError(runtime, context) {
   // A fenced owner cannot write a terminal event, but local callers still need
   // the execution failure. Preserve its identity and any checkpoint cause chain.
   if (lostTurnLease(signal, error)) throw lostTurnLease(null, error) ? error : signal.reason
+  if (isTurnPauseRequest(signal, error)) {
+    return settlePausedResult(runtime, { ...context, result: buildUserPausedResult(state) })
+  }
   // Cancelling the user's task does not settle the upstream model request.
   // Only an explicit abort of this host's controller may change the terminal
   // presentation; the UNKNOWN error and in-flight checkpoint remain intact.

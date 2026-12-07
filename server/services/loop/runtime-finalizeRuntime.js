@@ -196,6 +196,8 @@ export async function finalizeRuntime(s) {
     text: s.finalText,
     artifactIds: s.artifactIds,
     ...s.deliverySelectionFields(),
+    ...(s.hostVerifiedLocalPaths?.size > 0 ? { hostVerifiedLocalPaths: [...s.hostVerifiedLocalPaths] } : {}),
+    ...(Array.isArray(s.finalAnswerToolEvidence) && s.finalAnswerToolEvidence.length > 0 ? { toolEvidence: s.finalAnswerToolEvidence } : {}),
     iterations: Math.min(s.iter + 1, s.maxIters),
     recovery: s.recovery,
   })

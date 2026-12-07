@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -98,6 +99,30 @@ function createDocumentSynchronizer(documents, getRpc) {
   return { synchronize, drain: () => syncTail.catch(() => {}) }
 }
 
+function resolveWindowsCmdShim(command, args, platform) {
+  if (platform !== 'win32' || !/\.(?:cmd|bat)$/iu.test(String(command || ''))) {
+    return { command, args, verbatim: false }
+  }
+  try {
+    const shimDir = path.dirname(command)
+    const text = fs.readFileSync(command, 'utf8')
+    const match = text.match(/["']%(?:dp0|~dp0)%\\([^"'\r\n]+\.(?:[cm]?js))["']/iu)
+    if (match?.[1]) {
+      const targetScript = path.resolve(shimDir, match[1])
+      if (fs.existsSync(targetScript)) {
+        return { command: process.execPath, args: [targetScript, ...args], verbatim: false }
+      }
+    }
+  } catch { /* fall back to cmd.exe wrapper below */ }
+  const quoteArg = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`
+  const cmdLine = [command, ...args].map(quoteArg).join(' ')
+  return {
+    command: process.env.COMSPEC || 'cmd.exe',
+    args: ['/d', '/s', '/c', `"${cmdLine}"`],
+    verbatim: true,
+  }
+}
+
 function createWorkspaceSession({
   config,
   rootReal,
@@ -123,12 +148,14 @@ function createWorkspaceSession({
 
   const startPromise = (async () => {
     try {
-      child = spawnImpl(config.command, config.args, {
+      const launch = resolveWindowsCmdShim(config.command, config.args, platform)
+      child = spawnImpl(launch.command, launch.args, {
         cwd: config.cwd || rootReal,
         env: childEnv,
         stdio: ['pipe', 'pipe', 'pipe'],
         shell: false,
         windowsHide: true,
+        ...(launch.verbatim ? { windowsVerbatimArguments: true } : {}),
         detached: platform !== 'win32',
       })
       child.stdin?.on?.('error', rememberStartupStreamFailure)

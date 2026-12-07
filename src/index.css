@@ -2662,7 +2662,7 @@ html[data-animations="false"] .chat-run-timeline .chat-tool-step[data-status="ru
    transparent window — where a `filter` repaints the whole layer and makes the
    sprite flicker. Anything appended after it lands inside that slice. */
 button:not(:disabled):active,
-[role='button']:not([aria-disabled='true']):active {
+[role='button']:not([aria-disabled='true']):not(.pet-window-root):active {
   filter: brightness(0.94);
 }
 
@@ -2697,6 +2697,7 @@ html:has(.pet-window-root) #root {
 }
 
 .pet-window-root {
+  position: relative;
   width: 100%;
   height: 100%;
   display: grid;
@@ -2735,17 +2736,44 @@ html:has(.pet-window-root) #root {
   animation: pet-window-interact 550ms ease-in-out 2;
 }
 
-.pet-window-root[data-status="thinking"]:not([data-reacting="true"]) .pet-window-sprite {
+.pet-window-root[data-status="thinking"]:not([data-reacting="true"]) .pet-window-sprite,
+.pet-window-root[data-status="thinking"]:not([data-reacting="true"]) .pet-window-custom {
   animation: desktop-pet-thinking-bob 1.15s ease-in-out infinite;
 }
 
-.pet-window-root[data-status="completed"]:not([data-reacting="true"]) .pet-window-sprite {
+.pet-window-root[data-status="tool"]:not([data-reacting="true"]) .pet-window-custom,
+.pet-window-root[data-status="approval"]:not([data-reacting="true"]) .pet-window-custom {
+  animation: desktop-pet-thinking-bob 1.5s ease-in-out infinite;
+}
+
+.pet-window-root[data-status="completed"]:not([data-reacting="true"]) .pet-window-sprite,
+.pet-window-root[data-status="completed"]:not([data-reacting="true"]) .pet-window-custom {
   animation: desktop-pet-celebrate-hop 2.2s ease-in-out infinite;
 }
 
-.pet-window-root[data-status="failed"]:not([data-reacting="true"]) .pet-window-sprite {
+.pet-window-root[data-status="failed"]:not([data-reacting="true"]) .pet-window-sprite,
+.pet-window-root[data-status="failed"]:not([data-reacting="true"]) .pet-window-custom {
   animation: desktop-pet-failed-shake 2.8s ease-in-out infinite;
 }
+
+.pet-window-status-dot {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  border: 2px solid rgb(var(--color-paper-rgb));
+  background: rgb(var(--color-ink-fade-rgb));
+  pointer-events: none;
+}
+
+.pet-window-status-dot[data-status="thinking"] { background: rgb(var(--color-cyan-rgb)); }
+.pet-window-status-dot[data-status="tool"],
+.pet-window-status-dot[data-status="approval"] { background: rgb(var(--color-warning-rgb)); }
+.pet-window-status-dot[data-status="completed"] { background: rgb(var(--color-success-rgb)); }
+.pet-window-status-dot[data-status="failed"] { background: rgb(var(--color-danger-rgb)); }
+.pet-window-status-dot[data-status="paused"] { background: rgb(var(--color-ink-fade-rgb)); }
 
 @keyframes pet-window-interact {
   0%, 100% { transform: translateY(0) scale(1); }

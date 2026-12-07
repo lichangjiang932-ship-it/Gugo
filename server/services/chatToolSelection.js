@@ -239,12 +239,10 @@ export function resolveRequiredChatToolNames({
   userPrompt = '',
   previousUserPrompt = '',
   intentMode = 'auto',
-  executionRequired = false,
   specs = [],
 } = {}) {
   if (isToolFreeResponseRequest(userPrompt)) return null
   const source = localMutationIntentSource({ userPrompt, previousUserPrompt, intentMode })
-  if (executionRequired && !LOCAL_FILE_TARGET_REFERENCE.test(source)) return null
   if (!source || REMOTE_MUTATION_INTENT.test(source)) return null
   if (WEB_LOOKUP_INTENT.test(source)
     && !LOCAL_CONTEXT_REFERENCE.test(source)
@@ -487,6 +485,7 @@ function compactSelectedToolNames({
 // is routinely "iterate on this workspace file", which needs the filesystem
 // tools, so the optimization is not applied to it.
 const SELF_WRITING_ARTIFACT_KINDS = new Set(['presentation', 'document', 'spreadsheet', 'pdf'])
+const ARTIFACT_ONLY_CODE_EXCLUSION = /(?:修复|重构|调试|排查|实现|开发|搭建|迁移|升级|补充完善|完善|优化)[^\r\n。！？!?；;]{0,14}(?:代码|组件|接口|函数|模块|项目|工程|仓库|前端|后端|页面|路由|逻辑|算法|bug)|(?:项目|开发|接口|架构|技术|设计|api)\s*文档|(?:表格|数据表格|列表)\s*(?:组件|页面|交互|排序|筛选|分页)|\b(?:refactor|debug|component|bugfix|fix\s+(?:the\s+)?(?:bug|issue|error|code|table|doc)|readme|markdown|docs?\s+in\s+repo)\b/iu
 
 export function isArtifactOnlyRequest(text) {
   if (!text) return false
@@ -496,7 +495,7 @@ export function isArtifactOnlyRequest(text) {
   // `hasMutationExecutionIntent` is deliberately not used here: it answers "does
   // this request want the agent to do work", which is true for every artifact
   // request. The mixed signal has to be narrower.
-  if (CODE_EXECUTION_INTENT.test(text)) return false
+  if (CODE_EXECUTION_INTENT.test(text) || ARTIFACT_ONLY_CODE_EXCLUSION.test(text)) return false
   // Naming a concrete file means the request points at something that already
   // exists — "E:\x\gallery.html … 现在还有几个需求" is a change order even when it
   // never says 修改. Editing that file needs the writer, so the tier stays.

@@ -2,18 +2,27 @@ import { useCallback } from 'react'
 import { recordChatFeedback } from '../../lib/evolutionClient.js'
 import { createJob } from '../../lib/jobClient.js'
 import { compressSession } from '../../lib/compactionClient.js'
+import { getSlashActionCopy } from '../../lib/slashCoreCommands.js'
+
+const BLOCKED_WHILE_GENERATING = new Set(['init', 'compact', 'continue', 'new', 'clear', 'goals'])
 
 export default function useSlashCommandExecution({
   changeApprovalMode,
   dispatch,
+  isGenerating = false,
+  lang = 'en',
   modelConfigRevision,
   modelName,
+  modelOptions = [],
   modelProviderId,
   modelReadiness,
   navigate,
   onModelUnavailable,
+  onOpenModelPicker,
+  onSelectModel,
   setDesktopPetVisible,
   setInput,
+  setShowContextUsage,
   setSlashInlinePanel,
   setWorkbenchMessage,
   slashRegistry,
@@ -22,6 +31,11 @@ export default function useSlashCommandExecution({
 }) {
   return useCallback(async (entry, args = '') => {
     if (!entry) return false
+    const copy = getSlashActionCopy(lang)
+    if (isGenerating && entry.kind !== 'skill' && BLOCKED_WHILE_GENERATING.has(entry.name)) {
+      setWorkbenchMessage(copy.notices.blockedWhileRunning.replace('{name}', entry.name))
+      return false
+    }
     if (entry.requiresModel && modelReadiness?.canSend === false) {
       onModelUnavailable?.(modelReadiness)
       return false
@@ -33,10 +47,28 @@ export default function useSlashCommandExecution({
       return true
     }
     try {
+      const previousSessionId = stateRef.current.activeSessionId
       setSlashInlinePanel(null)
+      setInput('')
+      if (previousSessionId) {
+        dispatch({ type: 'SET_SESSION_DRAFT', payload: { sessionId: previousSessionId, text: '' } })
+      }
       const result = await entry.handler(args, {
         dispatch,
         getState: () => stateRef.current,
+        listCommands: () => slashRegistry.listCommands(),
+        modelOptions,
+        selectModel: onSelectModel,
+        openModelPicker: onOpenModelPicker,
+        setContextUsageVisible: (visible) => setShowContextUsage?.(Boolean(visible)),
+        toggleContextUsage: () => {
+          let nextValue = true
+          setShowContextUsage?.((current) => {
+            nextValue = !current
+            return nextValue
+          })
+          return nextValue
+        },
         triggerSendFlow,
         navigate,
         openStatus: () => setSlashInlinePanel('status'),
@@ -54,6 +86,7 @@ export default function useSlashCommandExecution({
           modelName,
           providerId: modelProviderId,
         }),
+        setPetVisible: (visible) => setDesktopPetVisible(Boolean(visible)),
         togglePet: () => setDesktopPetVisible((visible) => !visible),
         setApprovalMode: changeApprovalMode,
         recordFeedback: (value) => recordChatFeedback(value, stateRef.current.activeSessionId),
@@ -62,22 +95,23 @@ export default function useSlashCommandExecution({
         const nextInput = String(result.input || '')
         setInput(nextInput)
         if (stateRef.current.activeSessionId) dispatch({ type: 'SET_SESSION_DRAFT', payload: { sessionId: stateRef.current.activeSessionId, text: nextInput } })
+        if (typeof result.notice === 'string' && result.notice) setWorkbenchMessage(result.notice)
         return true
       }
       if (entry.source === 'plugin') {
         setInput(result || `# ${entry.meta?.displayName || entry.name}\n`)
         return true
       }
-      setInput('')
-      if (stateRef.current.activeSessionId) dispatch({ type: 'SET_SESSION_DRAFT', payload: { sessionId: stateRef.current.activeSessionId, text: '' } })
       if (typeof result === 'string' && result) setWorkbenchMessage(result)
       return true
     } catch (error) {
-      setWorkbenchMessage(error?.message || 'Slash command failed.')
+      setWorkbenchMessage(error?.message || copy.notices.commandFailed)
       return true
     }
   }, [
-    changeApprovalMode, dispatch, modelConfigRevision, modelName, modelProviderId, modelReadiness, navigate, onModelUnavailable, setDesktopPetVisible, setInput, setSlashInlinePanel, setWorkbenchMessage,
+    changeApprovalMode, dispatch, isGenerating, lang, modelConfigRevision, modelName, modelOptions,
+    modelProviderId, modelReadiness, navigate, onModelUnavailable, onOpenModelPicker, onSelectModel,
+    setDesktopPetVisible, setInput, setShowContextUsage, setSlashInlinePanel, setWorkbenchMessage,
     slashRegistry, stateRef, triggerSendFlow,
   ])
 }

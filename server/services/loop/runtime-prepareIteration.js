@@ -39,7 +39,11 @@ export async function prepareIteration(s) {
             paused: true,
             clarification,
             recovery: s.recovery,
-          }, { steeringLeaseId: i.steeringLeaseId, finalMetadata: { paused: true, clarification } })
+          }, {
+            steeringLeaseId: i.steeringLeaseId,
+            finalMetadata: { paused: true, clarification },
+            appendTextToConversation: false,
+          })
           if (terminal) return { kind: 'return', value: terminal }
           // Steering that arrived after the claim above: claim it on the next
           // pass, but a pause never extends the turn without bound.

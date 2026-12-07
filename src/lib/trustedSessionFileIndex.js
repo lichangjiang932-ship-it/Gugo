@@ -242,6 +242,8 @@ export function extractTrustedMessageReceipts(msg, { messageIndex = 0, scopeKey 
     ? buildVerifiedLocalFileReferences({
         toolCalls: msg.meta?.toolCalls,
         verifiedLocalFiles: msg.meta?.verifiedLocalFiles,
+        serverArtifacts: canPresentManaged ? msg.meta?.serverArtifacts : [],
+        deliveryArtifactIds: canPresentManaged ? msg.meta?.serverDeliveryArtifactIds : null,
         messageId: msg.id,
         turnId: msg.meta?.serverTurnId,
       })

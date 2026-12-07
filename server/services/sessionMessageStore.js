@@ -265,6 +265,28 @@ export function getSessionSnapshot({ userId, sessionId, limit = 2000, offset = 0
           : artifacts
         return matched.length ? { ...message, artifacts: matched } : message
       })
+    const activeLease = db.prepare(`
+      SELECT turn_id
+      FROM turn_execution_leases
+      WHERE user_id = ? AND session_id = ? AND expires_at > ?
+      ORDER BY acquired_at DESC
+      LIMIT 1
+    `).get(userId, sessionId, Date.now())
+    let activeTurnId = null
+    if (activeLease?.turn_id) {
+      const candidateTurnId = String(activeLease.turn_id).trim()
+      const latestEvent = candidateTurnId ? db.prepare(`
+        SELECT type
+        FROM turn_events
+        WHERE user_id = ? AND session_id = ? AND turn_id = ?
+        ORDER BY sequence DESC
+        LIMIT 1
+      `).get(userId, sessionId, candidateTurnId) : null
+      const latestType = String(latestEvent?.type || '')
+      if (candidateTurnId && !['turn.completed', 'turn.cancelled', 'turn.failed', 'turn.paused', 'turn.blocked'].includes(latestType)) {
+        activeTurnId = candidateTurnId
+      }
+    }
     const durableNextOffset = safeOffset + storedMessages.length
     const snapshotTotalMessages = totalMessages + missingEvidenceMessages
     const complete = durableNextOffset >= totalMessages
@@ -273,6 +295,7 @@ export function getSessionSnapshot({ userId, sessionId, limit = 2000, offset = 0
       messages,
       revision: session.revision,
       turnEventRevision,
+      ...(activeTurnId ? { activeTurnId } : {}),
       totalMessages: snapshotTotalMessages,
       durableMessageCount: storedMessages.length,
       durableTotalMessages: totalMessages,

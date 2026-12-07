@@ -514,6 +514,7 @@ test('desktop child is bound to the Electron parent by a Node IPC channel', () =
 
 test('desktop pet uses an independent transparent always-on-top window', () => {
   const main = read('desktop/main.js')
+  const petLifecycle = read('desktop/petWindowLifecycle.js')
   const preload = read('desktop/preload.cjs')
   assert.match(main, /function createPetWindow/)
   assert.match(main, /transparent:\s*true/)
@@ -532,10 +533,10 @@ test('desktop pet uses an independent transparent always-on-top window', () => {
   assert.match(preload, /onPetDragCancel/)
   assert.match(main, /Menu\.buildFromTemplate/)
   assert.match(main, /desktop:show-pet-menu/)
-  assert.match(main, /normalizeProductLanguage\(locale, 'en'\)/)
-  assert.doesNotMatch(main, /ペットを閉じる|펫 닫기/)
+  assert.match(petLifecycle, /normalizeProductLanguage\(locale, 'en'\)/)
+  assert.doesNotMatch(`${main}\n${petLifecycle}`, /ペットを閉じる|펫 닫기/)
   assert.match(main, /mainWindow\?\.webContents\.send\('desktop:pet-visibility', false\)/)
-  const hidePet = main.slice(main.indexOf('function hideDesktopPet()'), main.indexOf('function desktopPetCloseLabel'))
+  const hidePet = main.slice(main.indexOf('function hideDesktopPet()'), main.indexOf('function showMainWindowFromPet'))
   assert.doesNotMatch(hidePet, /app\.quit|mainWindow\?\.close|mainWindow\.close/)
   const visibility = main.slice(main.indexOf('function applyPetVisibility'), main.indexOf('function assertTrustedIpc'))
   assert.match(visibility, /window\.destroy\(\)/, 'hiding must destroy a renderer that may still own pointer capture')
@@ -568,6 +569,7 @@ test('desktop pet window hugs the visible sprite and scales with custom pets', (
 
 test('desktop pet animation updates one sprite layer without full React repaint flicker', () => {
   const main = read('desktop/main.js')
+  const petLifecycle = read('desktop/petWindowLifecycle.js')
   const preload = read('desktop/preload.cjs')
   const renderer = read('src/pages/ChatSplit/DesktopPetWindow.jsx')
   const css = read('src/index.css')
@@ -576,7 +578,7 @@ test('desktop pet animation updates one sprite layer without full React repaint 
   assert.match(main, /desktop:resize-pet-window/)
   assert.match(main, /desktop:pet-drag/)
   assert.match(main, /window\.setBounds\(move\.bounds, false\)/)
-  assert.match(main, /DEFAULT_DESKTOP_PET_LAYOUT\.windowWidth/)
+  assert.match(petLifecycle, /DEFAULT_DESKTOP_PET_LAYOUT\.windowWidth/)
   assert.match(main, /petState\.status\.kind === kind && petState\.status\.tool === tool/)
   assert.match(preload, /desktop:resize-pet-window/)
   assert.match(renderer, /spriteRef\.current/)

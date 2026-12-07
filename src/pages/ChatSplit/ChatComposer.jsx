@@ -308,6 +308,10 @@ export default function ChatComposer({
                     e.preventDefault()
                     if (action.selectedIndex !== undefined) setSlashSelectedIndex(action.selectedIndex)
                     if (action.dismiss) setSlashMenuDismissed(true)
+                    if (action.completeIndex !== undefined) {
+                      const entry = slashCommands[action.completeIndex]
+                      if (entry?.name) setInput(`/${entry.name} `)
+                    }
                     if (action.selectIndex !== undefined) onSlashCommandSelect?.(slashCommands[action.selectIndex])
                     return
                   }
@@ -336,6 +340,11 @@ export default function ChatComposer({
               }}
               placeholder={t(isGenerating ? 'chatComposer.placeholderRunning' : 'chatComposer.placeholder')}
               aria-label={t('chatComposer.placeholder')}
+              role="combobox"
+              aria-expanded={slashMenuOpen}
+              aria-autocomplete="list"
+              aria-controls={slashMenuOpen ? 'slash-command-menu' : undefined}
+              aria-activedescendant={slashMenuOpen && slashCommands.length > 0 ? `slash-option-${safeSlashIndex}` : undefined}
               className="chat-composer-input w-full min-w-0 flex-1 cursor-text resize-none overflow-y-auto bg-transparent text-sm leading-6 text-ink outline-none placeholder:text-ink-soft max-h-48"
               rows={1}
             />

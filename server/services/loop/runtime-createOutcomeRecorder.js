@@ -14,7 +14,6 @@ import { extractPatchDeletionTargets } from './heuristics/deletionTargets.js'
 import { buildToolResultMessageBundle, isSubstantiveToolCall, normalizeToolResult } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
-import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
 import { MAX_DYNAMIC_SKILLS_PER_TURN, prepareRuntimeSkillActivation } from '../runtimeSkillActivation.js'
 import { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES, PROJECT_SCOPE_TARGET, SCHEDULED_WAIT_INTENT, VERIFICATION_TOOLS, clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets, hasCommandExecutionTool, installAttemptSignature, isExplorationOnlyCall, isLocalMutationCall, isProductiveExecutionOutcome, isSuccessfulToolResult, isVerificationCall, looksLikeDeletionCommand, normalizeMutationTarget, persistLocalToolArtifactsAsync, progressChangesFor, shouldRequirePdfLayoutVerification, staticDeletionTargets, targetsMatch, toolNameFromSpec, isCommandExecutionTool, DYNAMIC_MUTATION_TOOL_NAMES, PATCH_WRITE_TOOL_NAMES, extractMutationTargets } from '../toolLoopHeuristics.js'
 import { appendFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
@@ -96,6 +95,19 @@ function activateRequestedSkill(s, outcome, executedCall) {
   })
 }
 
+const WRITE_FILE_STANDALONE_DELIVERABLE_EXTS = new Set([
+  '.html', '.htm', '.docx', '.pptx', '.xlsx', '.pdf',
+  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg',
+  '.csv', '.md', '.txt', '.xml', '.zip',
+])
+
+function writeFileEligibleForLocalArtifactPublication(s, executedCall, outcome) {
+  if (executedCall?.name !== 'write_file' || s.requiresPersistedArtifact) return true
+  const rawPath = String(outcome.result?.path || executedCall?.args?.path || '').trim()
+  const ext = rawPath ? rawPath.slice(rawPath.lastIndexOf('.')).toLowerCase() : ''
+  return WRITE_FILE_STANDALONE_DELIVERABLE_EXTS.has(ext)
+}
+
 async function publishLocalArtifacts(s, outcome, executedCall, succeeded) {
 
   const declaredOutput = isCommandExecutionTool(executedCall?.name)
@@ -105,6 +117,7 @@ async function publishLocalArtifacts(s, outcome, executedCall, succeeded) {
     ))
   if (!succeeded || outcome.artifactId || (!s.localArtifactPublicationAllowed
     && !(s.requiresPersistedArtifact && declaredOutput))) return
+  if (!writeFileEligibleForLocalArtifactPublication(s, executedCall, outcome)) return
   const localArtifacts = await persistLocalToolArtifactsAsync({
     call: executedCall,
     result: outcome.result,
@@ -458,9 +471,9 @@ function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
   const refreshed = [...byName.values()].filter(Boolean)
   if (refreshed.length <= s.activeToolSpecs.length) return
   s.activeToolSpecs = refreshed
-  s.convo = replaceRuntimeCapabilityBlock(s.convo, {
-    toolSpecs: s.activeToolSpecs, approvalMode: s.approvalMode, ...s.outputDirectoryContext,
-  })
+  // Append the refreshed capability notice at the tail (deferredPostBatchMessages)
+  // rather than rewriting the leading system message mid-turn so the established
+  // KV-cache prefix stays intact.
   s.availableVerificationToolNames = s.activeToolSpecs.map(toolNameFromSpec)
     .filter((name) => VERIFICATION_TOOLS.has(name) || isCommandExecutionTool(name))
   s.requiresPdfLayoutVerification = s.mutationExecutionRequested

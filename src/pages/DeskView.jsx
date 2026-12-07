@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Plus, Trash2, Pin, PinOff, NotebookPen } from 'lucide-react'
 import { Spinner as Loader2 } from '../components/ui/LoadingState.jsx'
 import AppLayout from '../components/AppLayout.jsx'
+import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { useT } from '../i18n/I18nProvider.jsx'
 import {
   listDeskNotesApi,
@@ -26,6 +27,8 @@ export default function DeskView() {
   const [activeId, setActiveId] = useState(null)
   const [draft, setDraft] = useState({ title: '', body: '', pinned: false })
   const [saving, setSaving] = useState(false)
+  const [pendingDeleteId, setPendingDeleteId] = useState(null)
+  const [deleting, setDeleting] = useState(false)
   const saveTimer = useRef(null)
 
   const reload = useCallback(async () => {
@@ -102,14 +105,24 @@ export default function DeskView() {
     }
   }
 
-  const onDelete = async (id) => {
-    if (!window.confirm(t('desk.confirmDelete') || '删除该便笺?')) return
+  const onDelete = (id) => {
+    if (!id) return
+    setPendingDeleteId(id)
+  }
+
+  const confirmDelete = async () => {
+    const id = pendingDeleteId
+    if (!id) return
+    setDeleting(true)
     try {
       await deleteDeskNoteApi(id)
       if (activeId === id) setActiveId(null)
+      setPendingDeleteId(null)
       await reload()
     } catch (e) {
       setErr(e.message || String(e))
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -225,6 +238,14 @@ export default function DeskView() {
             )}
           </div>
         </div>
+        <ConfirmDialog
+          open={!!pendingDeleteId}
+          title={t('desk.confirmDelete')}
+          confirmLabel={t('common.delete')}
+          busy={deleting}
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDeleteId(null)}
+        />
     </AppLayout>
   )
 }

@@ -411,7 +411,10 @@ function resolveLocalShellInvocation({
   return {
     shellPath: isWin ? (env.COMSPEC || 'cmd.exe') : '/bin/sh',
     shellArgs: isWin
-      ? ['/d', '/s', '/c', command]
+      // Wrap in one outer quote pair so `cmd /d /s /c` strips only our wrapper
+      // and preserves quoted paths containing spaces or parentheses, while
+      // switching the console output code page to UTF-8 (65001) to avoid CP936 mojibake.
+      ? ['/d', '/s', '/c', `"chcp 65001 >nul 2>nul & ${command}"`]
       : buildPosixRlimitShellArgs(command, posixRlimits),
     windowsJobLimits,
     osContainment,
@@ -484,6 +487,7 @@ export async function bashExecTool({
       : []
     assertShellCommandPathsAuthorized(command, {
       userId,
+      cwd: path.resolve(effectiveCwd),
       expectedTargets: [...expectedTargets, ...inferredTargets],
     })
     // In reuse mode this callback runs when the queued command is admitted,
@@ -503,6 +507,13 @@ export async function bashExecTool({
     rootPath: resolvedCwd.rootPath || cwd,
     isWin,
   })
+  const posixContainmentEnforced = !isWin
+    && (invocation.osContainment?.kind === 'seatbelt' || invocation.osContainment?.kind === 'bwrap')
+  if (sessionMode === 'reuse' && posixContainmentEnforced && resolveShellSandboxMode() === 'os') {
+    const error = badReq('OS-sandboxed persistent Shell reuse is not supported on this platform.', 400)
+    error.code = 'SHELL_SANDBOX_SESSION_REUSE_UNSUPPORTED'
+    throw error
+  }
   const startedAt = Date.now()
   const outputLogPath = sensitiveEnvValues.length > 0 ? null : createShellOutputLogPath()
   let rawResult
@@ -515,6 +526,7 @@ export async function bashExecTool({
       env: buildCodeExecutionEnv(sanitizeChildEnv()),
       timeout,
       maxBuffer: SHELL_MAX_OUTPUT,
+      ...(isWin && invocation.windowsJobLimits ? { jobLimits: invocation.windowsJobLimits } : {}),
       signal,
       fullOutputPath: outputLogPath,
       onOutput,
@@ -563,8 +575,14 @@ export async function bashExecTool({
     inferredTargets,
     timeout,
     userId,
-    isolation: invocation.effectiveIsolation,
-    workspaceAccess: invocation.workspaceAccess || sandbox?.workspaceAccess || null,
-    osContainment: sessionMode === 'reuse' ? null : invocation.osContainment,
+    isolation: sessionMode === 'reuse'
+      ? (isWin && invocation.windowsJobLimits ? 'os' : null)
+      : invocation.effectiveIsolation,
+    workspaceAccess: sessionMode === 'reuse'
+      ? null
+      : (invocation.workspaceAccess || sandbox?.workspaceAccess || null),
+    osContainment: sessionMode === 'reuse'
+      ? (isWin ? invocation.windowsJobLimits : null)
+      : invocation.osContainment,
   })
 }

@@ -2,7 +2,7 @@ import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
 import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 
-const DIAGNOSTIC_PATH_PATTERN = /(?:[a-z]:[\\/]|\/|\.{1,2}[\\/])?(?:[a-z0-9_@()[\].-]+[\\/])*[a-z0-9_@()[\].-]+\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|cs|c|cc|cpp|h|hpp|rb|php|vue|svelte|json|ya?ml|toml|xml|html?|css|scss|sql|(?:ba|z)?sh|ps1|lua|r|swift|dart|exs?|clj[sc]?|l?hs|mli?|elm|zig|proto|graphql|gql|md|markdown)(?![a-z0-9])/giu
+const DIAGNOSTIC_PATH_PATTERN = /(?:[a-z]:[\\/]|\/|\.{1,2}[\\/])?(?:[\p{L}\p{N}_@()[\].-]+[\\/])*[\p{L}\p{N}_@()[\].-]+\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|cs|c|cc|cpp|h|hpp|rb|php|vue|svelte|json|ya?ml|toml|xml|html?|css|scss|sql|(?:ba|z)?sh|ps1|lua|r|swift|dart|exs?|clj[sc]?|l?hs|mli?|elm|zig|proto|graphql|gql|md|markdown)(?![\p{L}\p{N}])/giu
 const PROJECT_WIDE_MUTATION_NAMES = new Set([
   'package.json',
   'package-lock.json',

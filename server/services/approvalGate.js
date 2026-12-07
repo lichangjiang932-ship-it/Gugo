@@ -403,7 +403,12 @@ export function waitForDecision({
     }
 
     function onAbort() {
-      if (cancelOnAbort?.userId && cancelOnAbort?.approvalId === approvalId) {
+      const abortCode = String(signal?.reason?.code || '').trim().toUpperCase()
+      const preservePendingApproval = abortCode === 'TURN_ENGINE_SHUTDOWN'
+        || abortCode === 'TURN_LEASE_LOST'
+        || abortCode === 'TURN_EXECUTION_LEASE_STALE'
+        || abortCode === 'TURN_PAUSE_REQUESTED'
+      if (!preservePendingApproval && cancelOnAbort?.userId && cancelOnAbort?.approvalId === approvalId) {
         try {
           cancelPendingApproval({ userId: cancelOnAbort.userId, id: approvalId })
           notifyWaiters(approvalId)
@@ -411,7 +416,14 @@ export function waitForDecision({
           console.error('[approval] 取消断连审批失败:', err?.stack || err)
         }
       }
-      settle({ proceed: false, reason: localized(locale, '任务已中止', 'The task was aborted'), approvalId, cancelled: true })
+      settle({
+        proceed: false,
+        reason: localized(locale, '任务已中止', 'The task was aborted'),
+        approvalId,
+        cancelled: true,
+        ...(abortCode === 'TURN_PAUSE_REQUESTED' ? { paused: true } : {}),
+        ...(abortCode === 'TURN_ENGINE_SHUTDOWN' ? { shutdown: true } : {}),
+      })
     }
 
     if (signal?.aborted) {

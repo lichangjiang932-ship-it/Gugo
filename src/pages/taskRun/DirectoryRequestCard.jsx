@@ -11,7 +11,7 @@ export default function DirectoryRequestCard({ request, busy, error = '', onAuth
   const [authorizationScope, setAuthorizationScope] = useState('session')
 
   const effectiveMode = lockAccessMode ? (requestedMode === 'read_write' ? 'read_write' : 'read_only') : accessMode
-  const authorize = () => onAuthorize({ path, accessMode: effectiveMode, authorizationScope })
+  const authorize = () => onAuthorize({ path: String(path || '').trim(), accessMode: effectiveMode, authorizationScope })
 
   return (
     <div className="mt-3 rounded-md border border-dashed border-running/45 bg-running/5 p-3" data-testid="directory-request-card">

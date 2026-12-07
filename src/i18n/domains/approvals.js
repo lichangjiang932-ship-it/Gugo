@@ -59,7 +59,9 @@ const translations = {
       "edit": "改写参数",
       "approveEdited": "按改写后批准",
       "cancelEdit": "取消",
-      "jsonMustBeObject": "参数必须是一个 JSON 对象。"
+      "jsonMustBeObject": "参数必须是一个 JSON 对象。",
+      "openSession": "查看对话",
+      "openJob": "查看任务"
     }
   },
   "en": {
@@ -122,7 +124,9 @@ const translations = {
       "edit": "Edit arguments",
       "approveEdited": "Approve with edits",
       "cancelEdit": "Cancel",
-      "jsonMustBeObject": "Arguments must be a JSON object."
+      "jsonMustBeObject": "Arguments must be a JSON object.",
+      "openSession": "Open conversation",
+      "openJob": "Open task"
     }
   }
 }

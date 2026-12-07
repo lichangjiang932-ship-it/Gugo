@@ -10,8 +10,11 @@ export function resolveSlashMenuKey(key, selectedIndex, itemCount) {
   if (key === 'ArrowUp') {
     return { handled: true, selectedIndex: count ? (safeIndex - 1 + count) % count : 0 }
   }
-  if ((key === 'Enter' || key === 'Tab') && count > 0) {
+  if (key === 'Enter' && count > 0) {
     return { handled: true, selectIndex: safeIndex, dismiss: true }
+  }
+  if (key === 'Tab' && count > 0) {
+    return { handled: true, completeIndex: safeIndex, dismiss: true }
   }
   if (key === 'Escape') {
     return { handled: true, dismiss: true }

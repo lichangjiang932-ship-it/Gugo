@@ -73,7 +73,20 @@ function parseRange(header, size) {
   return { start, end }
 }
 
-function sendPreviewDocument(req, res, document) {
+function previewAssetSourceForRequest(req, ticket) {
+  const rawHost = String(req?.headers?.host || '').trim()
+  if (!rawHost || !ticket) return ''
+  const protocol = req?.socket?.encrypted ? 'https' : 'http'
+  try {
+    const origin = new URL(`${protocol}://${rawHost}`).origin
+    return `${origin}/api/artifacts/previews/${encodeURIComponent(ticket)}/assets/`
+  } catch {
+    return ''
+  }
+}
+
+function sendPreviewDocument(req, res, document, ticket = '') {
+  const assetSource = previewAssetSourceForRequest(req, ticket)
   const headers = {
     'Content-Type': document.mimeType,
     'Content-Length': document.size,
@@ -82,7 +95,7 @@ function sendPreviewDocument(req, res, document) {
     'X-Frame-Options': 'SAMEORIGIN',
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Referrer-Policy': 'no-referrer',
-    'Content-Security-Policy': artifactHtmlPreviewCsp(),
+    'Content-Security-Policy': artifactHtmlPreviewCsp(process.env, { assetSource }),
   }
   res.writeHead(200, headers)
   if (req.method === 'HEAD') res.end()
@@ -108,7 +121,11 @@ function sendPreviewAsset(req, res, asset) {
     'Cache-Control': 'no-store',
     'Accept-Ranges': 'bytes',
     'X-Content-Type-Options': 'nosniff',
-    'Cross-Origin-Resource-Policy': 'same-origin',
+    // Sandboxed preview documents run in an opaque `null` origin (no
+    // allow-same-origin), so capability-ticketed preview assets must opt into
+    // cross-origin loading like local HTML preview resources.
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+    'Access-Control-Allow-Origin': '*',
     ETag: asset.etag,
   }
   if (range) headers['Content-Range'] = `bytes ${range.start}-${range.end}/${asset.size}`
@@ -141,10 +158,9 @@ export async function handleArtifactRequest(req, res) {
   if (previewDocumentRoute) {
     if (!['GET', 'HEAD'].includes(req.method)) return previewMethodNotAllowed(res, 'GET, HEAD')
     try {
-      const document = getArtifactHtmlPreviewDocument({
-        ticket: decodeRouteSegment(previewDocumentRoute[1]),
-      })
-      return sendPreviewDocument(req, res, document)
+      const ticket = decodeRouteSegment(previewDocumentRoute[1])
+      const document = getArtifactHtmlPreviewDocument({ ticket })
+      return sendPreviewDocument(req, res, document, ticket)
     } catch (error) {
       return previewError(res, error)
     }

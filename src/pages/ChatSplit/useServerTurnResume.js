@@ -21,6 +21,7 @@ import { registerTurnRun, unregisterTurnRun } from './turnRunRegistry.js'
 import { mergeAssistantText, missingAssistantTextSuffix } from '../../lib/assistantTextContinuity.js'
 import { streamResumeOwnerScope } from '../../lib/streamResumeDismissals.js'
 import {
+  USER_PAUSED_TURN_CODE,
   claimServerTurnResume,
   failedRetryFailureFromError,
   isRecoverableServerMessage,
@@ -51,9 +52,9 @@ export default function useServerTurnResume({
   abortCtrlRef,
   clearToolApprovalForOwner,
   dispatch,
+  dismissPendingApprovalForOwner,
   dismissResolvedApproval,
   requestServerToolApproval,
-  resolveToolApprovalForOwner,
   resumingTurnIdsRef,
   stateActiveSessionId,
   stateResumeSignal,
@@ -123,7 +124,20 @@ export default function useServerTurnResume({
     const failedRetryPartialText = failedRetry && typeof message.meta?.serverPartialText === 'string'
       ? message.meta.serverPartialText
       : ''
-    const resumeResolution = failedRetry ? null : message.meta?.serverResumeResolution || null
+    const isUserPausedRetry = failedRetry && failedTurnRetry?.code === USER_PAUSED_TURN_CODE
+    const resumeResolution = failedRetry
+      ? (isUserPausedRetry
+          ? {
+              type: 'user_paused_resume',
+              ...(Number.isInteger(message?.meta?.serverLastSequence) && message.meta.serverLastSequence >= 0
+                ? { paused_sequence: message.meta.serverLastSequence }
+                : {}),
+              ...(String(failedTurnRetry?.response || '').trim()
+                ? { response: String(failedTurnRetry.response).trim() }
+                : {}),
+            }
+          : null)
+      : message.meta?.serverResumeResolution || null
     const messageTarget = { sessionId: session.id, messageId: message.id }
     const dispatchMessage = (type, payload) => dispatch({ type, payload, ...messageTarget })
     const storedStartedAt = message.meta?.turnStartedAt == null
@@ -136,7 +150,8 @@ export default function useServerTurnResume({
     const turnActivityDispatcher = createBufferedTurnActivityDispatcher({ dispatch, taskId, messageTarget })
     controller.signal.addEventListener('abort', () => {
       turnActivityDispatcher.flush()
-      resolveToolApprovalForOwner(owner, { approved: false })
+      if (typeof dismissPendingApprovalForOwner === 'function') dismissPendingApprovalForOwner(owner)
+      else clearToolApprovalForOwner?.(owner)
     }, { once: true })
     const durablePartialText = !failedRetry && typeof message.meta?.serverPartialText === 'string'
       ? message.meta.serverPartialText
@@ -159,6 +174,8 @@ export default function useServerTurnResume({
       serverRecoveryActionPath: null,
       ...(failedRetry ? {
         failed: false,
+        paused: false,
+        serverClarification: null,
         serverFailure: null,
         serverFailureDisplayKey: null,
         serverPartialText: null,
@@ -467,5 +484,5 @@ export default function useServerTurnResume({
       if (abortCtrlRef.current === controller) abortCtrlRef.current = null
       setTimeout(() => dispatch({ type: 'REMOVE_TASK', payload: taskId }), 5000)
     })
-  }, [abortCtrlRef, clearToolApprovalForOwner, dismissResolvedApproval, dispatch, failedTurnRetry, manualRecoveryResume, onFailedTurnRetryConsumed, onFailedTurnRetrySettled, onManualRecoveryConsumed, requestServerToolApproval, resolveToolApprovalForOwner, resumingTurnIdsRef, stateActiveSessionId, stateRef, stateResumeSignal, stateTurnRunActive, t])
+  }, [abortCtrlRef, clearToolApprovalForOwner, dismissPendingApprovalForOwner, dismissResolvedApproval, dispatch, failedTurnRetry, manualRecoveryResume, onFailedTurnRetryConsumed, onFailedTurnRetrySettled, onManualRecoveryConsumed, requestServerToolApproval, resumingTurnIdsRef, stateActiveSessionId, stateRef, stateResumeSignal, stateTurnRunActive, t])
 }

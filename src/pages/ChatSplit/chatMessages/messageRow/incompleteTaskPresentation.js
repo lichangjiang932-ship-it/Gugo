@@ -18,10 +18,16 @@ const REASON_KEYS = Object.freeze({
   empty_model_response: 'chatMessages.incompleteReasonEmptyModelResponse',
   execution_budget_exhausted: 'chatMessages.incompleteReasonBudget',
   execution_evidence_missing: 'chatMessages.incompleteReasonExecutionEvidence',
+  external_application_window: 'chatMessages.incompleteReasonExternalApp',
+  final_answer_evidence_contradiction: 'chatMessages.incompleteReasonFinalAnswerContradiction',
   final_answer_evidence_review_missing: 'chatMessages.incompleteReasonFinalAnswerReview',
+  goal_plan_approval_required: 'chatMessages.incompleteReasonGoalPlanApproval',
+  goal_plan_changed: 'chatMessages.incompleteReasonGoalPlanChanged',
+  goal_plan_state_unavailable: 'chatMessages.incompleteReasonGoalPlanUnavailable',
   iteration_limit_reached: 'chatMessages.incompleteReasonIterationLimit',
   local_html_delivery_validation_failed: 'chatMessages.incompleteReasonHtmlValidation',
   model_call_interrupted: 'errors.turnModelInterrupted',
+  model_not_loaded: 'chatMessages.incompleteReasonModelNotLoaded',
   model_request_outcome_unknown: 'chatMessages.modelRequestUnknownBody',
   pdf_layout_verification_missing: 'chatMessages.incompleteReasonPdfValidation',
   post_mutation_verification_missing: 'chatMessages.incompleteReasonMutationVerification',
@@ -57,8 +63,15 @@ const REQUIREMENT_KEYS = Object.freeze({
   deliverable_selection: 'chatMessages.incompleteRequirementSelection',
   diff_or_project_check: 'chatMessages.incompleteRequirementProjectCheck',
   execution_evidence: 'chatMessages.incompleteRequirementExecutionEvidence',
+  external_app_verification: 'chatMessages.incompleteRequirementExternalApp',
+  external_application_window: 'chatMessages.incompleteRequirementExternalApp',
   final_answer_consistency_review: 'chatMessages.incompleteRequirementFinalAnswerReview',
+  goal_plan_approval: 'chatMessages.incompleteRequirementGoalPlanApproval',
+  current_goal_plan_review: 'chatMessages.incompleteRequirementGoalPlanReview',
+  goal_plan_state_verification: 'chatMessages.incompleteRequirementGoalPlanVerification',
+  grounded_verification_evidence: 'chatMessages.incompleteRequirementGroundedEvidence',
   html_resource_validation: 'chatMessages.incompleteRequirementHtmlValidation',
+  loaded_model: 'chatMessages.incompleteRequirementLoadedModel',
   model_response: 'chatMessages.incompleteRequirementModelResponse',
   model_service_available: 'chatMessages.incompleteRequirementModelService',
   mutation_readback: 'chatMessages.incompleteRequirementReadback',
@@ -89,10 +102,16 @@ const DEFAULT_REQUIREMENTS = Object.freeze({
   empty_model_response: ['model_response'],
   execution_budget_exhausted: ['remaining_task_steps'],
   execution_evidence_missing: ['execution_evidence'],
+  external_application_window: ['external_app_verification'],
+  final_answer_evidence_contradiction: ['grounded_verification_evidence'],
   final_answer_evidence_review_missing: ['final_answer_consistency_review'],
+  goal_plan_approval_required: ['goal_plan_approval'],
+  goal_plan_changed: ['current_goal_plan_review'],
+  goal_plan_state_unavailable: ['goal_plan_state_verification'],
   iteration_limit_reached: ['remaining_task_steps'],
   local_html_delivery_validation_failed: ['html_resource_validation'],
   model_call_interrupted: ['model_response', 'remaining_task_steps'],
+  model_not_loaded: ['loaded_model'],
   model_request_outcome_unknown: ['operation_outcome_verification'],
   pdf_layout_verification_missing: ['pdf_layout_validation'],
   post_mutation_verification_missing: ['mutation_readback', 'diff_or_project_check'],
@@ -243,7 +262,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
     && !reasonKey
     && reasonCode !== 'turn_incomplete'
   )
-  const localizedFailureReason = (!incompleteReasonCode || reasonCode === 'recovery_blocked')
+  const localizedFailureReason = (!incompleteReasonCode || reasonCode === 'recovery_blocked' || !reasonKey)
     && failure.code !== 'TURN_CANCELLED'
     && failure.code !== 'TURN_RECOVERY_BLOCKED'
     ? getVisibleModelErrorMessage(failure, t)
@@ -251,6 +270,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
   const specificFailureReason = reasonCode !== 'turn_incomplete' && localizedFailureReason
     && localizedFailureReason !== translated(t, 'errors.chatFailure')
     && localizedFailureReason !== translated(t, 'errors.turnRecoveryBlocked')
+    && localizedFailureReason !== translated(t, 'errors.turnIncomplete')
       ? localizedFailureReason
       : ''
   // The generic bucket several causes land in. The failure copy is what knows

@@ -36,7 +36,7 @@
  *   - 写阶段任一失败 → 已写的回滚到原始内容
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { locateHunkPosition } from './applyPatchMatching.js'
@@ -78,62 +78,24 @@ function resolveInWorkspace(rawPath, { mustExist = false, userId = null } = {}) 
       throw error
     }
   }
-  if (userId) {
-    const resolved = resolveAuthorizedLocalPath({
+  const resolved = resolveAuthorizedLocalPath({
+    userId,
+    rawPath,
+    write: true,
+    allowMissing: !mustExist,
+  })
+  if (resolved.source === 'workspace') {
+    assertWorkspaceCapability({
       userId,
-      rawPath,
-      write: true,
-      allowMissing: !mustExist,
+      rootPath: resolved.rootPath || getWorkspaceRoot(),
+      capability: 'fileSystemWrite',
     })
-    if (resolved.source === 'workspace') {
-      assertWorkspaceCapability({
-        userId,
-        rootPath: resolved.rootPath || getWorkspaceRoot(),
-        capability: 'fileSystemWrite',
-      })
-    }
-    return resolved
   }
-  const root = getWorkspaceRoot()
-  if (!rawPath || typeof rawPath !== 'string') throw badReq('path 非法')
-  const absRaw = path.isAbsolute(rawPath) ? rawPath : path.resolve(root, rawPath)
-  const rootReal = fs.realpathSync(root)
-  let resolved
-  if (fs.existsSync(absRaw)) {
-    resolved = fs.realpathSync(absRaw)
-  } else {
-    if (mustExist) throw badReq(`文件不存在: ${rawPath}`, 404)
-    // 不存在:用父目录 realpath + basename 拼,防 symlink 父目录跳出
-    const parent = path.dirname(absRaw)
-    if (!fs.existsSync(parent)) {
-      // 也允许父目录不存在(Add File 的常见场景),但要确保 parent 解析后在 root 下
-      const parentResolved = path.resolve(parent)
-      if (parentResolved !== rootReal && !parentResolved.startsWith(rootReal + path.sep)) {
-        throw badReq(`路径越界: ${rawPath}`, 403)
-      }
-      resolved = path.join(parentResolved, path.basename(absRaw))
-    } else {
-      const parentReal = fs.realpathSync(parent)
-      resolved = path.join(parentReal, path.basename(absRaw))
-    }
-  }
-  if (resolved !== rootReal && !resolved.startsWith(rootReal + path.sep)) {
-    throw badReq(`路径越界: ${rawPath}`, 403)
-  }
-  return {
-    fullPath: resolved,
-    displayPath: toRelative(resolved),
-    source: 'workspace',
-  }
+  return resolved
 }
 
-function toRelative(absPath) {
-  try {
-    const rootReal = fs.realpathSync(getWorkspaceRoot())
-    return path.relative(rootReal, absPath) || '.'
-  } catch {
-    return absPath
-  }
+function sameExactPath(left, right) {
+  return path.normalize(left) === path.normalize(right)
 }
 
 function sameResolvedPath(left, right) {
@@ -360,8 +322,15 @@ function rollbackPatchUndoStack(undoStack, { userId }) {
       if (u.op === 'move') {
         const srcAbs = revalidatePlanPath({ op: 'add', rawPath: u.rawPath, abs: u.abs }, { userId, mustExist: false })
         const destAbs = revalidatePlanPath({ op: 'update', rawPath: u.destRawPath, abs: u.destAbs }, { userId, mustExist: true })
-        fs.writeFileSync(srcAbs, u.oldContent, 'utf8')
-        fs.unlinkSync(destAbs)
+        if (sameResolvedPath(srcAbs, destAbs) && !sameExactPath(srcAbs, destAbs)) {
+          const tempAbs = `${srcAbs}.gugo-rollback-${randomUUID().slice(0, 8)}`
+          fs.renameSync(destAbs, tempAbs)
+          fs.renameSync(tempAbs, srcAbs)
+          fs.writeFileSync(srcAbs, u.oldContent, 'utf8')
+        } else {
+          fs.writeFileSync(srcAbs, u.oldContent, 'utf8')
+          fs.unlinkSync(destAbs)
+        }
         continue
       }
       const abs = revalidatePlanPath(u, { userId, mustExist: u.op !== 'delete' })
@@ -384,11 +353,19 @@ function commitPatchPlans(plans, { userId, changedPaths, changes }) {
         fs.unlinkSync(abs)
         undoStack.push({ op: 'delete', rawPath: p.rawPath, abs, oldContent: p.oldContent })
       } else if (p.op === 'update') {
-        if (p.moveDest && !sameResolvedPath(p.moveDest.abs, abs)) {
+        if (p.moveDest && !sameExactPath(p.moveDest.abs, abs)) {
           const destAbs = revalidatePlanPath({ op: 'add', rawPath: p.moveDest.rawPath, abs: p.moveDest.abs }, { userId, mustExist: false })
+          const caseOnlyRename = sameResolvedPath(destAbs, abs) && !sameExactPath(destAbs, abs)
           fs.mkdirSync(path.dirname(destAbs), { recursive: true })
-          fs.writeFileSync(destAbs, p.newContent, 'utf8')
-          fs.unlinkSync(abs)
+          if (caseOnlyRename) {
+            const tempAbs = `${destAbs}.gugo-rename-${randomUUID().slice(0, 8)}`
+            fs.renameSync(abs, tempAbs)
+            fs.renameSync(tempAbs, destAbs)
+            fs.writeFileSync(destAbs, p.newContent, 'utf8')
+          } else {
+            fs.writeFileSync(destAbs, p.newContent, 'utf8')
+            fs.unlinkSync(abs)
+          }
           undoStack.push({ op: 'move', rawPath: p.rawPath, abs, destRawPath: p.moveDest.rawPath, destAbs, oldContent: p.oldContent })
         } else {
           fs.writeFileSync(abs, p.newContent, 'utf8')

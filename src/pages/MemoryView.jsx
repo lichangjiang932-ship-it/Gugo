@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BookOpen, Plus } from 'lucide-react'
 import AppLayout from '../components/AppLayout.jsx'
+import ConfirmDialog from '../components/ui/ConfirmDialog.jsx'
 import { useActiveAgent } from '../agents/activeAgentContext.js'
 import { useT } from '../i18n/I18nProvider.jsx'
 import { deleteMemoryApi, listMemoriesApi, upsertMemoryApi } from '../lib/memoryClient.js'
@@ -26,6 +27,8 @@ export default function MemoryView() {
   const [skillInstalling, setSkillInstalling] = useState(false)
   const [skillInstallError, setSkillInstallError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [pendingDeleteId, setPendingDeleteId] = useState(null)
+  const [deleting, setDeleting] = useState(false)
   const agentNameById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.name])), [agents])
   const reload = useCallback(async () => {
     setLoading(true); setError('')
@@ -67,9 +70,15 @@ export default function MemoryView() {
     setSaving(true)
     try { await upsertMemoryApi({ ...editing, id: editing.id || undefined, pinned: !!editing.pinned, agentId: editing.agentId || null, frontmatter: editing.frontmatter || {} }); setEditing(null); await reload() } catch (caught) { setError(caught.message || t('memory.saveFailed')) } finally { setSaving(false) }
   }
-  const handleDelete = async (id) => {
-    if (!id || !window.confirm(t('memory.confirmDelete'))) return
-    try { await deleteMemoryApi(id); if (editing?.id === id) setEditing(null); await reload() } catch (caught) { setError(caught.message || t('memory.deleteFailed')) }
+  const handleDelete = (id) => {
+    if (!id) return
+    setPendingDeleteId(id)
+  }
+  const confirmDelete = async () => {
+    const id = pendingDeleteId
+    if (!id) return
+    setDeleting(true)
+    try { await deleteMemoryApi(id); if (editing?.id === id) setEditing(null); setPendingDeleteId(null); await reload() } catch (caught) { setError(caught.message || t('memory.deleteFailed')) } finally { setDeleting(false) }
   }
   return (
     <AppLayout className="flex h-screen overflow-hidden bg-paper" mainAs="main" mainClassName="flex min-w-0 flex-1 flex-col">
@@ -91,6 +100,14 @@ export default function MemoryView() {
             <MemoryEditor activeAgentId={activeAgentId} agents={agents} editing={editing} onChange={setEditing} onClose={() => setEditing(null)} onDelete={handleDelete} onInstallSkill={handleInstallSkill} onSave={handleSave} saving={saving} skillInstallError={skillInstallError} skillInstalling={skillInstalling} t={t} types={types} />
           </div>
         </div>
+        <ConfirmDialog
+          open={!!pendingDeleteId}
+          title={t('memory.confirmDelete')}
+          confirmLabel={t('common.delete')}
+          busy={deleting}
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDeleteId(null)}
+        />
     </AppLayout>
   )
 }

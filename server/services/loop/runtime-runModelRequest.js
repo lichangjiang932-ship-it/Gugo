@@ -234,6 +234,16 @@ async function executeModelRequestRound(s, context) {
     heldNarration = []
     for (const entry of held) await publishText(entry.text, entry.metadata)
   }
+  if (s.needsDeliverableSelection()
+    && !s.activeToolSpecs.some((spec) => toolNameFromSpec(spec) === 'set_deliverables')) {
+    const deliverableSpec = Array.isArray(s.eligibleFallbackToolSpecs)
+      ? s.eligibleFallbackToolSpecs.find((spec) => toolNameFromSpec(spec) === 'set_deliverables')
+      : null
+    if (deliverableSpec) {
+      s.activeToolSpecs = [...s.activeToolSpecs, deliverableSpec]
+      s.dynamicallyMountedToolNames?.add?.('set_deliverables')
+    }
+  }
   // Base tools keep their stable name order; tools activated after turn start
   // are appended so an append does not reorder the cached prefix.
   const modelTools = s.baseToolNames instanceof Set
@@ -247,12 +257,16 @@ async function executeModelRequestRound(s, context) {
       : Object.assign(new Error('Turn cancelled'), { name: 'AbortError' })
   }
   await emitContextPreparation(s, modelTools)
+  const canForceDeliverableSelection = s.needsDeliverableSelection()
+    && modelTools.some((spec) => toolNameFromSpec(spec) === 'set_deliverables')
+  const canForceArtifactTool = s.forcedArtifactRequestPending()
+    && modelTools.some((spec) => toolNameFromSpec(spec) === s.forcedArtifactToolName)
   const request = await s.callTrackedModel({
     messages: s.convo,
     tools: modelTools,
-    ...(s.needsDeliverableSelection()
+    ...(canForceDeliverableSelection
       ? { toolChoice: { type: 'function', function: { name: 'set_deliverables' } } }
-      : s.forcedArtifactRequestPending()
+      : canForceArtifactTool
         ? { toolChoice: { type: 'function', function: { name: s.forcedArtifactToolName } } }
         : {}),
     consumeBudget: (cost) => s.budget.consume(cost),
@@ -370,6 +384,22 @@ async function finishModelBudgetFailure(s, error) {
 
 async function finishReasoningRunaway(s, error) {
   const i = s.iteration
+  const retries = Number(s.reasoningRunawayRetries || 0)
+  if (retries < 1 && s.iter + 1 < s.maxIters) {
+    s.reasoningRunawayRetries = retries + 1
+    s.modelInvocation = null
+    s.restoredModelInvocation = null
+    s.convo.push({
+      role: 'system',
+      content: '[REASONING CONVERGENCE RETRY] Your previous attempt looped inside internal reasoning without emitting a concrete action or answer. Keep reasoning brief and immediately emit the next concise tool call or direct final answer.',
+    })
+    await s.persistTurn({ boundary: 'reasoning-runaway-retry' })
+    if (i.steeringLeaseId && typeof s.steeringController?.acknowledge === 'function') {
+      await s.steeringController.acknowledge(i.steeringLeaseId)
+      i.steeringLeaseId = null
+    }
+    return { kind: 'continue' }
+  }
 
   if (i.steeringLeaseId && typeof s.releaseSteering === 'function') {
     await s.releaseSteering(i.steeringLeaseId)

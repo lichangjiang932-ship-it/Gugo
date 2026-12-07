@@ -88,7 +88,19 @@ const chatWorkbenchDetails = {
     "continuingModelRequest": "正在继续…",
     "continueModelRequestFailed": "恢复失败，请打开模型请求恢复查看详情",
     "inputTokensCompact": "上下文 {value} tok",
-    "cacheHitCompact": "缓存 {percent}%"
+    "cacheHitCompact": "缓存 {percent}%",
+    "incompleteReasonFinalAnswerContradiction": "回答中的完成或验证断言与本轮真实工具回执矛盾，已拦截输出。",
+    "incompleteReasonModelNotLoaded": "当前所选模型未加载或已卸载，请重新加载或切换模型后重试。",
+    "incompleteReasonGoalPlanApproval": "目标计划尚未获人工批准，新的副作用操作未执行。",
+    "incompleteReasonGoalPlanChanged": "目标计划在本轮开始后发生变化，旧操作已停止。",
+    "incompleteReasonGoalPlanUnavailable": "无法核实当前目标计划的批准状态，新的副作用操作未执行。",
+    "incompleteReasonExternalApp": "已启动外部应用程序，但其窗口内操作无法由宿主自动核验。",
+    "incompleteRequirementGroundedEvidence": "与实际工具执行及检查回执一致的结论或补充验证",
+    "incompleteRequirementLoadedModel": "在模型提供方重新加载当前模型或切换到可用模型",
+    "incompleteRequirementGoalPlanApproval": "批准当前目标计划后继续",
+    "incompleteRequirementGoalPlanReview": "核对最新目标计划并开启新一轮",
+    "incompleteRequirementGoalPlanVerification": "待目标计划状态恢复可用后重试",
+    "incompleteRequirementExternalApp": "手动确认外部应用窗口中的操作结果"
   },
   "en": {
     "executionToolCount": "{count} tools",
@@ -175,7 +187,19 @@ const chatWorkbenchDetails = {
     "continuingModelRequest": "Continuing…",
     "continueModelRequestFailed": "Could not resume inline; open model request recovery for details",
     "inputTokensCompact": "Context {value} tok",
-    "cacheHitCompact": "Cache {percent}%"
+    "cacheHitCompact": "Cache {percent}%",
+    "incompleteReasonFinalAnswerContradiction": "The draft answer contradicted observed tool execution or check receipts and was withheld.",
+    "incompleteReasonModelNotLoaded": "The selected model is not currently loaded on the provider. Reload or switch models and retry.",
+    "incompleteReasonGoalPlanApproval": "The goal plan needs human approval before new side effects can run.",
+    "incompleteReasonGoalPlanChanged": "The goal plan changed after this turn started, so obsolete operations stopped.",
+    "incompleteReasonGoalPlanUnavailable": "The current goal plan approval state could not be verified.",
+    "incompleteReasonExternalApp": "An external application was launched, but its window actions cannot be automatically verified.",
+    "incompleteRequirementGroundedEvidence": "A conclusion grounded in observed tool receipts or the missing verification run",
+    "incompleteRequirementLoadedModel": "Reload the selected model on the provider or switch to an available model",
+    "incompleteRequirementGoalPlanApproval": "Approve the current goal plan before continuing",
+    "incompleteRequirementGoalPlanReview": "Review the updated goal plan and start a new turn",
+    "incompleteRequirementGoalPlanVerification": "Retry once the goal plan state is available",
+    "incompleteRequirementExternalApp": "Confirm the result inside the external application window"
   }
 }
 

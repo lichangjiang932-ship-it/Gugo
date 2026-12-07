@@ -34,6 +34,7 @@ export function compressSession({
   messages,
   keepMessages,
   semantic = true,
+  compactPrompt = '',
   modelName,
   modelProviderId,
   modelConfigRevision,
@@ -42,11 +43,13 @@ export function compressSession({
   const selectedModel = String(modelName || '').trim()
   const selectedProviderId = String(modelProviderId || '').trim()
   const selectedRevision = Number(modelConfigRevision)
+  const trimmedPrompt = String(compactPrompt || '').trim()
   return authedJson('/api/compaction/compress', {
     sessionId,
     messages,
     keepMessages,
     semantic,
+    ...(trimmedPrompt ? { compactPrompt: trimmedPrompt } : {}),
     ...(selectedModel ? { modelName: selectedModel } : {}),
     ...(selectedProviderId ? { modelProviderId: selectedProviderId } : {}),
     ...(Number.isInteger(selectedRevision) && selectedRevision > 0

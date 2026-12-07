@@ -40,7 +40,7 @@ const LOCAL_TASK_TOOL_NAMES = new Set([
   'list_directory', 'read_file', 'read_artifact_source', 'write_file', 'edit_file', 'multi_edit', 'apply_patch', 'patch_file',
   'bash_exec', 'run_command', 'bash_background', 'process_list', 'process_kill',
   'grep_code', 'find_symbol', 'list_imports', 'lsp', 'run_code', 'run_project_check', 'run_test', 'docker_exec',
-  'git_status', 'git_diff', 'git_write', 'git_commit', 'git_push', 'git_rollback',
+  'git_status', 'git_diff', 'git_log', 'git_blame', 'git_write', 'git_commit', 'git_push', 'git_rollback',
   'request_directory', 'file_download', 'rewind_files', 'set_deliverables',
   'load_skill', 'manage_todos', 'request_clarification', 'reflect', 'Agent', 'sleep_until',
   'create_pptx', 'create_docx', 'create_xlsx', 'create_pdf', 'create_html_app', 'render_pdf_pages', 'inspect_visual_artifact',
@@ -118,7 +118,7 @@ const SHELL_TOOLS = new Set([
   'bash_background', 'process_list', 'process_kill', 'media_transform',
 ])
 const CODE_EXECUTION_TOOLS = new Set(['run_code'])
-const GIT_READ_TOOLS = new Set(['git_status', 'git_diff'])
+const GIT_READ_TOOLS = new Set(['git_status', 'git_diff', 'git_log', 'git_blame'])
 const GIT_WRITE_TOOLS = new Set(['git_commit', 'git_push', 'git_rollback', 'git_write'])
 
 function workspaceToolCapabilities(status) {

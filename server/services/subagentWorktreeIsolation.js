@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { sanitizeChildEnv } from '../utils/sensitiveEnv.js'
 import {
   getProjectDirectory,
   resolveAuthorizedLocalPath,
@@ -28,11 +29,12 @@ function appDataRoot() {
 }
 
 async function runGit(args, cwd) {
-  const { stdout } = await execFileAsync('git', args, {
+  const { stdout } = await execFileAsync('git', ['-c', 'core.quotepath=false', ...args], {
     cwd,
     timeout: GIT_TIMEOUT_MS,
     maxBuffer: 2 * 1024 * 1024,
     windowsHide: true,
+    env: sanitizeChildEnv({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' }),
   })
   return String(stdout || '')
 }
@@ -48,6 +50,9 @@ async function collectWorktreeChanges(worktreePath) {
     if (!changedFiles.length) {
       return { changedFiles: [], diffStat: '', patch: '' }
     }
+    // Mark untracked new files as intent-to-add so `git diff` includes their
+    // contents before the temporary worktree is removed.
+    await runGit(['add', '-N', '--', '.'], worktreePath).catch(() => {})
     const diffStat = (await runGit(['diff', '--stat'], worktreePath).catch(() => '')).trim()
     const rawPatch = await runGit(['diff'], worktreePath).catch(() => '')
     const patch = rawPatch.length > MAX_PATCH_CHARS

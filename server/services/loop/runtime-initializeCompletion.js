@@ -171,6 +171,7 @@ function initializeMutationVerification(s) {
     ...s.restoredMutationTargets,
     ...(s.inheritedFreshLocalMutationRevision ? [] : s.recoveredHistoricalTargets.mutationTargets),
   ].map(normalizeMutationTarget).filter(Boolean))
+  s.hostVerifiedLocalPaths = new Set()
   s.pendingDeletionTargets = new Set([
     ...(Array.isArray(s.restoredState?.completionGuards?.pendingDeletionTargets)
       ? s.restoredState.completionGuards.pendingDeletionTargets
@@ -443,13 +444,14 @@ function installFinalAnswerEvidence(s) {
       return provenance?.verified === true
         && s.artifactContractToolsForProvenance(provenance).size > 0
     })
-    const coveredTools = new Set()
+    const latestByTool = new Map()
     for (const id of candidates) {
       for (const toolName of s.artifactContractToolsForProvenance(s.artifactProvenance.get(id))) {
-        coveredTools.add(toolName)
+        latestByTool.set(toolName, id)
       }
     }
-    return [...s.expectedArtifactTools].every((name) => coveredTools.has(name)) ? candidates : []
+    if (![...s.expectedArtifactTools].every((name) => latestByTool.has(name))) return []
+    return [...new Set([...latestByTool.values()])]
   }
   s.applySafeDeliverableFallback = () => {
     if (!s.deliveryContractReadyForSelection()) return null
@@ -468,6 +470,8 @@ function installFinalAnswerEvidence(s) {
   s.finalAnswerToolEvidence = Array.isArray(restoredEvidence)
     ? normalizeFinalAnswerToolEvidence(restoredEvidence)
     : collectFinalAnswerToolEvidence(s.convo)
+  s.finalAnswerClaimAuditRetries = Math.max(0, Math.floor(Number(s.restoredState?.completionGuards?.finalAnswerClaimAuditRetries) || 0))
+  s.reasoningRunawayRetries = Math.max(0, Math.floor(Number(s.restoredState?.completionGuards?.reasoningRunawayRetries) || 0))
   s.finalAnswerEvidenceReview = /^[a-f0-9]{64}$/i.test(String(restoredReview?.digest || ''))
     ? { digest: String(restoredReview.digest), iteration: Math.max(0, Number(restoredReview.iteration) || 0) }
     : null
@@ -479,7 +483,13 @@ function installFinalAnswerEvidence(s) {
     requiredArtifactTools: [...s.expectedArtifactTools],
     artifacts: s.artifactIds.map((id) => {
       const provenance = s.artifactProvenance.get(id)
-      return { id, tool: provenance?.toolName, type: provenance?.artifactType, verified: provenance?.verified === true }
+      return {
+        id,
+        tool: provenance?.toolName,
+        type: provenance?.artifactType,
+        ...(provenance?.validation?.sourcePath ? { path: provenance.validation.sourcePath } : {}),
+        verified: provenance?.verified === true,
+      }
     }),
     selectedArtifactIds: s.hasCurrentDeliverableSelection() ? s.deliveryArtifactIds : [],
     mutationExecutionObserved: s.mutationExecutionObserved,

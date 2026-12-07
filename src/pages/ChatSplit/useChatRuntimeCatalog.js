@@ -10,8 +10,8 @@ import { listSkills } from '../../lib/skillClient.js'
 import { listLocalSkills, mergeRuntimeSkills } from '../../lib/localSkills.js'
 import { presentSkillCollection, skillIconKey } from '../../lib/skillPresentation.js'
 import { listPromptTemplatesApi, getPromptTemplateContentApi, renderPromptTemplate } from '../../lib/pluginClient.js'
-import { createSlashCommandRegistry, normalizeSlashCommandName } from '../../lib/slashCommandRegistry.js'
-import { CORE_SLASH_COMMANDS, registerCoreSlashCommands } from '../../lib/slashCoreCommands.js'
+import { createSlashCommandRegistry, normalizeSlashCommandName, slashCommandRegistry as sharedSlashRegistry } from '../../lib/slashCommandRegistry.js'
+import { CORE_SLASH_COMMANDS, registerCoreSlashCommands, registerUtilitySlashCommands } from '../../lib/slashCoreCommands.js'
 import { INITIAL_MODEL_CATALOG_STATE, modelCatalogStateFromStatus, modelOptionsFromStatus } from './chatModelReadiness.js'
 
 export { modelOptionsFromStatus } from './chatModelReadiness.js'
@@ -32,10 +32,12 @@ export default function useChatRuntimeCatalog({ lang, skillConfigs, t }) {
   const slashRegistry = useMemo(() => {
     const registry = createSlashCommandRegistry()
     registerCoreSlashCommands(registry, { t, lang })
+    registerUtilitySlashCommands(registry, { t, lang })
+    const reserved = new Set([...CORE_SLASH_COMMANDS, 'help', 'clear', 'model', 'mode', 'context', 'copy'])
     for (const skill of presentedRuntimeSkills) {
       if (!skill?.id || skill.runnable === false || skillConfigs?.[skill.id]?.enabled === false) continue
       const name = normalizeSlashCommandName(skill.id)
-      if (!name || CORE_SLASH_COMMANDS.includes(name)) continue
+      if (!name || reserved.has(name)) continue
       // The description column is whatever the skill says about itself. Leading
       // with `skill.name` made every skill row read "代码审查 … 代码审查": the
       // label already shows the name, and the sentence explaining the skill was
@@ -52,6 +54,14 @@ export default function useChatRuntimeCatalog({ lang, skillConfigs, t }) {
     for (const template of promptTemplates) registerPromptTemplate(registry, template)
     return registry
   }, [lang, presentedRuntimeSkills, promptTemplates, skillConfigs, t])
+
+  useEffect(() => {
+    for (const entry of slashRegistry.listCommands()) {
+      try {
+        sharedSlashRegistry.register(entry, entry.source || 'core')
+      } catch { /* ignore duplicate registration race */ }
+    }
+  }, [slashRegistry])
 
   const reloadModels = useCallback(() => {
     setModelCatalogState(INITIAL_MODEL_CATALOG_STATE)

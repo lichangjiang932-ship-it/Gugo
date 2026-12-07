@@ -133,6 +133,12 @@ export function resolveShellCwdForCommand(rawCwd, { command, userId }) {
   return resolveForShellCwd(rawCwd, { userId })
 }
 
+function isSameOrInsidePath(root, candidate) {
+  const normRoot = process.platform === 'win32' ? root.toLowerCase() : root
+  const normCandidate = process.platform === 'win32' ? candidate.toLowerCase() : candidate
+  return normCandidate === normRoot || normCandidate.startsWith(normRoot + path.sep)
+}
+
 export function resolveInWorkspace(rawPath, { allowMissing = false } = {}) {
   if (typeof rawPath !== 'string' || !rawPath.trim()) throw badReq('path 必填')
   const root = getWorkspaceRoot()
@@ -149,12 +155,12 @@ export function resolveInWorkspace(rawPath, { allowMissing = false } = {}) {
     }
     let anchor
     try { anchor = fs.realpathSync(probe) } catch { throw badReq('无可锚定的祖先目录', 404) }
-    if (anchor !== root && !anchor.startsWith(root + path.sep)) {
+    if (!isSameOrInsidePath(root, anchor)) {
       throw badReq('路径越出 workspace', 403)
     }
     return full
   }
-  if (real !== root && !real.startsWith(root + path.sep)) {
+  if (!isSameOrInsidePath(root, real)) {
     throw badReq('路径越出 workspace', 403)
   }
   return real

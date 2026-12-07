@@ -7,7 +7,6 @@ import path from 'node:path'
 // Every remaining allowance must match the current count, so cleanup forces the
 // baseline down and a new source file always starts with a zero allowance.
 const BASELINE = {
-  'src/components/GlobalShortcuts.jsx': 13,
   'src/components/SkillCommandsSync.jsx': 8,
   'src/lib/accessCatalog.js': 2,
   'src/lib/accountClient.js': 4,
@@ -19,7 +18,7 @@ const BASELINE = {
   'src/lib/reasonixClient.js': 4,
   'src/lib/sessionExport.js': 60,
   'src/lib/toolPermissionClient.js': 22,
-  'src/pages/DeskView.jsx': 81,
+  'src/pages/DeskView.jsx': 76,
   'src/store/AppContext.jsx': 5,
   'src/store/exportSchema.js': 109,
   'src/store/taskStatus.js': 15,

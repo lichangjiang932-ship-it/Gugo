@@ -46,7 +46,7 @@ export default function DirectoryApprovalModal({ open, request, busy, error, onA
             event.preventDefault()
             event.stopPropagation()
             if (browserOpen) setBrowserOpen(false)
-            else onReject?.()
+            else if (!busy) onReject?.()
           }
         }}
       >
@@ -63,7 +63,8 @@ export default function DirectoryApprovalModal({ open, request, busy, error, onA
           <button
             type="button"
             onClick={onReject}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-fade transition-colors hover:bg-paper hover:text-ink"
+            disabled={!!busy}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-fade transition-colors hover:bg-paper hover:text-ink disabled:opacity-40"
             aria-label={t('taskSteering.cancelDirectoryAuthorization')}
           >
             <X className="h-4 w-4" />
@@ -163,8 +164,9 @@ export default function DirectoryApprovalModal({ open, request, busy, error, onA
           <button
             type="button"
             onClick={onReject}
+            disabled={!!busy}
             data-testid="directory-approval-cancel"
-            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-ink/15 bg-paper px-4 text-sm text-ink-soft transition-colors hover:text-ink"
+            className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-ink/15 bg-paper px-4 text-sm text-ink-soft transition-colors hover:text-ink disabled:opacity-40"
           >
             <X className="h-4 w-4" />
             {t('taskSteering.cancelDirectoryAuthorization')}

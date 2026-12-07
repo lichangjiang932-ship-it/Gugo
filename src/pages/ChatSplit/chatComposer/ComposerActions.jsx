@@ -90,6 +90,7 @@ export default function ComposerActions({
   // Pausing is its own action; without a handler it degrades to the previous
   // stop behaviour rather than becoming a dead button.
   const requestPause = typeof onPause === 'function' ? onPause : onAbort
+  const hasDistinctPauseAndStop = typeof onPause === 'function' && typeof onAbort === 'function' && onPause !== onAbort
   const hasDraftContent = hasDraftText || hasAttachments
   const primaryActionPausesTurn = isGenerating && !hasDraftContent
   const localSendBlockedReason = primaryActionPausesTurn ? ''
@@ -199,7 +200,7 @@ export default function ComposerActions({
             <ContextRing percent={percent} known={windowKnown} estimated={windowEstimated} />
           </button>
         </div>
-        {isGenerating && hasDraftContent && (
+        {isGenerating && (hasDraftContent || hasDistinctPauseAndStop) && (
           <button
             type="button"
             data-testid="composer-stop-action"

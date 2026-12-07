@@ -304,8 +304,14 @@ function installArtifactRecording(s) {
     }
     return added
   }
+  const hasDeliverablesToolAvailable = () => {
+    const matches = (spec) => String(spec?.function?.name || spec?.name || '').trim() === 'set_deliverables'
+    return (Array.isArray(s.activeToolSpecs) && s.activeToolSpecs.some(matches))
+      || (Array.isArray(s.eligibleFallbackToolSpecs) && s.eligibleFallbackToolSpecs.some(matches))
+  }
   s.needsDeliverableSelection = () => s.job?.origin === 'chat'
     && s.artifactIds.length > 0
+    && hasDeliverablesToolAvailable()
     && s.deliveryContractReadyForSelection()
     && !s.hasCurrentDeliverableSelection()
   s.suppressTerminalArtifacts = () => {

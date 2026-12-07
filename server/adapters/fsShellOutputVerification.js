@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import {
   checkShellPathSyntax,
   extractAbsoluteShellPaths,
+  extractRelativeParentPaths,
 } from '../utils/bashGuard.js'
 import { resolveAuthorizedLocalPath } from '../services/localFileAccessService.js'
 import { SHELL_MAX_EXPECTED_OUTPUTS, badReq } from './fsShellSupport.js'
@@ -228,8 +229,12 @@ function sameOrInside(rootPath, candidatePath) {
     || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
 }
 
-export function assertShellCommandPathsAuthorized(command, { userId, expectedTargets }) {
-  const pathSyntax = checkShellPathSyntax(command)
+export function assertShellCommandPathsAuthorized(command, { userId, expectedTargets, cwd = '' }) {
+  const hasResolvableCwd = typeof cwd === 'string' && cwd.trim().length > 0 && path.isAbsolute(cwd)
+  const relativeParentTokens = hasResolvableCwd ? extractRelativeParentPaths(command) : []
+  const pathSyntax = checkShellPathSyntax(command, {
+    allowParentTraversal: hasResolvableCwd && relativeParentTokens.length > 0,
+  })
   if (pathSyntax) {
     const error = badReq(
       `命令路径被安全策略拦截：${pathSyntax.reason}`,
@@ -241,8 +246,11 @@ export function assertShellCommandPathsAuthorized(command, { userId, expectedTar
     throw error
   }
 
-  for (const rawPath of extractAbsoluteShellPaths(command)) {
-    const absolutePath = path.resolve(rawPath)
+  const resolvedCandidates = [
+    ...extractAbsoluteShellPaths(command).map((rawPath) => ({ rawPath, absolutePath: path.resolve(rawPath) })),
+    ...relativeParentTokens.map((rawPath) => ({ rawPath, absolutePath: path.resolve(cwd, rawPath) })),
+  ]
+  for (const { rawPath, absolutePath } of resolvedCandidates) {
     const declaredOutput = expectedTargets.some((target) => sameOrInside(target.fullPath, absolutePath))
     try {
       resolveAuthorizedLocalPath({

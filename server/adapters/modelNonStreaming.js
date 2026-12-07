@@ -1,4 +1,5 @@
 import { extractModelResponseError, extractUsage, modelHttpResponseError, parseModelProviderResponse } from './modelProviderResponse.js'
+import { createReasoningLoopDetector } from './reasoningLoopDetector.js'
 import { getModelWireDiagnostics } from './modelWireDiagnostics.js'
 import {
   modelRequestOutcomeUnknown,
@@ -14,6 +15,18 @@ export function* modelProviderResponseEvents(data, profile, options = {}) {
   }
   const parsed = parseModelProviderResponse(data, profile, options)
   if (parsed.usage) yield { type: 'usage', usage: parsed.usage }
+  if (parsed.reasoning && !parsed.content && parsed.toolCalls.length === 0) {
+    const detector = createReasoningLoopDetector()
+    const hit = detector.observe(parsed.reasoning)
+    if (hit?.detected) {
+      const error = new Error(`Model reasoning hit a repetitive loop (${hit.kind}) without producing output.`)
+      error.code = 'REASONING_RUNAWAY'
+      error.reasoningLoopDetected = true
+      error.reasoningLoopKind = hit.kind
+      error.reasoningChars = hit.totalReasoningChars
+      throw error
+    }
+  }
   if (parsed.reasoning && !parsed.nativeContent) yield { type: 'reasoning', delta: parsed.reasoning }
   if (parsed.content) yield { type: 'text', delta: parsed.content }
   if (parsed.toolCalls.length) {

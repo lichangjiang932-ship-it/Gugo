@@ -36,10 +36,38 @@ export function readResultCanVerifyMutation(result, call = null) {
   return true
 }
 
+export function decodeGitQuotedPath(raw) {
+  const text = String(raw || '').trim()
+  if (!text || !text.includes('\\')) return text
+  const bytes = []
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (ch === '\\' && i + 1 < text.length) {
+      const oct = text.slice(i + 1, i + 4)
+      if (/^[0-7]{3}$/.test(oct)) {
+        bytes.push(parseInt(oct, 8))
+        i += 3
+        continue
+      }
+      const next = text[i + 1]
+      const map = { '"': 0x22, '\\': 0x5c, n: 0x0a, r: 0x0d, t: 0x09 }
+      if (Object.hasOwn(map, next)) {
+        bytes.push(map[next])
+        i += 1
+        continue
+      }
+    }
+    const encoded = Buffer.from(ch, 'utf8')
+    for (const b of encoded) bytes.push(b)
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
 export function addVerificationTarget(targets, value) {
-  const candidate = value && typeof value === 'object'
+  const rawCandidate = value && typeof value === 'object'
     ? value.path || value.file || value.filePath || value.filename
     : value
+  const candidate = typeof rawCandidate === 'string' ? decodeGitQuotedPath(rawCandidate) : rawCandidate
   const target = normalizeMutationTarget(candidate)
   if (target && target !== '/dev/null') targets.add(target.replace(/^(?:a|b)\//, ''))
 }
@@ -213,7 +241,7 @@ function resolveWorkspaceSentinelFromStatus(
 ) {
   if (!pendingTargets.has(PROJECT_SCOPE_TARGET) || result?.ok !== true || !Array.isArray(result?.files)) return false
   const root = typeof result.root === 'string' && path.isAbsolute(result.root) ? result.root : ''
-  if (!root || (projectDirectory && !targetsMatch(root, projectDirectory))) return false
+  if (!root || (projectDirectory && !targetsMatch(root, projectDirectory) && !targetIsWithinDirectory(projectDirectory, root))) return false
   pendingTargets.delete(PROJECT_SCOPE_TARGET)
   const hasMatchingBaseline = Boolean(
     workspaceGitBaseline?.version === 1
@@ -318,16 +346,33 @@ export function clearVerifiedMutationTargets(
   const deterministicProjectPass = result?.ok === true
     && projectVerdict.verificationVerdict === 'passed'
     && projectVerdict.passed === true
-  const clearCoveredProjectTargets = () => deterministicProjectPass
-    && taskVerificationScopes(call, result)
-    .filter((scope) => scope.coverage === 'cwd')
-    .reduce((cleared, scope) => (
-      clearWorkspaceScopedMutationTargets(
-        pendingTargets,
-        scope.cwd,
-        { projectDirectory, projectDirectories },
-      ) || cleared
-    ), false)
+  const clearCoveredProjectTargets = () => {
+    if (!deterministicProjectPass) return false
+    const scopes = taskVerificationScopes(call, result)
+    let cleared = scopes
+      .filter((scope) => scope.coverage === 'cwd')
+      .reduce((acc, scope) => (
+        clearWorkspaceScopedMutationTargets(
+          pendingTargets,
+          scope.cwd,
+          { projectDirectory, projectDirectories },
+        ) || acc
+      ), false)
+    for (const scope of scopes) {
+      if (scope.coverage !== 'targeted' || !Array.isArray(scope.targetPaths) || scope.targetPaths.length === 0) continue
+      const exactFileTargets = new Set()
+      for (const rel of scope.targetPaths) {
+        if (!/\.[a-z0-9_-]{1,12}$/iu.test(String(rel || ''))) continue
+        const scoped = scope.cwd && scope.cwd !== '.' ? `${scope.cwd}/${rel}` : rel
+        addVerificationTarget(exactFileTargets, scoped)
+        addVerificationTarget(exactFileTargets, rel)
+      }
+      if (exactFileTargets.size > 0) {
+        cleared = clearExplicitTargetsMatchingEvidence(pendingTargets, exactFileTargets, { projectDirectory }) || cleared
+      }
+    }
+    return cleared
+  }
   if (call?.name === 'run_project_check' || call?.name === 'run_test') {
     return clearCoveredProjectTargets()
   }

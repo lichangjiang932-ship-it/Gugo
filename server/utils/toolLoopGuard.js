@@ -61,6 +61,23 @@ function callSignature(call) {
     .digest('hex')
 }
 
+const SEARCH_OBSERVATION_TOOL_NAMES = new Set([
+  'find_files',
+  'find_symbol',
+  'grep_code',
+])
+
+function searchObservationQueryKey(args = {}) {
+  const parts = [
+    args.pattern,
+    args.query,
+    args.glob,
+    args.symbol,
+    args.include,
+  ].map((value) => String(value ?? '').trim().toLowerCase()).filter(Boolean)
+  return parts.join('|')
+}
+
 function observationSignature(call, result) {
   const name = String(call?.name || '').trim()
   if (!OBSERVATION_TOOL_NAMES.has(name) || result?.ok !== true) return null
@@ -69,6 +86,9 @@ function observationSignature(call, result) {
     result?.path || result?.filePath || result?.file_path || args.path
     || args.filePath || args.file_path || args.cwd || '<default>',
   ).trim().replace(/\\/g, '/').toLowerCase()
+  const searchQuery = SEARCH_OBSERVATION_TOOL_NAMES.has(name)
+    ? searchObservationQueryKey(args)
+    : ''
   const omitEchoFields = new Set([
     'createdAt', 'durationMs', 'elapsedMs', 'end', 'endLine', 'filePath', 'file_path',
     'limit', 'offset', 'path', 'pattern', 'query', 'start', 'startLine', 'updatedAt',
@@ -85,7 +105,8 @@ function observationSignature(call, result) {
   const bounded = serialized.length <= 131_072
     ? serialized
     : `${serialized.slice(0, 65_536)}:${serialized.slice(-65_536)}`
-  return createHash('sha256').update(`${name}:${target}:${bounded}`).digest('hex')
+  const signatureScope = searchQuery ? `${name}:${target}:${searchQuery}` : `${name}:${target}`
+  return createHash('sha256').update(`${signatureScope}:${bounded}`).digest('hex')
 }
 
 function restoredCounter(value) {
@@ -131,11 +152,23 @@ function observationTargetKey(call, result) {
   const name = String(call?.name || '').trim()
   if (!OBSERVATION_TOOL_NAMES.has(name) || result?.ok !== true) return null
   const args = call?.args && typeof call.args === 'object' ? call.args : {}
+  // Sequential pagination across genuinely truncated chunks of a large file is
+  // forward progress, not thrashing (duplicate chunks are still caught by
+  // observationSignature and repeated_tool_call).
+  if (name === 'read_file'
+    && (result?.truncated === true || result?.hasMore === true)
+    && Number(args.offset) > 0) {
+    return null
+  }
   const target = String(
     result?.path || result?.filePath || result?.file_path || args.path
     || args.filePath || args.file_path || args.cwd || '<default>',
   ).trim().replace(/\\/g, '/').toLowerCase()
-  return createHash('sha256').update(`target:${name}:${target}`).digest('hex')
+  const searchQuery = SEARCH_OBSERVATION_TOOL_NAMES.has(name)
+    ? searchObservationQueryKey(args)
+    : ''
+  const keyScope = searchQuery ? `target:${name}:${target}:${searchQuery}` : `target:${name}:${target}`
+  return createHash('sha256').update(keyScope).digest('hex')
 }
 
 function resetToolLoopRepetition(state) {

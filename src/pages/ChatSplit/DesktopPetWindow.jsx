@@ -4,7 +4,7 @@ import { useT } from '../../i18n/I18nProvider.jsx'
 import { resolveDesktopPetLayout } from '../../../shared/desktopPetLayout.js'
 
 const DEFAULT_SPRITE = '/pets/boba/spritesheet.webp'
-const STATUS_ROW = { idle: 0, thinking: 7, tool: 6, completed: 4, failed: 5 }
+const STATUS_ROW = { idle: 0, thinking: 7, tool: 6, approval: 6, paused: 3, completed: 4, failed: 5 }
 const SPRITE_FRAMES = 8
 const SPRITE_ROWS = 9
 // Exact populated frame count per row in public/pets/boba/spritesheet.webp (avoids blank trailing cells).
@@ -103,13 +103,31 @@ export default function DesktopPetWindow() {
       sprite.style.backgroundPositionX = `-${frame * layout.contentWidth}px`
     }
     drawFrame()
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
-    const timer = window.setInterval(() => {
-      frame = (frame + 1) % rowFrames
-      drawFrame()
-    }, FRAME_INTERVAL_MS)
-    return () => window.clearInterval(timer)
-  }, [activeRow, layout.contentWidth, preferences.customImage])
+    if (!state.visible || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return undefined
+    let timer = null
+    const startTimer = () => {
+      if (timer || document.visibilityState === 'hidden') return
+      timer = window.setInterval(() => {
+        frame = (frame + 1) % rowFrames
+        drawFrame()
+      }, FRAME_INTERVAL_MS)
+    }
+    const stopTimer = () => {
+      if (!timer) return
+      window.clearInterval(timer)
+      timer = null
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stopTimer()
+      else startTimer()
+    }
+    startTimer()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      stopTimer()
+    }
+  }, [activeRow, layout.contentWidth, preferences.customImage, state.visible])
 
   const playInteraction = () => {
     window.clearTimeout(reactionTimerRef.current)
@@ -242,6 +260,11 @@ export default function DesktopPetWindow() {
     playInteraction()
   }
 
+  const handleDoubleClick = (event) => {
+    event.preventDefault()
+    window.gugoDesktop?.focusMainWindow?.().catch?.(() => {})
+  }
+
   const handleContextMenu = (event) => {
     event.preventDefault()
     finishActiveDrag(null, { cancelled: true })
@@ -259,8 +282,10 @@ export default function DesktopPetWindow() {
       data-reacting={reactionRow == null ? 'false' : 'true'}
       role="button"
       tabIndex={0}
+      title={statusLabel}
       aria-label={statusLabel}
       onClick={handleClick}
+      onDoubleClick={handleDoubleClick}
       onKeyDown={handleKeyDown}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -290,6 +315,13 @@ export default function DesktopPetWindow() {
             backgroundPositionY: `-${activeRow * layout.contentHeight}px`,
             backgroundSize: `${layout.contentWidth * SPRITE_FRAMES}px ${layout.contentHeight * SPRITE_ROWS}px`,
           }}
+          aria-hidden="true"
+        />
+      )}
+      {kind !== 'idle' && (
+        <span
+          className="pet-window-status-dot"
+          data-status={kind}
           aria-hidden="true"
         />
       )}

@@ -181,6 +181,7 @@ async function finalizeCompactionResult(convergence, {
   let { result } = convergence
   const { fit, passes, semanticTelemetry } = convergence
   const messageBoundary = compactionMessageBoundary(result)
+  const archiveAttempted = Boolean(result?.compacted && userId && sessionId)
   const archive = await archiveCompaction(result, {
     userId,
     sessionId,
@@ -223,7 +224,7 @@ async function finalizeCompactionResult(convergence, {
     semanticSummary: semanticTelemetry,
     rollingToolResultsCompacted: outbound.compactedCount,
     runtimeStrategy: strategy.provenance,
-  }, archive ? result.outboundMessages : sourceMessages)
+  }, (archive || !archiveAttempted) ? result.outboundMessages : sourceMessages)
 }
 
 function prepareRollingCompactionInput({
@@ -237,10 +238,9 @@ function prepareRollingCompactionInput({
   observedUsage,
 }) {
   const rawMessageEstimatedTokens = calibrateTokenEstimate(estimateContextTokens(sourceMessages, []), observedUsage)
-  const rollingPruningWatermark = Math.floor(threshold * 0.75)
   const shouldApplyRollingPruning = force
     || sourceMessages.length > MAX_OUTBOUND_MESSAGES
-    || rawMessageEstimatedTokens >= rollingPruningWatermark
+    || rawMessageEstimatedTokens >= threshold
   const rollingToolResults = shouldApplyRollingPruning
     ? applyRollingToolResultBudget(messages, { contextWindow, activeContextTokens })
     : { messages: sourceMessages, compactedCount: 0, supersededCount: 0, retainedFullCount: 0, budgetTokens: 0 }

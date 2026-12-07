@@ -128,9 +128,18 @@ export function SettingsPetPanel({ compact = false, t }) {
     void hydrateDesktopPetPreferences().then((next) => {
       if (alive && next) setPreferences(next)
     })
+    void window.gugoDesktop?.getPetState?.()?.then((petState) => {
+      if (!alive || typeof petState?.visible !== 'boolean') return
+      writeDesktopPetVisible(petState.visible)
+      setVisible(petState.visible)
+    })?.catch?.(() => {})
     window.addEventListener('storage', sync)
     window.addEventListener('gugo:desktop-pet-visibility', onCustom)
-    const unsubDesktop = window.gugoDesktop?.onPetVisibility?.((next) => setVisible(Boolean(next)))
+    const unsubDesktop = window.gugoDesktop?.onPetVisibility?.((next) => {
+      const enabled = Boolean(next)
+      writeDesktopPetVisible(enabled)
+      setVisible(enabled)
+    })
     const unsubPrefs = window.gugoDesktop?.onPetPreferences?.((next) => {
       if (alive && next) setPreferences(next)
     })

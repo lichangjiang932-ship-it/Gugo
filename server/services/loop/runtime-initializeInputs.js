@@ -87,8 +87,9 @@ function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFile
   if (!scope.userId || !scope.sessionId || selectedToolSpecs.length === 0) return selectedToolSpecs
   const nameOf = (spec) => String(spec?.function?.name || '').trim()
   const unionEligible = (name) => Boolean(name) && !isFileArtifactTool(name)
+  const previouslyDisclosed = readSessionToolDisclosures(scope).filter(unionEligible)
   const merged = unionDisclosedToolNames({
-    disclosed: readSessionToolDisclosures(scope).filter(unionEligible),
+    disclosed: previouslyDisclosed,
     selected: selectedToolSpecs.map(nameOf).filter(unionEligible),
   })
   const wanted = new Set(merged)
@@ -103,9 +104,20 @@ function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFile
     byName.set(name, spec)
   }
   writeSessionToolDisclosures({ ...scope, names: merged })
+  // Preserve previously-disclosed tools at the front in their established order
+  // and append newly disclosed tools after them to keep prompt tool prefixes stable.
+  const priorRank = new Map(previouslyDisclosed.map((name, index) => [name, index]))
   return [...byName.values()]
     .filter((spec) => nameOf(spec))
-    .sort((left, right) => nameOf(left).localeCompare(nameOf(right), 'en'))
+    .sort((left, right) => {
+      const leftName = nameOf(left)
+      const rightName = nameOf(right)
+      const leftPrior = priorRank.has(leftName)
+      const rightPrior = priorRank.has(rightName)
+      if (leftPrior !== rightPrior) return leftPrior ? -1 : 1
+      if (leftPrior && rightPrior) return priorRank.get(leftName) - priorRank.get(rightName)
+      return leftName.localeCompare(rightName, 'en')
+    })
 }
 
 function resolveSubstantivePreviousUserPrompt(messages, currentUserIndex, statusInquiryPrompt) {

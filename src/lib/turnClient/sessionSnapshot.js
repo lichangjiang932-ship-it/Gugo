@@ -357,6 +357,7 @@ function activeTurnRecoveryStub(rawMessages) {
 
 export function normalizeServerSessionSnapshot(snapshot) {
   if (!snapshot || snapshot.complete !== true) return null
+  const activeTurnId = String(snapshot.activeTurnId || '').trim()
   const rawMessages = Array.isArray(snapshot.messages) ? snapshot.messages : []
   const resultRows = new Map()
   const legacyTurnStartedAt = new Map()
@@ -524,6 +525,16 @@ export function normalizeServerSessionSnapshot(snapshot) {
               : interrupted ? { serverLastSequence: -1 } : {}),
             ...turnEvidenceMeta(message),
             ...pausedTurnMeta(message),
+            ...(activeTurnId && assistantTurnId === activeTurnId ? {
+              streaming: true,
+              paused: false,
+              failed: false,
+              cancelled: false,
+              interrupted: false,
+              serverConnectionState: 'reconnecting',
+              turnCompletedAt: null,
+              latency: null,
+            } : {}),
           },
         } : {}),
       }

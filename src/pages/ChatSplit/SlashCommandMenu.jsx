@@ -2,10 +2,14 @@ import {
   BookOpen,
   ChartColumn,
   CircleDashed,
+  CircleHelp,
   CircleUserRound,
   Clapperboard,
   Code,
+  Copy,
   CornerUpRight,
+  Cpu,
+  Eraser,
   FileSpreadsheet,
   FileText,
   FileType2,
@@ -13,6 +17,7 @@ import {
   Gamepad2,
   Image,
   Languages,
+  Layers,
   Lightbulb,
   ListChecks,
   MessageCirclePlus,
@@ -25,6 +30,7 @@ import {
   Plug,
   Presentation,
   Search,
+  Shield,
   Sparkles,
   Target,
   Type,
@@ -45,6 +51,12 @@ const CORE_ICONS = {
   status: Gauge,
   goals: Target,
   plan: Lightbulb,
+  help: CircleHelp,
+  clear: Eraser,
+  model: Cpu,
+  mode: Shield,
+  context: Layers,
+  copy: Copy,
 }
 
 function commandGroup(entry) {
@@ -156,6 +168,9 @@ export default function SlashCommandMenu({
               <Glyph aria-hidden="true" strokeWidth={1.7} className="h-4 w-4" />
             </span>
             <span className="max-w-[48%] shrink-0 truncate text-[0.8125rem] leading-5">{commandLabel(entry, t)}</span>
+            {commandLabel(entry, t).toLowerCase() !== entry.name.toLowerCase() && (
+              <span className="shrink-0 font-mono text-xs leading-5 text-ink-fade/75">/{entry.name}</span>
+            )}
             {hint
               ? <span className="shrink-0 font-mono text-[0.8125rem] leading-5 text-ink-fade/80">{entry.hint}</span>
               : entry.hint ? <span className="sr-only">{entry.hint}</span> : null}

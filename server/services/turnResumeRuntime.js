@@ -19,7 +19,7 @@ import {
   normalizeTurnModelMode as normalizeModelMode,
   normalizeTurnOptionalId as normalizeOptionalId,
 } from './turnStartRuntime.js'
-import { createTurnResolutionRuntime, TurnEngineError } from './turnResolutionRuntime.js'
+import { createTurnResolutionRuntime, isUserPausedEvent, TurnEngineError } from './turnResolutionRuntime.js'
 import { createTurnResumeDirectoryGrantGuard } from './turnResumeDirectoryGrant.js'
 function rejectResumeApprovalModeOverride(value) {
   if (value === null || value === undefined) return
@@ -453,7 +453,16 @@ async function scheduleTurnResume(runtime, input, resumeState) {
   }
   const manualFailedRetryActive = failedRetryActive && retry.latestFailedRetry.payload?.manualRetry === true
   const pause = pauseState(persistedEvents)
-  const normalizedResolution = resolution == null ? null : normalizeTurnResolution(resolution)
+  const rawResolution = resolution == null
+    ? (pause.pending && isUserPausedEvent(pause.paused) && input.allowUserPauseResume === true
+        ? { type: 'user_paused_resume', paused_sequence: pause.paused.sequence }
+        : null)
+    : (pause.pending && isUserPausedEvent(pause.paused)
+        && resolution?.type === 'user_paused_resume'
+        && resolution.paused_sequence == null && resolution.pausedSequence == null
+        ? { ...resolution, paused_sequence: pause.paused.sequence }
+        : resolution)
+  const normalizedResolution = rawResolution == null ? null : normalizeTurnResolution(rawResolution)
   let resumeContext = pause.resumed
     ? { resolution: pause.resumed.payload.resolution, pausedSequence: pause.resumed.payload.pausedSequence }
     : null

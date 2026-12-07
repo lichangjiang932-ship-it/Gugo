@@ -34,9 +34,11 @@ import { runModelStep } from './step.js'
 function snapshotActiveCompactionState(s) {
   const pendingMutations = s?.pendingMutationTargets instanceof Set ? [...s.pendingMutationTargets] : []
   const pendingDeletions = s?.pendingDeletionTargets instanceof Set ? [...s.pendingDeletionTargets] : []
-  const repairRequired = typeof s?.pendingTaskVerificationRepair?.reason === 'string'
-    ? s.pendingTaskVerificationRepair.reason
-    : (typeof s?.taskVerificationRepair?.reason === 'string' ? s.taskVerificationRepair.reason : '')
+  const repairRequired = s?.hasPendingTaskVerificationRepair?.()
+    ? (typeof s?.taskVerificationRepairBlockerText === 'function'
+        ? String(s.taskVerificationRepairBlockerText() || '').trim()
+        : 'Project verification repair is still pending.')
+    : ''
   const todoMap = s?.recoverySessionId ? getTodoStatuses(s.recoverySessionId) : new Map()
   const todos = [...todoMap.entries()].map(([content, status]) => ({ content, status }))
   if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos.length) return null
@@ -264,6 +266,20 @@ async function executeTrackedInvocation(s, context, preparedRequest) {
     if (context.requestFenceFailures.has(error)) throw error
     context.assertActive()
     const checkpointed = s.modelInvocation?.id === invocation.id ? s.modelInvocation : invocation
+    if (String(s.signal?.reason?.code || '').trim().toUpperCase() === 'TURN_PAUSE_REQUESTED') {
+      if (checkpointed?.status === 'in_flight') {
+        s.modelInvocation = { ...checkpointed, status: 'failed', errorCode: 'TURN_PAUSE_REQUESTED' }
+        try {
+          await s.checkpointBarrier.flush({
+            meta: {
+              boundary: 'model-request-paused', iteration: s.iter,
+              attempt: invocation.attempt, modelRequestId: invocation.id,
+            },
+          })
+        } catch { /* pause settles cleanly even if checkpoint flush is fenced */ }
+      }
+      throw s.signal.reason instanceof Error ? s.signal.reason : error
+    }
     if (error?.code === 'MODEL_REQUEST_OUTCOME_UNKNOWN') {
       // Diagnostics are not a response or proof of non-execution. Keep the
       // invocation unknown/in-flight and all existing reconciliation fences.

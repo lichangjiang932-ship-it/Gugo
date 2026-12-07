@@ -16,8 +16,9 @@ const HASH_CHUNK_BYTES = 1024 * 1024
 const ASSET_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const previewSessions = new Map()
 
-export function artifactHtmlPreviewCsp(env = process.env) {
+export function artifactHtmlPreviewCsp(env = process.env, { assetSource = '' } = {}) {
   const remoteImageSources = htmlPreviewRemoteImageOrigins(env).join(' ')
+  const scopedAssetSource = String(assetSource || '').trim()
   return [
     'sandbox allow-scripts',
     "frame-ancestors 'self'",
@@ -29,8 +30,8 @@ export function artifactHtmlPreviewCsp(env = process.env) {
     "connect-src 'none'",
     "form-action 'none'",
     "navigate-to 'none'",
-    `img-src 'self' data: blob:${remoteImageSources ? ` ${remoteImageSources}` : ''}`,
-    "media-src 'self' data: blob:",
+    `img-src 'self' data: blob:${scopedAssetSource ? ` ${scopedAssetSource}` : ''}${remoteImageSources ? ` ${remoteImageSources}` : ''}`,
+    `media-src 'self' data: blob:${scopedAssetSource ? ` ${scopedAssetSource}` : ''}`,
     'font-src data:',
     "style-src 'unsafe-inline'",
     "script-src 'unsafe-inline'",

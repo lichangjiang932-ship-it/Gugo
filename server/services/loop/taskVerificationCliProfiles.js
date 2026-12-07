@@ -295,3 +295,74 @@ export function scanVerificationArguments(argumentText, {
   }
   return { positional, selectorValues, targeted }
 }
+
+const SCRIPT_NAME_RE = '((?:test|lint|build|check|typecheck)(?::[a-z0-9][a-z0-9:_-]{0,63})?)'
+
+/** Parse monorepo / workspace runner verification commands (pnpm --filter, npm -w, yarn workspace, turbo, nx). */
+export function monorepoCommandCheckDescriptor(value, { normalizeCheckKind, packageScriptFamily }) {
+  const pnpmFilter = value.match(
+    new RegExp(`^pnpm\\s+(?:(?:-F|--filter)(?:=|\\s+)([^\\s]+)\\s+)+(?:run\\s+)?${SCRIPT_NAME_RE}((?:\\s+[^\\r\\n]*)?)$`, 'iu'),
+  )
+  if (pnpmFilter) {
+    if (/(?:^|\s)-v(?:\s|$)/iu.test(pnpmFilter[3])) return null
+    const script = pnpmFilter[2]
+    const kind = normalizeCheckKind(script.split(':')[0])
+    const args = scanVerificationArguments(pnpmFilter[3], PACKAGE_SCRIPT_ARGUMENTS)
+    return { kind, verifierFamily: packageScriptFamily('pnpm', script), coverage: 'targeted', rawTargetPaths: [pnpmFilter[1], ...args.selectorValues, ...args.positional] }
+  }
+  const npmWs = value.match(
+    new RegExp(`^npm\\s+(?:(-w|--workspace)(?:=|\\s+)([^\\s]+)|(--workspaces))\\s+(?:run\\s+)?${SCRIPT_NAME_RE}((?:\\s+[^\\r\\n]*)?)$`, 'iu'),
+  )
+  if (npmWs) {
+    if (/(?:^|\s)-v(?:\s|$)/iu.test(npmWs[5])) return null
+    const script = npmWs[4]
+    const kind = normalizeCheckKind(script.split(':')[0])
+    const args = scanVerificationArguments(npmWs[5], PACKAGE_SCRIPT_ARGUMENTS)
+    const isAll = Boolean(npmWs[3])
+    const targeted = !isAll || script.includes(':') || args.targeted || args.positional.length > 0
+    return {
+      kind,
+      verifierFamily: packageScriptFamily('npm', script),
+      coverage: targeted ? 'targeted' : 'cwd',
+      rawTargetPaths: [...(npmWs[2] ? [npmWs[2]] : []), ...args.selectorValues, ...args.positional],
+    }
+  }
+  const yarnWs = value.match(
+    new RegExp(`^yarn\\s+workspace\\s+([^\\s]+)\\s+(?:run\\s+)?${SCRIPT_NAME_RE}((?:\\s+[^\\r\\n]*)?)$`, 'iu'),
+  )
+  if (yarnWs) {
+    if (/(?:^|\s)-v(?:\s|$)/iu.test(yarnWs[3])) return null
+    const script = yarnWs[2]
+    const kind = normalizeCheckKind(script.split(':')[0])
+    const args = scanVerificationArguments(yarnWs[3], PACKAGE_SCRIPT_ARGUMENTS)
+    return { kind, verifierFamily: packageScriptFamily('yarn', script), coverage: 'targeted', rawTargetPaths: [yarnWs[1], ...args.selectorValues, ...args.positional] }
+  }
+  const turbo = value.match(
+    new RegExp(`^turbo\\s+(?:run\\s+)?${SCRIPT_NAME_RE}((?:\\s+[^\\r\\n]*)?)$`, 'iu'),
+  )
+  if (turbo) {
+    const script = turbo[1]
+    const kind = normalizeCheckKind(script.split(':')[0])
+    const args = scanVerificationArguments(turbo[2], PACKAGE_SCRIPT_ARGUMENTS)
+    const targeted = script.includes(':') || args.targeted || args.positional.length > 0
+    return { kind, verifierFamily: `turbo:${script.toLowerCase()}`, coverage: targeted ? 'targeted' : 'cwd', rawTargetPaths: [...args.selectorValues, ...args.positional] }
+  }
+  const nxRun = value.match(
+    new RegExp(`^nx\\s+run\\s+([a-z0-9_./@-]+):${SCRIPT_NAME_RE}((?:\\s+[^\\r\\n]*)?)$`, 'iu'),
+  )
+  const nxDirect = !nxRun && value.match(
+    new RegExp(`^nx\\s+${SCRIPT_NAME_RE}\\s+([a-z0-9_./@-]+)((?:\\s+[^\\r\\n]*)?)$`, 'iu'),
+  )
+  const nxAffected = !nxRun && !nxDirect && value.match(
+    new RegExp(`^nx\\s+affected\\s+(?:-t|--target)(?:=|\\s+)${SCRIPT_NAME_RE}((?:\\s+[^\\r\\n]*)?)$`, 'iu'),
+  )
+  if (nxRun || nxDirect || nxAffected) {
+    const script = nxRun ? nxRun[2] : nxDirect ? nxDirect[1] : nxAffected[1]
+    const project = nxRun ? nxRun[1] : nxDirect ? nxDirect[2] : ''
+    const rest = nxRun ? nxRun[3] : nxDirect ? nxDirect[3] : nxAffected[2]
+    const kind = normalizeCheckKind(script.split(':')[0])
+    const args = scanVerificationArguments(rest, PACKAGE_SCRIPT_ARGUMENTS)
+    return { kind, verifierFamily: `nx:${script.toLowerCase()}`, coverage: 'targeted', rawTargetPaths: [...(project ? [project] : []), ...args.selectorValues, ...args.positional] }
+  }
+  return null
+}

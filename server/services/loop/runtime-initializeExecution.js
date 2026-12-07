@@ -352,6 +352,8 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       pdfLayoutVerificationRetries: s.pdfLayoutVerificationRetries,
       executionConvergence: serializeExecutionConvergence(s.executionConvergence),
       finalAnswerToolEvidence: s.finalAnswerToolEvidence,
+      finalAnswerClaimAuditRetries: Math.max(0, Math.floor(Number(s.finalAnswerClaimAuditRetries) || 0)),
+      reasoningRunawayRetries: Math.max(0, Math.floor(Number(s.reasoningRunawayRetries) || 0)),
       ...(s.externalAppLaunches?.length ? { externalAppLaunches: s.externalAppLaunches } : {}),
       ...(s.externalAppLaunchOverflow ? { externalAppLaunchOverflow: true } : {}),
       ...(s.finalAnswerEvidenceReview

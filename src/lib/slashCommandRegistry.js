@@ -34,13 +34,16 @@ function sourceRank(source) {
 function matchesQuery(entry, query) {
   const q = String(query || '').trim().toLowerCase()
   if (!q) return true
-  const fields = [
+  const identifierFields = [
     entry.name,
-    entry.description,
-    entry.hint,
     entry.meta?.displayName,
   ].map((v) => String(v || '').toLowerCase())
-  return fields.some((field) => field.includes(q) || isSubsequence(q, field))
+  if (identifierFields.some((field) => field.includes(q) || isSubsequence(q, field))) return true
+  const detailFields = [
+    entry.description,
+    entry.hint,
+  ].map((v) => String(v || '').toLowerCase())
+  return detailFields.some((field) => field.includes(q))
 }
 
 function matchScore(entry, query) {
@@ -139,6 +142,10 @@ export class SlashCommandRegistry {
     return Array.from(this.commands.values())
       .filter((entry) => matchesQuery(entry, query))
       .sort((a, b) => {
+        if (query) {
+          const scoreDiff = matchScore(b, query) - matchScore(a, query)
+          if (scoreDiff !== 0) return scoreDiff
+        }
         const aOrder = Number(a.meta?.order)
         const bOrder = Number(b.meta?.order)
         const aPinned = Number.isFinite(aOrder)
@@ -150,10 +157,6 @@ export class SlashCommandRegistry {
         const ar = recentRank.has(a.name) ? recentRank.get(a.name) : Infinity
         const br = recentRank.has(b.name) ? recentRank.get(b.name) : Infinity
         if (ar !== br) return ar - br
-        if (query) {
-          const scoreDiff = matchScore(b, query) - matchScore(a, query)
-          if (scoreDiff !== 0) return scoreDiff
-        }
         const sourceDiff = sourceRank(a.source) - sourceRank(b.source)
         if (sourceDiff !== 0) return sourceDiff
         return a.name.localeCompare(b.name)

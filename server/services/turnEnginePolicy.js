@@ -116,7 +116,14 @@ export function abortError(code, message) {
   return Object.assign(new Error(message), { name: 'AbortError', code })
 }
 
+export function isTurnPauseRequest(signal, error = null) {
+  const codes = [error?.code, error?.cause?.code, signal?.reason?.code]
+    .map((value) => String(value || '').trim().toUpperCase())
+  return codes.includes('TURN_PAUSE_REQUESTED')
+}
+
 export function isExplicitTurnCancellation(signal, error) {
+  if (isTurnPauseRequest(signal, error)) return false
   if (signal?.aborted) return true
   const codes = [error?.code, error?.cause?.code, signal?.reason?.code]
     .map((value) => String(value || '').trim().toUpperCase())

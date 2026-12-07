@@ -8,6 +8,7 @@ import {
 import ProviderDiagnostics from './modelProviders/ProviderDiagnostics.jsx'
 import ProviderEditor from './modelProviders/ProviderEditor.jsx'
 import ProviderList from './modelProviders/ProviderList.jsx'
+import ConfirmDialog from './ui/ConfirmDialog.jsx'
 import { formatProviderError } from './modelProviders/providerError.js'
 import {
   CATALOG_BASE_URLS, emptyProvider, findConfiguredPresetProvider, mergeDiscoveredModelProfiles, normalizeEditorModelProfiles, numberOrNull,
@@ -39,6 +40,7 @@ export default function ModelProvidersPanel({ onChanged, onReady }) {
   const { t } = useT()
   const [providers, setProviders] = useState([])
   const [editing, setEditing] = useState(null)
+  const [pendingDelete, setPendingDelete] = useState(null)
   const [editorPortalTarget, setEditorPortalTarget] = useState(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -275,11 +277,18 @@ export default function ModelProvidersPanel({ onChanged, onReady }) {
     } catch (error) { setMessage(formatProviderError(error, t)) } finally { setBusy(false) }
   }
 
-  const remove = async (provider) => {
-    if (!window.confirm(t('modelProviders.confirmDelete'))) return
+  const remove = (provider) => {
+    if (!provider?.id) return
+    setPendingDelete(provider)
+  }
+
+  const confirmRemove = async () => {
+    const provider = pendingDelete
+    if (!provider?.id) return
     setBusy(true)
     try {
       await deleteModelProvider(provider.id)
+      setPendingDelete(null)
       notifyChanged()
       try {
         await reload()
@@ -389,5 +398,15 @@ export default function ModelProvidersPanel({ onChanged, onReady }) {
       onRefreshCatalog={refreshCatalog} onChooseCatalogProvider={chooseCatalogProvider}
       onLoadCatalogModels={loadCatalogModels} onCatalogMessage={setCatalogMessage}
     />}
+    <ConfirmDialog
+      open={!!pendingDelete}
+      title={t('modelProviders.confirmDelete')}
+      confirmLabel={t('common.delete')}
+      busy={busy}
+      portalTarget={editorPortalTarget}
+      dataModalLayer="nested"
+      onConfirm={confirmRemove}
+      onCancel={() => setPendingDelete(null)}
+    />
   </div>
 }

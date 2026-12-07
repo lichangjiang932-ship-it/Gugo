@@ -1,26 +1,47 @@
 export const DESKTOP_PET_CUSTOM_IMAGE_KEY = 'gugo:desktop-pet:custom-image:v1'
 export const DESKTOP_PET_SCALE_KEY = 'gugo:desktop-pet:scale:v1'
 
+let memoryFallback = null
+
 function storage() {
   try { return globalThis.localStorage } catch { return null }
 }
 
 export function readDesktopPetPreferences() {
   const source = storage()
-  const scale = Number(source?.getItem(DESKTOP_PET_SCALE_KEY))
+  let storedScale = NaN
+  let storedImage = ''
+  try {
+    storedScale = Number(source?.getItem(DESKTOP_PET_SCALE_KEY))
+    storedImage = source?.getItem(DESKTOP_PET_CUSTOM_IMAGE_KEY) || ''
+  } catch { /* storage blocked */ }
+  const customImage = storedImage || memoryFallback?.customImage || ''
+  const rawScale = Number.isFinite(storedScale) && storedScale >= 0.6 && storedScale <= 1.8
+    ? storedScale
+    : memoryFallback?.scale
   return {
-    customImage: source?.getItem(DESKTOP_PET_CUSTOM_IMAGE_KEY) || '',
-    scale: Number.isFinite(scale) && scale >= 0.6 && scale <= 1.8 ? scale : 1,
+    customImage,
+    scale: Number.isFinite(rawScale) && rawScale >= 0.6 && rawScale <= 1.8 ? rawScale : 1,
   }
 }
 
 export function writeDesktopPetPreferences({ customImage = '', scale = 1 }, { syncDesktop = true } = {}) {
   const normalizedScale = Math.min(1.8, Math.max(0.6, Number(scale) || 1))
   const normalizedImage = typeof customImage === 'string' ? customImage : ''
+  memoryFallback = { customImage: normalizedImage, scale: normalizedScale }
   const source = storage()
   if (source) {
-    source.setItem(DESKTOP_PET_CUSTOM_IMAGE_KEY, normalizedImage)
-    source.setItem(DESKTOP_PET_SCALE_KEY, String(normalizedScale))
+    try {
+      source.setItem(DESKTOP_PET_SCALE_KEY, String(normalizedScale))
+    } catch { /* ignore quota / storage access errors */ }
+    try {
+      if (normalizedImage) source.setItem(DESKTOP_PET_CUSTOM_IMAGE_KEY, normalizedImage)
+      else source.removeItem(DESKTOP_PET_CUSTOM_IMAGE_KEY)
+    } catch {
+      // Custom image exceeded browser localStorage quota (e.g. >2MB PNG/GIF).
+      // Keep it in memory and rely on Electron IPC file persistence when available.
+      try { source.removeItem(DESKTOP_PET_CUSTOM_IMAGE_KEY) } catch { /* ignore */ }
+    }
   }
   globalThis.dispatchEvent?.(new CustomEvent('gugo:desktop-pet-preferences'))
   if (syncDesktop) {
