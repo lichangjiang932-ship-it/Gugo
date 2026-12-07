@@ -84,3 +84,17 @@ test('parseSlashCommandInput and normalize helpers handle slash command text', (
   assert.equal(parseSlashCommandInput('plain text'), null)
 })
 
+test('utility slash commands register cleanly alongside core and plugin commands', async () => {
+  const { registerCoreSlashCommands, registerUtilitySlashCommands } = await import('../src/lib/slashCoreCommands.js')
+  const registry = createSlashCommandRegistry({ storage: null })
+  registerCoreSlashCommands(registry, { lang: 'zh' })
+  registerUtilitySlashCommands(registry, { lang: 'zh' })
+  registry.register(command('plugin-only'), 'plugin')
+
+  assert.equal(registry.getCommand('help')?.source, 'utility')
+  assert.equal(registry.getCommand('model')?.source, 'utility')
+  assert.equal(registry.getCommand('clear')?.source, 'utility')
+  assert.equal(registry.getCommand('new')?.source, 'core')
+  assert.equal(registry.getCommand('plugin-only')?.source, 'plugin')
+})
+

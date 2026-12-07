@@ -28,7 +28,9 @@ export function parseSlashCommandInput(value) {
 }
 
 function sourceRank(source) {
-  return source === 'core' ? 0 : 1
+  if (source === 'core') return 0
+  if (source === 'utility') return 1
+  return 2
 }
 
 function matchesQuery(entry, query) {
@@ -81,7 +83,7 @@ export class SlashCommandRegistry {
   }
 
   register(cmd, source = 'core') {
-    if (source !== 'core' && source !== 'plugin') {
+    if (source !== 'core' && source !== 'utility' && source !== 'plugin') {
       throw new Error(`invalid slash command source: ${source}`)
     }
     const name = normalizeSlashCommandName(cmd?.name)
@@ -91,6 +93,9 @@ export class SlashCommandRegistry {
 
     const existing = this.commands.get(name)
     if (existing?.source === 'core' && source !== 'core') {
+      return existing
+    }
+    if (existing?.source === 'utility' && source === 'plugin') {
       return existing
     }
 
