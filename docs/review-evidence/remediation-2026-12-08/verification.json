@@ -1,0 +1,169 @@
+{
+  "kind": "remediation-2026-12-08-frozen-snapshot",
+  "generatedAt": "2026-12-08T09:26:05.220Z",
+  "runtime": {
+    "nodeVersion": "v22.20.0",
+    "nodeModuleAbi": 127,
+    "nvmrcPin": "22",
+    "nvmrcAligned": true,
+    "platform": "win32"
+  },
+  "baseline": {
+    "branch": "feat/loop-light-policy-optimization",
+    "headCommit": "a014921bf7bf62e8c924f68cc7ad5cd4daa7a874",
+    "codeCommitted": true,
+    "uncommittedEntriesAtVerification": 0,
+    "pushed": false
+  },
+  "frozenSource": {
+    "manifest": "frozen-source.json",
+    "fileCount": 3559,
+    "aggregateSha256Before": "ee7ba8261d6a6501adb87499c4c86b4c986f5b24a4088f57a9513bf3fbd97d16",
+    "aggregateSha256After": "ee7ba8261d6a6501adb87499c4c86b4c986f5b24a4088f57a9513bf3fbd97d16",
+    "hashesUnchanged": true,
+    "changedDuringRun": [],
+    "scope": "server/, src/, shared/, scripts/, evals/, benchmarks/, tests/, types/, bin/, desktop/, sdk/, extensions/, .github/workflows/, .githooks/ plus root .nvmrc, package.json, package-lock.json, vite.config.js, eslint.config.js, tsconfig.contracts.json, tsconfig.protocol-pilot.json; excludes __pycache__, docs/, output/, dist/, server-data/, node_modules/, release/"
+  },
+  "suites": {
+    "fullSerialAllTestFiles": {
+      "executedInThisReceipt": true,
+      "testFiles": 1240,
+      "passedTests": 10344,
+      "failedTests": 0,
+      "exitCode": 0,
+      "durationMs": 925164,
+      "nativeCrashRetriesObserved": 0
+    },
+    "offline": {
+      "passedTests": 71,
+      "failedTests": 0,
+      "exitCode": 0,
+      "durationMs": 79092,
+      "realProvider": false
+    },
+    "debtCheck": {
+      "passedTests": 13,
+      "failedTests": 0,
+      "exitCode": 0
+    },
+    "evalDocs": {
+      "summary": "12/12 (100%)",
+      "exitCode": 0
+    }
+  },
+  "auditFunctionsComplexViolations": 0,
+  "allGatesPassed": true,
+  "gates": [
+    {
+      "name": "lint",
+      "command": "npm run lint",
+      "exitCode": 0,
+      "durationMs": 40137
+    },
+    {
+      "name": "audit:functions",
+      "command": "npm run audit:functions -- --check",
+      "exitCode": 0,
+      "durationMs": 1799,
+      "complexViolations": 0
+    },
+    {
+      "name": "audit:prod",
+      "command": "npm run audit:prod",
+      "exitCode": 0,
+      "durationMs": 1844
+    },
+    {
+      "name": "licenses",
+      "command": "npm run licenses",
+      "exitCode": 0,
+      "durationMs": 373
+    },
+    {
+      "name": "deps:check",
+      "command": "npm run deps:check",
+      "exitCode": 0,
+      "durationMs": 525
+    },
+    {
+      "name": "typecheck",
+      "command": "npm run typecheck",
+      "exitCode": 0,
+      "durationMs": 3886
+    },
+    {
+      "name": "debt:check",
+      "command": "npm run debt:check",
+      "exitCode": 0,
+      "durationMs": 962,
+      "pass": 13,
+      "fail": 0
+    },
+    {
+      "name": "i18n:keys",
+      "command": "npm run i18n:keys",
+      "exitCode": 0,
+      "durationMs": 428
+    },
+    {
+      "name": "i18n:check",
+      "command": "npm run i18n:check",
+      "exitCode": 0,
+      "durationMs": 483,
+      "pass": 23,
+      "fail": 0
+    },
+    {
+      "name": "desktop:check",
+      "command": "npm run desktop:check",
+      "exitCode": 0,
+      "durationMs": 2147,
+      "pass": 74,
+      "fail": 0
+    },
+    {
+      "name": "benchmark:checkpoint",
+      "command": "npm run benchmark:checkpoint",
+      "exitCode": 0,
+      "durationMs": 9684
+    },
+    {
+      "name": "benchmark:search",
+      "command": "npm run benchmark:search",
+      "exitCode": 0,
+      "durationMs": 1042
+    },
+    {
+      "name": "eval:docs",
+      "command": "npm run eval:docs",
+      "exitCode": 0,
+      "durationMs": 9548,
+      "summary": "12/12 (100%)"
+    },
+    {
+      "name": "eval:offline",
+      "command": "npm run eval:offline",
+      "exitCode": 0,
+      "durationMs": 79092,
+      "pass": 71,
+      "fail": 0,
+      "testFiles": 1
+    },
+    {
+      "name": "build",
+      "command": "npm run build",
+      "exitCode": 0,
+      "durationMs": 6129
+    },
+    {
+      "name": "full-test-suite",
+      "command": "npm test",
+      "exitCode": 0,
+      "durationMs": 925164,
+      "pass": 10344,
+      "fail": 0,
+      "testFiles": 1240,
+      "nativeCrashRetriesObserved": 0
+    }
+  ]
+}
