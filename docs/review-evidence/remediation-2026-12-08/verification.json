@@ -1,25 +1,40 @@
 {
+  "schemaVersion": 2,
   "kind": "remediation-2026-12-08-frozen-snapshot",
-  "generatedAt": "2026-12-08T09:26:05.220Z",
+  "generatedAt": "2026-12-08T12:46:40.831Z",
+  "generatorScript": "scripts/verify-frozen-release.mjs",
   "runtime": {
     "nodeVersion": "v22.20.0",
     "nodeModuleAbi": 127,
+    "nodeExecPath": "D:\\app.json\\node.exe",
     "nvmrcPin": "22",
     "nvmrcAligned": true,
-    "platform": "win32"
+    "platform": "win32",
+    "osRelease": "10.0.26300",
+    "cpuModel": "12th Gen Intel(R) Core(TM) i7-12800HX",
+    "cpuCount": 24,
+    "totalMemGb": 31.7
   },
   "baseline": {
     "branch": "feat/loop-light-policy-optimization",
-    "headCommit": "a014921bf7bf62e8c924f68cc7ad5cd4daa7a874",
+    "headCommit": "440059255024adf6e580f397905a0d0cf3eee997",
     "codeCommitted": true,
     "uncommittedEntriesAtVerification": 0,
     "pushed": false
   },
+  "executionConfig": {
+    "testConcurrency": 1,
+    "windowsDefaultBatchSize": 50,
+    "perBatchIsolatedTempRoots": true,
+    "windowsIsolatedConcurrencyDefault": 1,
+    "consecutiveFullRuns": 1,
+    "ciParityProfile": "windows-ci-serial"
+  },
   "frozenSource": {
     "manifest": "frozen-source.json",
-    "fileCount": 3559,
-    "aggregateSha256Before": "ee7ba8261d6a6501adb87499c4c86b4c986f5b24a4088f57a9513bf3fbd97d16",
-    "aggregateSha256After": "ee7ba8261d6a6501adb87499c4c86b4c986f5b24a4088f57a9513bf3fbd97d16",
+    "fileCount": 3563,
+    "aggregateSha256Before": "4837a525a2859a15440c61d76d8e1cd4ee0291e6cd5bbdf279eed82fef5059d1",
+    "aggregateSha256After": "4837a525a2859a15440c61d76d8e1cd4ee0291e6cd5bbdf279eed82fef5059d1",
     "hashesUnchanged": true,
     "changedDuringRun": [],
     "scope": "server/, src/, shared/, scripts/, evals/, benchmarks/, tests/, types/, bin/, desktop/, sdk/, extensions/, .github/workflows/, .githooks/ plus root .nvmrc, package.json, package-lock.json, vite.config.js, eslint.config.js, tsconfig.contracts.json, tsconfig.protocol-pilot.json; excludes __pycache__, docs/, output/, dist/, server-data/, node_modules/, release/"
@@ -27,18 +42,20 @@
   "suites": {
     "fullSerialAllTestFiles": {
       "executedInThisReceipt": true,
-      "testFiles": 1240,
-      "passedTests": 10344,
+      "consecutiveFullRuns": 1,
+      "testConcurrency": 1,
+      "testFiles": 1241,
+      "passedTests": 10349,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 925164,
+      "durationMs": 4367112,
       "nativeCrashRetriesObserved": 0
     },
     "offline": {
       "passedTests": 71,
       "failedTests": 0,
       "exitCode": 0,
-      "durationMs": 79092,
+      "durationMs": 180271,
       "realProvider": false
     },
     "debtCheck": {
@@ -52,50 +69,80 @@
     }
   },
   "auditFunctionsComplexViolations": 0,
+  "ciJobParity": {
+    "test (windows-latest, Node 22)": {
+      "status": "verified_local",
+      "note": "Executed locally with CI-matched TEST_CONCURRENCY=1 on Node 22."
+    },
+    "test (ubuntu-latest, Node 22)": {
+      "status": "remote_ci_required",
+      "note": "Cross-platform Ubuntu CI has not run locally on win32."
+    },
+    "node-runtime-compatibility (20.19.x, 24.x)": {
+      "status": "remote_ci_required",
+      "note": "Multi-major Node 20/24 compatibility matrix runs in GitHub Actions CI."
+    },
+    "coverage (ubuntu-latest)": {
+      "status": "remote_ci_required",
+      "note": "Windows CreateProcess 32 KiB argv limit prevents single-process whole-suite coverage (scripts/run-tests.js)."
+    },
+    "dependency-audit": {
+      "status": "verified_local",
+      "note": "Covered locally by audit:prod + licenses."
+    },
+    "secret-scan": {
+      "status": "remote_ci_required",
+      "note": "Full git history Gitleaks scan runs in GitHub Actions CI."
+    },
+    "docker": {
+      "status": "remote_ci_required",
+      "note": "Docker Compose validation and image build run in GitHub Actions CI."
+    }
+  },
   "allGatesPassed": true,
   "gates": [
     {
       "name": "lint",
       "command": "npm run lint",
       "exitCode": 0,
-      "durationMs": 40137
+      "durationMs": 85409
     },
     {
       "name": "audit:functions",
       "command": "npm run audit:functions -- --check",
       "exitCode": 0,
-      "durationMs": 1799,
+      "durationMs": 3899,
       "complexViolations": 0
     },
     {
       "name": "audit:prod",
       "command": "npm run audit:prod",
       "exitCode": 0,
-      "durationMs": 1844
+      "durationMs": 2813
     },
     {
       "name": "licenses",
       "command": "npm run licenses",
       "exitCode": 0,
-      "durationMs": 373
+      "durationMs": 735
     },
     {
       "name": "deps:check",
       "command": "npm run deps:check",
       "exitCode": 0,
-      "durationMs": 525
+      "durationMs": 1059
     },
     {
       "name": "typecheck",
       "command": "npm run typecheck",
       "exitCode": 0,
-      "durationMs": 3886
+      "durationMs": 9095
     },
     {
       "name": "debt:check",
       "command": "npm run debt:check",
       "exitCode": 0,
-      "durationMs": 962,
+      "durationMs": 2493,
       "pass": 13,
       "fail": 0
     },
@@ -103,13 +150,13 @@
       "name": "i18n:keys",
       "command": "npm run i18n:keys",
       "exitCode": 0,
-      "durationMs": 428
+      "durationMs": 915
     },
     {
       "name": "i18n:check",
       "command": "npm run i18n:check",
       "exitCode": 0,
-      "durationMs": 483,
+      "durationMs": 1084,
       "pass": 23,
       "fail": 0
     },
@@ -117,7 +164,7 @@
       "name": "desktop:check",
       "command": "npm run desktop:check",
       "exitCode": 0,
-      "durationMs": 2147,
+      "durationMs": 4330,
       "pass": 74,
       "fail": 0
     },
@@ -125,26 +172,26 @@
       "name": "benchmark:checkpoint",
       "command": "npm run benchmark:checkpoint",
       "exitCode": 0,
-      "durationMs": 9684
+      "durationMs": 21099
     },
     {
       "name": "benchmark:search",
       "command": "npm run benchmark:search",
       "exitCode": 0,
-      "durationMs": 1042
+      "durationMs": 1840
     },
     {
       "name": "eval:docs",
       "command": "npm run eval:docs",
       "exitCode": 0,
-      "durationMs": 9548,
+      "durationMs": 13088,
       "summary": "12/12 (100%)"
     },
     {
       "name": "eval:offline",
       "command": "npm run eval:offline",
       "exitCode": 0,
-      "durationMs": 79092,
+      "durationMs": 180271,
       "pass": 71,
       "fail": 0,
       "testFiles": 1
@@ -153,16 +200,16 @@
       "name": "build",
       "command": "npm run build",
       "exitCode": 0,
-      "durationMs": 6129
+      "durationMs": 10402
     },
     {
       "name": "full-test-suite",
       "command": "npm test",
       "exitCode": 0,
-      "durationMs": 925164,
-      "pass": 10344,
+      "durationMs": 4367112,
+      "pass": 10349,
       "fail": 0,
-      "testFiles": 1240,
+      "testFiles": 1241,
       "nativeCrashRetriesObserved": 0
     }
   ]
