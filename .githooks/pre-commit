@@ -21,6 +21,7 @@ npm run audit:functions -- --check
 npm run deps:check
 npm run debt:check
 npm run i18n:keys
+node scripts/select-affected-tests.mjs --run
 
 if git diff --cached --unified=0 | grep -E "^\+.*=\s*['\"]\*\*\*['\"]" > /dev/null; then
   echo "pre-commit: detected '= ***' assignment in staged diff."
