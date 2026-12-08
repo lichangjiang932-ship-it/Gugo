@@ -67,9 +67,47 @@ test('archive failure keeps complete checkpoint history while the provider recei
   assert.equal(result.recovery.compacted, true)
   assert.equal(result.recovery.archivePersisted, false)
   assert.equal(result.recovery.archiveId, null)
+  assert.equal(result.recovery.archiveError, 'archive storage unavailable')
   assert.deepEqual(result.messages, messages)
   assert.ok(JSON.stringify(sent).length < JSON.stringify(messages).length / 2)
   assert.equal(Object.hasOwn(result.recovery, 'canonicalMessages'), false)
+})
+
+test('overflow recovery preserves canonical history and surfaces archiveError when archive storage throws', async () => {
+  const messages = Array.from({ length: 16 }, (_, idx) => ([
+    { role: 'user', content: `Turn ${idx + 1}: preserve requirement ${idx + 1}.` },
+    { role: 'assistant', content: `Detailed analysis ${idx + 1}: ` + 'alpha beta gamma '.repeat(40) },
+  ])).flat()
+  const original = structuredClone(messages)
+  const { port } = archiveFixture({ fail: true })
+  let attempts = 0
+  const result = await callModelWithContextRecovery({
+    messages,
+    contextWindow: 128000,
+    semanticSummary: 'off',
+    userId: 'owner',
+    sessionId: 'session-overflow',
+    compactionArchivePort: port,
+    callModel: async ({ messages: outbound }) => {
+      attempts += 1
+      if (attempts === 1) {
+        const err = new Error('maximum context length exceeded')
+        err.code = 'CONTEXT_LENGTH_EXCEEDED'
+        throw err
+      }
+      assert.ok(outbound.length < messages.length, 'provider receives a compacted view on overflow retry')
+      return { content: 'Recovered after overflow.' }
+    },
+    isContextLengthError: (err) => err?.code === 'CONTEXT_LENGTH_EXCEEDED',
+  })
+  assert.equal(attempts, 2)
+  assert.equal(result.recovery.compacted, true)
+  assert.equal(result.recovery.forced, true)
+  assert.equal(result.recovery.archivePersisted, false)
+  assert.equal(result.recovery.archiveId, null)
+  assert.equal(result.recovery.archiveError, 'archive storage unavailable')
+  assert.equal(result.messages.length, original.length)
+  assert.deepEqual(result.messages, original)
 })
 
 test('a refused compaction cannot replace canonical history with its failed candidate', async () => {

@@ -402,9 +402,28 @@ test('GlobalApprovalOverlay with default props keeps stable effect identity with
   const dom = setupDom()
   globalThis.CustomEvent = dom.window.CustomEvent
   const prevFetch = globalThis.fetch
+  const prevEventSource = globalThis.EventSource
+  const { setAuthToken } = await import('../../src/lib/accountClient.js')
+  setAuthToken('test-token-stable-sse')
   let approvalFetches = 0
+  let streamTickets = 0
+  let sseConnections = 0
+  let sseCloses = 0
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url
+      sseConnections += 1
+    }
+    addEventListener() {}
+    close() { sseCloses += 1 }
+  }
+  globalThis.EventSource = FakeEventSource
   globalThis.fetch = async (url) => {
     const href = String(url || '')
+    if (href.includes('/api/approvals/stream-ticket')) {
+      streamTickets += 1
+      return { ok: true, status: 201, json: async () => ({ ticket: `tk-${streamTickets}` }) }
+    }
     if (href.includes('/api/approvals')) {
       approvalFetches += 1
       return { ok: true, status: 200, json: async () => ({ approvals: [] }) }
@@ -412,7 +431,14 @@ test('GlobalApprovalOverlay with default props keeps stable effect identity with
     return {
       ok: true,
       status: 200,
-      json: async () => ({ authMode: 'local', authenticated: true, user: { id: 'u1', name: 'Tester' } }),
+      json: async () => ({
+        ok: true,
+        mode: 'local',
+        authMode: 'local',
+        authenticated: true,
+        token: 'test-token-stable-sse',
+        user: { id: 'u1', name: 'Tester' },
+      }),
     }
   }
   const { act, createRoot, GlobalApprovalOverlay, I18nProvider, HashRouter, AppProvider } = await loadUiModules()
@@ -420,7 +446,9 @@ test('GlobalApprovalOverlay with default props keeps stable effect identity with
   const root = createRoot(rootEl)
   tContext.after(async () => {
     await act(async () => root.unmount())
+    setAuthToken('')
     globalThis.fetch = prevFetch
+    globalThis.EventSource = prevEventSource
     dom.window.close()
   })
 
@@ -437,6 +465,14 @@ test('GlobalApprovalOverlay with default props keeps stable effect identity with
     )
     await new Promise((resolve) => setTimeout(resolve, 120))
   })
+  // Triggering an approval refresh event must NOT tear down or storm SSE subscriptions.
+  await act(async () => {
+    window.dispatchEvent(new dom.window.CustomEvent('gugo:approvals-changed'))
+    await new Promise((resolve) => setTimeout(resolve, 60))
+  })
 
-  assert.ok(approvalFetches <= 2, `default GlobalApprovalOverlay must not loop (got ${approvalFetches} fetches)`)
+  assert.ok(approvalFetches <= 4, `default GlobalApprovalOverlay must not loop (got ${approvalFetches} fetches)`)
+  assert.equal(streamTickets, 1, `SSE stream-ticket must be requested exactly once (got ${streamTickets})`)
+  assert.equal(sseConnections, 1, `SSE EventSource must open exactly once without reconnect storm (got ${sseConnections})`)
+  assert.equal(sseCloses, 0, `SSE EventSource must not churn while mounted (got ${sseCloses} closes)`)
 })

@@ -153,3 +153,38 @@ test('auditFinalAnswerClaims catches semantic check contradictions against the s
   assert.equal(audit.hardContradiction, true)
   assert.ok(audit.violations.some((v) => v.code === 'semantic_objective_check_contradiction'))
 })
+
+test('input filenames in prompts do not trigger false deliverable blocks in auditFinalAnswerClaims while acceptance review still enforces explicit deliverables', () => {
+  // 1. Prompt mentions an existing input file (budget.xlsx) without claiming an unverified write:
+  //    auditFinalAnswerClaims must NOT force an extra model round for input references.
+  const inputRefSnapshot = buildFinalAnswerEvidenceSnapshot({
+    objective: '使用已有 budget.xlsx 汇总 Q4 费用趋势并直接回复结论。',
+    mutationExecutionObserved: false,
+    toolEvidence: [
+      { tool: 'read_file', arguments: '{"path":"budget.xlsx"}', succeeded: true, result: '{"ok":true,"content":"Q4: 1200"}' },
+    ],
+  })
+  const inputRefAudit = auditFinalAnswerClaims('根据 budget.xlsx，Q4 总费用为 1200。', inputRefSnapshot)
+  assert.equal(inputRefAudit.ok, true)
+  assert.equal(inputRefAudit.violations.length, 0)
+
+  // 2. Explicit deliverable requirement in acceptance criteria STILL fails closed when no receipt exists.
+  const reqs = extractObjectiveRequirements('生成汇总报告 docs/q4-summary.md', ['docs/q4-summary.md exists'])
+  const cov = verifyRequirementEvidenceCoverage(reqs, {
+    evidence: ['read_file budget.xlsx ok'],
+    artifactIds: [],
+    verifiedLocalFiles: [],
+  })
+  assert.equal(cov.coverage[0].kind, 'deliverable')
+  assert.equal(cov.coverage[0].status, 'contradicted')
+  const reconciled = reconcileSemanticReviewVerdict({
+    verdict: 'pass',
+    summary: 'done',
+    issues: [],
+    evidence: [],
+    requirementVerdicts: [{ id: 'R1', status: 'satisfied', evidence: 'created summary' }],
+  }, { requirements: reqs, coverageResult: cov })
+  assert.equal(reconciled.verdict, 'fixable')
+  assert.equal(reconciled.semanticAcceptance.overridden, true)
+  assert.deepEqual(reconciled.semanticAcceptance.contradictedIds, ['R1'])
+})
