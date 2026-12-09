@@ -61,9 +61,9 @@
   align-items: center;
   gap: 2px;
   padding: 0 6px;
-  color: rgb(var(--color-ink-fade-rgb));
+  color: rgb(var(--color-ink-soft-rgb));
   font-size: var(--type-meta);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .left-rail-project-header {
@@ -150,12 +150,12 @@
 
 .left-rail-session-time {
   align-self: flex-start;
-  padding-top: 2px;
   max-width: 70px;
   flex-shrink: 0;
   overflow: hidden;
-  color: rgb(var(--color-ink-fade-rgb));
+  color: rgb(var(--color-ink-soft-rgb));
   font-size: var(--type-meta);
+  line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   text-overflow: ellipsis;

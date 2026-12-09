@@ -250,7 +250,7 @@ export async function runTerminalBenchSuite({
     const report = aggregateBenchmarkRuns({
       benchmark: 'Terminal-Bench 2.0 (Harbor Adapter)',
       adapterVersion: ADAPTER_VERSION,
-      scope,
+      scope: scope === 'third_party_public' && limit > 0 ? 'third_party_pilot' : scope,
       datasetName,
       datasetVersion,
       subsetPolicy: limit > 0 ? `first_${limit}` : 'all_discovered',
@@ -285,7 +285,8 @@ if (isMain) {
   console.log(JSON.stringify({
     benchmark: report.benchmark,
     scope: report.provenance.scope,
-    resolved: `${report.metrics.resolvedInstances}/${report.metrics.totalInstances}`,
+    adapterPassed: `${report.metrics.resolvedInstances}/${report.metrics.totalInstances}`,
+    officialHarnessEvaluated: report.provenance.officialHarnessEvaluated,
     passAt1: report.metrics.passAt1,
     falseCompletionRate: report.metrics.falseCompletionRate,
     toolFailureRate: report.metrics.toolFailureRate,

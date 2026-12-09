@@ -1,3 +1,5 @@
+import { sessionDeleteError, sessionDeleteOwnerScope } from '../lib/sessionDeleteProtocol.js'
+import { runSessionDelete } from './sessionDeleteOutcome.js'
 import { normalizeSessionMutationFailure } from '../lib/sessionMutationFailure.js'
 export { mergeServerSessionMessages } from './sessionMessageSnapshotMerge.js'
 
@@ -155,6 +157,7 @@ export function createSessionMutationDispatcher({
   canFetchSessionSnapshot = () => true,
   fetchSessionSnapshot = null,
   resolveSessionMetadata = null,
+  getSessionCredential = () => null,
   onError = () => {},
 }) {
   const reportFailure = (error, context, options) => {
@@ -266,12 +269,22 @@ export function createSessionMutationDispatcher({
       return undefined
     }
 
+    const isDelete = action.type === 'DELETE_SESSION'
+    const ownerScope = isDelete ? sessionDeleteOwnerScope(initialState) : null
+    const credential = isDelete ? getSessionCredential() : null
+    const assertSameScope = () => {
+      if (isDelete && (ownerScope !== sessionDeleteOwnerScope(getState()) || credential !== getSessionCredential())) {
+        throw sessionDeleteError('SESSION_DELETE_CHECK_REQUIRED')
+      }
+    }
     const previous = queues.get(sessionId) || Promise.resolve()
     const operation = previous.catch(() => false).then(async () => {
       try {
+        assertSameScope()
         const currentSession = getState()?.sessions?.find((candidate) => candidate.id === sessionId)
         if (currentSession && !isServerBackedSession(currentSession)) {
-          const metadata = await resolveSessionMetadata({ sessionId })
+          const metadata = await resolveSessionMetadata(isDelete ? { sessionId, confirmDeletion: true } : { sessionId })
+          assertSameScope()
           if (!metadata) {
             dispatchImmediate(action)
             return true
@@ -295,14 +308,12 @@ export function createSessionMutationDispatcher({
         if (!plan) return false
 
         if (plan.kind === 'delete') {
-          await deleteSession({
-            sessionId: plan.sessionId,
-            expectedRevision: plan.expectedRevision,
+          const confirmed = await runSessionDelete({
+            plan, verifyOnly: options.verifyDeleteOnly === true, deleteSession, readMetadata: resolveSessionMetadata,
+            applyServerAction, assertSameScope,
+            currentRevision: () => getState()?.sessions?.find((entry) => entry.id === sessionId)?.serverRevision ?? plan.expectedRevision,
           })
-          applyServerAction({
-            type: 'APPLY_SERVER_SESSION_DELETE',
-            payload: { sessionId: plan.sessionId },
-          })
+          try { options.onDeleteConfirmed?.(confirmed)?.catch?.(() => {}) } catch { /* observation only */ }
           return true
         }
 

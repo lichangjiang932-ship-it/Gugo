@@ -26,5 +26,5 @@ test('diagnostic observers cannot turn a failed mutation into a rejected or succ
     feedback.push(value)
     throw new Error('observer error')
   } }), false)
-  assert.deepEqual(feedback, [{ code: 'SESSION_MUTATION_UNKNOWN', status: 0, outcome: 'unknown' }])
+  assert.deepEqual(feedback, [{ code: 'SESSION_DELETE_CHECK_REQUIRED', status: 0, outcome: 'unknown' }])
 })

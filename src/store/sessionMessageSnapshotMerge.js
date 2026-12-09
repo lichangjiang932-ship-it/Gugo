@@ -143,6 +143,11 @@ export function mergeServerSessionMessages(localMessages, serverMessages) {
             merged.meta[key] = serverMeta[key]
           }
         }
+        // A persisted total replaces the older cumulative boundary; it is not
+        // a delta. Legacy snapshots without usage leave measured data intact.
+        if (!localHasNewerTurnState && serverMeta.turnModelUsage != null) {
+          merged.meta.turnModelUsage = serverMeta.turnModelUsage
+        }
         const recoveryStub = serverMeta.serverRecoveryStub === true
         const canonicalTextChanged = !recoveryStub && merged.content !== localMessage.content
         if (canonicalTextChanged) {

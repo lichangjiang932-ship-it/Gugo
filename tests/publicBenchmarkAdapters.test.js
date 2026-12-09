@@ -127,7 +127,7 @@ test('shared benchmark telemetry enforces provenance separation and computes rel
 
   const md = renderBenchmarkMarkdown(report)
   assert.match(md, /ADAPTER CONFORMANCE FIXTURE \(NOT A LEADERBOARD SCORE\)/)
-  assert.match(md, /False Completion Rate/)
+  assert.match(md, /Adapter false-completion signal.*1 \/ 2/)
   assert.match(md, /KV Cache Hit Rate/)
 })
 
@@ -279,7 +279,21 @@ test('SWE-bench Verified adapter selects deterministic stratified 100-slice and 
       subsetSize: 0,
       model: 'auto/gpt-6.1-sol',
       provider: 'magpie',
-      scope: 'adapter_conformance_fixture',
+      scope: 'third_party_pilot', // Synthetic runner; never calls a live harness.
+      evaluate: true,
+      runHarness: async (_python, args, { cwd }) => {
+        assert.deepEqual(args.slice(0, 2), ['-m', 'swebench.harness.run_evaluation'])
+        const id = 'acme__demo-0001'
+        assert.equal(args[args.indexOf('--instance_ids') + 1], id)
+        const runId = args[args.indexOf('--run_id') + 1]
+        const dir = path.join(cwd, 'logs', 'run_evaluation', runId)
+        await fs.mkdir(dir, { recursive: true })
+        await fs.writeFile(path.join(dir, 'results.json'), JSON.stringify({
+          total_instances: 1, submitted_instances: 1, submitted_ids: [id], completed_ids: [id],
+          unresolved_ids: [id], resolved_ids: [], empty_patch_ids: [], error_ids: [], incomplete_ids: [],
+        }))
+        return { code: 0, timedOut: false, stdout: 'Resolved: 1', stderr: '' }
+      },
       verifyCmd: `"${process.execPath}" -e "import('./math.mjs').then(m => { if (m.add(2, 3) !== 5) process.exit(1) })"`,
       executor: async ({ workspace }) => {
         await fs.writeFile(path.join(workspace, 'math.mjs'), 'export const add = (a, b) => a + b\n', 'utf8')
@@ -292,6 +306,11 @@ test('SWE-bench Verified adapter selects deterministic stratified 100-slice and 
     })
 
     assert.equal(report.metrics.resolvedInstances, 1)
+    assert.equal(report.provenance.officialHarnessEvaluated, true)
+    assert.equal(report.official.resolveRate, 0, 'official resolution wins over any optimistic stdout or local pass')
+    assert.equal(report.instances[0].evaluatedByHarness, true)
+    assert.equal(report.instances[0].officialOutcome, 'unresolved')
+    assert.match(report.official.source.reportSha256, /^[a-f0-9]{64}$/u)
     assert.equal(predictions.length, 1)
     const rawLine = (await fs.readFile(predictionsPath, 'utf8')).trim()
     const parsedPred = validatePredictionRecord(JSON.parse(rawLine))

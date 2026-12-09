@@ -63,13 +63,16 @@ test('pure reasoning keeps a compact status and never exposes raw text', () => {
   assert.doesNotMatch(withTiming, /已收到模型进展|secret chain of thought/)
 })
 
-test('observed model progress is distinct from receiving public output, including later tool rounds', () => {
+test('drafting a reply is distinct from receiving one, including later tool rounds', () => {
   const msg = { content: 'Earlier narration', meta: { streaming: true, reasoning: 'PRIVATE_REASONING',
     modelActivity: { kind: 'responding', phase: 'streaming' },
     modelTiming: { version: 1, startedAt: 1000, firstProgressAt: 1200, firstPublicAt: null } } }
   const waiting = render(msg)
-  assert.match(waiting, /Model progress received/)
-  assert.doesNotMatch(waiting, /Receiving model output|PRIVATE_REASONING/)
+  assert.match(waiting, /Generating a reply…/)
+  assert.doesNotMatch(waiting, /Receiving model output|public output|PRIVATE_REASONING/)
+  const localized = render(msg, 'zh')
+  assert.match(localized, /正在生成回复…/)
+  assert.doesNotMatch(localized, /公开输出|PRIVATE_REASONING/)
   const receiving = render({ ...msg, meta: { ...msg.meta, modelTiming: { ...msg.meta.modelTiming, firstPublicAt: 1600 } } })
   assert.match(receiving, /Receiving model output/)
 })

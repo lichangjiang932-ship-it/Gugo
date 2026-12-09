@@ -14,6 +14,14 @@
 | 类型检查的实际范围 | [tsconfig.protocol-pilot.json](../tsconfig.protocol-pilot.json)、[负向用例注册](../scripts/check-protocol-type-fixtures.mjs) |
 | 实际可运行命令 | [package.json](../package.json) |
 
+## 聊天与侧栏 UI 小修（同一独立修复工作树，未提交）
+
+聊天等待态改用「正在生成回复…」，用量诊断改称「首段回复」和「模型进展 → 首段回复」，不改计时口径。助手回复下方标注「本轮已记录」token 与「用时（含等待）」；前者只取 `turnModelUsage`，不保证涵盖所有后台模型调用，后者是回合起止间隔，不是模型推理耗时。缺哪项就省略哪项；显示回合用时时不重复显示旧 latency，不新增缓存命中率。删除失败在弹窗内或通知中只显示一次；明确未删除才提供「重试删除」，结果未知时「核对状态」只查当前用户的指定会话快照，不查分页列表、不自动重发。侧栏只调整时间与分组标题的可读性；上下文圆环、主布局及四个工作台入口不变。最终定向 10 文件 / 185 用例通过（含真实路由与隔离 SQLite 的删除回包丢失用例），离线评测 71/71 通过；lint、类型、复杂度、依赖及双语门禁通过。未做浏览器视觉验收、未调用真实模型、未重跑全量或远端 CI。下节冻结数据对应 UI 小修前的源码。
+
+## A2 删除会话核对与 C0 评测证据（独立修复工作树，未提交）
+
+基于 `4400592` 在 `fix/session-delete-benchmark-evidence` 独立实现；Antigravity 并行的 `719ec9a` 只补充同源快照 v2 回执，原工作树通过校验，不能用于本批。删除要求准确版本回执；丢包、畸形 200 或冲突先查当前状态，区分已删除、仍在、当前列表缺席和不可核对；不自动重复 DELETE，不跨归属，单一 UI 反馈。C0 用上游结果产物对齐所选题单、分离适配器指标与官方结果；缺失、冲突、超时、部分题未评分拒绝出分。未跑官方 TB20 / SWE50，不改内核/预算，不推送发布。详见 [A2/C0 实施说明、操作与限制](SESSION_DELETE_AND_BENCHMARK_EVIDENCE.md)。本批定向 14 文件/199 项及冻结全量 1243 文件/10367 项 PASS，3571 文件哈希一致。16 项组合门禁实际 15 项通过；桌面门禁本轮 73/74，单独同环境复跑 74/74，不等于组合回执或远端 CI 已绿。见 [验证摘要](review-evidence/session-delete-benchmark/verification-summary.json)。
+
 ## 最新全仓冻结验证、公开榜单适配层与前沿模型实测（2026-12-06，已分批原子提交）
 
 - **全仓冻证回执**：[hardening-2026-11-27/README.md](review-evidence/hardening-2026-11-27/README.md) · [verification.json](review-evidence/hardening-2026-11-27/verification.json) · [frozen-source.json](review-evidence/hardening-2026-11-27/frozen-source.json)（分支 `feat/loop-light-policy-optimization`，源码提交 `aa18a44`，验证时源码工作树零脏文件）。

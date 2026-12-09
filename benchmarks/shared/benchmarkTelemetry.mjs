@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
+import { officialEvidenceForInstances } from './officialEvidence.mjs'
 
-export const BENCHMARK_SCHEMA_VERSION = 'gugo.public_benchmark_report.v1'
+export const BENCHMARK_SCHEMA_VERSION = 'gugo.public_benchmark_report.v2'
 
 export const PROVENANCE_SCOPES = Object.freeze([
   'third_party_public',
@@ -9,8 +10,8 @@ export const PROVENANCE_SCOPES = Object.freeze([
 ])
 
 const SCOPE_DISCLAIMER = Object.freeze({
-  third_party_public: 'Executed on an unmodified third-party public benchmark dataset and external evaluator; strictly separated from Gugo internal evals/.',
-  third_party_pilot: 'Executed on a partial pilot slice of a third-party public benchmark dataset; NOT a full leaderboard score and strictly separated from Gugo internal evals/.',
+  third_party_public: 'Public benchmark input. Adapter checks are not official evaluation or a leaderboard submission.',
+  third_party_pilot: 'Selected pilot tasks. Even when evaluated by the upstream harness, this is not a full leaderboard score.',
   adapter_conformance_fixture: 'Executed on local protocol-conformance fixtures to verify adapter correctness; NOT an official public leaderboard score.',
 })
 
@@ -186,11 +187,14 @@ export function aggregateBenchmarkRuns({
   environment = {},
   pricing = null,
   instances = [],
+  official = null,
 } = {}) {
   if (!PROVENANCE_SCOPES.includes(scope)) {
     throw new Error(`Invalid benchmark provenance scope "${scope}"; expected one of: ${PROVENANCE_SCOPES.join(', ')}`)
   }
   const list = Array.isArray(instances) ? instances : []
+  const evidence = officialEvidenceForInstances(official, list, scope)
+  const officialOutcomes = new Map(evidence?.outcomes.map(row => [row.instanceId, row.outcome]))
   let resolvedInstances = 0
   let anyResolvedInstances = 0
   let totalRuns = 0
@@ -258,8 +262,6 @@ export function aggregateBenchmarkRuns({
     benchmark: String(benchmark || 'unknown'),
     adapterVersion: String(adapterVersion || '1.0.0'),
     provenance: {
-      scope,
-      isOfficialLeaderboardScore: scope === 'third_party_public',
       disclaimer: SCOPE_DISCLAIMER[scope],
       datasetName: String(datasetName || 'unspecified'),
       datasetVersion: String(datasetVersion || 'unspecified'),
@@ -273,8 +275,13 @@ export function aggregateBenchmarkRuns({
       runtimeAbi: process.versions.modules,
       platform: process.platform,
       ...environment,
+      scope,
+      isOfficialLeaderboardScore: false,
+      officialHarnessEvaluated: evidence?.status === 'complete',
     },
+    official: evidence,
     metrics: {
+      scoreBasis: 'adapter_checks',
       totalInstances: list.length,
       resolvedInstances,
       anyResolvedInstances,
@@ -304,7 +311,10 @@ export function aggregateBenchmarkRuns({
         ? Number((totalEstimatedCostUsd / list.length).toFixed(6))
         : null,
     },
-    instances: list,
+    instances: list.map(row => {
+      const outcome = officialOutcomes.get(row?.instanceId || row?.id) || 'not_evaluated'
+      return { ...row, officialOutcome: outcome, evaluatedByHarness: ['resolved', 'unresolved'].includes(outcome) }
+    }),
   }
 }
 
@@ -315,10 +325,11 @@ function pct(rate) {
 export function renderBenchmarkMarkdown(report) {
   const provenance = report?.provenance || {}
   const metrics = report?.metrics || {}
+  const official = report?.official
   const scopeLabel = provenance.scope === 'third_party_public'
-    ? 'OFFICIAL THIRD-PARTY BENCHMARK'
+    ? 'THIRD-PARTY PUBLIC DATASET'
     : provenance.scope === 'third_party_pilot'
-      ? 'THIRD-PARTY PILOT SLICE (NON-OFFICIAL)'
+      ? 'THIRD-PARTY PILOT SLICE'
       : 'ADAPTER CONFORMANCE FIXTURE (NOT A LEADERBOARD SCORE)'
 
   const lines = [
@@ -333,13 +344,19 @@ export function renderBenchmarkMarkdown(report) {
     `- **Model**: \`${provenance.provider || 'default'}\` / \`${provenance.model || 'default'}\` · Repeat: \`${provenance.repeat || 1}\``,
     `- **Harness**: commit \`${provenance.harnessCommit || 'unknown'}\` · Node \`${provenance.nodeVersion || process.version}\` (ABI \`${provenance.runtimeAbi || process.versions.modules}\`, \`${provenance.platform || process.platform}\`)`,
     '',
-    '## Reliability, Cost & Latency Summary',
+    '## Official evaluator evidence',
+    '',
+    official?.status === 'complete'
+      ? `Official selected-set resolution: ${official.resolved} / ${official.selectedCount} (${pct(official.resolveRate)}).`
+      : `Official score unavailable: ${official?.reason || 'no validated upstream result'}.`,
+    '',
+    '## Adapter Checks, Cost & Latency',
     '',
     '| Metric | Value |',
     '|---|---|',
-    `| Resolve Rate (strict) | ${metrics.resolvedInstances ?? 0} / ${metrics.totalInstances ?? 0} (${pct(metrics.resolveRate)}) |`,
-    `| pass@1 / pass@k | ${pct(metrics.passAt1)} / ${pct(metrics.passAtK)} |`,
-    `| False Completion Rate | ${metrics.falseCompletionCount ?? 0} / ${metrics.totalRuns ?? 0} (${pct(metrics.falseCompletionRate)}) |`,
+    `| Adapter pass rate (all attempts) | ${metrics.resolvedInstances ?? 0} / ${metrics.totalInstances ?? 0} (${pct(metrics.resolveRate)}) |`,
+    `| Adapter pass@1 / pass@k | ${pct(metrics.passAt1)} / ${pct(metrics.passAtK)} |`,
+    `| Adapter false-completion signal | ${metrics.falseCompletionCount ?? 0} / ${metrics.totalRuns ?? 0} (${pct(metrics.falseCompletionRate)}) |`,
     `| Tool Failure Rate | ${metrics.totalToolFailures ?? 0} / ${metrics.totalToolCalls ?? 0} (${pct(metrics.toolFailureRate)}) |`,
     `| Wire Drift (Prefix / Tool Schema) | ${metrics.wirePrefixDriftCount ?? 0} / ${metrics.wireToolSchemaDriftCount ?? 0} |`,
     `| KV Cache Hit Rate | ${metrics.cacheMeasuredRuns > 0 ? pct(metrics.cacheHitRate) : 'n/a'} (${metrics.totalCachedTokens ?? 0} / ${metrics.totalPromptTokens ?? 0} prompt tok) |`,
@@ -350,8 +367,8 @@ export function renderBenchmarkMarkdown(report) {
     '',
     '## Per-Instance Results',
     '',
-    '| Instance | Status | Terminal | Tool Calls (Fail) | Wire Drift | Duration (ms) |',
-    '|---|---|---|---|---|---|',
+    '| Instance | Adapter check | Official outcome | Terminal | Tool Calls (Fail) | Wire Drift | Duration (ms) |',
+    '|---|---|---|---|---|---|---|',
   ]
 
   for (const instance of Array.isArray(report?.instances) ? report.instances : []) {
@@ -362,7 +379,7 @@ export function renderBenchmarkMarkdown(report) {
     const telemetry = last?.telemetry || {}
     const drift = `${telemetry.wirePrefixChanges ?? 0}/${telemetry.wireToolSchemaChanges ?? 0}`
     lines.push(
-      `| \`${id}\` | ${passed === runs.length ? 'PASS' : 'FAIL'} (${passed}/${runs.length}) | \`${telemetry.terminalType || 'none'}\` | ${telemetry.toolCalls ?? 0} (${telemetry.toolFailures ?? 0}) | ${drift} | ${telemetry.durationMs ?? 0} |`,
+      `| \`${id}\` | ${passed === runs.length ? 'PASS' : 'FAIL'} (${passed}/${runs.length}) | ${instance.officialOutcome || 'not_evaluated'} | \`${telemetry.terminalType || 'none'}\` | ${telemetry.toolCalls ?? 0} (${telemetry.toolFailures ?? 0}) | ${drift} | ${telemetry.durationMs ?? 0} |`,
     )
   }
 

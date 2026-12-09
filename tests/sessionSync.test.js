@@ -1714,6 +1714,44 @@ test('session mutation routes return 409 for stale revisions and active turns', 
   assert.equal(listMessages({ userId, sessionId }).length, 1)
 })
 
+test('a lost response after real route deletion reconciles through the owner-scoped snapshot', async () => {
+  const { deleteSessionRemote, getSessionMetadataRemote } = await import('../src/lib/sessionClient.js')
+  const { createSessionMutationDispatcher } = await import('../src/store/sessionServerSync.js')
+  const { token, userId } = issueTestSession({ email: 'lost-delete-receipt@example.com' })
+  const id = 'lost-delete-receipt'
+  upsertSession({ id, userId, title: 'Synthetic conversation' })
+  const { revision } = getSessionSnapshot({ userId, sessionId: id })
+  let state = { sessions: [{ id, serverRevision: revision }], user: { id: userId } }
+  const operations = [], confirmations = []
+  const fetchImpl = async (url, opts = {}) => {
+    operations.push(opts.method || 'GET')
+    const res = await invokeRoute({ method: opts.method || 'GET', url, token,
+      ...(opts.body ? { body: JSON.parse(opts.body) } : {}) })
+    if (opts.method === 'DELETE') {
+      assert.deepEqual(res.json(), { ok: true, deleted: true, previousRevision: revision })
+      throw Error('simulated response lost after commit')
+    }
+    assert.equal(res.statusCode, 404)
+    return Response.json(res.json(), { status: res.statusCode })
+  }
+  const dispatch = createSessionMutationDispatcher({
+    getState: () => state, reduceState: input => input,
+    deleteSession: ({ expectedRevision }) => deleteSessionRemote(id, { expectedRevision, fetchImpl }),
+    resolveSessionMetadata: ({ confirmDeletion }) => getSessionMetadataRemote(id, { confirmDeletion, fetchImpl }),
+    applyServerAction: (action) => {
+      assert.equal(action.type, 'APPLY_SERVER_SESSION_DELETE')
+      state = { ...state, sessions: [] }
+    },
+  })
+  assert.equal(await dispatch({ type: 'DELETE_SESSION', payload: id }, {
+    onDeleteConfirmed: value => confirmations.push(value),
+  }), true)
+  assert.deepEqual(operations, ['DELETE', 'GET'])
+  assert.deepEqual(confirmations, ['absent'])
+  assert.equal(state.sessions.length, 0)
+  assert.equal(getSession({ userId, sessionId: id }), null)
+})
+
 test('cross-user session mutations return 404 without changing the owner history', { concurrency: false }, async () => {
   const owner = issueTestSession({ email: 'session-owner@example.com' })
   const intruder = issueTestSession({ email: 'session-intruder@example.com' })

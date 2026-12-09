@@ -1,5 +1,7 @@
 # Gugo 产品与工程记忆
 
+- A2/C0 专门在独立 `fix/session-delete-benchmark-evidence` 工作树完成；原 Antigravity 树继续自行验证。位于 docs/SESSION_DELETE_AND_BENCHMARK_EVIDENCE.md 的回执规格区分 acknowledged / present / absent / unknown；公开数据标签不代表官方评估，需读取本次上游产物。
+
 - Windows Desktop MCP 是可选的真实桌面接入（windows-mcp 0.8.8、uvx/Python3.14、关闭遥测、空 autoApprove），不是内置浏览器也不是窗口沙箱；本轮只接源码入口，未安装驱动。运行安装确认和工具执行审批分开；参考 docs/EXTERNAL_EXECUTION_AND_DESKTOP_MCP.md。
 - 0.11.75 更新安装包在 gugo-updater/pending，已创建 D:/DeskBox/应用与快捷方式/Gugo 0.11.75 安装程序.lnk；这是安装器而非应用启动器，旧二进制不会自动含新修复，不擅自重装或发布。
 

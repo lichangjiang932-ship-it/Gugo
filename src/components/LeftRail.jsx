@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 import { Search } from 'lucide-react'
 import NewChatGlyph from './leftRail/NewChatGlyph.jsx'
 import { useLocation, useNavigate } from '../lib/router.jsx'
@@ -6,7 +6,6 @@ import { useAppContext } from '../store/AppContext'
 import { isCompositionEvent } from '../lib/compositionEvent.js'
 import { archiveSessionRemote, forkSessionRemote, pinSessionRemote, unarchiveSessionRemote, unpinSessionRemote } from '../lib/sessionClient.js'
 import { getAuthToken } from '../lib/accountClient.js'
-import { normalizeSessionMutationFailure, sessionMutationFailureKey } from '../lib/sessionMutationFailure.js'
 import useStoredChatProjects from '../lib/useStoredChatProjects.js'
 import { chatWorkspaceName } from '../lib/chatWorkspaceSelection.js'
 import { useT } from '../i18n/I18nProvider.jsx'
@@ -21,6 +20,7 @@ import RailDisclosureIcon from './leftRail/RailDisclosureIcon.jsx'
 import { pinnedTimestampOf } from './leftRail/sessionListUtils.js'
 import useLeftRailController from './leftRail/useLeftRailController.js'
 import useSessionRename from './leftRail/useSessionRename.js'
+import useSessionDelete from './leftRail/useSessionDelete.js'
 import useLeftRailDisclosure from './leftRail/useLeftRailDisclosure.js'
 import useLeftRailWidth, { MAX_RAIL_WIDTH, MIN_RAIL_WIDTH } from './leftRail/useLeftRailWidth.js'
 import './leftRail/LeftRail.css'
@@ -33,16 +33,10 @@ export default function LeftRail() {
   const { state, dispatch } = useAppContext()
   const { t, lang } = useT()
   const toast = useToast()
-  // The conversation awaiting a delete confirmation, or null. Held here rather
-  // than inside SessionList because the dialog is not the list's to own: the
-  // list closes its menu and hands the row over.
-  const [pendingDelete, setPendingDelete] = useState(null)
-  const [deleteOperations, setDeleteOperations] = useState({})
-  const deleteInFlightRef = useRef(new Map())
-  const deleteOperation = deleteOperations[pendingDelete?.id]
-  const deleteBusy = deleteOperation?.pending === true
-  const deleteError = deleteOperation?.failure
-    ? t(sessionMutationFailureKey(deleteOperation.failure, state.authMode)) : ''
+  const { pendingDelete, openDelete, closeDelete, confirmDelete, deleteBusy, verifyOnly, deleteError } =
+    useSessionDelete({ state, dispatch, toast, t })
+  const deleteActionKey = verifyOnly ? (deleteBusy ? 'nav.checkingDeleteStatus' : 'nav.checkDeleteStatus')
+    : (deleteBusy ? 'nav.deletingSession' : deleteError ? 'nav.retryDeleteSession' : 'nav.deleteSession')
   const controller = useLeftRailController({ authMode: state.authMode, dispatch, isLoggedIn: state.isLoggedIn, location, navigate, t, toast })
   const { closeSessionMenu, setAccountMenuOpen } = controller
   const closeRailMenus = useCallback(() => {
@@ -110,43 +104,7 @@ export default function LeftRail() {
   }
   const handleSearch = () => { controller.closeSessionMenu(); closeMobileRail(); window.dispatchEvent(new CustomEvent('session-search:open')) }
   const handleOpenSession = (sessionId) => { controller.closeSessionMenu(); closeMobileRail(); dispatch({ type: 'SWITCH_SESSION', payload: sessionId }); navigate('/chat') }
-  const handleDelete = (session) => {
-    controller.setOpenMenuId(null)
-    // Not `confirm()`: it cannot be styled, it cannot be reached from the menu
-    // that asked for it, and the desktop shell can block it outright — a blocked
-    // dialog reads as a button that does nothing.
-    setPendingDelete(session)
-  }
-  const closeDelete = () => setPendingDelete(null)
-  const confirmDelete = async () => {
-    const session = pendingDelete
-    if (!session || deleteInFlightRef.current.has(session.id)) return
-    const token = Symbol(session.id)
-    deleteInFlightRef.current.set(session.id, token)
-    setDeleteOperations((current) => ({ ...current, [session.id]: { token, pending: true } }))
-    let failure = null
-    try {
-      const deleted = await dispatch({ type: 'DELETE_SESSION', payload: session.id }, {
-        onFailure: (value) => { failure = value },
-      })
-      if (deleted === false) throw failure || new Error('Session mutation outcome unavailable')
-      setDeleteOperations((current) => {
-        const next = { ...current }
-        if (next[session.id]?.token === token) delete next[session.id]
-        return next
-      })
-      setPendingDelete((current) => current?.id === session.id ? null : current)
-      toast.success(t('nav.deletedSession', { title: session.title }))
-    } catch (error) {
-      const normalized = normalizeSessionMutationFailure(error)
-      setDeleteOperations((current) => current[session.id]?.token === token
-        ? { ...current, [session.id]: { token, pending: false, failure: normalized } } : current)
-      toast.error({ title: t('nav.deleteFailedFor', { title: session.title }),
-        body: t(sessionMutationFailureKey(normalized, state.authMode)) })
-    } finally {
-      if (deleteInFlightRef.current.get(session.id) === token) deleteInFlightRef.current.delete(session.id)
-    }
-  }
+  const handleDelete = (session) => { controller.setOpenMenuId(null); openDelete(session) }
   const handleRename = useSessionRename({ state, dispatch, toast, t })
   const handleFork = async (session) => {
     controller.setOpenMenuId(null)
@@ -272,17 +230,17 @@ export default function LeftRail() {
       className="flex w-[400px] max-w-[90vw] flex-col gap-3 p-5"
     >
       <div id="session-delete-title" className="text-base font-semibold text-ink">
-        {t('nav.confirmDeleteSession', { title: pendingDelete.title })}
+        {t(verifyOnly ? 'nav.deleteStatusFor' : 'nav.confirmDeleteSession', { title: pendingDelete.title })}
       </div>
-      <p className="text-xs text-ink-soft">{t('nav.confirmDeleteSessionBody')}</p>
-      {deleteBusy && <p role="status" className="text-xs text-ink-soft">{t('nav.deleteWaitingHint')}</p>}
+      <p className="text-xs text-ink-soft">{t(verifyOnly ? 'nav.checkDeleteStatusBody' : 'nav.confirmDeleteSessionBody')}</p>
+      {deleteBusy && <p role="status" className="text-xs text-ink-soft">{t(verifyOnly ? 'nav.checkingDeleteStatus' : 'nav.deleteWaitingHint')}</p>}
       {deleteError && <p role="alert" className="text-xs text-danger">{deleteError}</p>}
       <div className="flex justify-end gap-2" aria-busy={deleteBusy}>
         <ActionButton data-testid="session-delete-cancel" onClick={closeDelete}>
           {t(deleteBusy ? 'nav.deleteWaitingClose' : 'common.cancel')}
         </ActionButton>
-        <ActionButton data-testid="session-delete-confirm" busy={deleteBusy} onClick={confirmDelete} variant="danger">
-          {t(deleteBusy ? 'nav.deletingSession' : 'nav.deleteSession')}
+        <ActionButton data-testid="session-delete-confirm" busy={deleteBusy} onClick={confirmDelete} variant={verifyOnly ? undefined : 'danger'}>
+          {t(deleteActionKey)}
         </ActionButton>
       </div>
     </Modal>}
