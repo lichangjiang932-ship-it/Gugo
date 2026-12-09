@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -133,6 +134,35 @@ test('selectAffectedTests maps changed source files to directly affected fast be
 
   const directTest = selectAffectedTests(['tests/serverWiring.test.js'], { root })
   assert.deepEqual(directTest, ['tests/serverWiring.test.js'])
+})
+
+test('affected-test children do not inherit the committing Git repository bindings', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-affected-test-env-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(root, 'tests'))
+  fs.mkdirSync(path.join(root, 'scripts'))
+  fs.writeFileSync(path.join(root, 'scripts/testEnvironment.mjs'), '')
+  const file = 'tests/hookProbe.test.js'
+  fs.writeFileSync(path.join(root, file), `
+    const assert = require('node:assert/strict')
+    const test = require('node:test')
+    test('hook repository variables are absent while unrelated variables remain', () => {
+      for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR']) {
+        assert.equal(process.env[key], undefined, key)
+      }
+      assert.equal(process.env.GUGO_HOOK_ENV_PROBE, 'kept')
+    })
+  `)
+  const cli = path.resolve('scripts/select-affected-tests.mjs')
+  const env = { ...process.env, GIT_DIR: 'fixture-git-dir', GIT_WORK_TREE: 'fixture-tree',
+    GIT_INDEX_FILE: 'fixture-index', GIT_COMMON_DIR: 'fixture-common', GUGO_HOOK_ENV_PROBE: 'kept' }
+  delete env.NODE_TEST_CONTEXT
+  const result = spawnSync(process.execPath, [cli, '--files', file, '--run'], {
+    cwd: root, encoding: 'utf8', env,
+  })
+  assert.match(result.stdout, /selected 1 test file/u)
+  assert.match(result.stdout, /hook repository variables are absent/u)
+  assert.equal(result.status, 0, result.stdout + result.stderr)
 })
 
 test('pre-commit hook and package scripts preserve static, behavioral, and receipt verification gates', () => {

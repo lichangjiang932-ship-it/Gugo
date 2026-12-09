@@ -109,6 +109,15 @@ function readStagedFiles(root) {
   return out.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)
 }
 
+function testChildEnvironment(root) {
+  // Hooks run inside an explicit Git context. Fixture repositories must not
+  // inherit the worktree, index, or shared config of the committing checkout.
+  const localKeys = new Set(execFileSync('git', ['rev-parse', '--local-env-vars'], {
+    cwd: root, encoding: 'utf8',
+  }).trim().split(/\s+/u))
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !localKeys.has(key.toUpperCase())))
+}
+
 function main(argv) {
   const root = process.cwd()
   const run = argv.includes('--run')
@@ -125,6 +134,7 @@ function main(argv) {
   if (!run) return 0
   const res = spawnSync(process.execPath, ['--import', './scripts/testEnvironment.mjs', '--test', ...selected], {
     cwd: root,
+    env: testChildEnvironment(root),
     stdio: 'inherit',
   })
   return res.status ?? 1
