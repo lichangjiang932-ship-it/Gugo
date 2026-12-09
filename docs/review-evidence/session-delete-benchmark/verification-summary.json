@@ -1,0 +1,84 @@
+{
+  "kind": "A2-C0 observed verification; not a release receipt",
+  "checkedOutBaseline": "440059255024adf6e580f397905a0d0cf3eee997",
+  "branch": "fix/session-delete-benchmark-evidence",
+  "productChangesCommitted": false,
+  "pushed": false,
+  "fullSuite": {
+    "name": "full-test-suite",
+    "command": "npm test",
+    "exitCode": 0,
+    "durationMs": 3176091,
+    "pass": 10367,
+    "fail": 0,
+    "testFiles": 1243,
+    "nativeCrashRetriesObserved": 0,
+    "frozenSourceFiles": 3571,
+    "aggregateSha256": "8abbb1d0b800b89aa6f878cd720420ff8047a5456da8f0748f1653d2540de952",
+    "hashesUnchanged": true
+  },
+  "targeted": {
+    "files": 14,
+    "tests": 199,
+    "exitCode": 0
+  },
+  "combined": {
+    "exitCode": 1,
+    "gatesPassed": 15,
+    "gatesTotal": 16,
+    "passedGates": [
+      "lint",
+      "audit:functions",
+      "audit:prod",
+      "licenses",
+      "deps:check",
+      "typecheck",
+      "debt:check",
+      "i18n:keys",
+      "i18n:check",
+      "benchmark:checkpoint",
+      "benchmark:search",
+      "eval:docs",
+      "eval:offline",
+      "build",
+      "full-test-suite"
+    ],
+    "failedGate": {
+      "name": "desktop:check",
+      "pass": 73,
+      "fail": 1
+    },
+    "fullReceiptSelfCheck": false,
+    "selfCheckReasons": [
+      "uncommitted source snapshot",
+      "desktop gate failed within combined run"
+    ],
+    "durationSeconds": 3547.26
+  },
+  "desktopStandaloneRepeat": {
+    "command": "npm run desktop:check",
+    "sameIsolationEnvironment": true,
+    "exitCode": 0,
+    "pass": 74,
+    "fail": 0,
+    "doesNotReplaceCombinedGate": true
+  },
+  "firstAttempt": {
+    "aborted": true,
+    "reason": "new worktree checkout CRLF vs exact generated manifest LF",
+    "manifestBytesRestoredFromHeadOnly": true
+  },
+  "officialBenchmarks": {
+    "realProviderCalled": false,
+    "terminalBench20Run": false,
+    "sweBench50Run": false,
+    "officialScorePublished": false,
+    "upstreamOutputFormatsTestedWithFixtures": true
+  },
+  "actualGithubActionsRun": false,
+  "originalWorktreeLatestAtReview": "719ec9a",
+  "notes": [
+    "frozen-source.json is from the observed dirty-worktree run, not a schema-v2 release PASS",
+    "raw generator receipt and detailed logs retained outside the repository"
+  ]
+}

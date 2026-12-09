@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Copy, GitFork, RotateCcw, Undo2 } from 'lucide-react'
+import { normalizeModelUsage } from '../../../../../shared/modelUsage.js'
 import { copyTextToClipboard } from '../../../../lib/clipboard.js'
 import { rewindTurnSnapshotsApi } from '../../../../lib/fileSnapshotClient.js'
 import { formatMessageDateTime, formatMessageTime } from '../../../../lib/messageTime.js'
@@ -37,6 +38,33 @@ function formatCompactTokenCount(value) {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`
   return String(Math.round(value))
+}
+
+function formatTurnElapsed(seconds, t) {
+  if (seconds < 1) return t('chatMessages.durationLessThanSecond')
+  if (seconds < 60) {
+    return t('chatMessages.durationSeconds', { seconds: Math.floor(seconds * 10) / 10 })
+  }
+  return t('chatMessages.durationMinutesSeconds', {
+    minutes: Math.floor(seconds / 60), seconds: Math.floor(seconds) % 60,
+  })
+}
+
+function turnMeasurements(meta, t) {
+  if (!meta || meta.streaming || meta.paused || meta.interrupted || meta.serverRecoveryBlocked) return null
+  const usage = normalizeModelUsage(meta.turnModelUsage)
+  const total = usage?.totalTokens ?? (usage?.completionTokens !== undefined
+    ? usage.promptTokens + usage.completionTokens : null)
+  const { turnStartedAt: start, turnCompletedAt: end } = meta
+  const hasElapsed = Number.isFinite(start) && start > 0 && Number.isFinite(end) && end >= start
+  const metrics = []
+  if (Number.isFinite(total)) {
+    metrics.push(t('chatMessages.turnTokensCompact', { value: formatCompactTokenCount(total) }))
+  }
+  if (hasElapsed) {
+    metrics.push(t('chatMessages.turnWallTime', { value: formatTurnElapsed((end - start) / 1000, t) }))
+  }
+  return { label: metrics.join(' · '), hasElapsed }
 }
 
 export function UserMeta({ forking = false, lang, msg, onForkMessage, t }) {
@@ -77,12 +105,14 @@ export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang
     : null
   const turnId = String(msg.meta?.serverTurnId || '').trim()
   const showTurnRewind = Boolean(!isCurrentStreamingMessage && sessionId && turnId && hasTurnFileMutations(msg))
+  const measurements = !isCurrentStreamingMessage && turnMeasurements(msg.meta, t)
   return (
     <div className={`${showArtifactPreview ? 'mt-2 px-2' : 'mt-1'} flex flex-wrap items-center gap-2 text-xs text-ink-fade/85 tabular-nums`}>
+      {measurements?.label && <span data-testid="assistant-turn-usage" className="text-ink-fade">{measurements.label}</span>}
       <div data-testid="assistant-message-meta" className="chat-message-meta pointer-events-none flex items-center gap-2 opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
         <span title={formatMessageDateTime(msg.timestamp, lang)}>{formatMessageTime(msg.timestamp, lang)}</span>
         {msg.meta?.type === 'model_reply' && <span>{t('chatMessages.model', { name: msg.meta.modelName })}</span>}
-        {msg.meta?.type === 'model_reply' && latency !== null && <span>{t('chatMessages.latency', { value: latency })}</span>}
+        {msg.meta?.type === 'model_reply' && latency !== null && !measurements?.hasElapsed && <span>{t('chatMessages.latency', { value: latency })}</span>}
         {msg.meta?.type === 'model_reply' && promptTokens !== null && promptTokens > 0 && (
           <span data-testid="assistant-message-tokens">{t('chatMessages.inputTokensCompact', { value: formatCompactTokenCount(promptTokens) })}</span>
         )}

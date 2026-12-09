@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   deleteSessionRemote,
+  getSessionMetadataRemote,
   importAllLegacySessionsRemote,
   listAllSessionsRemote,
   listSessionCatalogRemote,
@@ -43,13 +44,35 @@ test('deleteSessionRemote includes the expected revision in its request body', a
     expectedRevision: 9,
     fetchImpl: async (url, options) => {
       request = { url, options }
-      return response({ ok: true })
+      return response({ ok: true, deleted: true, previousRevision: 9 })
     },
   })
 
   assert.equal(request.url, '/api/sessions/session%2Fone')
   assert.equal(request.options.method, 'DELETE')
   assert.deepEqual(JSON.parse(request.options.body), { expectedRevision: 9 })
+})
+
+test('DELETE requires a positive receipt for the exact revision', async () => {
+  for (const data of [null, { ok: true }, { ok: true, deleted: false, previousRevision: 9 },
+    { ok: true, deleted: true, previousRevision: 8 }]) {
+    await assert.rejects(deleteSessionRemote('s', { expectedRevision: 9, fetchImpl: async () => response(data) }),
+      { code: 'INVALID_SESSION_DELETE_RECEIPT' })
+  }
+})
+
+test('delete reconciliation only treats a canonical typed 404 as absence', async () => {
+  const fetchImpl = async (url, opts) => {
+    assert.equal(url, '/api/sessions/s/snapshot?limit=1&offset=0')
+    assert.equal(opts.cache, 'no-store')
+    assert.equal(opts.redirect, 'error')
+    return response({ error: { code: 'SESSION_NOT_FOUND' } }, 404)
+  }
+  assert.equal(await getSessionMetadataRemote('s', { fetchImpl, confirmDeletion: true }), null)
+  for (const [status, body] of [[404, { error: 'route missing' }], [401, { error: { code: 'SESSION_NOT_FOUND' } }],
+    [200, { snapshot: { session: { id: 'other' }, revision: 3 } }]]) {
+    await assert.rejects(getSessionMetadataRemote('s', { confirmDeletion: true, fetchImpl: async () => response(body, status) }))
+  }
 })
 
 test('session pin clients use encoded user-scoped endpoints', async () => {

@@ -2041,7 +2041,7 @@ test('server-backed deletion waits for success before removing the local session
   const operation = dispatch({ type: 'DELETE_SESSION', payload: 's1' })
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(state.sessions.length, 1)
-  finishDelete({ ok: true })
+  finishDelete({ ok: true, deleted: true, previousRevision: state.sessions[0].serverRevision })
   await operation
   assert.equal(state.sessions.length, 0)
 })

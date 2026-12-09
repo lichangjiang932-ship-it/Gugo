@@ -1,4 +1,5 @@
 import { getAuthToken } from './accountClient.js'
+import { isSessionDeleteReceipt, sessionDeleteError } from './sessionDeleteProtocol.js'
 
 async function parseResponse(response) {
   let data
@@ -442,15 +443,20 @@ export async function getSessionBranchesRemote(sessionId, { fetchImpl = fetch } 
   return parseResponse(response)
 }
 
-export async function getSessionMetadataRemote(sessionId, { fetchImpl = fetch } = {}) {
+export async function getSessionMetadataRemote(sessionId, { fetchImpl = fetch, confirmDeletion = false } = {}) {
   const response = await fetchImpl(
     `/api/sessions/${encodeURIComponent(sessionId)}/snapshot?limit=1&offset=0`,
-    { headers: authHeaders() },
+    { headers: authHeaders(), ...(confirmDeletion ? { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(10_000) } : {}) },
   )
-  if (response.status === 404) return null
-  const result = await parseResponse(response)
+  if (!confirmDeletion && response.status === 404) return null
+  let result
+  try { result = await parseResponse(response) } catch (error) {
+    if (confirmDeletion && error.status === 404 && error.code === 'SESSION_NOT_FOUND') return null
+    throw error
+  }
   const snapshot = result?.snapshot
-  if (!snapshot?.session || !Number.isInteger(snapshot.revision)) {
+  if (!snapshot?.session || !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0
+      || (confirmDeletion && snapshot.session.id !== sessionId)) {
     const error = new Error('Session metadata request returned an invalid revision')
     error.name = 'SessionRequestError'
     error.code = 'INVALID_SESSION_REVISION'
@@ -488,7 +494,11 @@ export async function deleteSessionRemote(
   const response = await fetchImpl(`/api/sessions/${encodeURIComponent(sessionId)}`, {
     method: 'DELETE',
     headers: authHeaders(true),
+    redirect: 'error',
+    signal: AbortSignal.timeout(30_000),
     body: JSON.stringify({ expectedRevision }),
   })
-  return parseResponse(response)
+  const receipt = await parseResponse(response)
+  if (!isSessionDeleteReceipt(receipt, expectedRevision)) throw sessionDeleteError('INVALID_SESSION_DELETE_RECEIPT')
+  return receipt
 }

@@ -20,7 +20,9 @@ import {
   selectStratifiedSubset,
 } from './datasetLoader.mjs'
 
-const ADAPTER_VERSION = '1.0.0'
+import { evaluateOfficialSweBenchRun } from './evaluateOfficialRun.mjs'
+
+const ADAPTER_VERSION = '1.1.0'
 
 function parseArgs(argv) {
   const opts = {
@@ -80,10 +82,6 @@ function parseArgs(argv) {
   if (!opts.output) throw new Error('--output is required (directory for predictions.jsonl and telemetry)')
   if (!opts.modelNameOrPath) {
     opts.modelNameOrPath = opts.model ? `gugo/${opts.model}` : 'gugo/default'
-  }
-  if (opts.subsetSize > 0 && opts.subsetSize < 500 && opts.scope === 'third_party_public') {
-    // Preserve explicit third_party_public when caller intends a full benchmark run,
-    // while noting subset size clearly in subsetPolicy.
   }
   return opts
 }
@@ -192,9 +190,13 @@ export async function runSweBenchSuite({
   verifyCmd = '',
   nodeExecutable = process.execPath,
   executor = null,
+  runHarness = spawnCaptured,
 } = {}) {
+  const harnessCommit = getGitHeadCommit(resolveRepoRoot())
   const allInstances = Array.isArray(dataset) ? dataset : await loadSweBenchDataset(dataset)
   const selection = selectStratifiedSubset(allInstances, { size: subsetSize, seed: subsetSeed })
+  const selectedIds = selection.instances.map(instance => instance.instance_id)
+  const reportScope = scope === 'third_party_public' && selectedIds.length < allInstances.length ? 'third_party_pilot' : scope
   const resolvedModelTag = modelNameOrPath || (model ? `gugo/${model}` : 'gugo/default')
 
   const runRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-swebench-run-'))
@@ -286,24 +288,10 @@ export async function runSweBenchSuite({
     const jsonlBody = predictions.map(formatPredictionJsonlLine).join('\n') + '\n'
     await fs.writeFile(predictionsPath, jsonlBody, 'utf8')
 
-    let harnessEvaluation = null
-    if (evaluate) {
-      const runId = `gugo_${Date.now()}`
-      const evalOutcome = await spawnCaptured(pythonBin, [
-        '-m', 'swebench.harness.run_evaluation',
-        '--dataset_name', datasetName,
-        '--predictions_path', predictionsPath,
-        '--max_workers', String(evalWorkers),
-        '--run_id', runId,
-      ], { cwd: output, timeoutMs: Math.max(timeoutMs * 2, 60 * 60 * 1000) })
-      harnessEvaluation = {
-        runId,
-        exitCode: evalOutcome.code,
-        timedOut: evalOutcome.timedOut,
-        stdout: evalOutcome.stdout.slice(0, 8000),
-        stderr: evalOutcome.stderr.slice(0, 8000),
-      }
-    }
+    const official = evaluate ? await evaluateOfficialSweBenchRun({
+      output, predictionsPath, expectedIds: selectedIds, datasetName, modelTag: resolvedModelTag,
+      pythonBin, evalWorkers, timeoutMs, runHarness,
+    }) : null
 
     await fs.writeFile(path.join(output, 'subset_manifest.json'), JSON.stringify({
       datasetName,
@@ -314,13 +302,13 @@ export async function runSweBenchSuite({
       totalSourceInstances: allInstances.length,
       selectedCount: selection.instances.length,
       repoDistribution: selection.repoDistribution,
-      instanceIds: selection.instances.map((item) => item.instance_id),
+      instanceIds: selectedIds,
     }, null, 2), 'utf8')
 
     const report = aggregateBenchmarkRuns({
       benchmark: 'SWE-bench Verified Adapter',
       adapterVersion: ADAPTER_VERSION,
-      scope,
+      scope: reportScope,
       datasetName,
       datasetVersion,
       subsetPolicy: selection.subsetPolicy,
@@ -328,12 +316,9 @@ export async function runSweBenchSuite({
       provider,
       model,
       repeat: 1,
-      harnessCommit: getGitHeadCommit(resolveRepoRoot()),
-      environment: {
-        modelNameOrPath: resolvedModelTag,
-        officialHarnessEvaluated: Boolean(evaluate && harnessEvaluation?.exitCode === 0),
-        ...(harnessEvaluation ? { harnessEvaluation } : {}),
-      },
+      harnessCommit,
+      environment: { modelNameOrPath: resolvedModelTag },
+      official,
       pricing,
       instances: instanceReports,
     })
@@ -359,10 +344,13 @@ if (isMain) {
     subsetFingerprint: report.provenance.subsetFingerprint,
     predictionsPath,
     patchGenerated: `${report.instances.filter((item) => item.hasPatch).length}/${report.instances.length}`,
-    resolved: `${report.metrics.resolvedInstances}/${report.metrics.totalInstances}`,
+    adapterPassed: `${report.metrics.resolvedInstances}/${report.metrics.totalInstances}`,
+    officialHarnessEvaluated: report.provenance.officialHarnessEvaluated,
+    officialResolveRate: report.official?.resolveRate ?? null,
     toolFailureRate: report.metrics.toolFailureRate,
     wireDrift: `${report.metrics.wirePrefixDriftCount}/${report.metrics.wireToolSchemaDriftCount}`,
     cacheHitRate: report.metrics.cacheHitRate,
     avgTtftMs: report.metrics.avgTtftMs,
   }, null, 2))
+  if (opts.evaluate && !report.provenance.officialHarnessEvaluated) process.exitCode = 1
 }

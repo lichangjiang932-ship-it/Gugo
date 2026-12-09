@@ -18,7 +18,8 @@ export default function useSessionMutationDispatch({ dispatch, reducer, state, s
       deleteSession: ({ sessionId, expectedRevision }) => deleteSessionRemote(sessionId, { expectedRevision }),
       canFetchSessionSnapshot: () => !!getAuthToken(),
       fetchSessionSnapshot: ({ sessionId }) => fetchServerSessionSnapshot({ sessionId }),
-      resolveSessionMetadata: ({ sessionId }) => getSessionMetadataRemote(sessionId),
+      resolveSessionMetadata: ({ sessionId, confirmDeletion }) => getSessionMetadataRemote(sessionId, { confirmDeletion }),
+      getSessionCredential: getAuthToken,
       onError: (error, { action, sessionId }) => console.warn(`[AppContext] ${action.type} server session sync failed for ${sessionId}:`, normalizeSessionMutationFailure(error).code),
     })
     dispatcherRef.current = dispatcher

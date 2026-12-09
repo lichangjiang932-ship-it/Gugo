@@ -338,7 +338,7 @@ test('the conversation menu renames in place, asks before deleting, and says wha
   assert.match(rail, /data-testid="session-delete-cancel"/)
   // A row that leaves the list says where it went, and a rename reaches the
   // server rather than living only in this browser.
-  assert.match(rail, /toast\.success\(t\('nav\.deletedSession'/)
+  assert.match(rail, /useSessionDelete\(\{ state, dispatch, toast, t \}\)/) // Receipt and notification behavior is exercised in LeftRailDelete.test.jsx.
   assert.match(rail, /archived \? t\('nav\.unarchivedSession'\) : t\('nav\.archivedSession'\)/)
   assert.match(rail, /useSessionRename\(\{ state, dispatch, toast, t \}\)/)
   const rename = read('../src/components/leftRail/useSessionRename.js')
