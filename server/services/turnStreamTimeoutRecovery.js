@@ -323,7 +323,7 @@ async function scheduleCheckpointRetry({
   const checkpointState = latestCheckpoint?.state || currentRestored
   // A retry marker must never authorize a new request over an unsettled fence.
   if (checkpointState?.modelInvocation?.status === 'in_flight'
-    || checkpointState?.compactionCheckpoint?.invocation?.status === 'in_flight') return null
+    || checkpointState?.compactionCheckpoint?.modelInvocation?.status === 'in_flight') return null
   const delayMs = Math.min(
     MAX_RETRY_DELAY_MS,
     Math.max(0, Math.floor(Number(retryBaseDelayMs) || 0)) * autoAttempts,

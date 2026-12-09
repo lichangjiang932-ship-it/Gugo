@@ -180,7 +180,7 @@ test('recovery preparation preserves request fences while removing synthetic ter
       { role: 'assistant', content: '任务尚未完成。' },
     ],
     modelInvocation: { id: 'mr_stalled', status: 'in_flight' },
-    compactionCheckpoint: { invocation: { id: 'mr_compaction', status: 'in_flight' } },
+    compactionCheckpoint: { modelInvocation: { id: 'mr_compaction', status: 'in_flight' } },
   }
   const recovered = prepareRecoveredCheckpointForStreamRetry({
     checkpointState: checkpoint,
@@ -200,7 +200,7 @@ test('recovery preparation preserves request fences while removing synthetic ter
 test('an otherwise retryable loop result cannot clear an unresolved request or compaction fence', async () => {
   const result = { interrupted: true, code: 'MODEL_CALL_INTERRUPTED' }
   const invocation = { id: 'mr_saved_current', status: 'in_flight' }
-  for (const checkpoint of [{ modelInvocation: invocation }, { compactionCheckpoint: { invocation } }]) {
+  for (const checkpoint of [{ modelInvocation: invocation }, { compactionCheckpoint: { modelInvocation: invocation } }]) {
     let calls = 0
     const events = []
     const returned = await runLoopWithStreamTimeoutRecovery({
@@ -212,7 +212,7 @@ test('an otherwise retryable loop result cannot clear an unresolved request or c
     assert.equal(returned, result)
     assert.equal(calls, 1)
     assert.deepEqual(events, [])
-    assert.deepEqual(checkpoint.modelInvocation ?? checkpoint.compactionCheckpoint.invocation, invocation)
+    assert.deepEqual(checkpoint.modelInvocation ?? checkpoint.compactionCheckpoint.modelInvocation, invocation)
   }
 })
 
