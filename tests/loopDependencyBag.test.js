@@ -15,7 +15,7 @@ import {
   assertRuntimeDependencies,
 } from '../server/services/loop/runtimeContract.js'
 import { prepareToolsLoopRuntime } from '../server/services/loop/runtime.js'
-import { buildManifest } from '../scripts/generate-loop-dependency-manifest.mjs'
+import { buildManifest, matchesGeneratedManifest } from '../scripts/generate-loop-dependency-manifest.mjs'
 
 // The loop kernel hands every phase one shared dependency bag (`s.d`). Phases
 // consume it through property access, literal string index access and
@@ -57,6 +57,21 @@ test('the committed dependency manifest matches the real loop source', () => {
     'dependencyBagManifest.js is stale; run node scripts/generate-loop-dependency-manifest.mjs',
   )
   assert.deepEqual([...LOOP_RUNTIME_DEPENDENCY_MANIFEST.declared], manifest.declared)
+})
+
+test('generated manifest check accepts LF and CRLF but no other content differences', () => {
+  const generated = 'export const ports = [\n  "read",\n]\n'
+  assert.equal(matchesGeneratedManifest(generated, generated), true)
+  assert.equal(matchesGeneratedManifest(generated.replaceAll('\n', '\r\n'), generated), true)
+  for (const stale of [
+    null,
+    '',
+    generated.replace('read', 'write'),
+    generated.replaceAll('\n', '\r'),
+    generated.replace('read', 're\rad'),
+    generated.trimEnd(),
+    `${generated} `,
+  ]) assert.equal(matchesGeneratedManifest(stale, generated), false)
 })
 
 test('every dependency the loop phases consume is declared in the bag', () => {

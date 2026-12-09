@@ -6,7 +6,7 @@ import { installGoalPlanExecutionGate } from '../goalPlanExecutionPolicy.js'
 import { COMPLETION_POLICY_VERSION } from './completionPolicy.js'
 import { assertRuntimeStage } from './runtimeContract.js'
 import { restoreModelInvocationCheckpoint } from './modelInvocationCheckpoint.js'
-import { MUTATION_VERIFICATION_CHECKPOINT_VERSION, normalizeCompactionRecovery, synchronizeCheckpointToolCallMessages, sourceHandoffViolation } from './runtimeState.js'
+import { MUTATION_VERIFICATION_CHECKPOINT_VERSION, hasSuccessfulDeliverableSelectionCall, normalizeCompactionRecovery, synchronizeCheckpointToolCallMessages, sourceHandoffViolation } from './runtimeState.js'
 import { restoreOutputContinuation } from './steering.js'
 import { restoreCompactionCheckpoint, snapshotCompactionCheckpoint } from './compactionCheckpoint.js'
 import { createRepeatCallGuard } from '../../utils/repeatCallGuard.js'
@@ -263,8 +263,34 @@ async function restoreTerminalExecution(s) {
   }
 }
 
+function restoreDeliverableFinalAnswerWindow(s) {
+  const guards = s.restoredState?.completionGuards
+  const iteration = guards?.deliverableFinalAnswerIteration
+  if (s.restoredState?.final || !Number.isSafeInteger(iteration) || iteration < 1
+    || iteration < s.iter || iteration > s.iter + 1
+    || !Array.isArray(guards.deliveryArtifactSelectionArtifactIds)
+    || !s.hasCurrentDeliverableSelection() || !s.deliveryContractReadyForSelection()) return
+  // The saved window is not authority to deliver a file; recheck selection
+  // against this turn's receipts and current contract. The request fence stays untouched.
+  if (s.selectDeliverables({ artifact_ids: s.deliveryArtifactIds })?.ok !== true) return
+  s.deliverableFinalAnswerIteration = iteration
+  s.maxIters = Math.max(s.maxIters, iteration + 1)
+}
+
+function checkpointDeliverableFinalAnswerIteration(s, final) {
+  if (final || !s.hasCurrentDeliverableSelection()) return null
+  if (s.deliverableFinalAnswerIteration === s.iter || s.deliverableFinalAnswerIteration === s.iter + 1) {
+    return s.deliverableFinalAnswerIteration
+  }
+  // The model's successful selection outcome can be saved before the batch
+  // finalizer advances the window. Persist its structured receipt with the slot.
+  return s.iter + 1 >= s.maxIters && hasSuccessfulDeliverableSelectionCall(s.checkpointCalls)
+    ? s.iter + 1 : null
+}
+
 function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequence = null } = {}) {
   assertRuntimeStage(s, 'checkpoint-state')
+  const deliverableFinalAnswerIteration = checkpointDeliverableFinalAnswerIteration(s, final)
   return {
     ...(Number.isSafeInteger(checkpointWriteSequence) && checkpointWriteSequence > 0
       ? { checkpointWriteSequence }
@@ -315,6 +341,7 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       })),
       deliveredArtifactTools: [...s.deliveredArtifactTools],
       deliverableSelectionRetries: s.deliverableSelectionRetries,
+      ...(deliverableFinalAnswerIteration !== null ? { deliverableFinalAnswerIteration } : {}),
       disabledToolNames: [...s.disabledToolNames].sort(),
       deliveryArtifactSelectionArtifactIds: [...s.deliveryArtifactSelectionArtifactIds],
       executionEvidenceObserved: s.executionEvidenceObserved,
@@ -403,6 +430,7 @@ export async function initializeExecution(s) {
   restoreExecutionProgress(s)
   const restored = await restoreTerminalExecution(s)
   if (restored) return restored
+  restoreDeliverableFinalAnswerWindow(s)
   installCheckpointRuntime(s)
   return { kind: 'next' }
 }

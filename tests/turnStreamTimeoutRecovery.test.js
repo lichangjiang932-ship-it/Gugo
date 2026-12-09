@@ -11,14 +11,16 @@ process.env.APP_DATA_DIR = tempDir
 const { closeDb, createUser } = await import('../server/db.js')
 const { TurnEngine } = await import('../server/services/TurnEngine.js')
 const { runToolLoop } = await import('../server/services/loop/index.js')
-const { upsertSession, listMessages } = await import('../server/services/sessionStore.js')
+const { upsertSession } = await import('../server/services/sessionStore.js')
 const { listTurnEvents } = await import('../server/services/turnEventStore.js')
+const { getTurnCheckpoint } = await import('../server/services/turnCheckpointStore.js')
 const {
   isAutoRecoverableLoopOutcome,
   isAutoRecoverableModelStreamInterruption,
   MODEL_STREAM_TIMEOUT_RECOVERY_MARKER,
   prepareRecoveredCheckpointForStreamRetry,
   resolveHostAutoRecoverModelTimeoutMax,
+  runLoopWithStreamTimeoutRecovery,
 } = await import('../server/services/turnStreamTimeoutRecovery.js')
 
 const userId = 'stream-timeout-user'
@@ -66,7 +68,7 @@ function createTestEngine({ runModel, executeTool = async () => ({ ok: true }), 
   })
 }
 
-test('stream interruption classifier accepts transient timeouts, disconnects, 5xx/429 gateways, SSE error frames, and loop truncations while rejecting permanent client/billing/side-effect errors', () => {
+test('stream recovery accepts known transient failures but refuses ambiguous outcomes and unsafe results', () => {
   for (const upstreamCode of [
     'MODEL_TIMEOUT',
     'ECONNRESET',
@@ -84,9 +86,10 @@ test('stream interruption classifier accepts transient timeouts, disconnects, 5x
         code: 'MODEL_REQUEST_OUTCOME_UNKNOWN',
         upstreamCode,
       }),
-      true,
+      false,
       upstreamCode,
     )
+    assert.equal(isAutoRecoverableModelStreamInterruption({ code: upstreamCode, modelRequestOutcome: 'not_sent' }), true, upstreamCode)
   }
   for (const upstreamStatus of [408, 425, 429, 500, 502, 503, 504, 529]) {
     assert.equal(
@@ -94,18 +97,25 @@ test('stream interruption classifier accepts transient timeouts, disconnects, 5x
         code: 'MODEL_REQUEST_OUTCOME_UNKNOWN',
         upstreamStatus,
       }),
-      true,
-      `transient HTTP ${upstreamStatus}`,
+      false,
+      `unknown outcome after HTTP ${upstreamStatus}`,
     )
+    assert.equal(isAutoRecoverableModelStreamInterruption({ upstreamStatus, modelRequestOutcome: 'failed' }), true)
   }
   assert.equal(
     isAutoRecoverableModelStreamInterruption({
       code: 'MODEL_REQUEST_OUTCOME_UNKNOWN',
       transportPhase: 'response',
     }),
-    true,
-    'mid-stream SSE error frame',
+    false,
+    'lack of a final SSE outcome is not a confirmed failure',
   )
+  for (const result of [
+    { interrupted: true, code: 'MODEL_REQUEST_OUTCOME_UNKNOWN' },
+    { interrupted: true, code: 'MODEL_CALL_INTERRUPTED', unsafeToReplay: true },
+    { interrupted: true, code: 'MODEL_CALL_INTERRUPTED', error: { code: 'MODEL_REQUEST_OUTCOME_UNKNOWN' } },
+  ]) assert.equal(isAutoRecoverableLoopOutcome(result), false)
+  assert.equal(isAutoRecoverableModelStreamInterruption({ code: 'ETIMEDOUT', unsafeToReplay: true }), false)
   for (const permanentStatus of [400, 401, 402, 403, 404, 413, 422]) {
     assert.equal(
       isAutoRecoverableModelStreamInterruption({
@@ -157,7 +167,7 @@ test('stream interruption classifier accepts transient timeouts, disconnects, 5x
   assert.equal(resolveHostAutoRecoverModelTimeoutMax({ GUGO_AUTO_RECOVER_MODEL_TIMEOUT_MAX: '99' }), 6)
 })
 
-test('prepareRecoveredCheckpointForStreamRetry clears matching in-flight invocation, synthetic terminal final state, and deduplicates recovery guidance', () => {
+test('recovery preparation preserves request fences while removing synthetic terminal copy and deduplicating guidance', () => {
   const checkpoint = {
     iterations: 1,
     toolCalls: [{ id: 'done-1', name: 'read_file' }],
@@ -170,12 +180,14 @@ test('prepareRecoveredCheckpointForStreamRetry clears matching in-flight invocat
       { role: 'assistant', content: '任务尚未完成。' },
     ],
     modelInvocation: { id: 'mr_stalled', status: 'in_flight' },
+    compactionCheckpoint: { invocation: { id: 'mr_compaction', status: 'in_flight' } },
   }
   const recovered = prepareRecoveredCheckpointForStreamRetry({
     checkpointState: checkpoint,
     error: { modelRequestId: 'mr_stalled', upstreamCode: 'MODEL_TIMEOUT', timeoutPhase: 'idle' },
   })
-  assert.equal(recovered.restoredCheckpointState.modelInvocation, null)
+  assert.deepEqual(recovered.restoredCheckpointState.modelInvocation, checkpoint.modelInvocation)
+  assert.deepEqual(recovered.restoredCheckpointState.compactionCheckpoint, checkpoint.compactionCheckpoint)
   assert.equal(recovered.restoredCheckpointState.final, null)
   assert.equal(Object.hasOwn(recovered.restoredCheckpointState, 'deliveryArtifactIds'), false)
   assert.deepEqual(recovered.restoredCheckpointState.toolCalls, checkpoint.toolCalls)
@@ -185,64 +197,92 @@ test('prepareRecoveredCheckpointForStreamRetry clears matching in-flight invocat
   assert.match(recoveryNotices[0].content, /write_file/i)
 })
 
-test('TurnEngine auto-recovers from 180s idle timeout, transient HTTP 502, and stream truncation without stopping mid-turn', async () => {
-  const sessionId = 'session-auto-recover-multi'
-  upsertSession({ id: sessionId, userId, title: 'Auto recover multi', createdAt: Date.now() })
-  let calls = 0
-  let thirdAttemptMessages = []
-  const engine = createTestEngine({
-    autoRecoverModelStreamTimeouts: 3,
-    runModel: async (request) => {
-      calls += 1
-      if (calls === 1) {
-        await request.onTextDelta?.('我先把这份实习方案转成可编辑的 PPT。', { modelName: 'test-model' })
-        throw makeStreamTimeoutError(request)
-      }
-      if (calls === 2) {
-        throw makeStreamTimeoutError(request, {
-          upstreamCode: '',
-          timeoutPhase: undefined,
-          transportPhase: 'response',
-          upstreamStatus: 502,
-        })
-      }
-      thirdAttemptMessages = request.messages
-      await request.onTextDelta?.('已按拆分步骤生成并校验完成。', { modelName: 'test-model' })
-      return { content: '已按拆分步骤生成并校验完成。', toolCalls: [], finishReason: 'stop' }
-    },
-  })
+test('an otherwise retryable loop result cannot clear an unresolved request or compaction fence', async () => {
+  const result = { interrupted: true, code: 'MODEL_CALL_INTERRUPTED' }
+  const invocation = { id: 'mr_saved_current', status: 'in_flight' }
+  for (const checkpoint of [{ modelInvocation: invocation }, { compactionCheckpoint: { invocation } }]) {
+    let calls = 0
+    const events = []
+    const returned = await runLoopWithStreamTimeoutRecovery({
+      runOnce: async () => ++calls === 1 ? result : { text: 'unexpected retry' },
+      loadCheckpoint: async () => ({ state: checkpoint }),
+      emitter: async (type) => events.push(type), state: { checkpointIterations: 0 },
+      maxAttempts: 1, retryBaseDelayMs: 0,
+    })
+    assert.equal(returned, result)
+    assert.equal(calls, 1)
+    assert.deepEqual(events, [])
+    assert.deepEqual(checkpoint.modelInvocation ?? checkpoint.compactionCheckpoint.invocation, invocation)
+  }
+})
 
-  const started = await engine.startTurn({
-    userId,
-    sessionId,
-    content: '做成ppt',
-    modelName: 'test-model',
-    modelProviderId: 'test-provider',
-  })
-  await engine.waitForTurn({ userId, sessionId, turnId: started.turnId })
+test('opt-in loop recovery honors explicit retryability and still allows a known safe continuation', async () => {
+  for (const retryable of [false, true]) {
+    const result = { incomplete: true, code: 'REASONING_RUNAWAY', reason: 'reasoning_runaway', retryable }
+    const next = { text: 'Continued from a conclusively stopped stream.' }
+    const checkpoint = { modelInvocation: { id: 'mr_known_failed', status: 'failed' }, final: result }
+    let calls = 0
+    const events = []
+    const returned = await runLoopWithStreamTimeoutRecovery({
+      runOnce: async () => ++calls === 1 ? result : next,
+      loadCheckpoint: async () => ({ state: checkpoint }),
+      emitter: async (type) => events.push(type), state: { checkpointIterations: 0 },
+      maxAttempts: 1, retryBaseDelayMs: 0,
+    })
+    assert.equal(returned, retryable ? next : result)
+    assert.equal(calls, retryable ? 2 : 1)
+    assert.deepEqual(events, retryable ? ['model.failover', 'model.phase'] : [])
+    assert.equal(checkpoint.final, result)
+  }
+})
 
-  assert.equal(calls, 3)
-  const events = listTurnEvents({ userId, sessionId, turnId: started.turnId, limit: 200 })
-  assert.equal(events.some((e) => e.type === 'turn.blocked' || e.type === 'turn.failed'), false)
-  assert.equal(events.at(-1)?.type, 'turn.completed')
-  assert.equal(
-    thirdAttemptMessages.some((m) => m.role === 'system' && String(m.content || '').startsWith(MODEL_STREAM_TIMEOUT_RECOVERY_MARKER)),
-    true,
-  )
-  const assistantMsg = listMessages({ userId, sessionId, limit: 20 }).find((m) => m.id === `${started.turnId}:assistant`)
-  assert.equal(assistantMsg?.content, '已按拆分步骤生成并校验完成。')
+test('TurnEngine blocks unknown idle and gateway outcomes even when recovery is enabled', async () => {
+  for (const [kind, overrides] of [
+    ['idle', {}],
+    ['gateway', { upstreamCode: '', timeoutPhase: undefined, transportPhase: 'response', upstreamStatus: 502 }],
+  ]) {
+    const sessionId = `session-block-auto-recover-${kind}`
+    upsertSession({ id: sessionId, userId, title: 'Unknown model receipt', createdAt: Date.now() })
+    const requestIds = []
+    const engine = createTestEngine({
+      autoRecoverModelStreamTimeouts: 3,
+      runModel: async (request) => {
+        requestIds.push(request.modelRequestId)
+        await request.onTextDelta?.('我先检查材料。', { modelName: 'test-model' })
+        throw makeStreamTimeoutError(request, overrides)
+      },
+    })
+    const { turnId } = await engine.startTurn({ userId, sessionId, content: '你好', modelName: 'test-model' })
+    const scope = { userId, sessionId, turnId }
+    await engine.waitForTurn(scope)
+    assert.equal(requestIds.length, 1)
+    const events = listTurnEvents({ ...scope, limit: 200 })
+    assert.equal(events.some((e) => e.type === 'model.failover' || e.type === 'turn.completed'), false)
+    const blocked = events.at(-1)
+    assert.equal(blocked.type, 'turn.blocked')
+    assert.equal(blocked.payload.modelRequestId, requestIds[0])
+    assert.equal(blocked.payload.error.nextAction, 'verify_model_request')
+    assert.equal(blocked.payload.retryable, false)
+    const checkpoint = getTurnCheckpoint(scope)?.state
+    assert.equal(checkpoint?.modelInvocation?.status, 'in_flight')
+    assert.equal(checkpoint?.modelInvocation?.id, requestIds[0])
+    assert.ok(!checkpoint?.final)
+  }
+})
 
-  // Stream truncation (finishReason: 'truncated') also self-heals from checkpoint
+test('TurnEngine can opt into a new attempt after a conclusively truncated model response', async () => {
   const truncSession = 'session-auto-recover-truncated'
   upsertSession({ id: truncSession, userId, title: 'Truncated recovery', createdAt: Date.now() })
   let truncCalls = 0
   const truncEngine = createTestEngine({
     autoRecoverModelStreamTimeouts: 2,
-    runModel: async () => {
+    runModel: async ({ messages }) => {
       truncCalls += 1
       if (truncCalls === 1) {
         return { content: '前半段输出', toolCalls: [], finishReason: 'truncated' }
       }
+      assert.ok(messages.some((message) => message.role === 'system'
+        && String(message.content || '').startsWith(MODEL_STREAM_TIMEOUT_RECOVERY_MARKER)))
       return { content: '完整输出已完成。', toolCalls: [], finishReason: 'stop' }
     },
   })
@@ -258,7 +298,7 @@ test('TurnEngine auto-recovers from 180s idle timeout, transient HTTP 502, and s
   assert.equal(listTurnEvents({ userId, sessionId: truncSession, turnId: truncTurn.turnId, limit: 200 }).at(-1)?.type, 'turn.completed')
 })
 
-test('TurnEngine auto-recovery after a completed tool round never replays the completed tool', async () => {
+test('TurnEngine keeps the tool result without replay after an unknown model request', async () => {
   const sessionId = 'session-auto-recover-post-tool'
   upsertSession({ id: sessionId, userId, title: 'Auto recover post tool', createdAt: Date.now() })
   const toolSpec = {
@@ -267,6 +307,7 @@ test('TurnEngine auto-recovery after a completed tool round never replays the co
   }
   let modelCalls = 0
   let toolExecutions = 0
+  let interruptedRequestId
   const engine = createTestEngine({
     autoRecoverModelStreamTimeouts: 2,
     toolSpecs: [toolSpec],
@@ -284,6 +325,7 @@ test('TurnEngine auto-recovery after a completed tool round never replays the co
         }
       }
       if (modelCalls === 2) {
+        interruptedRequestId = request.modelRequestId
         throw makeStreamTimeoutError(request, { upstreamCode: 'ECONNRESET', timeoutPhase: undefined, transportPhase: 'response' })
       }
       return { content: 'Read plan.md and completed cleanly after reconnect.', toolCalls: [], finishReason: 'stop' }
@@ -300,12 +342,19 @@ test('TurnEngine auto-recovery after a completed tool round never replays the co
   await engine.waitForTurn({ userId, sessionId, turnId: started.turnId })
 
   assert.equal(toolExecutions, 1, 'already-completed tool must never run twice')
-  assert.equal(modelCalls, 3)
-  const events = listTurnEvents({ userId, sessionId, turnId: started.turnId, limit: 200 })
-  assert.equal(events.at(-1)?.type, 'turn.completed')
+  assert.equal(modelCalls, 2)
+  const scope = { userId, sessionId, turnId: started.turnId }
+  const events = listTurnEvents({ ...scope, limit: 200 })
+  assert.equal(events.at(-1)?.type, 'turn.blocked')
+  assert.equal(events.at(-1)?.payload.modelRequestId, interruptedRequestId)
+  assert.equal(events.some((event) => event.type === 'model.failover'), false)
+  const checkpoint = getTurnCheckpoint(scope)?.state
+  assert.equal(checkpoint?.modelInvocation?.status, 'in_flight')
+  assert.equal(checkpoint?.modelInvocation?.id, interruptedRequestId)
+  assert.ok(checkpoint?.messages.some((message) => message.role === 'tool' && message.tool_call_id === 'read-once'))
 })
 
-test('TurnEngine respects retry cap and never auto-replays strict mode (0) or permanent HTTP 402/401 rejections', async () => {
+test('TurnEngine does not auto-replay unknown results at any retry cap or after a permanent billing response', async () => {
   // Case 1: autoRecoverModelStreamTimeouts = 0 (strict unit-test default) blocks immediately after 1 attempt
   const strictSession = 'session-strict-no-auto-recover'
   upsertSession({ id: strictSession, userId, title: 'Strict', createdAt: Date.now() })
@@ -322,7 +371,7 @@ test('TurnEngine respects retry cap and never auto-replays strict mode (0) or pe
   assert.equal(strictCalls, 1)
   assert.equal(listTurnEvents({ userId, sessionId: strictSession, turnId: strictTurn.turnId, limit: 100 }).at(-1)?.type, 'turn.blocked')
 
-  // Case 2: cap of 1 retry allows 2 total attempts then cleanly falls back to turn.blocked
+  // Case 2: a nonzero recovery cap still does not authorize replay of an unknown result.
   const capSession = 'session-capped-auto-recover'
   upsertSession({ id: capSession, userId, title: 'Capped', createdAt: Date.now() })
   let capCalls = 0
@@ -335,7 +384,7 @@ test('TurnEngine respects retry cap and never auto-replays strict mode (0) or pe
   })
   const capTurn = await capEngine.startTurn({ userId, sessionId: capSession, content: 'hi', modelName: 'test-model' })
   await capEngine.waitForTurn({ userId, sessionId: capSession, turnId: capTurn.turnId })
-  assert.equal(capCalls, 2)
+  assert.equal(capCalls, 1)
   assert.equal(listTurnEvents({ userId, sessionId: capSession, turnId: capTurn.turnId, limit: 100 }).at(-1)?.type, 'turn.blocked')
 
   // Case 3: HTTP 402 billing error is NEVER auto-replayed even when autoRecoverModelStreamTimeouts=3

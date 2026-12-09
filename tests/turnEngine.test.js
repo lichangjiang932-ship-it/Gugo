@@ -12,6 +12,7 @@ const { decideApproval } = await import('../server/services/approvalStore.js')
 const { releaseApproval } = await import('../server/services/approvalGate.js')
 const { setApprovalMode } = await import('../server/services/approvalSettingsStore.js')
 const { TurnEngine } = await import('../server/services/TurnEngine.js')
+const { modelRequestOutcomeUnknown } = await import('../server/adapters/modelRequestOutcome.js')
 const { TURN_ENGINE_FLAT_PERSISTENCE_OPTIONS } = await import('../server/services/turnEnginePersistenceBundle.js')
 const { createTurnExecutionEnvironmentSnapshot } = await import('../server/services/turnExecutionEnvironment.js')
 const { SERVER_TOOL_SPECS } = await import('../server/services/toolLoopRuntime.js')
@@ -155,6 +156,41 @@ test('TurnEngine keeps model-request unknown recovery separate from side-effect 
   assert.deepEqual(blocked.payload.recoveryAction, {
     kind: 'open_settings', path: '/settings?tab=recovery',
   })
+})
+
+test('TurnEngine projects an unresolved wrap-up as blocked and retains the in-flight request', async () => {
+  const scope = { userId, sessionId: 'turn-engine-session', turnId: 'turn-wrap-up-model-unknown' }
+  const requests = []
+  const engine = createTestEngine({
+    ...checkpointEnvironmentEngineOptions(),
+    runModel: async ({ modelRequestId, toolChoice }) => {
+      requests.push({ modelRequestId, toolChoice })
+      if (requests.length === 1) return { content: '', toolCalls: [] }
+      throw modelRequestOutcomeUnknown(new Error('synthetic post-send transport interruption'), {
+        modelRequestId, phase: 'stream', requestStarted: true, responseReceived: true,
+      })
+    },
+  })
+  await engine.startTurn({ ...scope, content: 'Give the result.' })
+  await engine.waitForTurn(scope)
+  assert.equal(requests.length, 2)
+  const { modelRequestId, toolChoice } = requests[1]
+  assert.equal(toolChoice, 'none')
+  assert.ok(modelRequestId)
+  assert.notEqual(modelRequestId, requests[0].modelRequestId)
+  const timeline = events(scope.turnId)
+  const blocked = timeline.at(-1)
+  assert.equal(blocked.type, 'turn.blocked')
+  assert.equal(blocked.payload.code, 'MODEL_REQUEST_OUTCOME_UNKNOWN')
+  assert.equal(blocked.payload.modelRequestId, modelRequestId)
+  assert.equal(blocked.payload.error.nextAction, 'verify_model_request')
+  assert.equal(blocked.payload.retryable, false)
+  assert.equal(blocked.payload.requiresUserVerification, true)
+  assert.equal(timeline.some(({ type }) => type === 'turn.failed' || type === 'turn.completed'), false)
+  const checkpoint = getTurnCheckpoint(scope)?.state
+  assert.equal(checkpoint?.modelInvocation?.id, modelRequestId)
+  assert.equal(checkpoint?.modelInvocation?.status, 'in_flight')
+  assert.ok(!checkpoint?.final)
 })
 
 test('TurnEngine does not reopen an ordinary failed turn for blocked-recovery retry', async () => {

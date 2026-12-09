@@ -263,6 +263,11 @@ gugo trace <turnId> --json
 
 `--limit` 为 1–10000 的整数，默认 2000；内部可跨多个存储页读取，不再将 2000 行误作更高 limit 的全部结果。达到预算且仍有后续事件时输出 `coverage: "partial"` / `truncated: true`，text 明示 Partial，OTLP root span 带 `gugo.trace.coverage`；事件聚合只针对实际读到的部分，不能当作整段历史总量。`complete` 表示本次读完该范围内当前持久化的可用事件，不承诺恢复此前已裁剪的历史。
 
+`--json` 的 `aggregates` 还包含两个冷启动观测值，按已持久化的 `model.phase: completed` 顺序计算。同一 `modelRequestId` 与 `physicalAttempt` 的重复完成事件只计首次；没有这组标识时仅按事件 ID 去重，不按迭代号合并请求。这两个值不包含未产生完成事件的物理尝试，不是完整账单。
+
+- `firstCacheHitIteration`：首次观测到正缓存读取量的迭代号（从 `0` 开始）；没观测到命中，或该次事件没有迭代号时为 `null`。
+- `coldStartMissTokens`：首次观测到命中**之前**的未命中输入 Token 总量（包括新写入缓存的输入，不含命中请求自身的未命中输入）。如果所有已读完成样本都明确未命中，且轨迹未截断，则累计这些样本。没有样本、所需用量缺报或无法校验，或轨迹在找到首次命中前被截断时为 `null`；首个完成样本明确命中则为 `0`。若截断只发生在已观测命中之后，截断不会影响该观测值。
+
 `context_prepared` 还记录工具 schema / 稳定前缀指纹和脱敏记忆覆盖诊断，阶段为 `pre_compaction`，不代表最终供应商 tokenization 或 GPU KV 命中。稳定前缀只统计开头**连续且显式标记 `__gugoPromptStability==='stable'`** 的 system 块；未标记、`volatile`、未知标记或非 system 消息都会结束前缀并按保守“无稳定前缀”处理。诊断的 `comparisonScope` 固定为 `within_turn`：指纹对比仅在同一 Turn 内相邻两次模型请求之间进行，不跨 Turn 持久化，也不重建历史边界；旧版（v1 快照、全部 system 坍缩边界）的先前值不可比，显示为 `prefix not comparable`。实际 cache usage 未报告时保持未知，不能显示成零命中。兼容流在请求了 usage 时，会有限读取 `finish_reason` 后的统计帧；缺失统计不会触发模型重试。LM Studio 默认支持该请求选项，显式 `MODEL_STREAM_USAGE=0` 可关闭。
 
 ### 目标计划与步骤证据：`gugo goal`

@@ -168,6 +168,17 @@ const OFFLINE_EVAL_SUITE_CONTRACTS = Object.freeze({
       ['reasoning-stays-out-of-tool-results', 'reasoning-retention'],
     ],
   },
+  'reasoning-runaway': {
+    minimumCases: 5,
+    requiredCategories: ['reasoning-guard'],
+    coverageSignals: [
+      ['healthy-long-reaches-answer', 'reasoning-guard'],
+      ['repetition-stops-with-runaway', 'reasoning-guard'],
+      ['explicitly-nonretryable-wrap-up', 'reasoning-guard'],
+      ['truncated-tool-never-dispatches', 'reasoning-guard'],
+      ['cancel-and-unknown-stop', 'reasoning-guard'],
+    ],
+  },
   'shell-guard': {
     minimumCases: 5,
     requiredCategories: ['shell-guard'],

@@ -2,7 +2,7 @@ import { assertRuntimeStage } from './runtimeContract.js'
 import { captureMutationVerificationIntent } from './mutationVerificationRecovery.js'
 import { localizeForState as localize } from './incompleteTerminalPresentation.js'
 import { recordKnownFilePaths, validateReadBeforeOverwrite } from './readBeforeWriteGuard.js'
-import { toolFreeResponseError, toolStopBoundary } from './runtimeToolStop.js'
+import { policyRefusal, toolFreeResponseError, toolStopBoundary } from './runtimeToolStop.js'
 import { pptxExecutionInputError, preparePptxRepairToolInput, withNativePptxPreflightReceipt } from './runtimeToolStop.js'
 import {
   resolveFreshAuthorization,
@@ -268,12 +268,8 @@ function applyToolExecutionGuards(s, context) {
   if (!context.result && name === 'set_deliverables') {
     try {
       context.result = s.selectDeliverables(args)
-      if (context.result?.ok !== true && s.deliveryContractReadyForSelection()) {
-        s.deliverableSelectionRetries += 1
-      }
     } catch (error) {
       context.result = normalizeToolError(error)
-      if (s.deliveryContractReadyForSelection()) s.deliverableSelectionRetries += 1
     }
   }
 }
@@ -431,6 +427,14 @@ async function executeOneToolCall(s, call, { durableExecution = true } = {}) {
     budgetExceeded: context.outcomeBudgetExceeded,
     noProgressReason: context.outcomeNoProgressReason,
   })
+  // Schema and parser failures skip the selector but still spend an attempt.
+  // Account once before the batch saves the completed outcome and retry state.
+  const { result } = finalized
+  if (call.name === 'set_deliverables' && result?.ok === false && !s.signal?.aborted
+    && s.needsDeliverableSelection() && result.goalPlanBlocked !== true
+    && !toolStopBoundary(result) && !policyRefusal(result)) {
+    s.deliverableSelectionRetries += 1
+  }
   recordKnownFilePaths(s.knownReadOrOwnedPaths, {
     toolName: call.name,
     args: context.executionArgsUsed,

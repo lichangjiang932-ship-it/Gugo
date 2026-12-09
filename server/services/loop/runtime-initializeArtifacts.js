@@ -231,8 +231,9 @@ function initializeExecutionIntent(s) {
     exactTargetPaths: s.exactWorkspaceTargetPaths,
     getExecutionScope: () => s.executionScope,
   }).validate
+  const loopPolicyMode = s.job?.origin === 'chat' ? s.loopPolicyMode : null
   s.directExecutionRequested = s.enforceExecutionIntent && (
-    shouldRequireExecution({ intentMode: s.intentMode, text: s.executionIntentText })
+    shouldRequireExecution({ intentMode: s.intentMode, text: s.executionIntentText, loopPolicyMode })
     || s.inheritedLocalMutationContinuation
     || s.inheritedCapabilityChallenge
   )
@@ -241,7 +242,7 @@ function initializeExecutionIntent(s) {
   s.mutationExecutionRequested = !s.textDeliverableOnly && (
     s.requiresPersistedArtifact
     || (s.directExecutionRequested && (
-      hasMutationExecutionIntent(s.executionIntentText)
+      hasMutationExecutionIntent(s.executionIntentText, { loopPolicyMode })
       || s.inheritedLocalMutationContinuation
       || s.inheritedCapabilityChallenge
     ))
@@ -302,6 +303,7 @@ function restoreDynamicExecutionTools(s) {
     previousUserPrompt: s.previousUserPrompt,
     intentMode: s.intentMode,
     executionRequired: s.directExecutionRequested || s.revisesAdjacentArtifact,
+    loopPolicyMode: s.job?.origin === 'chat' ? s.loopPolicyMode : null,
   })
   s.shouldRestoreExecutionTools = s.approvalMode === 'bypass' && s.enforceExecutionIntent && (
     s.mutationExecutionRequested

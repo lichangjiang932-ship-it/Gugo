@@ -504,16 +504,14 @@ export function isArtifactOnlyRequest(text) {
   return true
 }
 
-/**
- * Classify the turn for completion-policy diagnostics. This result never
- * changes the model-visible tool catalog; execution gates remain authoritative.
- */
+/** Classify disclosure and diagnostics; execution permission remains independently gated. */
 export function resolveChatCapabilityMode({
   prompt = '',
   userPrompt = prompt,
   previousUserPrompt = '',
   intentMode = 'auto',
   executionRequired = false,
+  loopPolicyMode = 'guided',
 } = {}) {
   if (isToolFreeResponseRequest(userPrompt)) return 'answer'
   if (isReadOnlyRequest(userPrompt)) return 'answer'
@@ -535,7 +533,7 @@ export function resolveChatCapabilityMode({
   // shouldInheritExecutionIntent above.
   if (CODE_EXECUTION_INTENT.test(String(userPrompt || ''))
     && !isExecutionCapabilityChallenge(userPrompt)) return 'execute'
-  return shouldRequireExecution({ intentMode: normalized, text: userPrompt }) ? 'execute' : 'answer'
+  return shouldRequireExecution({ intentMode: normalized, text: userPrompt, loopPolicyMode }) ? 'execute' : 'answer'
 }
 
 /**
@@ -557,7 +555,7 @@ export function selectChatToolSpecs({
 } = {}) {
   const explicitToolFree = isToolFreeResponseRequest(userPrompt)
   const explicitReadOnly = hasEffectiveReadOnlyBoundary(userPrompt, previousUserPrompt)
-  const capabilityMode = resolveChatCapabilityMode({ prompt, userPrompt, previousUserPrompt, intentMode, executionRequired })
+  const capabilityMode = resolveChatCapabilityMode({ prompt, userPrompt, previousUserPrompt, intentMode, executionRequired, loopPolicyMode })
   const stableSpecs = stableUniqueSpecs(specs)
   const requiredNames = resolveRequiredChatToolNames({ userPrompt, previousUserPrompt, intentMode, executionRequired, specs: stableSpecs })
   const selectedNames = explicitToolFree ? new Set() : compactSelectedToolNames({
