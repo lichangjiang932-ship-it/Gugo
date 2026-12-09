@@ -161,6 +161,11 @@ function renderManifest(manifest) {
   return lines.join('\n')
 }
 
+/** The renderer always emits LF; only an on-disk CRLF checkout is equivalent. */
+export function matchesGeneratedManifest(current, generated) {
+  return typeof current === 'string' && current.replaceAll('\r\n', '\n') === generated
+}
+
 export function validatePhaseDependencyPorts(manifest) {
   const declared = new Set(manifest.declared)
   const errors = []
@@ -219,7 +224,7 @@ function main() {
     try { return readFileSync(MANIFEST_FILE, 'utf8') } catch { return null }
   })()
   if (check) {
-    if (current !== rendered) {
+    if (!matchesGeneratedManifest(current, rendered)) {
       process.stderr.write('[deps] dependencyBagManifest.js is stale; run without --check to regenerate\n')
       process.exitCode = 1
     }

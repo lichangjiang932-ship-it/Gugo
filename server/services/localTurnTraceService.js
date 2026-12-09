@@ -7,6 +7,7 @@
  * existing local identity and a read-only database snapshot. It never runs
  * migrations, creates accounts/sessions, or changes process storage identity.
  */
+import { normalizeCacheReadUsage } from '../../shared/modelUsage.js'
 import { turnEventForClient } from './turnEventStore.js'
 import { listTurnEvents, resolveTurnSession } from './turnEventStore.js'
 import { buildTurnTraceSpans } from './turnTraceSpans.js'
@@ -34,8 +35,46 @@ function usageTotals(usage, totals) {
   }
 }
 
-/** Aggregate facts a human or script wants from a trace. */
-export function summarizeTurnTrace(events = []) {
+function cacheCompletionKey(event, { modelRequestId, physicalAttempt }) {
+  if (modelRequestId && Number.isSafeInteger(physicalAttempt) && physicalAttempt > 0) {
+    return `request:${physicalAttempt}:${modelRequestId}`
+  }
+  return event.id ? `event:${event.id}` : null
+}
+
+/** Measure the recorded completion sequence, not every billable physical attempt. */
+function summarizeCacheWarmup(events, truncated) {
+  const seen = new Set()
+  let missTokens = null
+  let missingUsage = false
+  for (const event of events) {
+    const payload = event?.payload
+    if (event?.type !== 'model.phase' || payload?.phase !== 'completed') continue
+    const key = cacheCompletionKey(event, payload)
+    if (key && seen.has(key)) continue
+    if (key) seen.add(key)
+    const { cacheHitTokens, cacheMissTokens } = normalizeCacheReadUsage(payload.usage ?? {})
+    if (cacheHitTokens === undefined) {
+      missingUsage = true
+      continue
+    }
+    if (cacheHitTokens > 0) {
+      const { iteration } = payload
+      return {
+        firstCacheHitIteration: Number.isSafeInteger(iteration) && iteration >= 0 ? iteration : null,
+        coldStartMissTokens: missingUsage ? null : (missTokens ?? 0),
+      }
+    }
+    missTokens = (missTokens ?? 0) + cacheMissTokens
+  }
+  // The limit cuts only the tail. If no hit is visible yet, the cutoff may
+  // hide part of an all-miss prefix, so don't report a partial sum as complete.
+  return { firstCacheHitIteration: null, coldStartMissTokens: truncated || missingUsage ? null : missTokens }
+}
+
+/** Aggregate facts from persisted events in sequence order. */
+export function summarizeTurnTrace(events = [], { truncated = false } = {}) {
+  const timeline = Array.isArray(events) ? events : []
   const totals = { promptTokens: 0, completionTokens: 0, cacheHitTokens: 0, cacheMissTokens: 0 }
   const tools = new Map()
   const toolStarts = new Map()
@@ -58,9 +97,10 @@ export function summarizeTurnTrace(events = []) {
     wireToolSchemaChanges: 0,
     wireUnavailable: 0,
     cacheUsageReported: false,
+    ...summarizeCacheWarmup(timeline, truncated),
     usage: totals,
   }
-  for (const event of Array.isArray(events) ? events : []) {
+  for (const event of timeline) {
     const payload = event?.payload && typeof event.payload === 'object' ? event.payload : {}
     const eventTime = Number(event?.createdAt)
     switch (event?.type) {
@@ -177,7 +217,7 @@ function reconstructTrace({ userId, databaseReadMode }, { turnId, sessionId, lim
     coverage,
     truncated,
     databaseReadMode,
-    aggregates: summarizeTurnTrace(events),
+    aggregates: summarizeTurnTrace(events, { truncated }),
   }
 }
 

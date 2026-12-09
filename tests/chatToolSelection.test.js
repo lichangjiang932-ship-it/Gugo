@@ -346,6 +346,38 @@ test('an explicit Chinese repair delegation retains the coding execution toolcha
   }
 })
 
+test('guided chat offers existing coding tools for affirmative colloquial project repair only', () => {
+  const toolsFor = (prompt, options = {}) => namesOf(selectChat({
+    prompt, loopPolicyMode: 'guided', specs: SERVER_TOOL_SPECS, ...options,
+  }))
+  for (const prompt of ['修一下这个项目', '请帮我修一下当前仓库。', '修一下这个工作区！']) {
+    assert.equal(resolveChatCapabilityMode({ userPrompt: prompt, loopPolicyMode: 'guided' }), 'execute', prompt)
+    const names = toolsFor(prompt)
+    for (const name of ['read_file', 'write_file', 'apply_patch', 'run_project_check']) {
+      assert.ok(names.includes(name), `${prompt}: ${name}`)
+    }
+    for (const name of ['git_push', 'slack_send_message', 'run_command', 'set_deliverables']) {
+      assert.ok(!names.includes(name), `${prompt}: ${name}`)
+    }
+  }
+
+  for (const prompt of [
+    '只读看一下，告诉我怎么修；不要改文件。',
+    '怎么修一下这个项目？',
+    '请解释「修一下这个项目」这句话。',
+    '不要修一下这个项目。',
+    '修一下这个项目，不要修改任何文件。',
+    '你好',
+  ]) {
+    assert.equal(resolveChatCapabilityMode({ userPrompt: prompt, loopPolicyMode: 'guided' }), 'answer', prompt)
+    assert.ok(!toolsFor(prompt).includes('write_file'), prompt)
+  }
+  const prompt = '修一下这个项目'
+  assert.equal(resolveChatCapabilityMode({ userPrompt: prompt, loopPolicyMode: 'light' }), 'answer')
+  assert.ok(!toolsFor(prompt, { intentMode: 'answer' }).includes('write_file'))
+  assert.ok(!toolsFor(prompt, { specs: SERVER_TOOL_SPECS.filter((item) => item.function?.name !== 'write_file') }).includes('write_file'))
+})
+
 test('explicit execute mode retains the stable non-generator catalog', () => {
   const selected = namesOf(selectChat({
     prompt: 'Continue with the requested work.',

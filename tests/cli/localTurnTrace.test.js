@@ -5,7 +5,7 @@ import path from 'node:path'
 import test, { after } from 'node:test'
 
 import { CliUsageError } from '../../bin/cli/errors.js'
-import { parseTraceArgs } from '../../bin/cli/traceCommand.js'
+import { cmdTrace, parseTraceArgs } from '../../bin/cli/traceCommand.js'
 import { summarizeTurnTrace, readLocalTurnTrace } from '../../server/services/localTurnTraceService.js'
 import { closeDb, getDb } from '../../server/db.js'
 import { issueEmailCode, verifyEmailCode } from '../../server/adapters/authAccount.js'
@@ -62,15 +62,82 @@ test('summarizeTurnTrace aggregates model, tool, approval and usage facts', () =
   ])
 })
 
+function completedCachePhase(iteration, usage, attribution = {}) {
+  return { type: 'model.phase', payload: { phase: 'completed', iteration, usage, ...attribution } }
+}
+
+function cacheWarmup({ firstCacheHitIteration, coldStartMissTokens }) {
+  return { firstCacheHitIteration, coldStartMissTokens }
+}
+
+test('cache warmup uses the first observed hit and excludes misses in the hit request or later', () => {
+  const hit = completedCachePhase(0, { promptTokens: 100, cacheHitTokens: 60 })
+  assert.deepEqual(cacheWarmup(summarizeTurnTrace([hit])), {
+    firstCacheHitIteration: 0, coldStartMissTokens: 0,
+  })
+  const events = [
+    { type: 'model.phase', payload: { phase: 'started', iteration: 0 } },
+    completedCachePhase(0, { promptTokens: 40, cacheHitTokens: 0, cacheCreationTokens: 30, uncachedInputTokens: 10 }),
+    completedCachePhase(1, { promptTokens: 60, cacheMissTokens: 60 }),
+    completedCachePhase(2, { promptTokens: 100, cacheHitTokens: 80, cacheMissTokens: 20 }),
+    completedCachePhase(3, { promptTokens: 100 }),
+    completedCachePhase(4, { promptTokens: 200, cacheHitTokens: 200 }),
+  ]
+  assert.deepEqual(cacheWarmup(summarizeTurnTrace(events)), {
+    firstCacheHitIteration: 2, coldStartMissTokens: 100,
+  })
+})
+
+test('cache warmup distinguishes reported misses from unavailable or invalid observations', () => {
+  const miss = completedCachePhase(0, { promptTokens: 40, cacheHitTokens: 0 })
+  assert.deepEqual(cacheWarmup(summarizeTurnTrace([miss])), {
+    firstCacheHitIteration: null, coldStartMissTokens: 40,
+  })
+  assert.deepEqual(cacheWarmup(summarizeTurnTrace([])), {
+    firstCacheHitIteration: null, coldStartMissTokens: null,
+  })
+  const hit = completedCachePhase(2, { promptTokens: 100, cacheMissTokens: 10 })
+  for (const usage of [undefined, { promptTokens: 20 }, { promptTokens: 20, cacheHitTokens: 21 }]) {
+    const unmeasured = completedCachePhase(1, usage)
+    assert.deepEqual(cacheWarmup(summarizeTurnTrace([miss, unmeasured])), {
+      firstCacheHitIteration: null, coldStartMissTokens: null,
+    })
+    assert.deepEqual(cacheWarmup(summarizeTurnTrace([miss, unmeasured, hit])), {
+      firstCacheHitIteration: 2, coldStartMissTokens: null,
+    })
+  }
+  const unindexedHit = completedCachePhase(undefined, { promptTokens: 50, cacheHitTokens: 25 })
+  assert.deepEqual(cacheWarmup(summarizeTurnTrace([miss, unindexedHit, hit])), {
+    firstCacheHitIteration: null, coldStartMissTokens: 40,
+  })
+})
+
+test('cache warmup deduplicates replayed completions without merging distinct attempts in the same iteration', () => {
+  const first = completedCachePhase(0, { promptTokens: 20, cacheHitTokens: 0 }, { modelRequestId: 'request-0', physicalAttempt: 1 })
+  const legacy = { id: 'legacy-completion', ...completedCachePhase(0, { promptTokens: 15, cacheHitTokens: 0 }) }
+  const events = [
+    { id: 'original', ...first },
+    { id: 'replay-with-new-event-id', ...first },
+    completedCachePhase(0, { promptTokens: 30, cacheHitTokens: 0 }, { modelRequestId: 'request-0', physicalAttempt: 2 }),
+    legacy,
+    structuredClone(legacy),
+    completedCachePhase(1, { promptTokens: 100, cacheHitTokens: 45 }),
+  ]
+  assert.deepEqual(cacheWarmup(summarizeTurnTrace(events)), {
+    firstCacheHitIteration: 1, coldStartMissTokens: 65,
+  })
+})
+
 test('readLocalTurnTrace reconstructs a persisted turn and reports missing turns', async () => {
   getDb().transaction(() => upsertSessionForAtomicCommit({ id: 'trace-session', userId, title: 'Trace' }))()
   const base = { sessionId: 'trace-session', turnId: 'trace-turn', userId, createdAt: 1 }
   const events = [
     { id: 'e0', sequence: 0, type: 'turn.started', payload: { approvalMode: 'plan' } },
-    { id: 'e1', sequence: 1, type: 'model.phase', payload: { phase: 'completed', usage: { promptTokens: 5 } } },
+    { id: 'e1', sequence: 1, ...completedCachePhase(0, { promptTokens: 5, cacheHitTokens: 0 }) },
     { id: 'e2', sequence: 2, type: 'tool.started', payload: { name: 'read_file', toolCallId: 'c1' } },
     { id: 'e3', sequence: 3, type: 'tool.completed', payload: { name: 'read_file', toolCallId: 'c1', error: null } },
-    { id: 'e4', sequence: 4, type: 'turn.completed', payload: { text: 'done' } },
+    { id: 'e4', sequence: 4, ...completedCachePhase(1, { promptTokens: 15, cacheHitTokens: 10 }) },
+    { id: 'e5', sequence: 5, type: 'turn.completed', payload: { text: 'done' } },
   ]
   for (const event of events) {
     appendTurnEvent({ userId, event: createTurnEvent({ ...base, ...event }) })
@@ -82,11 +149,26 @@ test('readLocalTurnTrace reconstructs a persisted turn and reports missing turns
   const trace = await readLocalTurnTrace({ turnId: 'trace-turn' })
   assert.equal(trace.ok, true)
   assert.equal(trace.sessionId, 'trace-session')
-  assert.equal(trace.events.length, 5)
+  assert.equal(trace.events.length, 6)
   assert.equal(trace.events[0].type, 'turn.started')
-  assert.equal(trace.aggregates.modelPhases, 1)
+  assert.equal(trace.aggregates.modelPhases, 2)
   assert.equal(trace.aggregates.toolCalls, 1)
-  assert.equal(trace.aggregates.usage.promptTokens, 5)
+  assert.equal(trace.aggregates.usage.promptTokens, 20)
+  const expectedWarmup = { firstCacheHitIteration: 1, coldStartMissTokens: 5 }
+  assert.deepEqual(cacheWarmup(trace.aggregates), expectedWarmup)
+
+  const beforeHit = await readLocalTurnTrace({ turnId: 'trace-turn', limit: 4 })
+  assert.equal(beforeHit.coverage, 'partial')
+  assert.deepEqual(cacheWarmup(beforeHit.aggregates), {
+    firstCacheHitIteration: null, coldStartMissTokens: null,
+  })
+  const throughHit = await readLocalTurnTrace({ turnId: 'trace-turn', limit: 5 })
+  assert.equal(throughHit.coverage, 'partial')
+  assert.deepEqual(cacheWarmup(throughHit.aggregates), expectedWarmup)
+
+  const output = []
+  assert.equal(await cmdTrace(['trace-turn', '--json'], { stdout: { write: (chunk) => output.push(chunk) } }), 0)
+  assert.deepEqual(cacheWarmup(JSON.parse(output.join('')).aggregates), expectedWarmup)
 
   // Deterministic OTel-shaped spans with a root Turn span and tool child.
   assert.match(trace.traceId, /^[a-f0-9]{32}$/u)

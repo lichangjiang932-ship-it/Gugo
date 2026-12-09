@@ -5,6 +5,7 @@ import { buildServerToolsConfig } from '../src/pages/ChatSplit/serverTurnFlow.js
 import { createInitialState } from '../src/store/appStateBootstrap.js'
 import { applyServerToolsConfig } from '../server/services/turnToolSpecs.js'
 import { parseModelProviderResponse } from '../server/adapters/modelProviderResponse.js'
+import { modelRequestOutcomeUnknown } from '../server/adapters/modelRequestOutcome.js'
 import { createLoopEvents } from '../server/services/loop/events.js'
 import { hostPdfLayoutExecutor, pdfLayoutReceiptForTest } from './helpers/pdfLayoutFixture.js'
 
@@ -1444,6 +1445,61 @@ test('a mutation request cannot be completed by an unrelated read-only success',
   assert.equal(result.incomplete, true)
   assert.equal(result.reason, 'execution_evidence_missing')
   assert.equal(modelCalls, 3)
+})
+
+test('guided colloquial project repair can propose a write in the first round but cannot bypass approval', async () => {
+  const prompt = '修一下这个项目'
+  let modelCalls = 0
+  let visible = []
+  let executions = 0
+  const approvalTools = []
+  const result = await runToolsLoop({
+    job: { id: 'guided-project-repair', origin: 'chat', prompt, userPrompt: prompt },
+    step: { id: 'guided-project-repair-step', kind: 'chat' },
+    messages: [{ role: 'user', content: prompt }],
+    toolSpecs: SERVER_TOOL_SPECS,
+    loopPolicyMode: 'guided',
+    approvalMode: 'normal',
+    maxIters: 3,
+    enableToolHooks: false,
+    runModel: async ({ tools }) => {
+      modelCalls += 1
+      visible = tools.map((spec) => spec.function.name)
+      if (!visible.includes('write_file')) return { content: '可以提供修复建议。', toolCalls: [] }
+      return { content: '', toolCalls: [{
+        id: 'guided-project-repair-write', type: 'function', function: {
+          name: 'write_file', arguments: JSON.stringify({ path: 'guided-repair-fixture.txt', content: 'fixture' }),
+        },
+      }] }
+    },
+    requestToolApproval: async ({ toolName }) => {
+      approvalTools.push(toolName)
+      return { proceed: false, deniedByUser: true }
+    },
+    executeTool: async () => { executions += 1; return { ok: true } },
+  })
+  assert.ok(visible.includes('write_file'))
+  assert.deepEqual(approvalTools, ['write_file'])
+  assert.equal(modelCalls, 1)
+  assert.equal(executions, 0)
+  assert.equal(result.incomplete, true)
+  assert.equal(result.code, 'approval_denied')
+})
+
+test('guided colloquial project repair cannot complete from prose without execution evidence', async () => {
+  const prompt = '修一下这个项目'
+  const result = await runToolsLoop({
+    job: { id: 'guided-project-repair-evidence', origin: 'chat', prompt, userPrompt: prompt },
+    step: { id: 'guided-project-repair-evidence-step', kind: 'chat' },
+    messages: [{ role: 'user', content: prompt }],
+    toolSpecs: SERVER_TOOL_SPECS,
+    loopPolicyMode: 'guided',
+    approvalMode: 'normal',
+    maxIters: 3,
+    enableToolHooks: false,
+    runModel: async () => ({ content: '项目已经修好了。', toolCalls: [] }),
+  })
+  assert.equal(result.incomplete, true)
 })
 
 test('refreshed terse chat keeps the same local write catalog on every model round', async () => {
@@ -4364,6 +4420,202 @@ test('empty model output persists the non-empty wrap-up checkpoint', async () =>
   })
   assert.equal(resumed.text, '已完成收尾')
   assert.equal(resumed.resumed, true)
+})
+
+function runEmptyAnswerWrapUpFixture(id, wrapUp, options = {}) {
+  const prompt = '给出结果'
+  return runToolsLoop({
+    job: { id, origin: 'chat', prompt },
+    step: { id: `${id}-step`, kind: 'chat' },
+    messages: [{ role: 'user', content: prompt }],
+    toolSpecs: [],
+    maxIters: 1,
+    enableToolHooks: false,
+    runModel: async (request) => request.toolChoice === 'none'
+      ? wrapUp(request) : { content: '', toolCalls: [] },
+    ...options,
+  })
+}
+
+test('empty-answer wrap-up preserves the original unknown model request and pending checkpoint', async () => {
+  const cause = new Error('synthetic post-send transport interruption')
+  let originalError
+  let checkpoint
+  let wrapUpCalls = 0
+  await assert.rejects(runEmptyAnswerWrapUpFixture('empty-wrap-up-unknown', ({ modelRequestId }) => {
+    wrapUpCalls += 1
+    originalError = modelRequestOutcomeUnknown(cause, {
+      modelRequestId, phase: 'stream', requestStarted: true, responseReceived: true,
+    })
+    throw originalError
+  }, {
+    saveCheckpoint: async (state) => { checkpoint = structuredClone(state); return true },
+  }), (error) => {
+    assert.equal(error, originalError)
+    assert.equal(error.code, 'MODEL_REQUEST_OUTCOME_UNKNOWN')
+    assert.equal(error.cause, cause)
+    assert.equal(error.unsafeToReplay, true)
+    assert.equal(error.retryable, false)
+    assert.equal(error.requiresUserVerification, true)
+    assert.equal(error.action, 'verify_model_request')
+    assert.ok(error.modelRequestId)
+    return true
+  })
+  assert.equal(wrapUpCalls, 1)
+  assert.equal(checkpoint?.modelInvocation?.id, originalError.modelRequestId)
+  assert.equal(checkpoint?.modelInvocation?.status, 'in_flight')
+  assert.ok(!checkpoint?.final, 'an unresolved request is not an empty final answer')
+})
+
+test('reasoning runaway during empty-answer wrap-up keeps the non-retrying incomplete terminal', async () => {
+  let wrapUpCalls = 0
+  let checkpoint
+  const invocationIds = new Set()
+  const result = await runEmptyAnswerWrapUpFixture('empty-wrap-up-runaway', () => {
+    wrapUpCalls += 1
+    throw Object.assign(new Error('private synthetic provider diagnostic'), { code: 'REASONING_RUNAWAY' })
+  }, {
+    saveCheckpoint: async (state) => {
+      checkpoint = structuredClone(state)
+      if (state.modelInvocation?.id) invocationIds.add(state.modelInvocation.id)
+      return true
+    },
+  })
+  assert.equal(wrapUpCalls, 1)
+  assert.equal(invocationIds.size, 2)
+  assert.equal(result.incomplete, true)
+  assert.equal(result.code, 'REASONING_RUNAWAY')
+  assert.equal(result.reason, 'reasoning_runaway')
+  assert.equal(result.retryable, false)
+  assert.match(result.text, /推理超过安全上限.*任务已停止/u)
+  assert.doesNotMatch(result.text, /private synthetic/u)
+  assert.equal(checkpoint?.final?.code, result.code)
+  assert.equal(checkpoint?.final?.reason, result.reason)
+  assert.equal(checkpoint?.final?.retryable, false)
+  assert.equal(checkpoint?.final?.incomplete, true)
+  assert.equal(checkpoint?.final?.text, result.text)
+})
+
+test('empty-answer wrap-up still falls back on a known rejection and propagates cancellation', async () => {
+  const knownFailure = Object.assign(new Error('synthetic request rejected'), { status: 400 })
+  const result = await runEmptyAnswerWrapUpFixture('empty-wrap-up-known', ({ modelRequestId }) => {
+    throw modelRequestOutcomeUnknown(knownFailure, { modelRequestId, requestStarted: true, responseReceived: true })
+  })
+  assert.equal(result.incomplete, true)
+  assert.equal(result.reason, 'empty_model_response')
+
+  const abort = Object.assign(new Error('fixture cancelled'), { name: 'AbortError' })
+  await assert.rejects(runEmptyAnswerWrapUpFixture('empty-wrap-up-abort', () => { throw abort }), (error) => error === abort)
+})
+
+const AUXILIARY_WRAP_UPS = [
+  { kind: 'model-budget', requests: 2, reads: 0, reason: 'execution_budget_exhausted' },
+  { kind: 'tool-budget', requests: 3, reads: 1, reason: 'execution_budget_exhausted' },
+  { kind: 'no-progress', requests: 4, reads: 2, reason: 'tool_no_progress' },
+]
+
+function auxiliaryWrapUpFixture(kind, suffix, finish, { signal, lease = false, releaseError = null } = {}) {
+  const prompt = 'Read the fixture file.'
+  const readSpec = SERVER_TOOL_SPECS.find((spec) => spec.function.name === 'read_file')
+  const audit = { requests: 0, wraps: 0, tools: [], checkpoint: null, releases: [], acknowledgements: [] }
+  const leaseId = `aux-wrap-lease-${suffix}`
+  let leased = false
+  let pending = true
+  const claim = async () => {
+    if (!pending || leased) return { leaseId: null, messages: [] }
+    leased = true
+    return { leaseId, messages: [{ id: `aux-steering-${suffix}`, content: 'Continue the same fixture.' }] }
+  }
+  const run = () => runToolsLoop({
+    job: { id: `aux-wrap-${kind}-${suffix}`, origin: 'chat', prompt },
+    step: { id: 'aux-wrap-step', kind: 'chat' },
+    messages: [{ role: 'user', content: prompt }], toolSpecs: [readSpec], signal,
+    maxIters: 8, enableToolHooks: false,
+    ...(kind === 'tool-budget' ? { runtimeBudget: createJobBudget({ maxTotalCalls: 1 }) } : {}),
+    ...(lease ? {
+      claimSteering: claim,
+      releaseSteering: async (id) => {
+        audit.releases.push(id)
+        if (releaseError) throw releaseError
+        leased = false
+      },
+      acknowledgeSteering: async (id) => { audit.acknowledgements.push(id); pending = false },
+    } : {}),
+    saveCheckpoint: async (state) => { audit.checkpoint = structuredClone(state); return true },
+    executeTool: async ({ name }) => {
+      audit.tools.push(name)
+      return kind === 'tool-budget' ? { ok: true, content: 'Fixture read.' }
+        : { ok: false, code: 'FIXTURE_READ_FAILURE', error: 'Synthetic read failure.', retryable: false }
+    },
+    runModel: async (request) => {
+      audit.requests += 1
+      if (request.toolChoice === 'none') { audit.wraps += 1; return finish(request) }
+      if (kind === 'model-budget') throw Object.assign(new Error('Synthetic model budget exhausted'), { code: 'MODEL_BUDGET_EXCEEDED' })
+      return { content: '', toolCalls: [{ id: `aux-read-${audit.requests}`, type: 'function', function: {
+        name: 'read_file', arguments: JSON.stringify({ path: kind === 'tool-budget' ? `fixture-${audit.requests}.txt` : 'fixture-only.txt' }),
+      } }] }
+    },
+  })
+  return { audit, run, claim, leaseId }
+}
+
+test('auxiliary summaries preserve the same unknown request and never persist a substitute terminal', async (t) => {
+  for (const { kind, requests, reads } of AUXILIARY_WRAP_UPS) {
+    await t.test(kind, async () => {
+      const cause = new Error('synthetic post-send transport interruption')
+      let originalError
+      const fixture = auxiliaryWrapUpFixture(kind, 'unknown', ({ modelRequestId }) => {
+        originalError = modelRequestOutcomeUnknown(cause, { modelRequestId, phase: 'stream', requestStarted: true, responseReceived: true })
+        throw originalError
+      }, { lease: kind === 'model-budget' })
+      await assert.rejects(fixture.run, (error) => {
+        assert.equal(error, originalError)
+        assert.equal(error.code, 'MODEL_REQUEST_OUTCOME_UNKNOWN')
+        assert.equal(error.cause, cause)
+        assert.equal(error.unsafeToReplay, true)
+        assert.equal(error.retryable, false)
+        assert.equal(error.action, 'verify_model_request')
+        return true
+      })
+      const { audit } = fixture
+      assert.equal(audit.requests, requests)
+      assert.equal(audit.wraps, 1)
+      assert.deepEqual(audit.tools, Array(reads).fill('read_file'))
+      assert.equal(audit.checkpoint?.modelInvocation?.status, 'in_flight')
+      assert.equal(audit.checkpoint?.modelInvocation?.id, originalError.modelRequestId)
+      assert.ok(!audit.checkpoint?.final)
+      assert.deepEqual(audit.acknowledgements, [])
+      if (kind === 'model-budget') {
+        assert.deepEqual(audit.releases, [fixture.leaseId])
+        assert.equal((await fixture.claim()).leaseId, fixture.leaseId, 'unconfirmed steering can be reclaimed')
+      }
+    })
+  }
+})
+
+test('auxiliary summaries keep known-failure fallback and leave cancellation authoritative', async () => {
+  for (const { kind, requests, reads, reason } of AUXILIARY_WRAP_UPS) {
+    const fixture = auxiliaryWrapUpFixture(kind, 'known', () => { throw Object.assign(new Error('Synthetic rejection'), { status: 400 }) })
+    const result = await fixture.run()
+    assert.equal(result.incomplete, true)
+    assert.equal(result.reason, reason)
+    assert.equal(fixture.audit.requests, requests)
+    assert.deepEqual(fixture.audit.tools, Array(reads).fill('read_file'))
+    assert.equal(fixture.audit.checkpoint?.final?.reason, reason)
+  }
+
+  const controller = new AbortController()
+  const abort = Object.assign(new Error('Synthetic cancellation'), { name: 'AbortError' })
+  const cancelled = auxiliaryWrapUpFixture('model-budget', 'cancelled', () => {
+    controller.abort(abort)
+    throw abort
+  }, { signal: controller.signal, lease: true, releaseError: new Error('Synthetic lease release failure') })
+  await assert.rejects(cancelled.run, (error) => error === abort)
+  assert.deepEqual(cancelled.audit.releases, [cancelled.leaseId])
+  assert.deepEqual(cancelled.audit.acknowledgements, [])
+  assert.equal(cancelled.audit.requests, 2)
+  assert.deepEqual(cancelled.audit.tools, [])
+  assert.ok(!cancelled.audit.checkpoint?.final)
 })
 
 test('tool loop retries transient read failures but never replays an external write', async () => {

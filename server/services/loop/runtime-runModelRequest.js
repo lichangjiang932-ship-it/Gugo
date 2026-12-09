@@ -13,6 +13,7 @@ import {
   hasLocalReadEvidenceInConversation,
 } from './localReadEvidenceGate.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
+import { rethrowUnsettledSummaryFailure } from './steering.js'
 
 const recordedDisclosuresByRuntime = new WeakMap()
 
@@ -367,7 +368,7 @@ async function finishModelBudgetFailure(s, error) {
       { strictLocale: true },
     )
   } catch (wrapUpError) {
-    if (wrapUpError?.name === 'AbortError') throw wrapUpError
+    await rethrowUnsettledSummaryFailure(s, wrapUpError)
   }
   const terminal = await s.finishTerminalResult({
     text: !s.hasRequiredArtifacts() ? '' : wrapUpText || budgetCopy.fallbackText,

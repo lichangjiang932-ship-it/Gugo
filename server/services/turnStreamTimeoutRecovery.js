@@ -1,5 +1,6 @@
 export const MODEL_STREAM_TIMEOUT_RECOVERY_MARKER = '[MODEL STREAM TIMEOUT RECOVERY]'
 
+const MODEL_REQUEST_OUTCOME_UNKNOWN = 'MODEL_REQUEST_OUTCOME_UNKNOWN'
 const AUTO_RECOVERABLE_STREAM_CODES = new Set([
   'MODEL_TIMEOUT',
   'MODEL_ENDPOINT_TIMEOUT',
@@ -24,6 +25,7 @@ const AUTO_RECOVERABLE_STREAM_CODES = new Set([
 ])
 
 const PERMANENT_NON_RECOVERABLE_CODES = new Set([
+  MODEL_REQUEST_OUTCOME_UNKNOWN,
   'SIDE_EFFECT_OUTCOME_UNKNOWN',
   'MODEL_REQUEST_CONTEXT_DRIFT',
   'MODEL_INSUFFICIENT_BALANCE',
@@ -94,12 +96,10 @@ function normalizedTimeoutPhase(error) {
   ).trim().toLowerCase()
 }
 
-function normalizedTransportPhase(error) {
-  return String(
-    error?.transportPhase
-    || error?.modelRequestDiagnostics?.transportPhase
-    || '',
-  ).trim().toLowerCase()
+function carriesUnsafeModelOutcome(value) {
+  return [value, value?.error].some((entry) => (
+    entry?.unsafeToReplay === true || normalizedErrorCode(entry) === MODEL_REQUEST_OUTCOME_UNKNOWN
+  ))
 }
 
 function resolvedHttpStatus(error) {
@@ -127,12 +127,12 @@ function hasBalanceExhaustionSignal(error) {
 /**
  * Determines whether a thrown model error is a transient transport, gateway,
  * rate-limit, SSE frame, or stream stall interruption that can be safely
- * self-healed from the latest durable checkpoint. Permanent billing/auth/client
- * rejections, side-effect unknowns, context drift, and user aborts are never
- * auto-replayed.
+ * self-healed from the latest durable checkpoint. An unknown model or tool
+ * outcome must be verified instead of replayed, even with recovery enabled.
+ * Permanent billing/auth/client rejections, context drift and user aborts also stop.
  */
 export function isAutoRecoverableModelStreamInterruption(error) {
-  if (!error || error.name === 'AbortError') return false
+  if (!error || error.name === 'AbortError' || carriesUnsafeModelOutcome(error)) return false
   if (error.recoveryKind === 'side_effect_outcome_unknown') return false
   const code = normalizedErrorCode(error)
   if (PERMANENT_NON_RECOVERABLE_CODES.has(code) || code.endsWith('_DRIFT')) return false
@@ -142,14 +142,6 @@ export function isAutoRecoverableModelStreamInterruption(error) {
 
   const upstreamCode = normalizedUpstreamCode(error)
   if (PERMANENT_NON_RECOVERABLE_CODES.has(upstreamCode)) return false
-
-  if (code === 'MODEL_REQUEST_OUTCOME_UNKNOWN') {
-    if (status !== null) return isTransientHttpStatus(status)
-    if (AUTO_RECOVERABLE_STREAM_CODES.has(upstreamCode)) return true
-    if (AUTO_RECOVERABLE_TIMEOUT_PHASES.has(normalizedTimeoutPhase(error))) return true
-    const transportPhase = normalizedTransportPhase(error)
-    return transportPhase === 'response' || transportPhase === 'stream'
-  }
 
   if (AUTO_RECOVERABLE_STREAM_CODES.has(code) || AUTO_RECOVERABLE_STREAM_CODES.has(upstreamCode)) {
     return true
@@ -163,7 +155,7 @@ export function isAutoRecoverableModelStreamInterruption(error) {
  * reply, runaway thinking, or mid-loop transport drop).
  */
 export function isAutoRecoverableLoopOutcome(result) {
-  if (!result || typeof result !== 'object') return false
+  if (!result || typeof result !== 'object' || result.retryable === false || carriesUnsafeModelOutcome(result)) return false
   const code = String(result.code || '').trim().toUpperCase()
   const reason = String(result.reason || '').trim().toLowerCase()
   if (PERMANENT_NON_RECOVERABLE_CODES.has(code) || code.endsWith('_DRIFT')) return false
@@ -251,7 +243,6 @@ export function prepareRecoveredCheckpointForStreamRetry({
   error = null,
 } = {}) {
   const guidance = buildStreamTimeoutRecoveryGuidance(error)
-  const failedRequestId = String(error?.modelRequestId || '').trim()
   if (!checkpointState || typeof checkpointState !== 'object' || Array.isArray(checkpointState)) {
     return {
       restoredCheckpointState: null,
@@ -259,21 +250,6 @@ export function prepareRecoveredCheckpointForStreamRetry({
     }
   }
   const cloned = structuredClone(checkpointState)
-  if (
-    cloned.modelInvocation?.status === 'in_flight'
-    && (!failedRequestId || cloned.modelInvocation.id === failedRequestId)
-  ) {
-    cloned.modelInvocation = null
-  }
-  if (
-    cloned.compactionCheckpoint?.invocation?.status === 'in_flight'
-    && (!failedRequestId || cloned.compactionCheckpoint.invocation.id === failedRequestId)
-  ) {
-    cloned.compactionCheckpoint = {
-      ...cloned.compactionCheckpoint,
-      invocation: null,
-    }
-  }
   stripSyntheticTerminalCheckpointState(cloned)
   if (cloned.outputContinuation && typeof cloned.outputContinuation === 'object') {
     cloned.outputContinuation = { ...cloned.outputContinuation, attempts: 0 }
@@ -343,6 +319,11 @@ async function scheduleCheckpointRetry({
   currentMessages,
   cause,
 }) {
+  const latestCheckpoint = typeof loadCheckpoint === 'function' ? await loadCheckpoint() : null
+  const checkpointState = latestCheckpoint?.state || currentRestored
+  // A retry marker must never authorize a new request over an unsettled fence.
+  if (checkpointState?.modelInvocation?.status === 'in_flight'
+    || checkpointState?.compactionCheckpoint?.invocation?.status === 'in_flight') return null
   const delayMs = Math.min(
     MAX_RETRY_DELAY_MS,
     Math.max(0, Math.floor(Number(retryBaseDelayMs) || 0)) * autoAttempts,
@@ -361,11 +342,8 @@ async function scheduleCheckpointRetry({
     modelName: modelName || null,
   })
   await abortableDelay(delayMs, signal)
-  const latestCheckpoint = typeof loadCheckpoint === 'function'
-    ? await loadCheckpoint()
-    : null
   const recovered = prepareRecoveredCheckpointForStreamRetry({
-    checkpointState: latestCheckpoint?.state || currentRestored,
+    checkpointState,
     fallbackMessages: currentMessages,
     error: cause,
   })
@@ -435,6 +413,7 @@ export async function runLoopWithStreamTimeoutRecovery({
         currentMessages,
         cause: error,
       })
+      if (!next) throw error
       currentRestored = next.restoredCheckpointState
       currentMessages = next.messages
       currentPendingAttempt = next.pendingRecoveryAttempt
@@ -463,6 +442,7 @@ export async function runLoopWithStreamTimeoutRecovery({
       currentMessages,
       cause: result,
     })
+    if (!next) return result
     currentRestored = next.restoredCheckpointState
     currentMessages = next.messages
     currentPendingAttempt = next.pendingRecoveryAttempt

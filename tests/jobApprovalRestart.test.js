@@ -123,6 +123,77 @@ test('the resumed tool call consumes its original approval without creating anot
   assert.equal(approvals[0].id, approval.id)
 })
 
+function restoredApprovalBatch(approvalId, status = 'awaiting_approval') {
+  const completed = { id: 'completed-sibling', name: 'bash_exec', args: { command: 'pwd' },
+    checkpointStatus: 'completed', checkpointResult: { ok: true, stdout: 'fixture only' } }
+  const awaiting = { id: 'awaiting-sibling', name: 'bash_exec', args: { command: 'git status' },
+    checkpointStatus: status, checkpointApprovalId: approvalId }
+  const toolCalls = [completed, awaiting].map((call) => ({ ...call, argumentsText: JSON.stringify(call.args), parseError: null }))
+  return {
+    messages: [
+      { role: 'user', content: 'Inspect the fixture.' },
+      { role: 'assistant', content: null, tool_calls: toolCalls.map((call) => ({
+        id: call.id, type: 'function', function: { name: call.name, arguments: call.argumentsText },
+      })) },
+      { role: 'tool', tool_call_id: completed.id, content: JSON.stringify(completed.checkpointResult) },
+    ],
+    toolCalls, artifactIds: [], iterations: 0,
+  }
+}
+
+test('a cold resumed read edited at approval is durable before dispatch, and denial never dispatches', async () => {
+  for (const decision of ['edit', 'deny']) {
+    const job = createAwaitingJob(`checkpoint-before-approved-dispatch-${decision}`)
+    const approval = createApproval(job)
+    const editedArgs = { command: 'fixture_only_never_spawned', cwd: process.env.YMA_TEST_DEFAULT_OUTPUT_DIR }
+    assert.equal(decideApproval({ userId, id: approval.id, decision, ...(decision === 'edit' ? { editedArgs } : {}) }).ok, true)
+    let checkpoint = restoredApprovalBatch(approval.id)
+    const attempts = []
+    const result = await runToolsLoop({
+      job, step: job.steps[0], messages: [], enableToolHooks: false,
+      loadCheckpoint: async () => ({ state: checkpoint }),
+      saveCheckpoint: async (state) => { checkpoint = structuredClone(state); return true },
+      executeTool: async ({ args, toolCallId }) => {
+        attempts.push({ args, toolCallId, persisted: checkpoint.toolCalls.find((call) => call.id === toolCallId) })
+        return { ok: false, code: 'fixture_not_executed', error: 'No shell ran', retryable: false }
+      },
+      runModel: async () => ({ content: 'Fixture stopped.', toolCalls: [] }),
+    })
+    if (decision === 'deny') {
+      assert.deepEqual(attempts, [])
+      assert.equal(result.code, 'approval_denied')
+      continue
+    }
+    assert.deepEqual(attempts.map(({ toolCallId }) => toolCallId), ['awaiting-sibling'])
+    const [{ args, persisted }] = attempts
+    assert.deepEqual(args, editedArgs)
+    assert.equal(persisted?.checkpointApprovalId, approval.id)
+    assert.equal(persisted?.checkpointStatus, 'executing')
+    assert.equal(persisted?.checkpointReadOnly, false)
+    assert.deepEqual(persisted?.checkpointExecutionArgs, editedArgs)
+  }
+})
+
+test('a restored read with an approval ID but no awaiting status uses durable dispatch', async () => {
+  const job = createAwaitingJob('checkpoint-incomplete-approval-marker')
+  const approval = createApproval(job)
+  assert.equal(decideApproval({ userId, id: approval.id, decision: 'approve' }).ok, true)
+  let checkpoint = restoredApprovalBatch(approval.id, 'pending')
+  const attempts = []
+  await runToolsLoop({
+    job, step: job.steps[0], messages: [], enableToolHooks: false,
+    loadCheckpoint: async () => ({ state: checkpoint }),
+    saveCheckpoint: async (state) => { checkpoint = structuredClone(state); return true },
+    requestToolApproval: async ({ args }) => ({ proceed: true, args }),
+    executeTool: async ({ toolCallId }) => {
+      attempts.push({ toolCallId, status: checkpoint.toolCalls.find((call) => call.id === toolCallId)?.checkpointStatus })
+      return { ok: true, content: 'Read fixture.' }
+    },
+    runModel: async () => ({ content: 'Fixture stopped.', toolCalls: [] }),
+  })
+  assert.deepEqual(attempts, [{ toolCallId: 'awaiting-sibling', status: 'executing' }])
+})
+
 test('a resumed edited approval executes and verifies only the edited target', async () => {
   const job = createAwaitingJob('approval-resume-edited')
   const approval = createPendingApproval({

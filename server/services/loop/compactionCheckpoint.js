@@ -6,9 +6,10 @@ const MAX_CHECKPOINT_BYTES = 2 * 1024 * 1024
 const MAX_CACHED_SUMMARIES = 96
 const FINGERPRINT = /^[a-f0-9]{64}$/u
 
-function invalid() {
+function invalid(invocation = null) {
   throw Object.assign(new Error('The context-compaction checkpoint is invalid or has drifted'), {
     code: 'MODEL_REQUEST_CONTEXT_DRIFT', retryable: false, unsafeToReplay: true,
+    ...(invocation?.id ? { modelRequestId: invocation.id } : {}),
   })
 }
 
@@ -119,16 +120,19 @@ export function createCompactionRecoveryCheckpoint(s) {
       // An old unknown slot (or unconsumed manual usage) cannot be discarded
       // merely because a later iteration was persisted beside it.
       if (needsRecoveredRequest(s.restoredModelInvocation, s.iter)
-        && s.restoredModelInvocation.iteration !== s.iter) invalid()
+        && s.restoredModelInvocation.iteration !== s.iter) invalid(s.restoredModelInvocation)
       const fingerprint = compactionRequestFingerprint(s, { messages: input.messages, tools: input.tools, parameters: {
         contextWindow: input.contextWindow, activeContextTokens: input.activeContextTokens, semanticSummary: input.semanticSummary,
       } })
       if (s.compactionCheckpoint.fingerprint && s.compactionCheckpoint.fingerprint !== fingerprint) {
         // A known failed live request may be superseded by fresh steering or a
         // bounded wrap-up. Restored/unknown requests still require exact input.
-        if (needsRecoveredRequest(s.restoredModelInvocation, s.iter)
-          || needsRecoveredRequest(s.compactionCheckpoint.restoredModelInvocation, s.iter)
-          || s.modelInvocation?.status === 'in_flight' || s.compactionCheckpoint.modelInvocation?.status === 'in_flight') invalid()
+        const main = needsRecoveredRequest(s.restoredModelInvocation, s.iter) ? s.restoredModelInvocation
+          : s.modelInvocation?.status === 'in_flight' ? s.modelInvocation : null
+        const summary = needsRecoveredRequest(s.compactionCheckpoint.restoredModelInvocation, s.iter)
+          ? s.compactionCheckpoint.restoredModelInvocation
+          : s.compactionCheckpoint.modelInvocation?.status === 'in_flight' ? s.compactionCheckpoint.modelInvocation : null
+        if (main || summary) invalid(main && summary ? null : main ?? summary)
         s.compactionCheckpoint = freshState()
       }
       s.compactionCheckpoint.fingerprint = fingerprint

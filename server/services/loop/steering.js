@@ -95,6 +95,16 @@ export function freshSteeringMessages(messages = [], appliedIds = []) {
   })
 }
 
+export async function rethrowUnsettledSummaryFailure(s, error) {
+  const cancelled = error?.name === 'AbortError' || s.signal?.aborted
+  if (!cancelled && error?.code !== 'MODEL_REQUEST_OUTCOME_UNKNOWN' && error?.unsafeToReplay !== true) return
+  const leaseId = s.iteration?.steeringLeaseId
+  if (leaseId) {
+    try { await s.steeringController.release(leaseId) } catch { /* retain the original failure; the lease remains unacknowledged */ }
+  }
+  throw error
+}
+
 /**
  * Own the durable steering lease lifecycle. A lease is acknowledged only
  * after the checkpoint containing its messages is durable; every failure

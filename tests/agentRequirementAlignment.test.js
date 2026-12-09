@@ -75,10 +75,11 @@ test('buildSessionDeliverablesContextBlock summarizes unique verified and retain
   assert.ok(block)
   assert.equal(block.role, 'system')
   assert.match(block.content, /\[SESSION DELIVERABLES\]/)
-  const deckLine = `- deck.pptx: ${deckPath} (verified)`
-  const planLine = `- plan.docx: ${planPath} (retained, verification pending)`
-  const bulletLines = block.content.split('\n').filter((line) => line.startsWith('- '))
-  assert.deepEqual(bulletLines, [deckLine, planLine])
+  const entries = block.content.split('\n').filter((line) => line.startsWith('- '))
+  assert.deepEqual(entries, [
+    `- deck.pptx: ${deckPath} (verified)`,
+    `- plan.docx: ${planPath} (retained, verification pending)`,
+  ])
 })
 
 test('extractCompactionState captures patch_file, changedPaths, artifact outputs, and prior turn outcomes', () => {

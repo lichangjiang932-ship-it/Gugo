@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import test from 'node:test'
+import { createAppServerListeningReady } from '../server/appServerStartSupport.js'
 import { BUILTIN_HTTP_CAPABILITY_CATALOG } from '../server/core/builtinHttpCapabilities.js'
+import { createStartupAbortGuard } from '../server/core/startupAbortGuard.js'
 import { startRuntimeServer } from '../server/services/runtimeServerStartup.js'
 
 test('router returns async handlers so errorBoundary can observe rejected promises', () => {
@@ -48,9 +51,79 @@ test('app server routes fs and shell tool endpoints before generic web tools pro
   )
 })
 
+function listeningFixture({ shutdown = async () => {} } = {}) {
+  const server = new EventEmitter()
+  const existingErrorListener = () => {}
+  server.on('error', existingErrorListener)
+  const startupAbortGuard = createStartupAbortGuard()
+  const calls = []
+  const bindings = []
+  server.listen = (options, onListening) => {
+    bindings.push({ options, errorListeners: server.listeners('error') })
+    server.once('listening', onListening)
+    return server
+  }
+  const completion = createAppServerListeningReady({
+    server,
+    port: 5180,
+    host: '127.0.0.1',
+    startupAbortGuard,
+    shutdown: (target) => {
+      assert.equal(target, server)
+      calls.push('shutdown')
+      return shutdown()
+    },
+    onReady: () => calls.push('ready'),
+  }).then(() => calls.push('start lifecycle'))
+  return { server, existingErrorListener, startupAbortGuard, calls, bindings, completion }
+}
+
+test('HTTP startup binds exclusively and waits for listening before announcing readiness', async () => {
+  const { server, existingErrorListener, calls, bindings, completion } = listeningFixture()
+  assert.equal(bindings.length, 1)
+  assert.deepEqual(bindings[0].options, { port: 5180, host: '127.0.0.1', exclusive: true })
+  assert.equal(bindings[0].errorListeners.length, 2, 'startup observes errors before binding')
+  assert.ok(bindings[0].errorListeners.includes(existingErrorListener))
+  assert.equal(server.listenerCount('listening'), 1)
+  await Promise.resolve()
+  assert.deepEqual(calls, [])
+
+  server.emit('listening')
+  await completion
+  assert.deepEqual(calls, ['ready', 'start lifecycle'])
+  assert.deepEqual(server.listeners('error'), [existingErrorListener])
+  assert.equal(server.listenerCount('listening'), 0)
+})
+
+test('HTTP bind failure rejects without proceeding to readiness or lifecycle', async () => {
+  const { server, existingErrorListener, calls, completion } = listeningFixture()
+  const failure = Object.assign(new Error('fixture address in use'), { code: 'EADDRINUSE' })
+  const rejected = assert.rejects(completion, (error) => error === failure)
+  server.emit('error', failure)
+  await rejected
+  assert.deepEqual(server.listeners('error'), [existingErrorListener])
+  server.emit('listening')
+  assert.equal(server.listenerCount('listening'), 0)
+  assert.deepEqual(calls, [])
+})
+
+test('a listener that binds after cancellation shuts down without announcing readiness', async () => {
+  const shutdown = Promise.withResolvers()
+  const { server, existingErrorListener, startupAbortGuard, calls, completion } = listeningFixture({ shutdown: () => shutdown.promise })
+  const rejected = assert.rejects(completion, (error) => error?.code === 'APP_STARTUP_ABORTED'
+    && error.reason === 'SIGTERM' && error.retryable === false)
+  startupAbortGuard.request('SIGTERM')
+  server.emit('listening')
+  assert.deepEqual(calls, ['shutdown'])
+  assert.deepEqual(server.listeners('error'), [existingErrorListener])
+  assert.equal(server.listenerCount('listening'), 0)
+  shutdown.resolve()
+  await rejected
+  assert.deepEqual(calls, ['shutdown'])
+})
+
 test('HTTP listener starts before the lifecycle barrier while required failures stay fail-closed', () => {
   const source = fs.readFileSync(new URL('../server/appServer.js', import.meta.url), 'utf8')
-  const startSupport = fs.readFileSync(new URL('../server/appServerStartSupport.js', import.meta.url), 'utf8')
   const pluginSupport = fs.readFileSync(new URL('../server/appServerPluginStartup.js', import.meta.url), 'utf8')
 
   assert.match(source, /runRuntimeConfigStartupPreflight\(\{ cwd, env \}\)/)
@@ -59,7 +132,6 @@ test('HTTP listener starts before the lifecycle barrier while required failures 
   assert.match(source, /prepareRuntimeCapabilitySnapshot\(\{ env: runtimeEnv, cwd \}\)/)
   assert.match(source, /bootstrap\(\{[\s\S]*?runtimeEnv,\s+cwd,\s+\}\)/)
   assert.match(source, /entry\.capability\.startFailure === 'fail'/)
-  assert.match(startSupport, /server\.listen\(\{ port, host, exclusive: true \}/)
   assert.match(source, /const listeningReady = createAppServerListeningReady\(\{/)
   assert.ok(
     source.indexOf('const listeningReady = createAppServerListeningReady')
@@ -103,11 +175,6 @@ test('HTTP listener starts before the lifecycle barrier while required failures 
   )
   assert.match(source, /runtimeReadiness\.markReady\(\)/)
   assert.match(source, /runtimeReadiness\.markFailed\(error\)/)
-  assert.match(
-    startSupport,
-    /server\.listen\(\{ port, host, exclusive: true \}, \(\) => \{[\s\S]*?startupAbortGuard\.assertNotRequested\(\)[\s\S]*?onReady/,
-    'an aborted startup must not announce a late listener as running',
-  )
   assert.match(source, /startupAbortGuard\.assertNotRequested\(\)\s*\n\s*const startup = bootstrap/)
   assert.match(
     source,

@@ -146,6 +146,11 @@ export function sameArtifactIdList(left, right) {
   return a.length === b.length && a.every((id) => b.includes(id))
 }
 
+export function hasSuccessfulDeliverableSelectionCall(calls) {
+  return Array.isArray(calls) && calls.some((call) => call?.name === 'set_deliverables'
+    && call.checkpointStatus === 'completed' && call.checkpointResult?.ok === true)
+}
+
 export function synchronizeCheckpointToolCallMessages(messages, calls) {
   const argumentsById = new Map((Array.isArray(calls) ? calls : [])
     .map((call) => [String(call?.id || '').trim(), String(call?.argumentsText || '{}')])

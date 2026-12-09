@@ -147,7 +147,13 @@ export async function finalizeRuntime(s) {
       const wrapUp = wrapUpRequest.response
       s.finalText = localizedTerminalModelText(s.locale, wrapUp?.content, { strictLocale: true })
     } catch (error) {
-      if (error?.name === 'AbortError' || s.signal?.aborted) throw error
+      // A lost response is not an empty answer. Keep the in-flight fence and
+      // let the host project the original error into its recovery path.
+      if (error?.name === 'AbortError' || s.signal?.aborted
+        || error?.code === 'MODEL_REQUEST_OUTCOME_UNKNOWN' || error?.unsafeToReplay === true) throw error
+      if (error?.code === 'REASONING_RUNAWAY') {
+        return s.finishIncomplete({ reason: 'reasoning_runaway', code: 'REASONING_RUNAWAY', retryable: false })
+      }
       writeToolAudit?.({
         userId: s.job?.userId,
         origin: 'loop',

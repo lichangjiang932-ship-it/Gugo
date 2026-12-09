@@ -29,6 +29,12 @@ async function initializeToolBatch(s, i) {
     ...i.toolCalls.map((call) => String(call?.id || '').trim()),
   ].join('\u0000').slice(0, 2_000)
   i.isParallelReadCall = (call) => {
+    // Parallel reads do not checkpoint dispatch. A recovered approval can
+    // replace the original read args, so let the durable path validate and
+    // persist the effective args before execution or recovery.
+    if (call.checkpointStatus === 'awaiting_approval' || call.checkpointApprovalId
+      || call.checkpointExecutionArgs || call.checkpointReadOnly === false
+      || (call.checkpointStatus === 'executing' && call.checkpointReadOnly !== true)) return false
     const metadata = getToolMetadata(call.name, { args: call.args, userId: s.job?.userId || null })
     return metadata.executionMode === 'parallel'
       && metadata.isReadOnly === true

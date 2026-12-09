@@ -1,8 +1,9 @@
 import { ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, MAX_DELIVERABLE_SELECTION_RETRIES } from '../toolLoopHeuristics.js'
-import { mergeCompactionRecovery } from './runtimeState.js'
+import { hasSuccessfulDeliverableSelectionCall, mergeCompactionRecovery } from './runtimeState.js'
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
 import { localizedTerminalModelText, budgetExceededCopy } from './incompleteTerminalPresentation.js'
 import { absorbRefusedToolStop, finishToolStop } from './runtimeToolStop.js'
+import { rethrowUnsettledSummaryFailure } from './steering.js'
 
 const HAN_TEXT = /[\u3400-\u9fff]/u
 
@@ -124,6 +125,7 @@ async function applyIterationCompletionGuards(s) {
       ? { kind: 'continue' }
       : { kind: 'return', value: incomplete }
   }
+  let usedSafeDeliverableFallback = false
   if (s.needsDeliverableSelection()
     && s.deliverableSelectionRetries >= MAX_DELIVERABLE_SELECTION_RETRIES) {
     const fallback = s.applySafeDeliverableFallback()
@@ -136,23 +138,22 @@ async function applyIterationCompletionGuards(s) {
         ? { kind: 'continue' }
         : { kind: 'return', value: incomplete }
     }
+    usedSafeDeliverableFallback = true
     s.convo.push({
       role: 'system',
       content: `${DELIVERABLE_SELECTION_FALLBACK_MARKER} The runtime selected only the current turn's verified outputs that satisfy every required generator. Continue with one concise final answer and do not call set_deliverables again unless another artifact is created.`,
     })
-    await s.persistTurn()
   }
   const deliverableSelectionPending = s.needsDeliverableSelection()
   const completedDeliverableSelection = !deliverableSelectionPending
-    && i.toolCalls.some((call) => (
-      call.name === 'set_deliverables'
-        && call.checkpointStatus === 'completed'
-        && call.checkpointResult?.ok === true
-    ))
+    && (usedSafeDeliverableFallback || hasSuccessfulDeliverableSelectionCall(i.toolCalls))
   if ((deliverableSelectionPending || completedDeliverableSelection)
     && s.iter + 1 >= s.maxIters) {
     s.maxIters = s.iter + 2
+    if (completedDeliverableSelection) s.deliverableFinalAnswerIteration = s.iter + 1
   }
+  // Save the host selection and its bounded answer window together.
+  if (usedSafeDeliverableFallback) await s.persistTurn()
   if (!i.batchSupersededBySteering
     && s.iter + 1 >= s.maxIters
     && s.hasRequiredArtifacts()
@@ -202,7 +203,7 @@ async function finishBudgetExceeded(s) {
         { strictLocale: true },
       )
     } catch (error) {
-      if (error?.name === 'AbortError' || s.signal?.aborted) throw error
+      await rethrowUnsettledSummaryFailure(s, error)
       writeToolAudit?.({
         userId: s.job?.userId,
         origin: 'budget',
@@ -270,7 +271,7 @@ async function finishNoProgress(s) {
       { strictLocale: true },
     )
   } catch (error) {
-    if (error?.name === 'AbortError' || s.signal?.aborted) throw error
+    await rethrowUnsettledSummaryFailure(s, error)
     s.finalText = ''
   }
   const terminal = await s.finishTerminalResult({
