@@ -1,5 +1,6 @@
 import { TOOL_CALL_STATUS } from '../../store/taskStatus.js'
 import { withModelTimingSignal } from '../modelRequestTiming.js'
+import { approvalRequest, dispatchApprovalEvents } from './turnApprovalEvents.js'
 import { normalizeModelUsage } from '../../../shared/modelUsage.js'
 import { modelContextDiagnosticsSchema } from '../../../shared/modelContextDiagnostics.js'
 import { modelWireDiagnosticsSchema } from '../../../shared/modelWireDiagnostics.js'
@@ -367,6 +368,7 @@ export async function dispatchTurnEvent(sourceEvent, {
       meta: { modelActivity: { kind: 'reviewing' } },
       ...streamCursor,
     })
+    dispatchApprovalEvents(dispatchMessage, { event, payload, failed })
     const completedArtifacts = Array.isArray(payload.artifacts) && payload.artifacts.length > 0
       ? payload.artifacts
       : Array.isArray(payload.result?.artifacts) && payload.result.artifacts.length > 0
@@ -393,17 +395,12 @@ export async function dispatchTurnEvent(sourceEvent, {
   } else if (event.type === 'approval.required') {
     if (!approvalAlreadyResolved) {
       dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel: 'Waiting for approval' } } })
-      await onApproval?.({
-        id: payload.approvalId,
-        name: payload.toolName,
-        args: payload.args || {},
-        risk: payload.risk,
-        metadataSource: payload.metadataSource === 'declared' ? 'declared' : 'fallback',
-        reason: payload.reason,
-      })
+      dispatchApprovalEvents(dispatchMessage, { event, payload, cursor: streamCursor })
+      await onApproval?.(approvalRequest(payload))
     }
   } else if (event.type === 'approval.resolved') {
     dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel: 'Approval resolved, continuing' } } })
+    dispatchApprovalEvents(dispatchMessage, { event, payload, cursor: streamCursor })
   } else if (event.type === 'turn.paused') {
     const partialText = Object.hasOwn(payload, 'partialText')
       ? String(payload.partialText ?? '')
@@ -468,6 +465,7 @@ export async function dispatchTurnEvent(sourceEvent, {
         paused: false,
         cancelled: false,
         ...(artifactIds !== undefined ? { serverArtifactIds: artifactIds } : {}),
+        clearPendingApprovals: true,
         finalizeRunningToolCalls: terminalToolFinalizer,
         ...(deliveryArtifactIds !== undefined ? { serverDeliveryArtifactIds: deliveryArtifactIds } : {}),
         ...(verifiedLocalFiles !== undefined ? { verifiedLocalFiles } : {}),
@@ -517,6 +515,7 @@ export async function dispatchTurnEvent(sourceEvent, {
         ...(artifactIds?.length > 0 ? { serverArtifactIds: artifactIds } : {}),
         serverDeliveryArtifactIds: deliveryArtifactIds || [],
         ...(partialText ? { serverPartialText: partialText } : {}),
+        clearPendingApprovals: true,
         finalizeRunningToolCalls: terminalToolFinalizer,
         ...(modelUsage ? { modelUsage, actualPromptTokens: modelUsage.promptTokens } : {}),
         ...(turnModelUsage ? { turnModelUsage } : {}),
@@ -558,6 +557,7 @@ export async function dispatchTurnEvent(sourceEvent, {
         ...(failure.verifiedLocalFiles !== undefined ? { verifiedLocalFiles: failure.verifiedLocalFiles } : {}),
         ...(failure.retainedLocalFiles !== undefined ? { retainedLocalFiles: failure.retainedLocalFiles } : {}),
         ...(failure.iterations !== undefined ? { serverIterations: failure.iterations } : {}),
+        clearPendingApprovals: true,
         finalizeRunningToolCalls: terminalToolFinalizer,
         ...(failure.modelUsage
           ? { modelUsage: failure.modelUsage, actualPromptTokens: failure.modelUsage.promptTokens }

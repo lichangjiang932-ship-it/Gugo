@@ -208,6 +208,7 @@ export default function ChatSplitView({
           selectedModelProviderId={selectedModelProviderId}
           isGenerating={isGenerating}
           directoryApprovalOpen={!!directoryApproval?.open}
+          toolApprovalOpen={!!toolApproval?.open}
           onAbort={onAbort} onPause={onPause}
           onFileChange={onFileChange}
           onToggleContext={toggleContextPanel}

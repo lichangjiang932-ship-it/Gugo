@@ -1,6 +1,7 @@
 const chatWorkbenchDetails = {
   "zh": {
     "executionToolCount": "{count} 个工具",
+    "executionApprovalPending": "审批待决：{name}",
     "executionCompleted": "已完成，用时 {value}",
     "executionRunning": "执行中，已用时 {value}",
     "executionActionCommands": "执行了命令",
@@ -106,6 +107,7 @@ const chatWorkbenchDetails = {
   },
   "en": {
     "executionToolCount": "{count} tools",
+    "executionApprovalPending": "approval pending: {name}",
     "executionCompleted": "Completed in {value}",
     "executionRunning": "Running · {value}",
     "executionActionCommands": "Ran commands",

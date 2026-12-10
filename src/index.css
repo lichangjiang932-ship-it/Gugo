@@ -1406,6 +1406,20 @@ html[data-animations="false"] .chat-markdown-streaming > :last-child::after {
   color: rgb(var(--color-ink-fade-rgb));
 }
 
+/* An approval state is a decision about the call, not a failure of it: a step
+   whose execution cannot be confirmed while a decision is outstanding reads as
+   unconfirmed, and a refused call is not painted as a crash. */
+.chat-tool-step[data-approval-state="approval_unconfirmed"] .chat-tool-status {
+  color: rgb(var(--color-warning-rgb));
+}
+
+.chat-tool-step[data-approval-state="rejected"] .chat-tool-failure-summary,
+.chat-tool-step[data-approval-state="expired"] .chat-tool-failure-summary,
+.chat-tool-step[data-approval-state="not_approved"] .chat-tool-failure-summary,
+.chat-tool-step[data-approval-state="cancelled"] .chat-tool-failure-summary {
+  color: rgb(var(--color-ink-soft-rgb));
+}
+
 .chat-tool-authorization {
   margin-top: 0.18rem;
   overflow: hidden;

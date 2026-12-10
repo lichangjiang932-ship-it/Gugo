@@ -51,3 +51,39 @@ test('Esc in the composer pauses a running turn, and does nothing when idle', as
   assert.equal(paused, 1, 'nothing to pause when idle')
   assert.equal(forwarded, 2)
 })
+
+test('F06 Escape in the composer does not pause a turn that waits for an approval', async (context) => {
+  const dom = setupDom()
+  const [{ act }, { createRoot }, { default: ChatComposer }] = await Promise.all([
+    import('react'), import('react-dom/client'), import('../../src/pages/ChatSplit/ChatComposer.jsx'),
+  ])
+  const element = document.getElementById('root')
+  const root = createRoot(element)
+  context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  let paused = 0
+  let forwarded = 0
+  const render = (toolApprovalOpen) => act(async () => root.render(
+    <ChatComposer
+      input="" attachments={[]} setInput={() => {}} setAttachments={() => {}}
+      onSend={() => {}} onAbort={() => { paused += 1 }}
+      isGenerating modelPickerOpen={false} modelOptions={[]} selectedModel="local-model"
+      onFileChange={() => {}} onOpenModelPicker={() => {}} onCloseModelPicker={() => {}}
+      onModelChange={() => {}} onManageModels={() => {}}
+      approvalMode="normal" onApprovalModeChange={() => {}} handleKeyDown={() => { forwarded += 1 }}
+      toolApprovalOpen={toolApprovalOpen}
+    />,
+  ))
+  const escape = () => act(async () => {
+    element.querySelector('textarea').dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  })
+
+  await render(true)
+  await escape()
+  assert.equal(paused, 0, 'an open approval is not a request to interrupt the turn')
+  assert.equal(forwarded, 1, 'the key goes on as an ordinary key, it is not consumed as a pause')
+
+  await render(false)
+  await escape()
+  assert.equal(paused, 1, 'without a pending approval the composer still pauses')
+  assert.equal(forwarded, 1, 'and the pause consumes the key')
+})
