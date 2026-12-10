@@ -223,9 +223,9 @@ test('an interrupted resumable turn keeps committed local receipts visible', asy
     assert.match(receipt.textContent, /retained-report\.pdf/)
     assert.ok(rootElement.querySelector('[data-testid="reply-completion-state"]'))
     assert.ok(rootElement.querySelector('[data-testid="incomplete-task-reason"]'))
-    assert.ok(rootElement.querySelector('[data-testid="incomplete-task-missing"]'))
-    assert.ok(rootElement.querySelector('[data-testid="incomplete-task-next-step"]'))
-    assert.ok(rootElement.querySelector('[data-testid="incomplete-task-file-state"]'))
+    assert.equal(rootElement.querySelector('[data-testid="incomplete-task-missing"]'), null)
+    assert.equal(rootElement.querySelector('[data-testid="incomplete-task-next-step"]'), null)
+    assert.equal(rootElement.querySelector('[data-testid="incomplete-task-file-state"]'), null)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()
@@ -288,7 +288,8 @@ test('blocked and generic model failures with local receipts show structured inc
       if (entry.meta.serverConnectionState === 'blocked') {
         assert.ok(rootElement.querySelector('[data-testid=reply-completion-state]'), entry.id)
         assert.ok(rootElement.querySelector('[data-testid=incomplete-task-reason]'), entry.id)
-        assert.ok(rootElement.querySelector('[data-testid=incomplete-task-next-step]'), entry.id)
+        assert.equal(rootElement.querySelector('[data-testid=incomplete-task-missing]'), null, entry.id)
+        assert.equal(rootElement.querySelector('[data-testid=incomplete-task-next-step]'), null, entry.id)
       } else {
         assert.equal(rootElement.querySelector('[data-testid=incomplete-task-notice]').classList.contains('text-danger'), true)
         assert.equal(Boolean(rootElement.querySelector('[data-testid=incomplete-task-missing]')), false)

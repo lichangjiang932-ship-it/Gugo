@@ -2,7 +2,6 @@ import { ListChecks } from 'lucide-react'
 
 import { previewShortcutLabel } from '../../../lib/previewShortcuts.js'
 import { ChatPreviewButton, ChatSessionHeading, ChatWorkbenchToggle } from './ChatSessionHeader.jsx'
-import SessionChangesReview from './SessionChangesReview.jsx'
 
 /** The task list's progress at a glance: a ring that fills as tasks finish. */
 function TodoProgressRing({ done, total }) {
@@ -30,13 +29,14 @@ function TodoProgressRing({ done, total }) {
  * The bar above the transcript: what this conversation is, and the panels it can
  * bring up.
  *
- * The controls are one row by design — title, then the task list, the change
- * review, the preview and the sidebar, in the order a reader reaches for them —
- * and the panel each one opens lives elsewhere, because the header's
- * `backdrop-blur` makes it the containing block for absolutely positioned
- * children. That is why this is a component and not markup inline in the view:
- * everything that decides *what* these buttons are sits in one file, and the view
- * only says which conversation they are about.
+ * The controls are one row by design — title, then the task list, the preview
+ * and the sidebar, in the order a reader reaches for them (per-session file
+ * changes live in the Stats tab and the right workbench) — and the panel each
+ * one opens lives elsewhere, because the header's `backdrop-blur` makes it the
+ * containing block for absolutely positioned children. That is why this is a
+ * component and not markup inline in the view: everything that decides *what*
+ * these buttons are sits in one file, and the view only says which conversation
+ * they are about.
  */
 export default function ChatSessionHeaderBar({
   activeSession = null,
@@ -49,7 +49,6 @@ export default function ChatSessionHeaderBar({
   onWorkbenchToggle,
   planVisible = false,
   previewOpen = false,
-  sessionChangesReview = null,
   t,
   todos = null,
   viewTab = 'chat',
@@ -111,7 +110,6 @@ export default function ChatSessionHeaderBar({
             : <ListChecks className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />}
           {todoProgress && <span className="font-mono tabular-nums text-ink" data-testid="header-plan-progress" aria-hidden="true">{todoProgress}</span>}
         </button>
-        <SessionChangesReview review={sessionChangesReview} t={t} />
         <ChatPreviewButton
           open={previewOpen || undefined}
           onClick={onOpenPreview}

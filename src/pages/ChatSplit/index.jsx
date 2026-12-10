@@ -213,7 +213,7 @@ export default function ChatSplit() {
     onOpenPlan, onClosePlan, planCardVisible,
   } = usePlanCardState({ activeSession, todos: sessionTodos })
 
-  const { openPreview, sessionChangesReview } = useChatOverlays({
+  const { openPreview } = useChatOverlays({
     dispatch, isGenerating, messages, sessionId: activeSessionId || '',
     setWorkbenchOpen, setWorkbenchTab, workspacePath: selectedWorkspacePath || activeSession?.workspacePath || '',
   })
@@ -225,7 +225,7 @@ export default function ChatSplit() {
       contextWindowKnown={selectedContextWindowKnown} contextWindowSource={selectedContextWindowSource}
       selectedConfigRevision={selectedConfigRevision}
       directoryApproval={directory.directoryApproval} input={input} isGenerating={isGenerating} messages={messages} messageRouteHash={location.hash}
-      sessionChangesReview={sessionChangesReview} planVisible={planCardVisible} onOpenPlan={() => { sessionChangesReview.close(); onOpenPlan() }}
+      planVisible={planCardVisible} onOpenPlan={onOpenPlan}
       sessionTodos={sessionTodos} onClosePlan={onClosePlan}
       modelOptions={modelOptions} modelReadiness={modelReadiness} onAbort={handleAbort} onPause={handlePause} onApprovalModeChange={approvals.changeApprovalMode}
       onClearWorkspace={handleWorkspaceClear} onSelectWorkspace={handleWorkspaceSelect}

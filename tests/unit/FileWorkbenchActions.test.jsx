@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import { act, useState } from 'react'
+import { act, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { DirectFileToolbar } from '../../src/pages/ChatSplit/preview/PreviewChrome.jsx'
 import DirectFilePreview from '../../src/pages/ChatSplit/preview/DirectFilePreview.jsx'
@@ -9,6 +9,8 @@ import RightWorkbench from '../../src/pages/ChatSplit/RightWorkbench.jsx'
 import WorkbenchFiles from '../../src/pages/ChatSplit/rightWorkbench/WorkbenchFiles.jsx'
 import { collectArtifacts } from '../../src/pages/ChatSplit/rightWorkbench/rightWorkbenchArtifacts.js'
 import { translateKey } from '../../src/i18n/translations.js'
+import { AppProvider, useAppContext } from '../../src/store/AppContext.jsx'
+import { setAuthToken } from '../../src/lib/accountClient.js'
 
 // The artifact list takes its copy as a prop, and these assertions are about real
 // labels, so it gets the real table in the language the components default to.
@@ -20,6 +22,9 @@ function setup() {
   globalThis.document = dom.window.document
   globalThis.HTMLElement = dom.window.HTMLElement
   globalThis.SVGElement = dom.window.SVGElement
+  // React DOM was imported before JSDOM and uses its legacy input event shim.
+  dom.window.HTMLElement.prototype.attachEvent = () => {}
+  dom.window.HTMLElement.prototype.detachEvent = () => {}
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const element = document.getElementById('root')
   return { dom, element, root: createRoot(element) }
@@ -229,6 +234,140 @@ test('workbench separates source attachments and preserves legacy verified read 
     await act(async () => root.unmount())
     dom.window.close()
   }
+})
+
+test('workspace folders load only on disclosure, filter loaded paths, and open the exact selected file', async (context) => {
+  const { dom, element, root } = setup()
+  context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  dom.window.localStorage.setItem('your-model-atelier:auth-token', 'fixture-token')
+  const calls = []
+  const workspace = 'D:\\work'
+  const file = (name) => ({ name, type: 'file' })
+  const dir = (name) => ({ name, type: 'directory' })
+  const listings = new Map([
+    [workspace, [file('root10.md'), dir('src'), file('root2.md'), dir('tests'), { name: 'shortcut', type: 'symlink' }]],
+    [`${workspace}\\src`, [file('same.md'), dir('nested')]],
+    [`${workspace}\\tests`, [file('same.md'), dir('nested')]],
+    [`${workspace}\\src\\nested`, [file('only-src.md')]],
+  ])
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    const { path, limit } = JSON.parse(options.body)
+    calls.push({ url, path, limit, auth: options.headers.Authorization })
+    return String(url).endsWith('/list')
+      ? Response.json({ ok: true, entries: listings.get(path) })
+      : Response.json({ ok: true, content: 'the exact file', totalLines: 1 })
+  })
+  await act(async () => root.render(<WorkbenchFiles artifacts={[]} workspacePath={workspace} t={realT} />))
+  const toggle = element.querySelector('[data-testid="workbench-files-toggle"]')
+  const row = (path) => [...element.querySelectorAll('button')].find(button => button.title === path)
+  assert.deepEqual(calls, [])
+  toggle.focus()
+  await act(async () => toggle.click())
+  const input = element.querySelector('[data-testid="diff-file-list"] input')
+  assert.ok(document.activeElement === input, 'drawer focuses the filter')
+  assert.deepEqual(calls, [{ url: '/api/tools/fs/list', path: workspace, limit: 500, auth: 'Bearer fixture-token' }])
+  assert.deepEqual([...element.querySelectorAll('[data-testid="diff-file-list-row"]')].map(button => button.title), ['root2.md', 'root10.md'])
+  assert.equal(row('shortcut'), undefined)
+  assert.equal(row('src').getAttribute('aria-expanded'), 'false')
+  await act(async () => row('src').click())
+  assert.equal(row('src').getAttribute('aria-expanded'), 'true')
+  assert.equal(row('src/nested').getAttribute('aria-expanded'), 'false')
+  await act(async () => row('tests').click())
+  assert.deepEqual(calls.slice(1).map(call => call.path), [`${workspace}\\src`, `${workspace}\\tests`])
+  await act(async () => row('src/nested').click())
+  assert.ok(row('src/nested/only-src.md'))
+  assert.equal(row('tests/nested').getAttribute('aria-expanded'), 'false')
+
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, 'tests/same')
+    input.dispatchEvent(new dom.window.InputEvent('input', { bubbles: true, inputType: 'insertText' }))
+    input.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+    input.dispatchEvent(new dom.window.KeyboardEvent('keyup', { key: 'e', bubbles: true }))
+  })
+  assert.equal(Boolean(row('src/same.md')), false)
+  assert.ok(row('tests/same.md'))
+  assert.equal(calls.length, 4, 'search does not fetch unexpanded subtrees')
+  await act(async () => row('tests/same.md').click())
+  assert.equal(calls.at(-1).path, `${workspace}\\tests\\same.md`)
+  assert.match(element.querySelector('[data-testid="workbench-file-content"]').textContent, /the exact file/)
+  assert.ok(document.activeElement === toggle, 'selecting a file returns focus to the drawer toggle')
+
+  await act(async () => toggle.click())
+  assert.equal(row('tests').getAttribute('aria-expanded'), 'false')
+  await act(async () => row('tests').click())
+  assert.equal(row('tests/same.md').getAttribute('aria-current'), 'true')
+})
+
+test('workspace requests cannot repopulate a collapsed branch or leak into a new session at the same path', async (context) => {
+  const { dom, element, root } = setup()
+  context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  const pending = []
+  context.mock.method(globalThis, 'fetch', (url, options) => {
+    assert.equal(url, '/api/tools/fs/list')
+    const { path } = JSON.parse(options.body)
+    if (path === '/work') return Promise.resolve(Response.json({ entries: [{ name: 'src', type: 'directory' }] }))
+    return new Promise(resolve => pending.push({ path, resolve, signal: options.signal }))
+  })
+  const render = async (sessionId) => act(async () => root.render(<RightWorkbench activeTab="files" sessionId={sessionId} selectedWorkspacePath="/work" />))
+  const toggle = () => element.querySelector('[data-testid="workbench-files-toggle"]')
+  const folder = () => element.querySelector('button[title="src"]')
+  const reply = (request, name) => request.resolve(Response.json({ entries: [{ name, type: 'file' }] }))
+  await render('one')
+  await act(async () => toggle().click())
+  await act(async () => folder().click())
+  await act(async () => folder().click())
+  assert.equal(pending[0].signal.aborted, true)
+  await act(async () => folder().click())
+  await act(async () => reply(pending[0], 'collapsed.txt'))
+  assert.equal(element.querySelector('button[title="src/collapsed.txt"]'), null)
+  await render('two')
+  assert.equal(pending[1].signal.aborted, true)
+  assert.equal(element.querySelector('[data-testid="diff-file-list"]'), null)
+  await act(async () => toggle().click())
+  await act(async () => folder().click())
+  await act(async () => reply(pending[2], 'fresh.txt'))
+  await act(async () => reply(pending[1], 'late.txt'))
+  assert.ok(element.querySelector('button[title="src/fresh.txt"]'))
+  assert.equal(element.querySelector('button[title="src/late.txt"]'), null)
+})
+
+test('changing backend or owner drops workspace listings even when session and path are unchanged', async (context) => {
+  const { dom, element, root } = setup()
+  setAuthToken('same-fixture-token')
+  context.after(async () => { await act(async () => root.unmount()); setAuthToken(''); dom.window.close() })
+  const source = (backendInstanceId) => ({ version: 1, backendInstanceId, workspaceScope: { key: 'work', path: '/work' } })
+  const pending = []
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/api/tools/fs/list') return new Promise(resolve => pending.push({ resolve, signal: options.signal }))
+    if (url === '/api/auth/bootstrap') return Response.json({ mode: 'multi_user', authenticated: true, user: { id: 'owner-one' } })
+    return Response.json({ ok: true, sessions: [], source: source('backend-one') })
+  })
+  let dispatch
+  const captureDispatch = (value) => { dispatch = value }
+  function Fixture({ onDispatch }) {
+    const { dispatch } = useAppContext()
+    useEffect(() => onDispatch(dispatch), [dispatch, onDispatch])
+    return <WorkbenchFiles artifacts={[]} sessionId="same-session" workspacePath="/work" t={realT} />
+  }
+  const toggle = () => element.querySelector('[data-testid="workbench-files-toggle"]')
+  const drawer = () => element.querySelector('[data-testid="diff-file-list"]')
+  await act(async () => root.render(<AppProvider><Fixture onDispatch={captureDispatch} /></AppProvider>))
+  await act(async () => toggle().click())
+  await act(async () => dispatch({ type: 'RECONCILE_SERVER_SESSION_CATALOG', payload: { sessions: [], source: source('backend-two') } }))
+  assert.equal(pending[0].signal.aborted, true)
+  assert.equal(drawer(), null)
+  await act(async () => toggle().click())
+  await act(async () => pending[0].resolve(Response.json({ entries: [{ name: 'old-owner.md', type: 'file' }] })))
+  assert.doesNotMatch(drawer().textContent, /old-owner/)
+  await act(async () => pending[1].resolve(Response.json({ entries: [{ name: 'ready.md', type: 'file' }] })))
+  assert.match(drawer().textContent, /ready\.md/)
+  await act(async () => dispatch({ type: 'LOGIN', payload: { id: 'owner-two' } }))
+  assert.equal(drawer(), null)
+  await act(async () => toggle().click())
+  assert.doesNotMatch(drawer().textContent, /ready\.md/)
+  await act(async () => pending[2].resolve(Response.json({ ok: false, error: { message: 'fixture scope denied' } }, { status: 403 })))
+  assert.equal(drawer().querySelector('[role="alert"]').textContent, 'fixture scope denied')
+  assert.equal(drawer().querySelector('[data-testid="diff-file-list-row"]'), null)
 })
 
 test('workbench browser rejects local files and explains cross-origin embedding limits without claiming success', async () => {

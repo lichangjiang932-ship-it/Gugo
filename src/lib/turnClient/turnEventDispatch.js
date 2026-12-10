@@ -224,7 +224,6 @@ export async function dispatchTurnEvent(sourceEvent, {
         streaming: true,
         turnCompletedAt: null,
         latency: null,
-        serverConnectionState: 'connected',
         modelActivity: { kind: 'preparing' },
       },
       ...streamCursor,

@@ -52,6 +52,7 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
   const pendingScrollRestoreRef = useRef(null)
   const pendingScrollBottomRef = useRef(false)
   const pendingTurnIndexRef = useRef(null)
+  const positionedRouteRef = useRef(null)
   const [activeTurnIndex, setActiveTurnIndex] = useState(null)
 
   const updateActiveTurn = useCallback(() => {
@@ -78,7 +79,10 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
 
   useLayoutEffect(() => {
     const element = scrollRef.current
-    if (!element) return
+    if (!element || positionedRouteRef.current === routeHash) return
+    // Activity reconnects layout effects on a tab switch; only a new route
+    // should reinitialize scroll position.
+    positionedRouteRef.current = routeHash
     if (routeMessageTarget(routeHash)) { pinRef.current.input(-1); return }
     element.scrollTop = element.scrollHeight
   }, [routeHash])

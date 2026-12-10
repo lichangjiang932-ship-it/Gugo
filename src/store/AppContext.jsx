@@ -188,9 +188,9 @@ export function AppProvider({ children }) {
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
-export function useAppContext() {
+export function useAppContext({ optional = false } = {}) {
   const ctx = useContext(AppContext)
-  if (!ctx) {
+  if (!ctx && !optional) {
     throw new Error('useAppContext must be used within <AppProvider>')
   }
   return ctx

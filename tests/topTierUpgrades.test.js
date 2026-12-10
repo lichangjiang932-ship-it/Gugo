@@ -150,7 +150,7 @@ test('buildSnapshotDiff computes accurate line additions and deletions for text 
   }
 })
 
-test('computeSessionStats aggregates latency, tool success rate, tokens, and cache hit rate', () => {
+test('computeSessionStats aggregates recorded duration, tool results, tokens, and cache coverage', () => {
   const stats = computeSessionStats([
     { role: 'user', content: 'Convert spec to PDF' },
     {
@@ -171,8 +171,11 @@ test('computeSessionStats aggregates latency, tool success rate, tokens, and cac
   assert.equal(stats.totalDurationMs, 2400)
   assert.equal(stats.totalToolCalls, 3)
   assert.equal(stats.failedToolCalls, 1)
-  assert.equal(stats.toolSuccessRate, 67)
-  assert.equal(stats.cacheHitRate, 75)
+  assert.equal(stats.totalInputTokens, 4000)
+  assert.equal(stats.totalOutputTokens, 600)
+  assert.equal(stats.totalCacheHitTokens, 3000)
+  assert.deepEqual(stats.coverage, { turnUsage: 0, legacyUsage: 1, input: 1, output: 1, cache: 1, duration: 1, firstReply: 0 })
+  assert.deepEqual(stats.tools.find((tool) => tool.name === 'inspect_visual_artifact'), { name: 'inspect_visual_artifact', count: 1, errors: 1 })
   assert.equal(deduplicateLatestSnapshots([
     { id: '2', filePath: 'D:/a.md' },
     { id: '1', filePath: 'd:/a.md' },

@@ -118,11 +118,12 @@ test('the review lists each file with the counts that belong to it', async () =>
 
   assert.deepEqual(rows().map((row) => row.dataset.path), ['app.js', 'readme.md', 'out.html'])
   const [app, readme, scripted] = rows()
-  assert.equal(app.textContent, 'app.js+3−1')
+  assert.equal(app.getAttribute('aria-current'), 'true')
+  assert.match(app.textContent, /app\.js.*\+3−1/)
   // The executor reported nothing for this one, so the lines of the recorded edit
   // are what its numbers are made of.
-  assert.equal(readme.textContent, 'readme.md+1−2')
-  assert.equal(scripted.textContent, 'out.html+0−0')
+  assert.match(readme.textContent, /readme\.md.*\+1−2/)
+  assert.match(scripted.textContent, /out\.html.*\+0−0/)
   assert.equal(container.querySelector('[data-testid="session-changes-empty"]'), null)
 })
 
@@ -193,12 +194,14 @@ test('the review hands a file and its recorded edits to the main-area diff', asy
   // previews open knows which one this is.
   await act(async () => { treeToggle().dispatchEvent(new globalThis.window.MouseEvent('click', { bubbles: true })) })
   assert.equal(rows().length, 3)
+  assert.ok(document.activeElement === rows()[0], 'opening the list focuses the selected change')
   assert.equal(rows()[1].getAttribute('title'), 'Read the change to readme.md in the main area')
 
   // Picking a file shows its diff in the panel; "open in the main area" is what
   // hands the file and its edits to the review.
   await act(async () => { rows()[1].dispatchEvent(new globalThis.window.MouseEvent('click', { bubbles: true })) })
   assert.equal(openedDiffs().length, 0, 'selecting shows the diff in the panel first')
+  assert.ok(document.activeElement === treeToggle(), 'selecting returns focus to the list toggle')
   await act(async () => { openMain().dispatchEvent(new globalThis.window.MouseEvent('click', { bubbles: true })) })
   assert.equal(openedDiffs().length, 1)
   const [{ edits, file }] = openedDiffs()

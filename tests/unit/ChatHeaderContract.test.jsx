@@ -23,6 +23,7 @@ test('real header controls preserve independent plan/workbench/preview state, cl
   try {
     await act(async () => root.render(<Harness todos={todos} />))
     assert.equal(document.querySelector('[data-testid=chat-session-title]').textContent, 'Actual title')
+    assert.equal(document.querySelector('[data-testid=session-changes-toggle]'), null, 'session changes entry moved to Stats tab')
     assert.equal(state().plan, false)
     await click('header-plan-toggle'); assert.equal(state().plan, true)
     await click('workbench-toggle'); assert.deepEqual(state(), { plan: true, workbench: true, preview: false })

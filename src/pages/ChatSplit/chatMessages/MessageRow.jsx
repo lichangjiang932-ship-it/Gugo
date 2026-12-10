@@ -217,8 +217,8 @@ function MessageRow({
     && String(serverClarification?.reason_code || serverClarification?.reasonCode || '').trim().toLowerCase() === 'user_paused'
   const showIncompleteTaskNotice = msg.role === 'assistant'
     && !showSideEffectRecoveryCard
+    && !showModelRequestRecoveryCard
     && !(isUserPaused && msg.meta?.failed !== true)
-    && (!showModelRequestRecoveryCard || hasFileOrVerificationEvidence)
     && (!genericBlockedWithoutPartialText || hasFileOrVerificationEvidence)
     && hasTerminalOutcome
     && (msg.meta?.serverConnectionState === 'blocked' || hasIncompleteEvidence)
@@ -371,12 +371,9 @@ function MessageRow({
           <IncompleteTaskNotice
             expectsFileReceipt={expectsFileReceipt}
             msg={msg}
-            onOpenArtifact={openArtifact}
             retainedCount={retainedLocalFileReferences.length}
-            retainedLocalFileReferences={retainedLocalFileReferences}
             t={t}
             verifiedCount={verifiedLocalFileReferences.length}
-            verifiedLocalFileReferences={verifiedLocalFileReferences}
           />
         )}
         {msg.role === 'assistant' && (

@@ -36,14 +36,30 @@ function* uniqueMutationCalls(messages, resolvePath) {
   }
 }
 
-function workspaceRelativePath(path, workspacePath) {
-  const root = String(workspacePath || '').replace(/\\/g, '/').replace(/\/+$/, '')
-  const value = String(path || '')
-  if (!root) return value
-  const normalized = value.replace(/\\/g, '/')
-  if (normalized.toLowerCase() === root.toLowerCase()) return normalized.split('/').pop() || normalized
-  if (!normalized.toLowerCase().startsWith(`${root.toLowerCase()}/`)) return value
-  return normalized.slice(root.length + 1)
+// Receipt operations describe individual tool actions, not a net Git status.
+// A sequence of unlike or unknown actions is shown simply as a change.
+function recordedOperations(result, resolvePath) {
+  const operations = new Map()
+  for (const change of Array.isArray(result.changes) ? result.changes : []) {
+    if (!['add', 'update', 'delete'].includes(change?.op)) continue
+    const target = resolvePath(change.path)
+    if (!target) continue
+    const movedTo = change.op === 'update' ? resolvePath(change.movedTo) : null
+    operations.set(target.key, movedTo ? 'move' : change.op)
+    if (movedTo) operations.set(movedTo.key, 'move')
+  }
+  return operations
+}
+
+export function workspaceRelativePath(path, workspacePath) {
+  const value = String(path || '').replace(/\\/gu, '/')
+  if (!workspacePath) return value
+  const root = String(workspacePath).replace(/\\/gu, '/').replace(/\/+$/u, '')
+  const prefix = `${root}/`
+  const startsInRoot = /^(?:[a-z]:\/|\/\/)/iu.test(prefix)
+    ? value.toLowerCase().startsWith(prefix.toLowerCase())
+    : value.startsWith(prefix)
+  return startsInRoot && value.length > prefix.length ? value.slice(prefix.length) : value
 }
 
 /**
@@ -61,9 +77,13 @@ export function sessionFileChanges(messages = [], { workspacePath = '' } = {}) {
   const resolvePath = workspacePathResolver(workspacePath)
   for (const { name, result, id, paths } of uniqueMutationCalls(messages, resolvePath)) {
     const changes = new Map(validChangeStats(result, resolvePath).map((change) => [change.key, change]))
+    const operations = recordedOperations(result, resolvePath)
+    const defaultOperation = name === 'edit_file' || name === 'multi_edit' ? 'update' : undefined
     for (const [key, path] of paths) {
-      const entry = files.get(key)
-        || { key, path, reported: null, toolNames: [], toolCallIds: [] }
+      const previous = files.get(key)
+      const entry = previous || { key, path, reported: null, toolNames: [], toolCallIds: [] }
+      const operation = operations.get(key) || defaultOperation
+      entry.operation = previous && previous.operation !== operation ? undefined : operation
       const change = changes.get(key)
       if (change) {
         entry.reported = entry.reported || { additions: 0, deletions: 0 }

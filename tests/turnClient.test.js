@@ -1312,6 +1312,39 @@ test('runServerTurn reports reconnect state and reports connected after the stre
   assert.deepEqual(states, ['reconnecting', 'connected'])
 })
 
+test('attaching to an already running turn reports the connection before completion without turn.resumed', async () => {
+  const sessionId = 'attached-session'
+  const turnId = 'attached-turn'
+  const event = (sequence, type, payload) => createTurnEvent({
+    id: `attached-${sequence}`, sessionId, turnId, sequence, type, payload, createdAt: sequence + 1,
+  })
+  const seen = []
+  const states = []
+  let statesBeforeTerminal
+  const result = await runServerTurn({
+    sessionId, turnId, resume: true, afterSequence: 0,
+    webSocketFactory: () => null,
+    fetchImpl: async (url) => {
+      if (url === `/api/turns/${turnId}/resume`) return response({ turn: { sessionId, turnId, status: 'running' } }, 202)
+      if (String(url).startsWith('/api/turns/stream?')) return sseResponse([
+        event(0, 'assistant.delta', { text: 'already seen' }),
+        event(1, 'assistant.delta', { text: 'new output' }),
+        event(2, 'turn.completed', { text: 'new output' }),
+      ])
+      assert.fail(`unexpected attach request: ${url}`)
+    },
+    onEvent: (value) => {
+      seen.push(value.sequence)
+      if (value.type === 'turn.completed') statesBeforeTerminal = [...states]
+    },
+    onConnectionState: ({ status }) => states.push(status),
+  })
+  assert.equal(result.lastSequence, 2)
+  assert.deepEqual(seen, [1, 2])
+  assert.deepEqual(statesBeforeTerminal, ['connected'])
+  assert.deepEqual(states, ['connected'])
+})
+
 test('runServerTurn consumes a persisted terminal after stream truncation without reconnecting or waking it', async () => {
   const completed = createTurnEvent({
     id: 'persisted-terminal', sessionId: 's1', turnId: 'persisted-terminal-turn', sequence: 1,
@@ -1633,6 +1666,8 @@ test('recovery polling retries realtime transports and restores live activity af
     let webSocketAttempts = 0
     let sseCalls = 0
     const activities = []
+    const states = []
+    let statesAtActivity
     const completed = createTurnEvent({
       id: 'realtime-recovered', sessionId: 's-realtime-recovery', turnId: 't-realtime-recovery', sequence: 0,
       type: 'turn.completed', payload: { text: 'live again' }, createdAt: 2,
@@ -1682,13 +1717,19 @@ test('recovery polling retries realtime transports and restores live activity af
         })
         return socket
       },
-      onActivity: (value) => activities.push(value),
+      onActivity: (value) => {
+        activities.push(value)
+        statesAtActivity = [...states]
+      },
+      onConnectionState: ({ status }) => states.push(status),
     })
 
     assert.equal(result.terminal.id, completed.id)
     assert.equal(webSocketAttempts, 2)
     assert.equal(sseCalls, 1)
     assert.deepEqual(activities, [activity])
+    assert.equal(statesAtActivity?.at(-1), 'connected', 'live tool output clears reconnecting before a durable event')
+    assert.equal(states.filter((status) => status === 'connected').length, 1)
   })
 })
 

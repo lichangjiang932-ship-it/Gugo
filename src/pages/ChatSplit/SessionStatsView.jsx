@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronDown, Clock, Cpu, FileDiff, Layers, Undo2, Wrench } from 'lucide-react'
+import { Check, ChevronDown, FileDiff, Undo2 } from 'lucide-react'
+import SessionStatsSections, { StatsListMore } from './SessionStatsSections.jsx'
+import './sessionStats/dshStats.css'
 import { computeSessionStats, deduplicateLatestSnapshots } from '../../lib/sessionStats.js'
 import {
   getSnapshotDiffApi,
@@ -12,16 +14,6 @@ function formatCompact(value) {
   if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`
   if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k`
   return String(Math.round(num))
-}
-
-function formatDuration(ms) {
-  const n = Math.max(0, Number(ms) || 0)
-  if (n < 1000) return `${Math.round(n)}ms`
-  const sec = n / 1000
-  if (sec < 60) return `${sec.toFixed(1)}s`
-  const m = Math.floor(sec / 60)
-  const s = Math.round(sec % 60)
-  return `${m}m ${s}s`
 }
 
 function basename(filePath) {
@@ -69,6 +61,7 @@ function SnapshotDiffRow({ snapshot, t }) {
         <button
           type="button"
           onClick={toggleDiff}
+          aria-expanded={open}
           data-testid="stats-snapshot-toggle-diff"
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
@@ -160,151 +153,63 @@ function SnapshotDiffRow({ snapshot, t }) {
   )
 }
 
-export default function SessionStatsView({ messages = [], sessionId = '', t }) {
-  const stats = useMemo(() => computeSessionStats(messages), [messages])
-  const [snapshots, setSnapshots] = useState([])
-  const [snapLoading, setSnapLoading] = useState(false)
+const SNAPSHOT_PAGE_SIZE = 10
+const EMPTY_MESSAGES = []
+
+function SnapshotList({ sessionId, messageCount, lastTurnCompletedAt, t }) {
+  const [result, setResult] = useState(null)
+  const [shown, setShown] = useState(SNAPSHOT_PAGE_SIZE)
 
   useEffect(() => {
-    if (!sessionId) return undefined
-    let cancelled = false
-    Promise.resolve()
-      .then(() => {
-        if (!cancelled) setSnapLoading(true)
-        return listSessionSnapshotsApi(sessionId)
-      })
+    let current = true
+    listSessionSnapshotsApi(sessionId)
       .then((res) => {
-        if (cancelled) return
-        setSnapshots(deduplicateLatestSnapshots(res?.snapshots || []))
-        setSnapLoading(false)
+        if (current) setResult({ snapshots: deduplicateLatestSnapshots(res?.snapshots), failed: false })
       })
       .catch(() => {
-        if (cancelled) return
-        setSnapshots([])
-        setSnapLoading(false)
+        if (current) setResult({ snapshots: [], failed: true })
       })
-    return () => { cancelled = true }
-  }, [sessionId, messages.length])
+    return () => { current = false }
+  }, [sessionId, messageCount, lastTurnCompletedAt])
 
-  const maxTurnDuration = Math.max(1, ...stats.turns.map((item) => item.durationMs))
-  const maxToolCount = Math.max(1, ...stats.tools.map((item) => item.count))
+  const snapshots = result?.snapshots ?? []
+  return <section className="lc-card">
+    <div className="lc-card-title">
+      <span className="lc-card-title-text">
+        <FileDiff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <h3>{t('chatMessages.statsFileSnapshotsTitle')}</h3>
+      </span>
+    </div>
+    {!result && <p className="chat-stats-note" role="status">{t('common.loading')}</p>}
+    {result?.failed && <p className="chat-stats-note" role="status">{t('chatMessages.statsSnapshotsFailed')}</p>}
+    {result && !result.failed && snapshots.length === 0 && <p className="chat-stats-note">{t('chatMessages.statsSnapshotsEmpty')}</p>}
+    {snapshots.length > 0 && <div className="flex flex-col gap-2">
+      {snapshots.slice(0, shown).map((snapshot) => <SnapshotDiffRow key={snapshot.id} snapshot={snapshot} t={t} />)}
+    </div>}
+    <StatsListMore shown={shown} total={snapshots.length} onMore={() => setShown(shown + SNAPSHOT_PAGE_SIZE)} t={t} />
+  </section>
+}
 
-  if (stats.turnCount === 0) {
-    return (
-      <div className="chat-stats-view flex-1 overflow-y-auto px-4 py-8 sm:px-6" data-testid="session-stats-view">
-        <div className="mx-auto max-w-[820px] py-12 text-center text-sm text-ink-fade">
-          {t('chatMessages.statsEmpty')}
-        </div>
-      </div>
-    )
-  }
-
+export default function SessionStatsView({
+  messages = EMPTY_MESSAGES,
+  sessionId = '',
+  recoveryOwnerScope = '',
+  contextUsage = null,
+  selectedModel = '',
+  t,
+}) {
+  const stats = useMemo(
+    () => computeSessionStats(messages, { contextUsage, activeModel: selectedModel }),
+    [messages, contextUsage, selectedModel],
+  )
+  const scope = JSON.stringify([recoveryOwnerScope, sessionId])
+  const list = Array.isArray(messages) ? messages : EMPTY_MESSAGES
   return (
-    <div className="chat-stats-view flex-1 overflow-y-auto px-4 py-4 sm:px-6" data-testid="session-stats-view">
-      <div className="mx-auto flex max-w-[820px] flex-col gap-5">
-        <section className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
-          <div className="chat-stats-kpi">
-            <div className="chat-stats-kpi-label"><Layers className="h-3.5 w-3.5" aria-hidden="true" />{t('chatMessages.statsTurns')}</div>
-            <div className="chat-stats-kpi-value">{stats.turnCount}</div>
-          </div>
-          <div className="chat-stats-kpi">
-            <div className="chat-stats-kpi-label"><Clock className="h-3.5 w-3.5" aria-hidden="true" />{t('chatMessages.statsTotalDuration')}</div>
-            <div className="chat-stats-kpi-value">{formatDuration(stats.totalDurationMs)}</div>
-          </div>
-          <div className="chat-stats-kpi">
-            <div className="chat-stats-kpi-label"><Wrench className="h-3.5 w-3.5" aria-hidden="true" />{t('chatMessages.statsToolCalls')}</div>
-            <div className="chat-stats-kpi-value">
-              {stats.totalToolCalls}
-              {stats.toolSuccessRate !== null && (
-                <span className="ml-1.5 text-xs font-normal text-ink-fade">{stats.toolSuccessRate}%</span>
-              )}
-            </div>
-          </div>
-          <div className="chat-stats-kpi">
-            <div className="chat-stats-kpi-label"><Cpu className="h-3.5 w-3.5" aria-hidden="true" />{t('chatMessages.statsTokens')}</div>
-            <div className="chat-stats-kpi-value">
-              {formatCompact(stats.totalInputTokens)} / {formatCompact(stats.totalOutputTokens)}
-            </div>
-          </div>
-          <div className="chat-stats-kpi">
-            <div className="chat-stats-kpi-label"><Check className="h-3.5 w-3.5" aria-hidden="true" />{t('chatMessages.statsCacheHit')}</div>
-            <div className="chat-stats-kpi-value">
-              {stats.cacheHitRate !== null ? (
-                <>
-                  <span className="text-success">{stats.cacheHitRate}%</span>
-                  <span className="ml-1.5 text-xs font-normal text-ink-fade">
-                    {formatCompact(stats.totalCacheHitTokens)}
-                  </span>
-                </>
-              ) : '—'}
-            </div>
-          </div>
-        </section>
-
-        {(snapLoading || snapshots.length > 0) && (
-          <section className="chat-stats-section">
-            <h3 className="chat-stats-section-title">
-              {t('chatMessages.statsFileSnapshotsTitle', { count: snapshots.length })}
-            </h3>
-            {snapLoading && snapshots.length === 0 ? (
-              <div className="text-xs text-ink-fade">{t('common.loading')}</div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {snapshots.map((snapshot) => (
-                  <SnapshotDiffRow key={snapshot.id} snapshot={snapshot} t={t} />
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-
-        {stats.tools.length > 0 && (
-          <section className="chat-stats-section">
-            <h3 className="chat-stats-section-title">{t('chatMessages.statsToolBreakdown')}</h3>
-            <div className="flex flex-col gap-2">
-              {stats.tools.slice(0, 12).map((tool) => (
-                <div key={tool.name} className="chat-stats-bar-row">
-                  <span className="w-36 shrink-0 truncate font-mono text-xs text-ink">{tool.name}</span>
-                  <div className="chat-stats-bar-track">
-                    <div
-                      className="chat-stats-bar-fill"
-                      style={{ width: `${Math.max(6, Math.round((tool.count / maxToolCount) * 100))}%` }}
-                    />
-                  </div>
-                  <span className="w-24 shrink-0 text-right font-mono text-xs text-ink-fade tabular-nums">
-                    {tool.count}×{tool.errors > 0 ? ` (${tool.errors}!)` : ''}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        <section className="chat-stats-section">
-          <h3 className="chat-stats-section-title">{t('chatMessages.statsTurnLatency')}</h3>
-          <div className="flex flex-col gap-2">
-            {stats.turns.map((turn) => (
-              <div key={turn.id} className="chat-stats-bar-row">
-                <span className="w-10 shrink-0 font-mono text-xs text-ink-fade">#{turn.index}</span>
-                <span className="w-40 shrink-0 truncate text-xs text-ink-soft" title={turn.prompt}>
-                  {turn.prompt || turn.modelName || '—'}
-                </span>
-                <div className="chat-stats-bar-track">
-                  <div
-                    className={`chat-stats-bar-fill ${turn.failed ? 'is-error' : ''}`}
-                    style={{ width: `${Math.max(4, Math.round((turn.durationMs / maxTurnDuration) * 100))}%` }}
-                  />
-                </div>
-                <span className="w-36 shrink-0 text-right font-mono text-xs text-ink-fade tabular-nums">
-                  {formatDuration(turn.durationMs)} · {turn.toolCount}t
-                  {turn.cacheHitRate !== null && (
-                    <span className="ml-1.5 text-success">{turn.cacheHitRate}%</span>
-                  )}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
+    <div key={scope} className="chat-stats-view lc-root flex-1 overflow-y-auto px-4 py-4 sm:px-6" data-testid="session-stats-view">
+      <div className="mx-auto flex max-w-[980px] flex-col gap-2.5">
+        <SessionStatsSections stats={stats} t={t} files={sessionId ? (
+          <SnapshotList sessionId={sessionId} messageCount={list.length} lastTurnCompletedAt={list.at(-1)?.meta?.turnCompletedAt} t={t} />
+        ) : null} />
       </div>
     </div>
   )

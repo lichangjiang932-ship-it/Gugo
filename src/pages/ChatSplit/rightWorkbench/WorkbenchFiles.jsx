@@ -1,14 +1,18 @@
 import { useState } from 'react'
-import { Download, Eye, FileText, Files, Menu } from 'lucide-react'
+import { Download, Eye, Files, Menu } from 'lucide-react'
 import { classifyDirectFile, withArtifactPreviewMode } from '../../../lib/directFilePreview.js'
 import { withDownloadToken } from '../../../lib/jobClient.js'
+import { getAuthToken } from '../../../lib/accountClient.js'
 import CurrentFileChange from '../../../components/CurrentFileChange.jsx'
 import FileIdentity from '../preview/FileIdentity.jsx'
 import FileNameLabel from '../../../components/FileNameLabel.jsx'
+import FileTypeGlyph from '../../../components/FileTypeGlyph.jsx'
+import { useAppContext } from '../../../store/AppContext.jsx'
+import { chatSendScope } from '../chatSendScope.js'
 import FileListOverlay from './diffReview/FileListOverlay.jsx'
 
 function FileVisual({ artifact }) {
-  if (classifyDirectFile(artifact) !== 'image' || !artifact.url) return <FileText className="h-3.5 w-3.5" />
+  if (classifyDirectFile(artifact) !== 'image' || !artifact.url) return <FileTypeGlyph name={artifact.filename} type={artifact.type} size={16} />
   return <img src={withArtifactPreviewMode(withDownloadToken(artifact.url))} alt="" loading="lazy"
     referrerPolicy="no-referrer" className="h-full w-full rounded-control object-cover" />
 }
@@ -26,27 +30,28 @@ function FileRow({ artifact, onOpenArtifact, onSelect, selected = false, t }) {
   return (
     <div
       data-selected={selected || undefined}
-      className="group flex w-full cursor-pointer items-center rounded-control transition-colors hover:bg-[var(--color-row-hover)]"
+      className={`group flex w-full items-center rounded-control motion-safe:transition-colors ${selected ? 'bg-[var(--color-selected)]' : 'hover:bg-[var(--color-row-hover)]'}`}
       data-testid="workbench-file-row"
-      onClick={() => onSelect?.()}
     >
       <a href={withArtifactPreviewMode(withDownloadToken(artifact.url))} target="_blank" rel="noopener noreferrer"
-        data-testid="workbench-file-open" aria-label={t('workbench.previewFile', { filename })}
-        onClick={(event) => openArtifact(event, onOpenArtifact, artifact)}
-        className={`flex min-w-0 flex-1 items-center gap-2 px-3 py-2 text-left ${selected ? 'bg-[var(--color-selected)] rounded-control' : ''}`}>
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-control bg-ink/5 text-ink-fade"><FileVisual artifact={artifact} /></span>
+        data-testid="workbench-file-open" aria-label={t('workbench.previewFile', { filename })} aria-current={selected || undefined}
+        onClick={(event) => { onSelect?.(); openArtifact(event, onOpenArtifact, artifact) }}
+        className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-control px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-control"><FileVisual artifact={artifact} /></span>
         <span className="min-w-0 flex-1">
-          <FileNameLabel value={filename} className={`w-full text-sm font-medium ${selected ? 'text-accent-ink' : 'text-ink'}`} />
-          <span className="mt-0.5 block truncate text-xs uppercase tracking-wide text-ink-fade">{artifact.type || t('workbench.fileType')}</span>
-          {artifact.path && <span className="mt-0.5 block truncate text-xs text-ink-fade" title={artifact.path}>{artifact.path}</span>}
-          {snapshot && <span className="block text-xs text-ink-fade">{t('workbench.fileSnapshot')}</span>}
-          {artifact.verificationPending && <span className="block text-xs text-ink-fade">{t('workbench.fileVerificationPending')}</span>}
+          <span className="flex min-w-0 items-baseline gap-1.5">
+            <FileNameLabel value={filename} className={`min-w-0 text-xs font-medium ${selected ? 'text-accent-ink' : 'text-ink'}`} />
+            <span className="max-w-[40%] shrink-0 truncate text-meta uppercase text-ink-fade">{artifact.type || t('workbench.fileType')}</span>
+          </span>
+          {artifact.path && <span className="block truncate text-meta text-ink-fade" title={artifact.path}>{artifact.path}</span>}
+          {snapshot && <span className="block text-meta text-ink-fade">{t('workbench.fileSnapshot')}</span>}
+          {artifact.verificationPending && <span className="block text-meta text-ink-fade">{t('workbench.fileVerificationPending')}</span>}
         </span>
-        <Eye className="h-3.5 w-3.5 text-ink-fade opacity-60 transition-opacity group-hover:opacity-100" aria-hidden="true" />
+        <Eye className="h-3.5 w-3.5 shrink-0 text-ink-fade opacity-60 group-hover:opacity-100 group-focus-within:opacity-100" aria-hidden="true" />
       </a>
       {!snapshot && <a href={withDownloadToken(artifact.url)} download={artifact.filename || ''}
         aria-label={t('chatPreview.download', { filename })} title={t('chatPreview.download', { filename })}
-        className="mr-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-fade opacity-60 transition-opacity hover:bg-paper hover:text-accent-ink group-hover:opacity-100">
+        className="mr-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-fade hover:bg-paper hover:text-accent-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus">
         <Download className="h-3.5 w-3.5" aria-hidden="true" />
       </a>}
     </div>
@@ -63,10 +68,19 @@ function FileRow({ artifact, onOpenArtifact, onSelect, selected = false, t }) {
  * outputs as what it shows before anything is picked, because that list carries
  * the download and preview links and nothing else does.
  */
-export default function WorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = '' }) {
-  // "Currently selected" is local to this list: clicking a row marks it, so the
-  // reader always sees which file the preview would act on.
-  const [selectedKey, setSelectedKey] = useState(() => '')
+export default function WorkbenchFiles(props) {
+  const context = useAppContext({ optional: true })
+  const credential = getAuthToken()
+  // Never put the credential in a React key. The epoch also invalidates the
+  // browser if a credential changes while the backend, session and path match.
+  const [auth, setAuth] = useState(() => ({ credential, epoch: 0 }))
+  if (credential !== auth.credential) setAuth({ credential, epoch: auth.epoch + 1 })
+  const scope = JSON.stringify([chatSendScope(context?.state), props.sessionId, props.workspacePath, auth.epoch])
+  return <ScopedWorkbenchFiles key={scope} {...props} />
+}
+
+function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = '' }) {
+  const [selectedKey, setSelectedKey] = useState('')
   const [listOpen, setListOpen] = useState(false)
   const [openPath, setOpenPath] = useState('')
   const selectKey = (artifact) => String(artifact.id || artifact.url || artifact.filename || '')
@@ -74,7 +88,6 @@ export default function WorkbenchFiles({ artifacts, onOpenArtifact, t, workspace
     { key: 'outputs', title: 'workbench.outputFiles', files: artifacts.filter((file) => !file.userAttachment) },
     { key: 'sources', title: 'workbench.sourceFiles', files: artifacts.filter((file) => file.userAttachment) },
   ]
-  const openFolder = openPath ? openPath.replace(/[\\/][^\\/]*$/u, '') : workspacePath
   return (
     <section data-testid="workbench-files" data-artifact-surface="workbench-files" className="relative flex min-h-0 flex-1 flex-col">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-ink/10 px-2">
@@ -122,7 +135,8 @@ export default function WorkbenchFiles({ artifacts, onOpenArtifact, t, workspace
         <FileListOverlay
           onClose={() => setListOpen(false)}
           onPick={(path) => { setOpenPath(path); setListOpen(false) }}
-          rootPath={openFolder}
+          rootPath={workspacePath}
+          selectedPath={openPath}
           t={t}
         />
       )}
