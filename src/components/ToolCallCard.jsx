@@ -10,6 +10,7 @@ import {
 } from '../lib/toolDetailFormatter.js'
 import { toolCallChangeStats } from '../lib/localFileReferences.js'
 import { STEP_KIND, stepKindForTool, stepUsesVerbLabel } from '../lib/toolStepKinds.js'
+import { APPROVAL_TOOL_STATE, approvalToolReasonKey, approvalToolStatusKey, effectiveApprovalState } from '../lib/approvalToolState.js'
 import { toolFailureFacts, toolFailureSummary } from '../lib/toolFailurePresentation.js'
 import { redactSensitiveText } from '../../shared/sensitiveText.js'
 import { copyTextToClipboard } from '../lib/clipboard.js'
@@ -355,8 +356,12 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
   const summaryCanOpen = Boolean(summaryArtifact && typeof onOpenArtifact === 'function')
   const commandArtifacts = COMMAND_ARTIFACT_TOOLS.has(call.name) && typeof onOpenArtifact === 'function' ? matchedArtifacts : []
   const authorization = authorizationLabel(call.approvalAuthorization, t)
-  const errorFacts = toolFailureFacts(call, t)
-  const failureSummary = toolFailureSummary(call, t)
+  // A refusal is a decision about the call, not a failure of it: the reader
+  // gets the sentence that belongs to the decision, not the tool result's
+  // instruction to the model.
+  const approvalReasonKey = approvalToolReasonKey(call)
+  const errorFacts = approvalReasonKey ? [] : toolFailureFacts(call, t)
+  const failureSummary = approvalReasonKey ? '' : toolFailureSummary(call, t)
 
   // A step reports itself with words and colour, not with a glyph: the mark is
   // reserved for the row's own status, and only when it is not a plain success.
@@ -364,6 +369,13 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
   if (call.status === 'success') statusText = t('chatMessages.toolCompleted')
   else if (call.status === 'error') statusText = t('chatMessages.toolFailed')
   else if (call.status === 'cancelled') statusText = t('chatMessages.toolStopped')
+  // An approval state is about the decision, not about the result: a step
+  // whose tool has a decision outstanding cannot be proven to be executing,
+  // and a refused step never ran.
+  const approvalStatusKey = approvalToolStatusKey(call)
+  if (approvalStatusKey) statusText = t(approvalStatusKey)
+  const approvalState = effectiveApprovalState(call)
+  const executionUnconfirmed = approvalState === APPROVAL_TOOL_STATE.UNCONFIRMED
 
   const resultValue = call.status === 'error' ? (call.result || call.error) : call.result
   // A command step shows the command itself: the envelope adds nothing and the
@@ -376,7 +388,7 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
   const isExpanded = expanded === true
 
   return (
-    <article className="chat-tool-step" data-testid="tool-call-step" data-status={call.status || 'running'} data-kind={stepKindForTool(call.name)} role="listitem">
+    <article className="chat-tool-step" data-testid="tool-call-step" data-status={call.status || 'running'} data-kind={stepKindForTool(call.name)} data-approval-state={approvalState || undefined} role="listitem">
       <div className="chat-tool-step-body">
         <header className="chat-tool-step-header chat-tool-step-header-compact" data-expanded={isExpanded ? 'true' : 'false'} onClick={() => onToggle?.()}>
           <StepKindIcon kind={kind} />
@@ -395,14 +407,19 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
           <span className="chat-tool-status" data-status={call.status || 'running'}>
             {call.status === 'success' ? <span className="sr-only">{statusText}</span> : <span>{statusText}</span>}
             {call.status === 'running'
-              ? <LiveElapsed className="chat-tool-elapsed" startedAt={call.startedAt} />
-              : formatCompletedDuration(call.startedAt, call.completedAt)
-                ? <span className="chat-tool-elapsed tabular-nums" data-testid="tool-step-duration">{formatCompletedDuration(call.startedAt, call.completedAt)}</span>
-                : null}
+              ? executionUnconfirmed
+                ? null
+                : <LiveElapsed className="chat-tool-elapsed" startedAt={call.startedAt} />
+              : approvalReasonKey || !formatCompletedDuration(call.startedAt, call.completedAt)
+                ? null
+                : <span className="chat-tool-elapsed tabular-nums" data-testid="tool-step-duration">{formatCompletedDuration(call.startedAt, call.completedAt)}</span>}
           </span>
           <button type="button" className="chat-tool-step-toggle" data-testid="tool-step-toggle" aria-expanded={isExpanded} aria-controls={detailsId} aria-label={isExpanded ? t('chatMessages.collapseToolDetails') : t('chatMessages.expandToolDetails')} onClick={(event) => { event.stopPropagation(); onToggle?.() }}><ChevronDown aria-hidden="true" /></button>
         </header>
 
+        {approvalReasonKey && (
+          <p className="chat-tool-failure-summary" data-testid="tool-approval-reason">{t(approvalReasonKey)}</p>
+        )}
         {failureSummary && (
           <p className="chat-tool-failure-summary" data-testid="tool-failure-summary">{failureSummary}</p>
         )}

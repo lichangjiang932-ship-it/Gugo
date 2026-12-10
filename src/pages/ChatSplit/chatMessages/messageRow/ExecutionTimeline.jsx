@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react'
 import MarkdownRenderer from '../../../../components/MarkdownRenderer.jsx'
 import { isPreExecutionFailure } from '../../../../lib/chatFlowGuards.js'
 import { executionResultSummary } from '../../../../lib/executionResultSummary.js'
+import { toolCallLabel } from '../../../../lib/toolCallPresentation.js'
 import { ToolCallTrace } from '../ActivityTraces.jsx'
 
 export function TimelineSegments({ artifacts, onLinkClick, onOpenArtifact, segments, streaming, workspacePath = '' }) {
@@ -60,10 +61,19 @@ export function ExecutionDisclosure({ children, hasExecution, msg, running, pres
   const elapsed = useElapsedMilliseconds({ elapsedMs, running, startedAt })
   const elapsedLabel = hasElapsedTime ? t('chatMessages.elapsed', { value: formatTaskDuration(elapsed, t) }) : ''
   const toolCount = Array.isArray(msg.meta?.toolCalls) ? msg.meta.toolCalls.length : 0
+  // An approval the turn is waiting for is reported here, on the turn, because
+  // the approval events carry no call id: naming a step would be a guess.
+  const pendingNames = [...new Set(Object.values(msg.meta?.pendingApprovals || {})
+    .map((entry) => String(entry?.toolName || '')).filter(Boolean))]
   const label = [
     t('chatMessages.execution'),
     hasElapsedTime ? formatTaskDuration(elapsed, t) : '',
     toolCount > 0 ? t('chatMessages.executionToolCount', { count: toolCount }) : '',
+    pendingNames.length
+      ? t('chatMessages.executionApprovalPending', {
+        name: pendingNames.map((name) => toolCallLabel(name, t)).join(t('toolActivity.kindCountSeparator')),
+      })
+      : '',
   ].filter(Boolean).join(' · ')
   // Collapsed, the fold owes the reader a one-line outcome. Expanded, the tool
   // cards are the outcome, so the summary would only repeat them.

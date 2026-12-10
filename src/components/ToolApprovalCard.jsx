@@ -35,9 +35,51 @@ const ONE_TIME_APPROVAL_TOOL_NAMES = new Set([...SHELL_TOOL_NAMES, 'run_code'])
 const EDITABLE_TARGETS = 'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [role="searchbox"]'
 const INTERACTIVE_TARGETS = 'button, a[href], summary, [role="button"], [role="menuitem"], [role="option"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"]'
 
+// Where the keyboard focus sits, which decides which shortcuts really work.
+const FOCUS_SCOPE = Object.freeze({
+  PAGE: 'page',
+  CARD: 'card',
+  FEEDBACK_TEXT: 'feedback_text',
+  FEEDBACK_CONTROL: 'feedback_control',
+  EDITABLE: 'editable',
+  CONTROL: 'control',
+})
+
+const FEEDBACK_FORM = '[data-testid="tool-approval-feedback"]'
+const FEEDBACK_TEXTAREA = `${FEEDBACK_FORM} textarea`
+const FEEDBACK_CONTROL = `${FEEDBACK_FORM} button, ${FEEDBACK_FORM} input, ${FEEDBACK_FORM} select, ${FEEDBACK_FORM} textarea`
+
 function closestKeyboardTarget(target, selector) {
   const element = typeof target?.closest === 'function' ? target : target?.parentElement
   return element?.closest?.(selector) || null
+}
+
+/**
+ * The scope the keyboard is in right now.
+ *
+ * The card only offers shortcuts that work where the reader is: Enter in the
+ * chat composer sends a message, Escape there is the pause key, Enter on a
+ * button activates that button, and inside the note box Enter sends the note
+ * while Escape folds it away. So the card names the shortcut it can honour
+ * instead of promising one it cannot.
+ */
+function approvalFocusScope(card) {
+  const doc = window.document
+  const active = doc?.activeElement
+  if (!active || active === doc.body || active === doc.documentElement) return FOCUS_SCOPE.PAGE
+  // The note box is a scope of its own: its text field sends the note on
+  // Enter, and its submit button submits it. Escape folds the box in both.
+  if (closestKeyboardTarget(active, FEEDBACK_TEXTAREA)) return FOCUS_SCOPE.FEEDBACK_TEXT
+  if (closestKeyboardTarget(active, FEEDBACK_CONTROL)) return FOCUS_SCOPE.FEEDBACK_CONTROL
+  if (closestKeyboardTarget(active, EDITABLE_TARGETS)) return FOCUS_SCOPE.EDITABLE
+  if (card?.contains(active)) return FOCUS_SCOPE.CARD
+  if (closestKeyboardTarget(active, INTERACTIVE_TARGETS)) return FOCUS_SCOPE.CONTROL
+  return FOCUS_SCOPE.PAGE
+}
+
+/** True while the keyboard is inside the note box, whatever it is focused on. */
+function focusInFeedbackForm(target) {
+  return Boolean(closestKeyboardTarget(target, FEEDBACK_FORM))
 }
 
 function ignoreApprovalShortcut(event, card) {
@@ -46,6 +88,9 @@ function ignoreApprovalShortcut(event, card) {
     || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return true
   const targets = [event.target, window.document.activeElement]
   if (targets.some((target) => closestKeyboardTarget(target, EDITABLE_TARGETS))) return true
+  // Inside the note box every key belongs to the note: Escape folds the box
+  // and decides nothing, and Enter belongs to the control that has focus.
+  if (targets.some((target) => focusInFeedbackForm(target))) return true
   return targets.some((target) => {
     const control = closestKeyboardTarget(target, INTERACTIVE_TARGETS)
     // Enter belongs to the focused control's native activation, particularly
@@ -129,6 +174,7 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
   const [feedbackFor, setFeedbackFor] = useState(null)
   const [feedback, setFeedback] = useState('')
   const [submittingFor, setSubmittingFor] = useState(null)
+  const [focusScope, setFocusScope] = useState(FOCUS_SCOPE.PAGE)
   const feedbackOpen = feedbackFor === request
   const isBusy = Boolean(busy) || submittingFor === request
   const dispatchDecision = useCallback((decision) => {
@@ -156,6 +202,25 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [open, request, isBusy, dispatchDecision])
 
+  // The card's shortcut hint follows the keyboard: it must name the shortcut
+  // that works where the reader's focus is, not one that would be swallowed
+  // by the composer, an IME, or another control on the page.
+  useEffect(() => {
+    if (!open || !request) return undefined
+    const doc = window.document
+    const sync = () => setFocusScope(approvalFocusScope(approvalRef.current))
+    const syncSoon = () => { queueMicrotask(sync) }
+    sync()
+    doc.addEventListener('focusin', sync)
+    doc.addEventListener('focusout', syncSoon)
+    window.addEventListener('keydown', sync)
+    return () => {
+      doc.removeEventListener('focusin', sync)
+      doc.removeEventListener('focusout', syncSoon)
+      window.removeEventListener('keydown', sync)
+    }
+  }, [open, request])
+
   if (!open || !request) return null
 
   const { name, args, risk, reason, preview } = request
@@ -165,6 +230,19 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
   const main = headline(name, args)
   const canRemember = !ONE_TIME_APPROVAL_TOOL_NAMES.has(name)
   const toolLabel = toolCallLabel(name, t)
+  const isHighRisk = risk === 'high'
+  // Only name a shortcut that the current focus can actually honour. A high
+  // risk call never approves on a page-level Enter, so it never promises one;
+  // a focused button and the note box behave the same at every risk level.
+  const shortcutHint = focusScope === FOCUS_SCOPE.FEEDBACK_TEXT
+    ? t('toolApproval.hintFeedback')
+    : focusScope === FOCUS_SCOPE.FEEDBACK_CONTROL
+      ? t('toolApproval.hintFeedbackSubmit')
+      : focusScope === FOCUS_SCOPE.CARD
+        ? t('toolApproval.hintFocused')
+        : focusScope === FOCUS_SCOPE.PAGE
+          ? (isHighRisk ? t('toolApproval.hintHigh') : t('toolApproval.hint'))
+          : t('toolApproval.hintOutside')
 
   return (
     <div ref={approvalRef} className={`rounded-card border border-ink/10 border-l-[3px] ${tone.accent} bg-surface p-3.5 shadow-sm`} data-testid="tool-approval-card" aria-busy={isBusy || undefined} data-decision-state={isBusy ? 'submitting' : 'pending'}>
@@ -189,6 +267,9 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
             </span>
           </div>
           {reason && <p className="mt-1 text-xs leading-5 text-ink-soft">{reason}</p>}
+          <p className="mt-1 text-xs leading-5 text-ink-fade" data-testid="tool-approval-scope-note">
+            {t('toolApproval.scopeNote')}
+          </p>
           {main && (
             <pre className="mt-2 overflow-x-auto whitespace-pre-wrap break-all rounded-control border border-ink/10 bg-[var(--code-bg)] px-2.5 py-1.5 font-mono text-xs leading-5 text-[var(--code-text)]">
               {main}
@@ -228,6 +309,17 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
               className="mt-2 flex items-end gap-2"
               data-testid="tool-approval-feedback"
               onSubmit={(event) => { event.preventDefault(); if (feedback.trim()) submitFeedback() }}
+              onKeyDown={(event) => {
+                // Escape inside the note box only folds the box away. It must
+                // not reach the card's own shortcuts, where it would deny a
+                // call the reader never refused — and it must not pause the
+                // turn either.
+                if (event.key !== 'Escape' || isCompositionEvent(event)) return
+                if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return
+                event.preventDefault()
+                event.stopPropagation()
+                setFeedbackFor(null)
+              }}
             >
               <textarea
                 disabled={isBusy}
@@ -237,9 +329,10 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
                 onChange={(event) => setFeedback(event.target.value)}
                 onKeyDown={(event) => {
                   if (isCompositionEvent(event)) return
-                  // Enter sends, Shift+Enter breaks the line, Escape folds the box
-                  // away — and none of them reach the card's own shortcuts.
-                  if (event.key === 'Escape') { event.preventDefault(); setFeedbackFor(null); return }
+                  // Enter sends, Shift+Enter breaks the line, Escape folds the
+                  // box away — and none of them reach the card's own
+                  // shortcuts.
+                  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setFeedbackFor(null); return }
                   if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) {
                     event.preventDefault()
                     if (feedback.trim()) submitFeedback()
@@ -266,7 +359,7 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
           data-testid="tool-approval-hint"
           className="mr-auto text-xs text-ink-fade"
         >
-          {isBusy ? <span className="inline-flex items-center gap-1.5"><ProgressDots />{t('toolApproval.decisionSubmitting')}</span> : t('toolApproval.hint')}
+          {isBusy ? <span className="inline-flex items-center gap-1.5"><ProgressDots />{t('toolApproval.decisionSubmitting')}</span> : shortcutHint}
         </span>
         <div
           data-testid="tool-approval-actions"

@@ -57,6 +57,7 @@ export default function ChatComposer({
   workspaceBusy = false,
   workspaceError = '',
   directoryApprovalOpen = false,
+  toolApprovalOpen = false,
   sessions = [],
   activeSessionId = null,
   messages = [],
@@ -324,7 +325,10 @@ export default function ChatComposer({
                 }
                 // Esc interrupts a running turn, as in Claude Code. It pauses
                 // rather than cancels, so the turn can still be continued.
-                if (e.key === 'Escape' && isGenerating && !e.nativeEvent?.isComposing
+                // An open approval is not an interruption: the reader is being
+                // asked to decide, and Escape there belongs to the card. The
+                // page-level pause hook is gated the same way.
+                if (e.key === 'Escape' && isGenerating && !toolApprovalOpen && !e.nativeEvent?.isComposing
                   && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
                   e.preventDefault()
                   ;(onPause || onAbort)?.()

@@ -8,6 +8,7 @@ import PermissionModeSwitcher from '../../src/components/PermissionModeSwitcher.
 import { ApprovalCard } from '../../src/pages/ApprovalsInbox.jsx'
 import { I18nProvider } from '../../src/i18n/I18nProvider.jsx'
 import useChatApprovals from '../../src/pages/ChatSplit/useChatApprovals.js'
+import useChatEscapePause from '../../src/pages/ChatSplit/useChatEscapePause.js'
 
 function setupDom() {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -75,6 +76,9 @@ function installApprovalFetchRecorder({ decideStatus = 200 } = {}) {
     decisions: () => requests
       .filter((request) => request.url.endsWith('/decide'))
       .map((request) => JSON.parse(String(request.init.body || '{}'))),
+    decideUrls: () => requests
+      .filter((request) => request.url.endsWith('/decide'))
+      .map((request) => request.url),
     restore: () => { globalThis.fetch = originalFetch },
   }
 }
@@ -619,4 +623,155 @@ test('the note box keeps Enter to itself and an empty note sends nothing', async
   assert.equal(enter.defaultPrevented, true)
   assert.deepEqual(decisions, [], 'Enter in an empty note neither approves nor denies')
   assert.equal(doc.querySelector('[data-testid="tool-approval-feedback"] button[type="submit"]').disabled, true)
+})
+
+test('F04 the note box is described by the shortcut it actually has', async (context) => {
+  const { dom, decisions } = await renderKeyboardApproval(context)
+  const doc = dom.window.document
+  const hint = () => doc.querySelector('[data-testid="tool-approval-hint"]').textContent
+  await act(async () => { doc.querySelector('[data-testid="tool-approval-suggest"]').click() })
+  const box = doc.querySelector('[data-testid="tool-approval-feedback"] textarea')
+  await act(async () => { box.focus() })
+  assert.match(hint(), /Enter 提交建议（需有内容）· Esc 收起输入/)
+  assert.doesNotMatch(hint(), /触发当前聚焦的按钮/, 'the note box is not a button scope')
+  // Enter without text sends nothing at all.
+  await pressApprovalKey(dom, box, { key: 'Enter' })
+  assert.deepEqual(decisions, [])
+})
+
+test('F04 Escape folds the note box away without deciding', async (context) => {
+  const { dom, decisions } = await renderKeyboardApproval(context)
+  const doc = dom.window.document
+  await act(async () => { doc.querySelector('[data-testid="tool-approval-suggest"]').click() })
+  const box = doc.querySelector('[data-testid="tool-approval-feedback"] textarea')
+  await act(async () => { box.focus() })
+  const escape = await pressApprovalKey(dom, box, { key: 'Escape' })
+  assert.equal(escape.defaultPrevented, true)
+  assert.deepEqual(decisions, [], 'Esc folds the note box, it does not deny the call')
+  assert.equal(doc.querySelector('[data-testid="tool-approval-feedback"]'), null)
+})
+
+test('a high risk approval never approves from the keyboard alone', async (context) => {
+  const { dom, decisions } = await renderKeyboardApproval(context, { request: SHELL_REQUEST })
+  const enter = await pressApprovalKey(dom, dom.window.document.body, { key: 'Enter' })
+  assert.equal(enter.defaultPrevented, false)
+  assert.deepEqual(decisions, [], 'Enter on a high risk step must not approve it')
+  const hint = dom.window.document.querySelector('[data-testid="tool-approval-hint"]').textContent
+  assert.doesNotMatch(hint, /Enter 允许|Enter to allow/, 'the card must not promise a shortcut it refuses to run')
+  assert.match(hint, /页面级 Enter 不会批准/, 'the promise is about the page level, not a focused button')
+})
+
+test('a high risk approval is decided by the button the reader focused', async (context) => {
+  const { dom, decisions } = await renderKeyboardApproval(context, { request: SHELL_REQUEST })
+  const actions = dom.window.document.querySelector('[data-testid="tool-approval-actions"]')
+  const allowOnce = [...actions.querySelectorAll('button')].at(-1)
+  await act(async () => { allowOnce.focus() })
+  assert.equal(dom.window.document.activeElement, allowOnce)
+  const enter = await pressApprovalKey(dom, allowOnce, { key: 'Enter' })
+  assert.equal(enter.defaultPrevented, false, 'the focused button keeps its native activation')
+  assert.deepEqual(decisions, [], 'the keydown must not decide a second time')
+  await act(async () => { allowOnce.click() })
+  assert.deepEqual(decisions, [{ approved: true }])
+})
+
+test('the shortcut hint names the shortcut the current focus can honour', async (context) => {
+  const { dom } = await renderKeyboardApproval(context)
+  const doc = dom.window.document
+  const hint = () => doc.querySelector('[data-testid="tool-approval-hint"]').textContent
+  assert.match(hint(), /Enter 允许 · Esc 拒绝/)
+
+  const composer = doc.createElement('textarea')
+  doc.body.appendChild(composer)
+  await act(async () => { composer.focus() })
+  assert.match(hint(), /焦点不在卡片上/, 'Enter in the composer sends a message, it does not approve')
+
+  const allowOnce = [...doc.querySelectorAll('[data-testid="tool-approval-actions"] button')].at(-1)
+  await act(async () => { allowOnce.focus() })
+  assert.match(hint(), /Enter = 触发当前聚焦的按钮 · Esc 拒绝/)
+})
+
+test('the approval card says that allowing once is not a standing grant', async (context) => {
+  const { dom } = await renderKeyboardApproval(context)
+  const note = dom.window.document.querySelector('[data-testid="tool-approval-scope-note"]').textContent
+  assert.match(note, /只放行当前这一步/)
+  assert.match(note, /以工具返回的结果为准/)
+})
+
+test('an approval decision is sent to the request the card was shown for', async () => {
+  const dom = setupDom()
+  const recorder = installApprovalFetchRecorder()
+  const view = await renderChatApprovalsHook(dom)
+  const request = { id: 'approval-bound', name: 'bash_exec', args: { command: 'python fill.py' } }
+  const owner = { sessionId: 'session-bind', turnId: 'turn-bind' }
+  try {
+    let pending
+    await act(async () => { pending = view.latest().requestServerToolApproval(request, owner) })
+    assert.equal(view.latest().toolApproval.request.id, 'approval-bound')
+    await act(async () => {
+      view.latest().resolveToolApproval({ approved: false })
+      await pending
+    })
+    assert.deepEqual(recorder.decideUrls(), ['/api/approvals/approval-bound/decide'])
+    assert.deepEqual(recorder.decisions(), [{ decision: 'deny' }])
+  } finally {
+    await act(async () => view.root.unmount())
+    recorder.restore()
+    dom.window.close()
+  }
+})
+
+function renderPauseHarness(dom, { toolApprovalOpen }) {
+  const container = dom.window.document.createElement('div')
+  dom.window.document.body.appendChild(container)
+  const root = createRoot(container)
+  const paused = []
+  const inputRef = { current: null }
+  function Harness() {
+    useChatEscapePause({
+      directoryApprovalOpen: false,
+      handlePause: () => paused.push(1),
+      inputRef,
+      isGenerating: true,
+      showContextPanel: false,
+      showModelPicker: false,
+      slashCommandsLength: 0,
+      slashInlinePanel: null,
+      toolApprovalOpen,
+      triggerSendFlow: () => {},
+    })
+    return <textarea ref={(node) => { inputRef.current = node }} aria-label="composer" />
+  }
+  return {
+    root,
+    paused,
+    composer: () => container.querySelector('textarea[aria-label="composer"]'),
+    render: () => act(async () => root.render(<Harness />)),
+    cleanup: async () => {
+      await act(async () => root.unmount())
+      container.remove()
+    },
+  }
+}
+
+test('Escape in the composer pauses the turn only when no approval is waiting', async () => {
+  const dom = setupDom()
+  const harness = renderPauseHarness(dom, { toolApprovalOpen: false })
+  const waiting = renderPauseHarness(dom, { toolApprovalOpen: true })
+  try {
+    await harness.render()
+    const composer = harness.composer()
+    await act(async () => { composer.focus() })
+    await pressApprovalKey(dom, composer, { key: 'Escape' })
+    assert.equal(harness.paused.length, 1, 'Escape in the composer is the pause key')
+
+    await waiting.render()
+    const waitingComposer = waiting.composer()
+    await act(async () => { waitingComposer.focus() })
+    await pressApprovalKey(dom, waitingComposer, { key: 'Escape' })
+    assert.equal(waiting.paused.length, 0, 'an open approval must not swallow Escape as a pause')
+  } finally {
+    await waiting.cleanup()
+    await harness.cleanup()
+    dom.window.close()
+  }
 })

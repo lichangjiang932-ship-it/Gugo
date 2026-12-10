@@ -1,7 +1,69 @@
 import { TOOL_LIVE_OUTPUT_CHAR_LIMIT } from '../../lib/turnClient/toolOutputBuffer.js'
 import { removeVerifiedLocalFilesFromRetained } from '../../lib/localFileReferences.js'
+import { APPROVAL_TOOL_STATE, isTerminalToolCall } from '../../lib/approvalToolState.js'
 import { TOOL_CALL_STATUS } from '../taskStatus.js'
 import { preserveModelActivityTiming } from '../modelActivityTiming.js'
+
+/**
+ * The approval requests a turn is still waiting for, keyed by request id.
+ *
+ * One request per id: a decision settles the request it names and nothing
+ * else. A tool result that carries no request id cannot prove which request
+ * it settled, so it settles none.
+ */
+function pendingApprovalSet(current, { action, approvalId, toolName }) {
+  if (action === 'clear') return {}
+  const set = current && typeof current === 'object' ? { ...current } : {}
+  if (action === 'open') {
+    if (!approvalId) return set
+    set[approvalId] = { toolName: String(toolName || '') }
+    return set
+  }
+  if (action === 'closed' && approvalId) delete set[approvalId]
+  return set
+}
+
+function withoutUnconfirmed(call) {
+  const rest = { ...call }
+  delete rest.approvalState
+  return rest
+}
+
+/**
+ * The message after its turn ended: no request is open any more.
+ *
+ * Only the display of the request goes away. No step is marked as refused or
+ * done — the turn ending says nothing about how the tool would have run.
+ */
+function withoutPendingApprovals(meta) {
+  if (!meta?.pendingApprovals) return meta
+  const rest = { ...meta }
+  delete rest.pendingApprovals
+  return { ...rest, toolCalls: projectPendingApprovalStates(meta.toolCalls, {}) }
+}
+
+/**
+ * Derive the "execution cannot be confirmed" state from the requests waiting.
+ *
+ * The approval events carry no call id, so a step of that tool cannot be
+ * proven to be executing while a decision about the tool is outstanding —
+ * including a step that only arrives after the request did. A step of another
+ * tool keeps its own state, and a step that already reported a result keeps
+ * its own outcome.
+ */
+function projectPendingApprovalStates(calls, pendingApprovals) {
+  const list = Array.isArray(calls) ? calls : []
+  const names = new Set(Object.values(pendingApprovals || {})
+    .map((entry) => String(entry?.toolName || '')).filter(Boolean))
+  return list.map((call) => {
+    if (!call) return call
+    const stored = String(call.approvalState || '')
+    if (stored && stored !== APPROVAL_TOOL_STATE.UNCONFIRMED) return call
+    if (isTerminalToolCall(call)) return stored ? withoutUnconfirmed(call) : call
+    if (names.has(String(call.name || ''))) return { ...call, approvalState: APPROVAL_TOOL_STATE.UNCONFIRMED }
+    return stored ? withoutUnconfirmed(call) : call
+  })
+}
 
 function appendClientReasoningTrace(prevTrace, { delta, iteration, toolCountBefore }) {
   const iter = Number.isInteger(iteration) && iteration >= 0 ? iteration : 0
@@ -284,7 +346,11 @@ export function reduceMessageState(state, action) {
     case 'UPDATE_LAST_MESSAGE_META': {
       const targetSessionId = action.sessionId || state.activeSessionId
       if (!targetSessionId) return state
-      const { finalizeRunningToolCalls: finalizer = null, ...meta } = action.payload ?? {}
+      const {
+        finalizeRunningToolCalls: finalizer = null,
+        clearPendingApprovals = false,
+        ...meta
+      } = action.payload ?? {}
       return {
         ...state,
         sessions: state.sessions.map((s) => {
@@ -298,16 +364,23 @@ export function reduceMessageState(state, action) {
           if (cursor.ignored) return s
           const timedMeta = clearRecoveredRetryFallback(cursor.meta, preserveModelActivityTiming(cursor.meta, meta))
           const finalizedMeta = finalizeRunningToolCalls({ ...cursor.meta, ...timedMeta }, finalizer)
-          const nextMeta = Object.hasOwn(finalizedMeta, 'retainedLocalFiles')
+          // The turn is over: it stops waiting for a decision. This lands in
+          // the same fenced update as the terminal event, so an event from
+          // another turn or an older sequence cannot clear what this message
+          // is still waiting for - and nothing is decided here.
+          const nextMeta = clearPendingApprovals
+            ? withoutPendingApprovals(finalizedMeta)
+            : finalizedMeta
+          const settledMeta = Object.hasOwn(nextMeta, 'retainedLocalFiles')
             ? {
-                ...finalizedMeta,
+                ...nextMeta,
                 retainedLocalFiles: removeVerifiedLocalFilesFromRetained(
-                  finalizedMeta.retainedLocalFiles,
-                  finalizedMeta.verifiedLocalFiles,
+                  nextMeta.retainedLocalFiles,
+                  nextMeta.verifiedLocalFiles,
                 ),
               }
-            : finalizedMeta
-          msgs[messageIndex] = { ...last, meta: nextMeta }
+            : nextMeta
+          msgs[messageIndex] = { ...last, meta: settledMeta }
           return { ...s, messages: msgs, updatedAt: Date.now() }
         }),
       }
@@ -344,14 +417,65 @@ export function reduceMessageState(state, action) {
             nextCalls = existingCalls.slice()
             nextCalls[idx] = { ...nextCalls[idx], ...entry }
           }
+          // A step that only appears after the request did is still a step of
+          // that tool: it cannot claim to be executing while the decision is
+          // outstanding.
+          const projectedCalls = projectPendingApprovalStates(nextCalls, existingMeta.pendingApprovals)
           msgs[messageIndex] = {
             ...last,
             meta: {
               ...existingMeta,
               ...clearRecoveredRetryFallback(existingMeta, action.meta || {}, { forceOnProgress: true }),
-              toolCalls: nextCalls,
+              toolCalls: projectedCalls,
             },
           }
+          return { ...s, messages: msgs, updatedAt: Date.now() }
+        }),
+      }
+    }
+
+    case 'UPDATE_TOOL_CALL_APPROVAL': {
+      // payload: { approvalId?, toolName?, toolCallId?, state?, pending? }
+      // The approval events carry no call id, so no step is ever named as the
+      // one waiting. A request that is still open makes every unfinished step
+      // of that tool say that its execution cannot be confirmed; the steps of
+      // other tools keep their own state. A refusal arrives with the tool
+      // result, which does carry the call id, so it lands on its own step.
+      const targetSessionId = action.sessionId || state.activeSessionId
+      if (!targetSessionId) return state
+      const entry = action.payload
+      if (!entry) return state
+      const approvalState = String(entry.state || '')
+      const approvalId = String(entry.approvalId || '').trim()
+      const toolCallId = String(entry.toolCallId || '').trim()
+      const toolName = String(entry.toolName || '').trim()
+      const pendingAction = String(entry.pending || '')
+      return {
+        ...state,
+        sessions: state.sessions.map((s) => {
+          if (s.id !== targetSessionId || s.messages.length === 0) return s
+          const msgs = [...s.messages]
+          const messageIndex = action.messageId ? msgs.findIndex((m) => m.id === action.messageId) : msgs.length - 1
+          if (messageIndex < 0) return s
+          const last = msgs[messageIndex]
+          if (last.role !== 'assistant') return s
+          const cursor = applyStreamCursor(last, action)
+          if (cursor.ignored) return s
+          const existingMeta = cursor.meta
+          const existingCalls = Array.isArray(existingMeta.toolCalls) ? existingMeta.toolCalls : []
+          const settledCalls = toolCallId
+            ? existingCalls.map((call) => (call?.id === toolCallId && approvalState
+              ? { ...call, approvalState }
+              : call))
+            : existingCalls
+          const pendingApprovals = pendingApprovalSet(existingMeta.pendingApprovals, {
+            action: pendingAction, approvalId, toolName,
+          })
+          const nextCalls = projectPendingApprovalStates(settledCalls, pendingApprovals)
+          const nextMeta = { ...existingMeta, toolCalls: nextCalls }
+          if (Object.keys(pendingApprovals).length) nextMeta.pendingApprovals = pendingApprovals
+          else delete nextMeta.pendingApprovals
+          msgs[messageIndex] = { ...last, meta: nextMeta }
           return { ...s, messages: msgs, updatedAt: Date.now() }
         }),
       }
@@ -428,7 +552,10 @@ export function reduceMessageState(state, action) {
             }
           })
           if (!changed) return session
-          messages[messageIndex] = { ...message, meta: { ...meta, toolCalls: nextCalls } }
+          // A step that ends with the turn keeps its own outcome; the
+          // "cannot be confirmed" mark was only about an open decision.
+          const projectedCalls = projectPendingApprovalStates(nextCalls, meta.pendingApprovals)
+          messages[messageIndex] = { ...message, meta: { ...meta, toolCalls: projectedCalls } }
           return { ...session, messages, updatedAt: Date.now() }
         }),
       }
