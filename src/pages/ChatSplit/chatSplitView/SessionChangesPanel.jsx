@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FileDiff, MoreVertical, X } from 'lucide-react'
 import CurrentFileChange from '../../../components/CurrentFileChange.jsx'
 import DiffLines from '../../../components/DiffLines.jsx'
 import { countRecordedEditLines } from '../../../lib/sessionChanges.js'
 import { isCompositionEvent } from '../../../lib/compositionEvent.js'
+import ChangedFileRow from '../rightWorkbench/ChangedFileRow.jsx'
 
 function EditBlock({ edit, t }) {
   return <DiffLines edit={edit} t={t} wrap className="max-h-72" />
@@ -30,6 +31,12 @@ function countsFor(file, edits) {
 export default function SessionChangesPanel({ review, t }) {
   const [treeOpen, setTreeOpen] = useState(false)
   const [selectedKey, setSelectedKey] = useState('')
+  const treeToggleRef = useRef(null)
+  const listRef = useRef(null)
+  const visible = review?.visible
+  useEffect(() => {
+    if (visible && treeOpen) listRef.current?.querySelector('[aria-current="true"]')?.focus({ preventScroll: true })
+  }, [visible, treeOpen])
   // Closed is the common case: the review is only computed while it is open.
   if (!review?.visible) return null
   const { changes, editIndex, close, openDiff: onOpenDiff } = review
@@ -59,6 +66,7 @@ export default function SessionChangesPanel({ review, t }) {
           aria-label={t('chat.changes.toggleTree')}
           title={t('chat.changes.toggleTree')}
           data-testid="session-changes-tree-toggle"
+          ref={treeToggleRef}
           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-fade transition-colors hover:bg-ink/5 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30 ${treeOpen ? 'bg-ink/5 text-ink' : ''}`}
         >
           <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
@@ -94,29 +102,22 @@ export default function SessionChangesPanel({ review, t }) {
         )}
 
         {treeOpen && files.length > 0 && (
-          <div role="list" data-testid="session-changes-tree">
-            {files.map((file) => {
-              const fileEdits = editIndex?.get(file.key) || []
-              const fileCounts = countsFor(file, fileEdits)
-              return (
-                <button
-                  key={file.key}
-                  type="button"
-                  role="listitem"
-                  onClick={() => { setSelectedKey(file.key); setTreeOpen(false) }}
-                  data-testid="session-change-file"
-                  data-path={file.displayPath}
-                  aria-label={t('chat.changes.openDiff', { path: file.displayPath })}
-                  title={t('chat.changes.openDiff', { path: file.displayPath })}
-                  className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-1.5 text-left transition-colors hover:bg-[var(--color-row-hover)]"
-                >
-                  <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink">{file.displayPath}</span>
-                  <span className="shrink-0 font-mono text-xs text-success">+{fileCounts.additions}</span>
-                  <span className="shrink-0 font-mono text-xs text-danger">−{fileCounts.deletions}</span>
-                </button>
-              )
-            })}
-          </div>
+          <ul ref={listRef} data-testid="session-changes-tree">
+            {files.map((file) => (
+              <li key={file.key}>
+                <ChangedFileRow
+                  displayPath={file.displayPath}
+                  change={{ ...countsFor(file, editIndex?.get(file.key) || []), operation: file.operation }}
+                  selected={file.key === selected?.key}
+                  label={t('chat.changes.openDiff', { path: file.displayPath })}
+                  onClick={() => { setSelectedKey(file.key); setTreeOpen(false); treeToggleRef.current?.focus() }}
+                  testId="session-change-file"
+                  showZeroCounts
+                  t={t}
+                />
+              </li>
+            ))}
+          </ul>
         )}
 
         {!treeOpen && selected && (

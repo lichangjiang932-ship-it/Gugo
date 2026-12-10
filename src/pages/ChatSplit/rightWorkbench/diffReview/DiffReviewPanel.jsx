@@ -135,13 +135,6 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
   }, [])
 
   const source = isSession ? feed.files : files
-  // Keep backend paths intact instead of rebuilding them from a file name.
-  // The review's list is the conversation's own change set and nothing else: the
-  // pane next door browses the whole folder, and a reader who opened *this* one
-  // is asking what this conversation touched.
-  const changedEntries = source
-    .map((file) => ({ path: file.path, name: String(file.path || file.displayPath || '').split(/[\\/]/u).pop() || '' }))
-    .filter((entry) => entry.name)
   // Land on a file rather than on an empty pane. The review is opened to read a
   // change, and a reader who has to guess that a row is clickable reads the blank
   // right-hand side as "there is nothing here" — which is what it looked like.
@@ -231,8 +224,7 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
         </div>
         {fileListOpen && (
           <FileListOverlay
-            changed={source}
-            entries={changedEntries}
+            entries={source}
             onClose={() => setFileListOpen(false)}
             onPick={(path) => { setSelected(path); setFileListOpen(false) }}
             selectedPath={selected}

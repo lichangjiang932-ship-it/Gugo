@@ -50,10 +50,11 @@ test('verified file receipts remain visible when the model fails after completed
     id: 'local-file-verified-result', path: 'D:\\workspace\\result.txt', filename: 'result.txt', size: 10, verifiedAt: 1,
   }] } }, (container) => {
     assert.ok(container.querySelector('[data-testid="model-request-recovery-blocked"]'))
-    const receipt = container.querySelector('[data-testid="incomplete-verified-files"]')
+    const receipt = container.querySelector('[data-testid="artifact-open-card"]')
     assert.ok(receipt, 'deduplication must not discard verified local file evidence')
     assert.match(receipt.textContent, /result\.txt/)
-    assert.match(container.querySelector('[data-testid="incomplete-task-missing"]').textContent, /模型请求的上游结果/)
+    assert.equal(container.querySelector('[data-testid="incomplete-task-notice"]'), null)
+    assert.equal(container.querySelector('[data-testid="incomplete-task-missing"]'), null)
   })
 })
 

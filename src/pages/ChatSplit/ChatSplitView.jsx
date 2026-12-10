@@ -96,7 +96,6 @@ export default function ChatSplitView({
   planArtifacts = [],
   planVisible,
   onClosePlan, onOpenPlan,
-  sessionChangesReview = null,
   previewOpen = false,
   onOpenPreview,
   workbenchTab,
@@ -131,12 +130,13 @@ export default function ChatSplitView({
           onClosePlan={onClosePlan} onOpenPlan={onOpenPlan}
           onOpenPreview={onOpenPreview} onWorkbenchToggle={onWorkbenchToggle}
           planVisible={planVisible} previewOpen={previewOpen}
-          sessionChangesReview={sessionChangesReview} t={t} todos={todos}
+          t={t} todos={todos}
           viewTab={viewTab} onViewTabChange={setViewTab}
           workbenchOpen={workbenchOpen}
         />
         <ChatPrimaryView
-          activeSession={activeSession} activeSessionId={activeSessionId} forkingMessageId={forkingMessageId}
+          activeSession={activeSession} activeSessionId={activeSessionId} contextUsage={contextUsage}
+          forkingMessageId={forkingMessageId}
           isGenerating={isGenerating} messageRouteHash={messageRouteHash} messages={messages}
           modelReadinessKind={modelReadiness?.kind || ''} onAnswerClarification={onAnswerClarification}
           onAuthorizeDirectoryRequest={onAuthorizeDirectoryRequest} onExpandCompaction={onExpandCompaction}
@@ -144,7 +144,8 @@ export default function ChatSplitView({
           onOpenArtifact={onOpenArtifact} onOpenInPreview={onOpenInPreview} onConfigureModel={onOpenModelPicker}
           onRejectDirectoryRequest={onRejectDirectoryRequest} onRetryModelFailure={onRetryModelFailure}
           onSideEffectResolved={onSideEffectResolved} recoveryOwnerScope={recoveryOwnerScope}
-          selectedWorkspacePath={selectedWorkspacePath} onPromptSelect={setInput} t={t} todos={todos}
+          selectedModel={selectedModel}
+          selectedWorkspacePath={selectedWorkspacePath} onPromptSelect={setInput} t={t}
           viewTab={viewTab} workbenchMessage={workbenchMessage}
         />
         <SlashInlinePanelHost

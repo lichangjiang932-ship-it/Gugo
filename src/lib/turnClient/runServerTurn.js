@@ -13,7 +13,7 @@ import {
   reconnectDelayForAttempt,
   waitForReconnect,
 } from './turnTransport.js'
-import { fetchTerminalServerSessionSnapshot, streamServerTurnRealtimeAttempt } from './runServerTurnRealtime.js'
+import { createTurnConnectionNotifier, fetchTerminalServerSessionSnapshot, streamServerTurnRealtimeAttempt } from './runServerTurnRealtime.js'
 import { canAdvanceTurnEventCursor, parseTurnEvent } from '../../../shared/turnEvents.js'
 import {
   DEFAULT_CANCEL_RETRY_DELAY_MS, DEFAULT_CANCEL_RETRY_MAX_DELAY_MS,
@@ -102,11 +102,13 @@ export async function runServerTurn({
     onApprovalResolved?.(id)
   }
 
-  const notifyConnectionState = async (state) => {
-    await onConnectionState?.({ turnId: activeTurnId, ...state })
-  }
+  const { notifyConnectionState, confirmLiveConnection } = createTurnConnectionNotifier({
+    resume, onConnectionState, getTurnId: () => activeTurnId, isCancellationRequested: () => cancelRequested,
+  })
 
-  const deliverEvent = async (event) => {
+  const isActiveTurnFrame = (frame) => frame.sessionId === sessionId && frame.turnId === activeTurnId
+
+  const deliverEvent = async (event, fromRealtime = false) => {
     // SSE reconnects, WebSocket delivery, and replay may overlap. Advance the
     // durable cursor only after the consumer acknowledges an event.
     if (event.sequence <= after) return false
@@ -118,6 +120,10 @@ export async function runServerTurn({
         actualSequence: event.sequence,
       })
     }
+    const liveProgress = fromRealtime && isActiveTurnFrame(event) && event.type !== 'turn.interrupted'
+    // Report connectivity before applying the event so its progress or terminal
+    // status wins. Neither duplicate events nor replay polling can do this.
+    if (liveProgress) await confirmLiveConnection()
     if (event.type === 'approval.resolved' && event.payload?.approvalId) {
       noteApprovalResolved(event.payload.approvalId)
     }
@@ -125,15 +131,19 @@ export async function runServerTurn({
       && resolvedApprovalIds.has(String(event.payload?.approvalId || '').trim())
     await (approvalAlreadyResolved ? onEvent?.(event, { approvalAlreadyResolved: true }) : onEvent?.(event))
     after = event.sequence
-    // Any newly acknowledged event proves that the previous wake made
-    // progress. A later disconnect may therefore issue one fresh wake.
+    // Durable progress alone resets the retry/wake guards after delivery.
     resumeWakeRequested = false
+    if (liveProgress && reconnectAttempts > 0) {
+      reconnectAttempts = 0
+      recoveryMode = false
+    }
     return true
   }
 
   const deliverActivity = async (activity) => {
-    // Transient activity is best-effort UI state. It never advances the
-    // durable replay cursor and is intentionally absent from reconnects.
+    if (!isActiveTurnFrame(activity)) return
+    // Fresh activity proves transport delivery, not durable execution progress.
+    await confirmLiveConnection()
     await onActivity?.(activity)
   }
 
@@ -528,20 +538,9 @@ export async function runServerTurn({
           sessionId,
           turnId: activeTurnId,
           after,
-          deliverEvent,
+          deliverEvent: (event) => deliverEvent(event, true),
           deliverActivity,
           onApprovalResolved: noteApprovalResolved,
-          getReconnectState: () => ({
-            attempts: reconnectAttempts,
-            cancelRequested,
-            cancelAcknowledged,
-          }),
-          resetReconnectState: () => {
-            reconnectAttempts = 0
-            recoveryMode = false
-            resumeWakeRequested = false
-          },
-          notifyConnectionState,
           withRequestSignal,
           shouldAttemptWebSocket: !webSocketDisabled,
           markWebSocketDisabled: () => { webSocketDisabled = true },

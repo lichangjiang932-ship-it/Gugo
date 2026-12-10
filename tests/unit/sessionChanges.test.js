@@ -24,6 +24,23 @@ function call({ id, name, args = {}, result = {}, status = '' }) {
   }
 }
 
+test('operation labels use explicit receipts and do not guess lifecycle from line totals', () => {
+  const messages = [message([
+    call({ id: 'patch', name: 'apply_patch', result: { ok: true, changedPaths: ['old.md', 'new.md'], changes: [
+      { path: 'added.md', op: 'add', additions: 0, deletions: 0 },
+      { path: 'removed.md', op: 'delete', additions: 0, deletions: 6 },
+      { path: 'old.md', op: 'update', movedTo: 'new.md', additions: 0, deletions: 0 },
+      { path: 'mixed.md', op: 'add', additions: 1, deletions: 0 },
+    ] } }),
+    call({ id: 'edit', name: 'edit_file', result: { ok: true, path: 'mixed.md' } }),
+    call({ id: 'write', name: 'write_file', result: { ok: true, changes: [
+      { path: 'unknown.md', additions: 2, deletions: 0 },
+    ] } }),
+  ])]
+  const operations = Object.fromEntries(sessionFileChanges(messages, { workspacePath: WORKSPACE }).files.map(file => [file.displayPath, file.operation]))
+  assert.deepEqual(operations, { 'added.md': 'add', 'removed.md': 'delete', 'old.md': 'move', 'new.md': 'move', 'mixed.md': undefined, 'unknown.md': undefined })
+})
+
 test('the panel lists what the agent changed, per file and in the order it happened', () => {
   const messages = [
     message([call({

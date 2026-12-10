@@ -10,7 +10,7 @@ async function mount(context) {
   context.mock.method(globalThis, 'fetch', async (url, options = {}) => {
     const body = options.body ? JSON.parse(options.body) : {}
     calls.push({ url: String(url), body })
-    const data = String(url).endsWith('/status') ? { files: [{ path: 'src/a.js', additions: 1, deletions: 1 }, { path: 'tests/a.js', additions: 2, deletions: 1 }] }
+    const data = String(url).endsWith('/status') ? { files: [{ path: 'src/a.js', status: 'M', additions: 1, deletions: 1 }, { path: 'tests/a.js', status: 'A', additions: 2, deletions: 1 }] }
       : { diff: '@@ -1 +1 @@\n-before\n+' + (body.path === 'tests/a.js' ? 'selected-test-change' : 'selected-source-change') + '\n' }
     return Response.json(data)
   })
@@ -40,6 +40,9 @@ test('same-named files keep exact identities and selecting one opens its diff, n
   const rows = document.querySelectorAll('[data-testid=diff-file-list-row]')
   assert.match(rows[0].textContent, /src/)
   assert.match(rows[1].textContent, /tests/)
+  assert.equal(rows[0].getAttribute('aria-current'), 'true')
+  assert.match(rows[1].textContent, /diffReview\.changeAdded/)
+  assert.match(rows[1].textContent, /\+2−1/)
   await f.act(async () => rows[1].click())
   assert.equal(document.querySelector('[data-testid=diff-file-list]'), null)
   assert.equal(document.querySelector('[data-testid=diff-file-content]'), null)

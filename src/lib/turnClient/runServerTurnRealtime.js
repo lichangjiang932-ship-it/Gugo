@@ -9,6 +9,21 @@ import {
   requiresRuntimeRestart,
 } from './runServerTurnRecovery.js'
 
+export function createTurnConnectionNotifier({ resume, onConnectionState, getTurnId, isCancellationRequested }) {
+  // The resume UI starts in reconnecting even on its first transport attempt.
+  let awaitingLiveConnection = resume
+  const notifyConnectionState = async (state) => {
+    if (state.status === 'reconnecting') awaitingLiveConnection = true
+    await onConnectionState?.({ turnId: getTurnId(), ...state })
+  }
+  const confirmLiveConnection = async () => {
+    if (!awaitingLiveConnection || isCancellationRequested()) return
+    awaitingLiveConnection = false
+    await notifyConnectionState({ status: 'connected' })
+  }
+  return { notifyConnectionState, confirmLiveConnection }
+}
+
 export async function streamServerTurnRealtimeAttempt({
   sessionId,
   turnId,
@@ -16,9 +31,6 @@ export async function streamServerTurnRealtimeAttempt({
   deliverEvent,
   deliverActivity,
   onApprovalResolved,
-  getReconnectState,
-  resetReconnectState,
-  notifyConnectionState,
   withRequestSignal,
   shouldAttemptWebSocket,
   markWebSocketDisabled,
@@ -32,18 +44,7 @@ export async function streamServerTurnRealtimeAttempt({
     sessionId,
     turnId,
     after,
-    onEvent: async (event) => {
-      const delivered = await deliverEvent(event)
-      if (!delivered || event.type === 'turn.interrupted') return
-      const reconnectState = getReconnectState()
-      if (reconnectState.attempts > 0) {
-        resetReconnectState()
-        await notifyConnectionState({
-          status: reconnectState.cancelRequested ? 'cancelling' : 'connected',
-          confirmed: reconnectState.cancelAcknowledged,
-        })
-      }
-    },
+    onEvent: deliverEvent,
     onActivity: deliverActivity,
     onApprovalResolved,
   }

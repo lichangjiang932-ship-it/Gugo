@@ -385,17 +385,19 @@ export function createTrustedSessionFileIndex({
   let activeRevocations = normalizeRevocationList(revocations)
   let deliveredNewestFirst = []
   let referencedNewestFirst = []
+  let prior = EMPTY_TRUSTED_SESSION_REFERENCES
   const byIndex = new Array(list.length)
 
   for (let index = 0; index < list.length; index += 1) {
-    byIndex[index] = deduplicateLiveReferences([...deliveredNewestFirst, ...referencedNewestFirst], activeRevocations)
+    // Most messages have no new receipts or revocations. Keep their immutable
+    // snapshot shared rather than rechecking every earlier receipt on each row.
+    byIndex[index] = prior
     const msg = list[index]
     if (!msg || typeof msg !== 'object' || !messageScopeMatchesIndex(msg, scope)) continue
 
     const msgRevocations = normalizeRevocationList(msg.meta)
-    if (msgRevocations.receiptIds.size || msgRevocations.turnIds.size || msgRevocations.paths.size || msgRevocations.rootPrefixes.size) {
-      activeRevocations = mergeRevocations(activeRevocations, msgRevocations)
-    }
+    const hasRevocations = msgRevocations.receiptIds.size || msgRevocations.turnIds.size || msgRevocations.paths.size || msgRevocations.rootPrefixes.size
+    if (hasRevocations) activeRevocations = mergeRevocations(activeRevocations, msgRevocations)
     const deletedPaths = extractDeletedLocalPathsFromMessage(msg)
     if (deletedPaths.size > 0) {
       deliveredNewestFirst = evictDeletedPaths(deliveredNewestFirst, deletedPaths)
@@ -404,9 +406,12 @@ export function createTrustedSessionFileIndex({
     const { delivered, referenced } = extractTrustedMessageReceipts(msg, { messageIndex: index, scopeKey: scope.scopeKey, revision: safeRevision })
     if (delivered.length > 0) deliveredNewestFirst = [...delivered, ...deliveredNewestFirst]
     if (referenced.length > 0) referencedNewestFirst = [...referenced, ...referencedNewestFirst]
+    if (hasRevocations || deletedPaths.size > 0 || delivered.length > 0 || referenced.length > 0) {
+      prior = deduplicateLiveReferences([...deliveredNewestFirst, ...referencedNewestFirst], activeRevocations)
+    }
   }
 
-  const liveReferences = deduplicateLiveReferences([...deliveredNewestFirst, ...referencedNewestFirst], activeRevocations)
+  const liveReferences = prior
   const frozenByIndex = Object.freeze(byIndex)
   const checkAccess = (query = {}) => {
     const normalized = normalizeTrustedSessionScope(query)

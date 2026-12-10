@@ -55,7 +55,7 @@ export default function useSessionChangesReview({ messages, onOpen = null, onOpe
         diffs[path] = text
         if (file.displayPath && file.displayPath !== path) diffs[file.displayPath] = text
       }
-      return { path, additions: counts.additions, deletions: counts.deletions }
+      return { path, displayPath: file.displayPath, operation: file.operation, additions: counts.additions, deletions: counts.deletions }
     })
     publishSessionChanges({ files, diffs })
   }, [messages, scope])

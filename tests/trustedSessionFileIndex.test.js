@@ -111,6 +111,23 @@ test('index rebuilds identically across cold reload and never scans prose or str
   assert.equal(reloaded.resolveReference('report.html', SCOPE_A).reference, null)
 })
 
+test('messages without receipt changes reuse the same immutable prior references', () => {
+  const path = 'D:\\work\\docs\\guide.html'
+  const file = verifiedMessage({ id: 'm1', turnId: 't1', files: [{ id: 'guide', path, filename: 'guide.html' }] })
+  const user = { id: 'm2', role: 'user', content: 'Please check the guide' }
+  const draft = { id: 'm3', role: 'assistant', content: 'Checking…', meta: { streaming: true } }
+  const revokes = verifiedMessage({ id: 'm4', turnId: 't4', extraMeta: { revokedTurnIds: ['t1'] } })
+  const { byIndex, liveReferences } = createTrustedSessionFileIndex({ ...SCOPE_A, messages: [file, user, draft, revokes, user, draft] })
+  assert.ok(Object.isFrozen(byIndex[1]))
+  assert.equal(byIndex[1][0].url, '/api/local-files/verified/guide?turnId=t1')
+  assert.equal(byIndex[1], byIndex[2])
+  assert.equal(byIndex[2], byIndex[3])
+  assert.notEqual(byIndex[3], byIndex[4])
+  assert.equal(byIndex[4].length, 0)
+  assert.equal(byIndex[4], byIndex[5])
+  assert.equal(byIndex[5], liveReferences)
+})
+
 test('file replacement supersedes prior receipt identity and superseded managed snapshots', () => {
   const path = 'D:\\work\\docs\\guide.html'
   const messages = [

@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 
-import ConversationTodoList from '../../src/pages/ChatSplit/chatMessages/ConversationTodoList.jsx'
+import ChatPrimaryView from '../../src/pages/ChatSplit/chatSplitView/ChatPrimaryView.jsx'
+import ChatSessionHeaderBar from '../../src/pages/ChatSplit/chatSplitView/ChatSessionHeaderBar.jsx'
+import PlanCard from '../../src/pages/ChatSplit/chatSplitView/PlanCard.jsx'
+import { translateKey } from '../../src/i18n/translations.js'
 
-const t = (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => values[name])
+const t = (key, values = {}) => translateKey(key, 'en').replace(/\{(\w+)\}/g, (_, name) => values[name])
 
 function setupDom() {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
@@ -20,69 +23,66 @@ function setupDom() {
   return dom
 }
 
-async function renderTodos(props) {
-  const dom = setupDom()
-  const rootElement = document.getElementById('root')
-  const root = createRoot(rootElement)
-  await act(async () => root.render(<ConversationTodoList t={t} {...props} />))
-  return {
-    rootElement,
-    async cleanup() {
-      await act(async () => root.unmount())
-      dom.window.close()
-    },
-  }
+const messages = [{ id: 'reply', role: 'assistant', content: 'Working on the request.', meta: { streaming: true } }]
+
+function ConversationWithPlan({ todos }) {
+  const [open, setOpen] = useState(false)
+  return <>
+    <ChatSessionHeaderBar todos={todos} planVisible={open} onOpenPlan={() => setOpen(true)} onClosePlan={() => setOpen(false)} t={t} />
+    <ChatPrimaryView messages={messages} todos={todos} isGenerating viewTab="chat" t={t} />
+    {open && <PlanCard todos={todos} onClose={() => setOpen(false)} t={t} />}
+  </>
 }
 
-test('the conversation task list shows progress and the current item in the transcript', async () => {
-  const view = await renderTodos({
-    active: true,
-    todos: [
-      { content: 'Read the spec', status: 'completed' },
-      { content: 'Build the page', activeForm: 'Building the page', status: 'in_progress' },
-      { content: 'Check output', status: 'pending' },
-    ],
-  })
-  try {
-    const section = view.rootElement.querySelector('[data-testid="conversation-todos"]')
-    assert.ok(section)
-    assert.equal(section.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '1')
-    assert.equal(section.querySelector('[role="progressbar"]').getAttribute('aria-valuemax'), '3')
-    const items = [...view.rootElement.querySelectorAll('[data-testid="conversation-todo-items"] li')]
-    assert.deepEqual(items.map((item) => item.dataset.status), ['completed', 'in_progress', 'pending'])
-    assert.match(items[1].textContent, /Building the page/)
-    assert.equal(items[1].getAttribute('aria-current'), 'step')
-  } finally {
-    await view.cleanup()
-  }
-})
-
-test('the inline list retires after a finished turn but stays visible while the turn runs', async () => {
+test('live todos update the header and its plan, without a second checklist below the reply', async (testContext) => {
+  const dom = setupDom()
+  const mount = document.getElementById('root')
+  const root = createRoot(mount)
+  testContext.after(async () => { await act(async () => root.unmount()); dom.window.close() })
   const todos = [
-    { content: 'Read the spec', status: 'completed' },
-    { content: 'Ship it', status: 'completed' },
+    { id: 'read', content: 'Read the spec', status: 'completed' },
+    { id: 'build', content: 'Build the page', activeForm: 'Building the page', status: 'in_progress' },
   ]
-  const idle = await renderTodos({ active: false, todos })
-  try {
-    assert.equal(idle.rootElement.querySelector('[data-testid="conversation-todos"]'), null)
-  } finally {
-    await idle.cleanup()
-  }
-  const running = await renderTodos({ active: true, todos })
-  try {
-    assert.ok(running.rootElement.querySelector('[data-testid="conversation-todos"]'))
-  } finally {
-    await running.cleanup()
-  }
+  await act(async () => root.render(<ConversationWithPlan todos={todos} />))
+  const transcript = mount.querySelector('.chat-messages-shell')
+  assert.match(transcript.textContent, /Working on the request/)
+  assert.doesNotMatch(transcript.textContent, /Read the spec|Building the page/)
+  assert.equal(transcript.querySelector('[data-testid="conversation-todos"]'), null)
+
+  const toggle = mount.querySelector('[data-testid="header-plan-toggle"]')
+  const progress = () => mount.querySelector('[data-testid="header-plan-progress"]').textContent
+  assert.equal(progress(), '1/2')
+  await act(async () => toggle.click())
+  const plan = mount.querySelector('[data-testid="plan-card"]')
+  assert.match(plan.textContent, /Read the spec/)
+  assert.match(plan.textContent, /Building the page/)
+
+  await act(async () => root.render(<ConversationWithPlan todos={todos.map(todo => ({ ...todo, status: 'completed' }))} />))
+  assert.equal(progress(), '2/2')
+  assert.equal(plan.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '2')
+  assert.deepEqual([...plan.querySelectorAll('[data-testid="workbench-plan-task"]')].map(row => row.dataset.status), ['completed', 'completed'])
+  assert.equal(transcript.querySelector('[data-testid="conversation-todos"]'), null)
 })
 
-test('legacy slash goals render in the same inline list', async () => {
-  const view = await renderTodos({ active: true, todos: [{ text: 'Old goal', done: false }] })
-  try {
-    const item = view.rootElement.querySelector('[data-testid="conversation-todo-items"] li')
-    assert.equal(item.dataset.status, 'pending')
-    assert.match(item.textContent, /Old goal/)
-  } finally {
-    await view.cleanup()
+test('switching tabs reuses the transcript DOM but switching owners starts a new transcript', async (testContext) => {
+  const dom = setupDom()
+  const mount = document.getElementById('root')
+  const root = createRoot(mount)
+  testContext.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  const render = async (viewTab, recoveryOwnerScope) => {
+    await act(async () => root.render(<ChatPrimaryView messages={messages} viewTab={viewTab} recoveryOwnerScope={recoveryOwnerScope} t={t} />))
   }
+  const ownerA = '["local","owner-a"]'
+  await render('chat', ownerA)
+  const original = mount.querySelector('.chat-messages-shell')
+  assert.ok(original)
+  await render('stats', ownerA)
+  assert.ok(mount.querySelector('[data-testid="session-stats-view"]'))
+  assert.equal(original.style.display, 'none')
+  await render('chat', ownerA)
+  assert.equal(mount.querySelector('.chat-messages-shell'), original)
+  assert.notEqual(original.style.display, 'none')
+  await render('chat', '["local","owner-b"]')
+  assert.notEqual(mount.querySelector('.chat-messages-shell'), original)
+  assert.equal(original.isConnected, false)
 })

@@ -19,6 +19,8 @@ function sameFiles(left = [], right = []) {
   return left.every((file, index) => {
     const other = right[index]
     return other && file.path === other.path
+      && file.displayPath === other.displayPath
+      && file.operation === other.operation
       && file.additions === other.additions
       && file.deletions === other.deletions
   })
