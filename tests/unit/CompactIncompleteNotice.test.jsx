@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import MessageRow from '../../src/pages/ChatSplit/chatMessages/MessageRow.jsx'
+import { translateKey } from '../../src/i18n/translations.js'
+
+function addChatStyles(dom) {
+  const style = dom.window.document.createElement('style')
+  style.textContent = readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8')
+    .replace(/^@import .*;$/gm, '')
+  dom.window.document.head.append(style)
+}
 const summary = '任务尚未完全通过验证。已完成的本地修改会保留；请检查后继续。'
 test('completion failure shows one red summary, keeps each file once, and retains structured diagnostics', async context => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  addChatStyles(dom)
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement, IS_REACT_ACT_ENVIRONMENT: true })
   const root = createRoot(document.getElementById('root')), opened = []
   context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
@@ -19,7 +29,11 @@ test('completion failure shows one red summary, keeps each file once, and retain
   await act(async () => root.render(<MessageRow msg={msg} rowKey={msg.id} generatingMessageId="" lang="zh" t={t} onOpenArtifact={file => opened.push(file)} />))
   const notice = document.querySelector('[data-testid=incomplete-task-notice]')
   assert.ok(notice?.classList.contains('text-danger'))
+  assert.equal(dom.window.getComputedStyle(notice).color, 'var(--color-danger)')
   assert.equal(notice.textContent, summary)
+  const details = document.querySelector('[data-testid=incomplete-task-details]')
+  assert.ok(details && !details.open)
+  assert.ok(details.textContent.includes('chatMessages.incompleteMissingLabel'))
   assert.equal(document.body.textContent.includes('POST_MUTATION_VERIFICATION_MISSING'), false)
   assert.equal(document.querySelector('[data-testid=incomplete-task-missing]') !== null, false)
   assert.equal(document.querySelectorAll('[data-testid=artifact-open-card]').length, 2)
@@ -27,4 +41,52 @@ test('completion failure shows one red summary, keeps each file once, and retain
   await act(async () => document.querySelector('[data-testid=artifact-open-card]').click())
   assert.equal(opened.length, 1)
   assert.equal(JSON.stringify(msg), original)
+})
+
+test('structured and legacy generic incomplete statuses are red without recoloring authored output', async (context) => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  addChatStyles(dom)
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(document.getElementById('root'))
+  context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  const t = (key, values = {}) => translateKey(key, 'zh').replace(/\{(\w+)\}/gu, (token, name) => values[name] ?? token)
+  const render = (content, meta) => act(async () => root.render(<MessageRow
+    msg={{ id: 'm', role: 'assistant', content, meta }} rowKey="m" lang="zh" t={t}
+  />))
+  const notices = () => [...document.querySelectorAll('[data-testid="incomplete-task-notice"][role="alert"]')]
+  const color = (element) => dom.window.getComputedStyle(element).color
+  const failure = { failed: true, serverFailure: { code: 'TURN_INCOMPLETE' }, serverPartialText: '' }
+
+  for (const code of ['MODEL_RATE_LIMITED', 'MODEL_UPSTREAM_ERROR', 'MODEL_BUDGET_EXCEEDED']) {
+    await render('provider failure', { failed: true, serverPartialText: '保留这段流式正文', serverFailure: { code } })
+    assert.equal(document.querySelector('.chat-assistant-answer .chat-markdown')?.textContent, '保留这段流式正文', code)
+  }
+  await render('interrupted', { ...failure, serverPartialText: '已完成第一步', serverFailure: {
+    code: 'TURN_INCOMPLETE', incompleteReason: 'iteration_limit_reached',
+    taskVerification: { checks: [{ kind: 'test', status: 'failed', commandScope: 'npm test', diagnostic: 'Bad assertion' }] },
+  } })
+  assert.match(document.querySelector('details[data-testid=incomplete-task-details]').textContent, /npm test.*Bad assertion/u)
+  assert.match(document.querySelector('[data-testid=incomplete-task-reason]').textContent, /迭代|轮|步/u)
+
+  await render('old persisted failure', failure)
+  assert.deepEqual(notices().map((notice) => notice.textContent), [translateKey('errors.turnIncomplete', 'zh')])
+  assert.equal(color(notices()[0]), 'var(--color-danger)')
+
+  await render(summary, { ...failure, serverPartialText: '已经生成部分文件。' })
+  assert.deepEqual(notices().map((notice) => notice.textContent), [summary])
+  const prose = document.querySelector('.chat-assistant-answer .chat-markdown')
+  assert.equal(prose.textContent, '已经生成部分文件。')
+  assert.notEqual(color(prose), color(notices()[0]))
+
+  for (const legacy of [summary, translateKey('chatMessages.replyPartiallyCompleted', 'en')]) {
+    await render(legacy)
+    assert.deepEqual(notices().map((notice) => notice.textContent), [legacy])
+    assert.equal(color(notices()[0]), 'var(--color-danger)')
+    assert.equal(document.querySelector('.chat-assistant-answer .chat-markdown'), null)
+  }
+
+  const normalText = `示例提示：${summary}`
+  await render(normalText)
+  assert.equal(notices().length, 0)
+  assert.equal(document.querySelector('.chat-assistant-answer .chat-markdown').textContent, normalText)
 })

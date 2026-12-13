@@ -596,6 +596,39 @@ test('createToolLoopGuard detects cross-parameter probes that return the same ob
   assert.doesNotMatch(JSON.stringify(guard.snapshot()), /portrait\.jpg/u)
 })
 
+test('different symbol names in the same directory are different observation targets', () => {
+  const guard = createToolLoopGuard({ maxSameTargetObservations: 3 })
+  for (const name of ['readBody', 'buildRequest', 'sendRequest', 'prepareHeaders']) {
+    const result = guard.afterCall({ name: 'find_symbol', args: { name, path: 'src' } }, {
+      ok: true, name, kind: 'all', searched_path: 'src', total: 0, truncated: false, symbols: [],
+    })
+    assert.equal(result.ok, true, name)
+  }
+  assert.doesNotMatch(JSON.stringify(guard.snapshot()), /readBody|prepareHeaders/u)
+})
+
+test('distinct case-sensitive searches are not repeats but changing only max_results is', () => {
+  const options = { maxRepeatedObservations: 2 }
+  const guard = createToolLoopGuard(options)
+  const observe = (active, pattern, max_results) => active.afterCall({
+    name: 'grep_code', args: { path: 'src', pattern, case_sensitive: true, max_results },
+  }, { ok: true, searched_path: 'src', total: 0, truncated: false, matches: [] })
+  for (const pattern of ['header', 'Header', 'HEADER']) assert.equal(observe(guard, pattern, 5).ok, true)
+  const repeated = createToolLoopGuard(options)
+  for (const max of [5, 10]) assert.equal(observe(repeated, 'HEADER', max).ok, true)
+  const restored = createToolLoopGuard({ ...options, initialState: repeated.snapshot() })
+  assert.equal(observe(restored, 'HEADER', 15).result.code, 'repeated_tool_observation')
+})
+
+test('a different path in an observation result entry is real new evidence', () => {
+  const guard = createToolLoopGuard({ maxRepeatedObservations: 2 })
+  const call = { name: 'archive_list', args: { path: 'bundle.zip' } }
+  for (const file of ['first', 'second', 'third']) {
+    const observation = guard.afterCall(call, { ok: true, path: 'bundle.zip', entries: [{ path: `src/${file}.mjs`, size: 10 }] })
+    assert.equal(observation.ok, true, file)
+  }
+})
+
 test('createToolLoopGuard restores durable repeat and failure state without persisting raw arguments', () => {
   const call = {
     name: 'bash_exec',

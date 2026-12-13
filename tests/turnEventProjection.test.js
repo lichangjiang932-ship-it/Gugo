@@ -48,6 +48,24 @@ test('server failure normalization cannot leak arbitrary text through the code f
   assert.equal(normalizeTurnFailure({ code: ' model_timeout ' }).code, 'MODEL_TIMEOUT')
 })
 
+test('approval-required failures project a human approval action, never an automatic retry', () => {
+  const legacyFailure = { code: 'approval_required', retryable: true, manualRetryable: true, nextAction: 'retry_turn' }
+  const normalized = normalizeTurnFailure(legacyFailure)
+  assert.equal(normalized.nextAction, 'obtain_tool_approval')
+  assert.equal(normalized.retryable, false)
+  assert.equal(normalized.manualRetryable, true)
+  assert.deepEqual(normalized.missingRequirements, ['tool_approval'])
+  const legacy = { type: 'turn.failed', payload: { ...legacyFailure, error: { ...legacyFailure } } }
+  const replay = projectTurnEventForClient(legacy)
+  assert.equal(replay.payload.nextAction, 'obtain_tool_approval')
+  assert.equal(replay.payload.error.nextAction, 'obtain_tool_approval')
+  assert.equal(replay.payload.error.retryable, false)
+  assert.equal(Object.hasOwn(replay.payload, 'retryable'), false, 'do not emit schema-invalid top-level retryability')
+  assert.equal(legacy.payload.nextAction, 'retry_turn', 'replay must not rewrite a stored payload in place')
+  const unknown = { type: 'turn.blocked', payload: { code: 'SIDE_EFFECT_OUTCOME_UNKNOWN', nextAction: 'verify_tool_outcome' } }
+  assert.equal(projectTurnEventForClient(unknown).payload.nextAction, 'verify_tool_outcome')
+})
+
 test('terminal failure projection strips server copy and preserves safe evidence fields', () => {
   const cases = [
     ['turn.failed', 'TURN_FAILED', { partialText: 'model-authored partial answer' }],

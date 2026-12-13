@@ -420,6 +420,20 @@ test('writeFileTool and editFileTool enforce optional expected_sha256 optimistic
       (err) => err?.code === 'FS_CHECKSUM_INVALID' && err?.statusCode === 400,
     )
 
+    // Explicit invalid locks must not become an unlocked write via coercion.
+    const invalidLocks = [
+      { expected_sha256: '  ' }, { expected_sha256: '' }, { expected_sha256: false }, { expected_sha256: 0 },
+      { expected_sha256: null }, { expected_sha256: [editOk.sha256] }, { expectedSha256: null },
+      { expected_sha256: null, expectedSha256: editOk.sha256 },
+    ]
+    const isInvalidLock = error => error?.code === 'FS_CHECKSUM_INVALID' && error?.statusCode === 400
+      && error?.hint?.includes('read_file')
+    for (const lock of invalidLocks) {
+      await assert.rejects(() => editFileTool({ path: filePath, old_string: 'world', new_string: 'invalid edit', ...lock }), isInvalidLock)
+      await assert.rejects(() => writeFileTool({ path: filePath, content: 'invalid write', ...lock }), isInvalidLock)
+      assert.equal((await readFileTool({ path: filePath })).sha256, editOk.sha256)
+    }
+
     // Fresh expected_sha256 succeeds on write_file.
     const writeOk = await writeFileTool({
       path: filePath,
@@ -427,6 +441,10 @@ test('writeFileTool and editFileTool enforce optional expected_sha256 optimistic
       expected_sha256: editOk.sha256,
     })
     assert.equal(writeOk.ok, true)
+    const camelAliasEdit = await editFileTool({ path: filePath, old_string: 'updated', new_string: 'final',
+      expectedSha256: writeOk.sha256.toUpperCase() })
+    assert.equal(camelAliasEdit.ok, true)
+    assert.equal(fs.readFileSync(path.join(tmpDir, filePath), 'utf8'), '# v2\nfinal\n')
   } finally {
     if (prevFs === undefined) delete process.env.WORKSPACE_FS_ENABLED
     else process.env.WORKSPACE_FS_ENABLED = prevFs

@@ -20,12 +20,13 @@ function setupDom() {
   return dom
 }
 
-test('composer primary action sends steering text while keeping stop independently available', async () => {
+test('composer primary action sends steering text while keeping pause-only interruption available', async () => {
   const dom = setupDom()
   const rootElement = document.getElementById('root')
   const root = createRoot(rootElement)
   let sends = 0
   let stops = 0
+  let pauses = 0
   const t = (key) => ({
     'chatComposer.attachment': 'Attach',
     'chatComposer.emptySend': 'Type a message to send',
@@ -40,6 +41,7 @@ test('composer primary action sends steering text while keeping stop independent
     hasAttachments = false,
     isGenerating = false,
     modelReadiness = { kind: 'ready', canSend: true },
+    onPause,
     sendBlockedReason = '',
     sendDisabled = false,
   } = {}) => (
@@ -53,6 +55,7 @@ test('composer primary action sends steering text while keeping stop independent
       modelReadiness={modelReadiness}
       modelPickerOpen={false}
       onAbort={() => { stops += 1 }}
+      onPause={onPause}
       onApprovalModeChange={() => {}}
       onCloseModelPicker={() => {}}
       onFileChange={() => {}}
@@ -123,25 +126,26 @@ test('composer primary action sends steering text while keeping stop independent
       isGenerating: true,
     })))
     const steerButton = rootElement.querySelector('[data-testid="composer-primary-action"]')
-    const independentStopButton = rootElement.querySelector('[data-testid="composer-stop-action"]')
+    const independentPauseButton = rootElement.querySelector('[data-testid="composer-pause-action"]')
     assert.equal(steerButton, sendButton)
     assert.equal(steerButton.disabled, false)
     assert.equal(steerButton.getAttribute('aria-label'), 'Send')
     assert.equal(steerButton.getAttribute('title'), 'Send')
     assert.ok(steerButton.querySelector('.lucide-arrow-up'))
-    assert.ok(independentStopButton)
-    assert.equal(independentStopButton.getAttribute('aria-label'), 'Stop')
-    assert.equal(independentStopButton.getAttribute('title'), 'Stop')
-    assert.ok(independentStopButton.querySelector('.lucide-square'))
+    assert.equal(rootElement.querySelector('[data-testid="composer-stop-action"]'), null)
+    assert.ok(independentPauseButton)
+    assert.equal(independentPauseButton.getAttribute('aria-label'), 'Pause')
+    assert.equal(independentPauseButton.getAttribute('title'), 'Pause')
+    assert.ok(independentPauseButton.querySelector('.lucide-pause'))
     await act(async () => steerButton.click())
     assert.equal(sends, 2)
     assert.equal(stops, 1)
-    await act(async () => independentStopButton.click())
+    await act(async () => independentPauseButton.click())
     assert.equal(sends, 2)
     assert.equal(stops, 2)
 
     // An attachment-only draft while the task runs cannot be sent as steering.
-    // The primary explains why, and Stop stays independently reachable.
+    // The primary explains why, and Pause stays independently reachable.
     await act(async () => root.render(renderActions({
       hasAttachments: true,
       isGenerating: true,
@@ -152,9 +156,10 @@ test('composer primary action sends steering text while keeping stop independent
     assert.equal(sendButton.getAttribute('aria-label'), 'Send text guidance while the task runs')
     assert.equal(sendButton.getAttribute('title'), 'Send text guidance while the task runs')
     assert.ok(rootElement.querySelector('.lucide-arrow-up'))
-    const attachmentStopButton = rootElement.querySelector('[data-testid="composer-stop-action"]')
-    assert.ok(attachmentStopButton)
-    await act(async () => attachmentStopButton.click())
+    assert.equal(rootElement.querySelector('[data-testid="composer-stop-action"]'), null)
+    const attachmentPauseButton = rootElement.querySelector('[data-testid="composer-pause-action"]')
+    assert.ok(attachmentPauseButton)
+    await act(async () => attachmentPauseButton.click())
     assert.equal(sends, 2)
     assert.equal(stops, 3)
 
@@ -172,6 +177,29 @@ test('composer primary action sends steering text while keeping stop independent
     assert.equal(sendButton.getAttribute('title'), 'Configure a model first')
     await act(async () => sendButton.click())
     assert.equal(sends, 3)
+
+    const onPause = () => { pauses += 1 }
+    await act(async () => root.render(renderActions({ isGenerating: true, onPause })))
+    const pausesOnScreen = rootElement.querySelectorAll('button[aria-label="Pause"]')
+    assert.equal(pausesOnScreen.length, 1)
+    assert.ok(rootElement.querySelector('[data-testid="context-ring"]'))
+    assert.equal(rootElement.querySelector('button[aria-label="Stop"]'), null)
+    assert.equal(rootElement.querySelector('[data-testid="composer-stop-action"]'), null)
+    await act(async () => pausesOnScreen[0].click())
+    assert.equal(pauses, 1)
+    assert.equal(stops, 3)
+    await act(async () => root.render(renderActions({ isGenerating: true, hasDraftText: true, onPause })))
+    const draftPause = rootElement.querySelector('[data-testid="composer-pause-action"]')
+    assert.ok(draftPause)
+    assert.equal(rootElement.querySelector('[data-testid="composer-stop-action"]'), null)
+    assert.ok(rootElement.querySelector('[data-testid="context-ring"]'))
+    assert.ok(sendButton.querySelector('.lucide-arrow-up'))
+    await act(async () => sendButton.click())
+    assert.equal(sends, 4)
+    assert.equal(pauses, 1)
+    await act(async () => draftPause.click())
+    assert.equal(pauses, 2)
+    assert.equal(stops, 3)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

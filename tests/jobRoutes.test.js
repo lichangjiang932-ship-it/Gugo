@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -14,6 +15,8 @@ const {
   upsertModelProvider,
 } = await import('../server/services/modelProviderStore.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
+const { grantLocalPath } = await import('../server/services/localFileAccessService.js')
+const { setWorkspaceTrust } = await import('../server/services/workspaceTrustService.js')
 
 const AGENT_MODEL_ENV = Object.freeze({
   MODEL_BASE_URL: 'https://models.example.test/v1',
@@ -71,6 +74,39 @@ test('job routes create, fetch, and cancel jobs', async () => {
     assert.equal(cancelResponse.status, 200)
     const cancelled = await cancelResponse.json()
     assert.equal(cancelled.job.status, 'cancel_requested')
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+})
+
+test('generated and structured job routes accept only the caller’s authorized workspace', async () => {
+  const owner = issueTestSession()
+  const other = issueTestSession()
+  const workspacePath = fs.realpathSync(fs.mkdtempSync(path.join(process.env.APP_DATA_DIR, 'workspace-')))
+  grantLocalPath({ userId: owner.userId, rootPath: workspacePath })
+  setWorkspaceTrust({ userId: owner.userId, rootPath: workspacePath, trusted: true, confirmation: 'TRUST_WORKSPACE_CONFIG' })
+  const server = createAppServer({ getEnv: () => AGENT_MODEL_ENV })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}/api/jobs`
+  const post = (url, token, body) => fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ ...body, workspacePath }),
+  })
+  try {
+    for (const [url, body] of [
+      [base, { prompt: 'Background work' }],
+      [`${base}/new/plan`, { title: 'Structured work', steps: [{ kind: 'execute', title: 'Complete work' }] }],
+    ]) {
+      const denied = await post(url, other.token, body)
+      assert.equal(denied.status, 403)
+      assert.equal((await denied.json()).error.code, 'TURN_WORKSPACE_NOT_AUTHORIZED')
+      const accepted = await post(url, owner.token, body)
+      assert.equal(accepted.status, 201)
+      const { job } = await accepted.json()
+      assert.equal(job.projectDirectory, workspacePath)
+      assert.equal(job.defaultOutputDirectory, workspacePath)
+      assert.equal(Object.hasOwn(job, 'workspaceBinding'), false)
+    }
   } finally {
     await new Promise((resolve) => server.close(resolve))
   }

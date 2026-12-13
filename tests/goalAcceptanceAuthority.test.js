@@ -80,12 +80,120 @@ function checkEvidence(acceptance, { name = 'bash_exec', result = {}, args = {},
     ] })
 }
 
+test('patch contracts verify only final written bytes and preserve typed command receipts', () => {
+  const sha256 = 'a'.repeat(64)
+  const spec = { kind: 'file', path: 'new.js', sha256, contractReceipt: true }
+  const changes = [{ op: 'update', path: 'old.js', movedTo: 'new.js', sha256 }]
+  const verify = (result, path = spec.path) => checkEvidence([{ ...spec, path }], { name: 'apply_patch', result: { ok: true, changes, ...result } }).verified
+  const writtenFileDigests = [{ path: '/project/new.js', displayPath: 'new.js', sha256 }]
+  assert.equal(verify({ writtenFileDigests }), true)
+  assert.equal(verify({ writtenFileDigests }, '/project/new.js'), true)
+  assert.equal(verify({}), true)
+  assert.equal(verify({ writtenFileDigests: [] }), false)
+  assert.equal(verify({ writtenFileDigests }, 'old.js'), false)
+  assert.equal(verify({ writtenFileDigests, dry_run: true }), false)
+  const laterRemoval = [
+    authorityTool('tool.completed', 'write', 'apply_patch', {}, { ok: true, writtenFileDigests }),
+    authorityTool('tool.completed', 'delete', 'apply_patch', {}, { ok: true, writtenFileDigests: [],
+      changedAbsolutePaths: ['/project/new.js'], changedPaths: ['new.js'], changes: [{ op: 'delete', path: 'new.js' }] }),
+  ]
+  assert.equal(commandVerdict(laterRemoval, 'write', [spec]).verified, false)
+  const command = { kind: 'command', command: 'npm test', cwd: '/project', contractReceipt: true }
+  assert.equal(normalizeStepAcceptance([command]).checks[0].contractReceipt, true)
+})
+
 test('command evidence needs the expected command, directory, and a final successful exit', () => {
   const acceptance = [{ kind: 'command', command: 'npm test', cwd: '/project' }]
   assert.equal(checkEvidence(acceptance, { args: { command: 'echo ok', cwd: '/project' }, result: { exitCode: 0 } }).verified, false)
   assert.equal(checkEvidence(acceptance, { args: { command: 'npm test' }, result: { exitCode: 0 } }).verified, false)
   assert.equal(checkEvidence(acceptance, { args: { command: 'npm test', cwd: '/project' }, result: { ok: true, pid: 123 } }).verified, false)
   assert.equal(checkEvidence(acceptance, { args: { command: 'npm test', cwd: '/project' }, result: { exitCode: 0 } }).verified, true)
+})
+
+const testCommandAcceptance = [{ kind: 'command', command: 'npm test', cwd: '/project' }]
+const authorityTool = (type, toolCallId, name, args, result) => ({
+  type, turnId: 'command-order-turn', sessionId: 'authority-session', payload: { toolCallId, name, args, result },
+})
+const testAttempt = (id, exitCode, cwd = '/project') => [
+  authorityTool('tool.started', id, 'bash_exec', { command: 'npm test', cwd }),
+  authorityTool('tool.completed', id, 'bash_exec', {}, { exitCode, executionCwd: cwd }),
+]
+const editReceipt = (id, file, result = {}) => authorityTool('tool.completed', id, 'edit_file', { path: file },
+  { ok: true, changed: true, changedPaths: [file], ...result })
+const commandVerdict = (events, toolCallId, acceptance = testCommandAcceptance) => verifyStepEvidence({
+  sessionId: 'authority-session', acceptance, evidence: { turnId: 'command-order-turn', toolCallId }, events,
+})
+
+test('exact command acceptance does not reuse an older pass after a matching failure or unresolved newer start', () => {
+  const oldPass = testAttempt('before', 0)
+  const scopeOther = testAttempt('elsewhere', 1, '/project-other')
+  assert.equal(commandVerdict([...oldPass, ...scopeOther], 'before').verified, true)
+  assert.equal(commandVerdict([...oldPass, ...testAttempt('failed', 1)], 'before').verified, false)
+  const failed = testAttempt('failed', 1)
+  const retry = testAttempt('retry', 0)
+  assert.equal(commandVerdict([...oldPass, ...failed, ...retry], 'retry').verified, true)
+  assert.equal(commandVerdict([...oldPass, ...failed, ...retry], 'before').code, 'GOAL_EVIDENCE_TOOL_CALL_IRRELEVANT')
+  const onlyStarted = authorityTool('tool.started', 'working', 'bash_exec', { command: 'npm test', cwd: '/project' })
+  assert.equal(commandVerdict([...oldPass, onlyStarted], 'before').verified, false)
+  assert.equal(commandVerdict([...oldPass, { ...onlyStarted, type: 'tool.call' }], 'before').verified, true)
+  assert.equal(commandVerdict([...oldPass, onlyStarted,
+    authorityTool('tool.completed', 'working', 'bash_exec', {}, { exitCode: 0, executionCwd: '' })], 'before').verified, false)
+  assert.equal(commandVerdict([...oldPass, onlyStarted,
+    authorityTool('tool.completed', 'working', 'bash_exec', {}, { exitCode: 0, timedOut: true, executionCwd: '/project' })], 'before').verified, false)
+  const [startOld, endOld] = oldPass
+  assert.equal(commandVerdict([startOld, failed[0], failed[1], endOld], 'before').verified, false,
+    'late completion of the earlier attempt must not outrank a newer attempt')
+})
+
+test('exact command acceptance needs a fresh result after observed edits in its working directory', () => {
+  const oldPass = testAttempt('before', 0)
+  const updated = editReceipt('write', '/project/src/main.mjs')
+  assert.equal(commandVerdict([...oldPass, updated], 'before').verified, false)
+  assert.equal(commandVerdict([oldPass[0], updated, oldPass[1]], 'before').verified, false)
+  assert.equal(commandVerdict([...oldPass, updated, ...testAttempt('after', 0)], 'after').verified, true)
+  assert.equal(commandVerdict([...oldPass, editReceipt('elsewhere', '/project-other/src/main.mjs')], 'before').verified, true)
+  assert.equal(commandVerdict([...oldPass, editReceipt('noop', '/project/src/main.mjs', { changed: false, changedPaths: [] })], 'before').verified, true)
+  const legacyOutput = authorityTool('tool.completed', 'legacy', 'write_file', {},
+    { ok: true, path: '/project/report.md', sha256: 'a'.repeat(64) })
+  assert.equal(commandVerdict([...oldPass, legacyOutput], 'before').verified, true)
+  assert.equal(commandVerdict([...oldPass, authorityTool('tool.completed', 'shell-edit', 'bash_exec', {},
+    { exitCode: 0, executionCwd: '/project', changedPaths: ['/project/src/main.mjs'] })], 'before').verified, false)
+})
+
+test('a command that was skipped without starting does not replace the last executed check', () => {
+  const oldPass = testAttempt('before', 0)
+  const args = { command: 'npm test', cwd: '/project' }
+  const proposed = authorityTool('tool.call', 'skipped', 'bash_exec', args)
+  const skipped = authorityTool('tool.completed', 'skipped', 'bash_exec', args,
+    { ok: false, code: 'tool_execution_skipped', executed: false })
+  assert.equal(commandVerdict([...oldPass, proposed, skipped], 'before').verified, true)
+  const started = { ...proposed, type: 'tool.started' }
+  assert.equal(commandVerdict([...oldPass, started, skipped], 'before').verified, false)
+})
+
+test('native edit deltas, absolute targets and filesystem roots bind command freshness', () => {
+  const oldPass = testAttempt('before', 0)
+  const legacyEdit = authorityTool('tool.completed', 'delta', 'edit_file', {}, {
+    ok: true, path: 'src/main.mjs', replacedCount: 1, deltaBytes: 0,
+    changes: [{ path: 'src/main.mjs', additions: 1, deletions: 1 }],
+  })
+  assert.equal(commandVerdict([...oldPass, legacyEdit], 'before').verified, false)
+  const resolvedSibling = editReceipt('sibling', 'packages/other/src/main.mjs',
+    { changedAbsolutePaths: ['/project-other/src/main.mjs'] })
+  assert.equal(commandVerdict([...oldPass, resolvedSibling], 'before').verified, true)
+  const resolvedHere = editReceipt('current', 'src/main.mjs', { changedAbsolutePaths: ['/project/src/main.mjs'] })
+  assert.equal(commandVerdict([...oldPass, resolvedHere], 'before').verified, false)
+  const shellSibling = authorityTool('tool.completed', 'shell-sibling', 'bash_exec', {}, {
+    exitCode: 0, executionCwd: '/project-other', changedPaths: ['src/main.mjs'],
+    verifiedOutputs: [{ path: 'src/main.mjs', absolutePath: '/project-other/src/main.mjs' }],
+  })
+  assert.equal(commandVerdict([...oldPass, shellSibling], 'before').verified, true)
+  for (const [cwd, target] of [['/', '/src/main.mjs'], ['C:/', 'c:\\src\\main.mjs'], ['//SERVER/share/', '\\\\server\\share\\src\\main.mjs']]) {
+    const rootAccept = [{ kind: 'command', command: 'npm test', cwd }]
+    const rootPass = testAttempt('root', 0, cwd)
+    assert.equal(commandVerdict(rootPass, 'root', rootAccept).verified, true)
+    assert.equal(commandVerdict([...rootPass, editReceipt('root-change', target)], 'root', rootAccept).verified, false)
+  }
 })
 
 test('file evidence binds path and digest to the same actual output', () => {

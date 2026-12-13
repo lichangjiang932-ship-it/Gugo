@@ -58,52 +58,24 @@ test('verified file receipts remain visible when the model fails after completed
   })
 })
 
-test('inline model request continuation resolves pending recovery and resumes in place', async () => {
+test('the chat card targets verification of the exact interrupted request without a one-click replay', async () => {
   const dom = setupDom()
   const container = document.getElementById('root')
   const root = createRoot(container)
-  const resolvedCalls = []
-  const resumedCalls = []
   try {
     await act(async () => root.render(
-      <I18nProvider>
-        <SideEffectRecoveryCard
-          modelRequest
-          msg={message}
-          sessionId="sess-1"
-          loadModelRequestRecovery={async () => ({
-            modelRequestId: 'mr_interrupted',
-            status: 'pending_verification',
-            checkpointSequence: 12,
-          })}
-          resolveModelRequestRecovery={async (input) => {
-            resolvedCalls.push(input)
-            return { recovery: { ...input.recovery, status: 'resolved_pending_resume', resolution: 'not_sent' } }
-          }}
-          onModelRequestResumed={(payload) => {
-            resumedCalls.push(payload)
-            return true
-          }}
-          t={t}
-        />
-      </I18nProvider>,
+      <SideEffectRecoveryCard modelRequest msg={message} sessionId="sess-1" t={t} />,
     ))
-    const button = container.querySelector('[data-testid="inline-model-request-continue"]')
-    assert.ok(button)
-    assert.match(button.textContent, /继续完成/)
-    assert.match(container.querySelector('a').getAttribute('href'), /modelRequestId=mr_interrupted/)
-    await act(async () => { button.click() })
-    assert.equal(resolvedCalls.length, 1)
-    assert.equal(resolvedCalls[0].resolution, 'not_sent')
-    assert.equal(resolvedCalls[0].verificationConfirmed, true)
-    assert.equal(resolvedCalls[0].confirmModelRequestId, 'mr_interrupted')
-    assert.deepEqual(resumedCalls, [{
-      sessionId: 'sess-1',
-      turnId: 'interrupted-model',
-      code: 'MODEL_REQUEST_OUTCOME_UNKNOWN',
-      manualRetryable: true,
-      retryRecovery: true,
-    }])
+    const card = container.querySelector('[data-testid="model-request-recovery-blocked"]')
+    assert.ok(card)
+    const link = card.querySelector('a')
+    assert.match(link.textContent, /核对/)
+    const target = new URLSearchParams(link.getAttribute('href').split('?')[1])
+    assert.equal(target.get('tab'), 'recovery')
+    assert.equal(target.get('sessionId'), 'sess-1')
+    assert.equal(target.get('turnId'), 'interrupted-model')
+    assert.equal(target.get('modelRequestId'), 'mr_interrupted')
+    assert.equal(card.querySelector('button'), null)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

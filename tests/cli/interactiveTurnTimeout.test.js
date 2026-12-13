@@ -325,7 +325,7 @@ test('chat keeps failed, blocked, interrupted, and unknown terminals after timeo
 test('approval, directory authorization, and side-effect recovery share the chat deadline', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const requests = [
-    ['onApproval', { payload: { toolName: 'write_file' } }, { decision: 'deny' }],
+    ['onApproval', { payload: { toolName: 'write_file' } }, { decision: 'unanswered' }],
     ['onDirectoryRequest', { request: {}, workspace: process.cwd(), canonicalizeDirectory: (value) => value }, { approved: false }],
     ['onSideEffectRecovery', { record: { toolName: 'write_file', toolCallId: 'unknown-call' } }, { resolution: 'defer' }],
   ]

@@ -9,11 +9,12 @@ import {
   RECEIPT_SCHEMA_VERSION,
   REQUIRED_GATE_NAMES,
   computeManifestAggregateSha256,
-  findLatestV2ReceiptDirs,
+  inspectEvidenceInventory,
   validateVerificationReceipt,
   verifyReceiptDirectory,
 } from '../scripts/verify-frozen-release.mjs'
 import { selectAffectedTests } from '../scripts/select-affected-tests.mjs'
+import { licenseAllowed } from '../scripts/licenseExpression.mjs'
 
 function makeValidBundle() {
   const manifest = {
@@ -124,6 +125,15 @@ test('verifyReceiptDirectory validates on-disk receipt + frozen-source.json bund
   assert.deepEqual(verifyReceiptDirectory(dir), { ok: true, errors: [] })
 })
 
+test('license gates require all conjuncts while permitting a complete alternative', () => {
+  const allowed = new Set(['MIT', 'Zlib'])
+  assert.equal(licenseAllowed('(MIT AND GPL-3.0-only)', allowed), false)
+  assert.equal(licenseAllowed('(MIT OR GPL-3.0-only) AND Zlib', allowed), true)
+  assert.equal(licenseAllowed('MIT OR GPL-3.0-only AND Unknown', allowed), true)
+  assert.equal(licenseAllowed('(MIT OR GPL-3.0-only) AND Unknown', allowed), false)
+  assert.equal(licenseAllowed('MIT OR (Zlib', allowed), false)
+})
+
 test('selectAffectedTests maps changed source files to directly affected fast behavioral tests', () => {
   const root = process.cwd()
   assert.deepEqual(selectAffectedTests(['docs/DEBT.md', 'README.md'], { root }), [])
@@ -134,6 +144,10 @@ test('selectAffectedTests maps changed source files to directly affected fast be
 
   const directTest = selectAffectedTests(['tests/serverWiring.test.js'], { root })
   assert.deepEqual(directTest, ['tests/serverWiring.test.js'])
+  const nested = ['tests/cli/goalCoding.e2e.test.js', 'tests/unit/WorkbenchEntry.test.jsx']
+  assert.deepEqual(selectAffectedTests(nested, { root }), nested)
+  assert.ok(selectAffectedTests(['src/pages/ChatSplit/rightWorkbench/WorkbenchEntry.jsx'], { root }).includes(nested[1]))
+  assert.ok(selectAffectedTests(['benchmarks/shared/runGugoTask.mjs'], { root }).length > 0)
 })
 
 test('affected-test children do not inherit the committing Git repository bindings', (t) => {
@@ -184,9 +198,28 @@ test('pre-commit hook and package scripts preserve static, behavioral, and recei
 })
 
 test('every checked-in schemaVersion=2 frozen verification receipt passes machine verification', () => {
-  const v2Dirs = findLatestV2ReceiptDirs(process.cwd())
-  for (const entry of v2Dirs) {
+  const inventory = inspectEvidenceInventory(process.cwd())
+  assert.ok(inventory.v2Receipts.length >= 1, 'at least one v2 receipt must be checked in')
+  for (const entry of inventory.v2Receipts) {
     const result = verifyReceiptDirectory(entry.dir, { maxAgeDays: 90 })
     assert.deepEqual(result, { ok: true, errors: [] }, `receipt ${entry.name} failed validation: ${result.errors.join('; ')}`)
   }
+})
+
+test('inspectEvidenceInventory honestly separates v2 receipts, legacy v1 receipts, and unreceipted legacy directories', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-evidence-inv-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const base = path.join(root, 'docs', 'review-evidence')
+  fs.mkdirSync(path.join(base, 'v2-dir'), { recursive: true })
+  fs.mkdirSync(path.join(base, 'legacy-v1'), { recursive: true })
+  fs.mkdirSync(path.join(base, 'live-eval-legacy'), { recursive: true })
+  const { receipt } = makeValidBundle()
+  fs.writeFileSync(path.join(base, 'v2-dir', 'verification.json'), JSON.stringify(receipt))
+  fs.writeFileSync(path.join(base, 'legacy-v1', 'verification.json'), JSON.stringify({ kind: 'old' }))
+  fs.writeFileSync(path.join(base, 'live-eval-legacy', 'README.md'), '# legacy live eval\n')
+
+  const inv = inspectEvidenceInventory(root)
+  assert.deepEqual(inv.v2Receipts.map((e) => e.name), ['v2-dir'])
+  assert.deepEqual(inv.legacyV1Receipts.map((e) => e.name), ['legacy-v1'])
+  assert.deepEqual(inv.unreceiptedLegacyDirs.map((e) => e.name), ['live-eval-legacy'])
 })

@@ -37,7 +37,7 @@ test('attachment binding remains atomic while the concrete SQLite adapter owns s
   assert.match(contents, /attachmentBindingAuthorized\s*=\s*false/u)
 
   const transactionStart = contents.indexOf('db.transaction(() => {', contents.indexOf('commitTurnStart'))
-  const transactionEnd = contents.indexOf('})()', transactionStart)
+  const transactionEnd = contents.indexOf('}).immediate()', transactionStart)
   const bindingCall = contents.indexOf('bindAttachments(binding)', transactionStart)
   const authorizationCheck = contents.indexOf('attachmentBindingAuthorized !== true', transactionStart)
   assert.ok(transactionStart >= 0, 'commitTurnStart must open one SQLite transaction')

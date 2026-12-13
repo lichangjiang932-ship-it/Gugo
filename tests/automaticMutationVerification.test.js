@@ -13,6 +13,36 @@ const principal = trustedInternalLoopPrincipal()
 const spec = (name) => SERVER_TOOL_SPECS.find((item) => item.function?.name === name)
 const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } })
 
+test('successive missing targets each get one focused retry, while a repeated completion with no change stops', async () => {
+  for (const stall of [false, true]) {
+    const prompt = 'Edit src/a.js, src/b.js and src/c.js. Verify each edit.'
+    const paths = ['src/a.js', 'src/b.js', 'src/c.js']
+    const calls = [], sent = []
+    const f = fixture({
+      job: { id: `multi-target-${stall}`, origin: 'chat', prompt, userPrompt: prompt },
+      messages: [{ role: 'user', content: prompt }], toolSpecs: [spec('read_file'), spec('edit_file')], maxIters: 24,
+      runModel: async ({ messages }) => {
+        sent.push(messages)
+        const next = paths.find(path => !calls.some(call => call.name === 'edit_file' && call.args.path === path))
+        const known = calls.some(call => call.name === 'read_file' && call.args.path === next)
+        if (!next || (stall && next === paths[1]) || (!known && next !== paths[0])) return { content: 'Done.', toolCalls: [] }
+        return { toolCalls: [call(`edit-${sent.length}`, 'edit_file', { path: next, old_string: 'old', new_string: 'new' })] }
+      },
+      executeTool: async ({ name, args }) => {
+        calls.push({ name, args })
+        if (name === 'edit_file') return { ok: true, path: args.path, replacedCount: 1, changed: true, changedPaths: [args.path] }
+        return { ok: true, path: args.path, content: calls.some(call => call.name === 'edit_file' && call.args.path === args.path) ? 'new' : 'old' }
+      },
+    })
+    const result = await runToolsLoop(f.options)
+    assert.deepEqual(calls.filter(call => call.name === 'edit_file').map(call => call.args.path), stall ? paths.slice(0, 1) : paths)
+    assert.equal(calls.filter(call => call.name === 'read_file' && call.args.path === 'src/b.js' && call.args.limit === 80).length, 1)
+    assert.ok(sent.length < 12)
+    if (stall) assert.equal(result.reason, 'execution_evidence_missing')
+    else assert.equal(result.incomplete, undefined, result.reason)
+  }
+})
+
 function fixture({ targets = ['notes.txt'], maxIters = 8, ...overrides } = {}) {
   const executions = []
   const checkpoints = []

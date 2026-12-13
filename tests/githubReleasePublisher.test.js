@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { publishGitHubRelease } from '../scripts/release/publish-github-release.mjs'
+import { publishGitHubRelease, releaseChanges } from '../scripts/release/publish-github-release.mjs'
 import { ANNOTATED_TAG_SHA, COMMIT, REPOSITORY, TAG, UPLOADS_BASE_URL, createGitHubApi, publishOptions } from './helpers/githubReleasePublisherFixture.js'
+
+test('the release publisher prefers matching version notes and rejects an empty changelog', () => {
+  const log = '# Changelog\r\n## [Unreleased]\r\nNext\r\n## [1.2.3] - 2026-12-13\r\n### Fixed\r\nCurrent\r\n## [1.2.2]\r\nOld'
+  assert.equal(releaseChanges(log, '1.2.3'), '### Fixed\r\nCurrent')
+  assert.equal(releaseChanges(log, '1.2.4'), 'Next')
+  assert.throws(() => releaseChanges('## [1.2.3]\n\n## [1.2.2]\nOld', '1.2.3'), /no release notes/u)
+})
 
 test('GitHub REST publisher creates a draft, verifies assets, then publishes it', async (t) => {
   const api = createGitHubApi()

@@ -98,7 +98,7 @@ test('the header toolbar offers exactly the three tools and the panel resizes', 
     const menu = toolbar.querySelector('[role="menu"]')
     assert.ok(menu)
     const tools = [...menu.querySelectorAll('[data-tool]')]
-    assert.deepEqual(tools.map((node) => node.getAttribute('data-tool')), ['files', 'browser', 'terminal'])
+    assert.deepEqual(tools.map((node) => node.getAttribute('data-tool')), ['files', 'browser', 'terminal', 'diff'])
     assert.ok(tools.every((node) => node.parentElement === menu), 'tools are menu entries, not a second bar')
     assert.equal(tools[0].getAttribute('aria-current'), 'page')
     // The label carries its own key, so a tooltip can never promise a shortcut

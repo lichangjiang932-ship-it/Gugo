@@ -208,6 +208,15 @@ const OFFLINE_EVAL_SUITE_CONTRACTS = Object.freeze({
       ['REPAIR-03', 'checkpoint-recovery'],
     ],
   },
+  'tool-discovery': {
+    minimumCases: 3,
+    requiredCategories: ['retrieval-quality', 'authority-boundary', 'disclosure-boundary'],
+    coverageSignals: [
+      ['SEARCH-01', 'retrieval-quality'],
+      ['SEARCH-02', 'authority-boundary'],
+      ['SEARCH-03', 'disclosure-boundary'],
+    ],
+  },
 })
 
 test('every discovered offline eval suite has a reviewed task-level coverage contract', async () => {

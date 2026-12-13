@@ -22,6 +22,7 @@ import {
 } from '../server/services/artifactIntent.js'
 import { runToolsLoop as runToolsLoopRuntime, SERVER_TOOL_SPECS, selectJobToolSpecs } from '../server/services/jobTools.js'
 import { buildFinalOutput, shouldCompileDocx } from '../server/services/jobWorkflow.js'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../server/utils/toolSchemaMetadata.js'
 import { validateHtmlArtifactSource } from '../server/services/artifactGen.js'
 import { createUser, getDb } from '../server/db.js'
 import { upsertSession } from '../server/services/sessionStore.js'
@@ -263,6 +264,49 @@ test('explicit image production unlocks only generate_image', () => {
     ['generate_image'],
   )
   assert.equal(detectArtifactIntent('why did generate_image run?').image, false)
+})
+
+const singleHtmlDrawingPrompt = '画一个鹈鹕骑自行车，在一个html里面使用svg画'
+
+test('direct single-file HTML creation requests have exactly one HTML deliverable', () => {
+  for (const prompt of [
+    singleHtmlDrawingPrompt,
+    '请在一个 HTML 文件里用 SVG 画一幅插画',
+    '画一个鹈鹕，做成单文件 HTML',
+    '制作一个单文件 HTML',
+    '用 SVG 画一个鹈鹕，放在一个 HTML 里',
+    'Draw a pelican riding a bicycle in a single HTML file using SVG.',
+  ]) {
+    assert.equal(resolveArtifactDeliveryTargets(prompt).intent, 'create_intent', prompt)
+    assert.deepEqual([...allowedArtifactTools(prompt)], ['create_html_app'], prompt)
+  }
+  const specs = SERVER_TOOL_SPECS.filter((spec) => spec.function.name !== 'create_html_app')
+  const names = nameOf(selectJobToolSpecs({ prompt: singleHtmlDrawingPrompt, origin: 'chat', specs }))
+  assert.deepEqual(names.filter(isFileArtifactTool), [], 'intent must not restore an unavailable generator')
+})
+
+test('single-file HTML discussion and explicit no-delivery boundaries do not offer a generator', () => {
+  for (const [prompt, intentMode = 'auto'] of [
+    ['如何在一个 HTML 里用 SVG 画一只鹈鹕？'],
+    ['请解释如何制作一个单文件 HTML'],
+    ['How do I draw a pelican in a single HTML file?'],
+    ['「画一个鹈鹕骑自行车，在一个html里面使用svg画」是一个示例提示词。'],
+    ['画一个鹈鹕骑自行车'],
+    ['画一个鹈鹕，不要在一个 HTML 里面用 SVG 画'],
+    [`${singleHtmlDrawingPrompt}。只贴 HTML 源码。`],
+    [`${singleHtmlDrawingPrompt}。不要保存文件。`],
+    [`${singleHtmlDrawingPrompt}；禁止修改任何文件。`],
+    ['Draw a pelican in a single HTML file without writing to disk.'],
+    [`只读：${singleHtmlDrawingPrompt}`],
+    [`${singleHtmlDrawingPrompt}。不要调用工具。`],
+    [singleHtmlDrawingPrompt, 'answer'],
+    ['制作一个单文件 HTML', 'answer'],
+  ]) {
+    assert.deepEqual([...allowedArtifactTools(prompt, { intentMode })], [], prompt)
+    const names = nameOf(selectJobToolSpecs({ prompt, origin: 'chat', intentMode }))
+    assert.deepEqual(names.filter(isFileArtifactTool), [], prompt)
+    assert.ok(!names.includes('write_file') && !names.includes('bash_exec'), prompt)
+  }
 })
 
 test('existing file formats used as website inputs do not become extra deliverables', () => {
@@ -1427,16 +1471,6 @@ test('every filesystem mutation tool rejects sibling targets during an exact in-
       args: { path: siblingPath, start_line: 1, end_line: 1, replacement: 'after' },
     },
     {
-      label: 'multi-edit',
-      name: 'multi_edit',
-      args: {
-        edits: [
-          { path: originalPath, oldText: 'before', newText: 'after' },
-          { path: siblingPath, oldText: 'before', newText: 'after' },
-        ],
-      },
-    },
-    {
       label: 'apply-patch',
       name: 'apply_patch',
       args: {
@@ -1456,6 +1490,7 @@ test('every filesystem mutation tool rejects sibling targets during an exact in-
     },
   ]
 
+  assert.deepEqual(new Set(scenarios.map(({ name }) => name)), new Set(BUILTIN_FILE_EDIT_TOOL_NAMES))
   for (const scenario of scenarios) {
     const outcome = await runRejectedExactWorkspaceMutation(scenario)
     assert.equal(outcome.executions, 0, scenario.label)
@@ -3197,6 +3232,76 @@ test('text tool protocol from a local model becomes a real webpage artifact call
   assert.deepEqual(result.deliveryArtifactIds, ['html-artifact-1'])
   assert.equal(result.text, '网页已生成。')
   assert.equal(deltas.join('').includes('<tool_call>'), false)
+})
+
+test('chat auto checkpoints the direct single-file HTML obligation without mounting generic writers', async () => {
+  const turnId = `single-file-html-${randomUUID()}`
+  const artifactId = `${turnId}-artifact`
+  const checkpoints = []
+  const executions = []
+  let modelCalls = 0
+  const result = await runToolsLoop({
+    job: { id: turnId, userId: INTENT_ARTIFACT_USER_ID, sessionId: INTENT_ARTIFACT_SESSION_ID,
+      origin: 'chat', prompt: singleHtmlDrawingPrompt, userPrompt: singleHtmlDrawingPrompt },
+    step: { id: turnId, kind: 'chat' },
+    messages: [{ role: 'user', content: singleHtmlDrawingPrompt }],
+    toolSpecs: SERVER_TOOL_SPECS,
+    intentMode: 'auto', loopPolicyMode: 'guided', approvalMode: 'normal', enableToolHooks: false,
+    saveCheckpoint: async (state) => { checkpoints.push(structuredClone(state?.state || state)) },
+    requestToolApproval: approveToolCall,
+    executeTool: async ({ name }) => {
+      executions.push(name)
+      return persistStubTurnArtifact({ turnId, id: artifactId, filename: 'pelican.html', type: 'html' })
+    },
+    runModel: async ({ tools }) => {
+      const names = nameOf(tools)
+      modelCalls += 1
+      if (modelCalls === 1) {
+        assert.deepEqual(names.filter(isFileArtifactTool), ['create_html_app'])
+        assert.ok(!names.includes('write_file') && !names.includes('bash_exec'))
+        return { content: '', toolCalls: [{ id: 'draw-html', function: {
+          name: 'create_html_app', arguments: JSON.stringify({
+            title: 'Pelican', html: '<!doctype html><html><body><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="10"/></svg></body></html>',
+          }),
+        } }] }
+      }
+      if (modelCalls === 2) return { content: '', toolCalls: [{ id: 'deliver-html', function: {
+        name: 'set_deliverables', arguments: JSON.stringify({ artifact_ids: [artifactId] }),
+      } }] }
+      return { content: '单文件 HTML 已交付。', toolCalls: [] }
+    },
+  })
+  assert.ok(checkpoints.length > 0)
+  assert.ok(checkpoints[0].capabilityDecision.requiredCapabilities.includes('artifact_generation'))
+  assert.deepEqual(checkpoints[0].completionGuards.requiredArtifactTools, ['create_html_app'])
+  assert.deepEqual(executions, ['create_html_app'])
+  assert.deepEqual(result.deliveryArtifactIds, [artifactId])
+})
+
+test('answer mode leaves the same HTML request without a generator or delivery obligation', async () => {
+  const turnId = `single-file-html-answer-${randomUUID()}`
+  const checkpoints = []
+  let modelCalls = 0
+  const result = await runToolsLoop({
+    job: { id: turnId, userId: INTENT_ARTIFACT_USER_ID, sessionId: INTENT_ARTIFACT_SESSION_ID,
+      origin: 'chat', prompt: singleHtmlDrawingPrompt, userPrompt: singleHtmlDrawingPrompt },
+    step: { id: turnId, kind: 'chat' },
+    messages: [{ role: 'user', content: singleHtmlDrawingPrompt }],
+    toolSpecs: SERVER_TOOL_SPECS,
+    intentMode: 'answer', loopPolicyMode: 'guided', approvalMode: 'normal', enableToolHooks: false,
+    saveCheckpoint: async (state) => { checkpoints.push(structuredClone(state?.state || state)) },
+    runModel: async ({ tools }) => {
+      modelCalls += 1
+      assert.deepEqual(nameOf(tools).filter(isFileArtifactTool), [])
+      return { content: '可以在 HTML 中嵌入 SVG。', toolCalls: [] }
+    },
+    requestToolApproval: async () => assert.fail('answer mode must not request approval'),
+    executeTool: async () => assert.fail('answer mode must not execute a generator'),
+  })
+  assert.equal(modelCalls, 1)
+  assert.deepEqual(checkpoints[0].capabilityDecision.requiredCapabilities, [])
+  assert.deepEqual(checkpoints[0].completionGuards.requiredArtifactTools, [])
+  assert.equal(result.text, '可以在 HTML 中嵌入 SVG。')
 })
 
 test('webpage delivery retries natural-language fallback until a real artifact exists', async () => {

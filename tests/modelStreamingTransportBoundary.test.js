@@ -115,3 +115,45 @@ test('stream EOF after a complete-looking tool call is marked truncated', async 
   assert.equal(result.toolCalls.length, 1)
   assert.equal(result.finishReason, 'truncated')
 })
+
+const terminalFixtureTool = { type: 'function', function: { name: 'write_file', parameters: { type: 'object' } } }
+const terminalFixtureFrame = (delta, finish_reason) => `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`
+const terminalFixtureText = 'Confirmed visible prefix. '
+const terminalFixtureFrames = terminalFixtureFrame({ content: terminalFixtureText }) + terminalFixtureFrame({
+  tool_calls: [{ index: 0, id: 'tool-eof', function: { name: 'write_file', arguments: '{"path":"result.txt","content":"complete-looking"}' } }],
+})
+
+test('tracked SSE EOF without a terminal preserves text as partial and never returns a completed tool batch', async () => {
+  let requests = 0
+  await assert.rejects(callStreamingModelWithTools({
+    messages: [{ role: 'user', content: 'Save the result.' }], tools: [terminalFixtureTool],
+    env: failoverEnabledEnv(), modelRequestId: 'mr_unconfirmed_eof',
+    fetchImpl: async () => {
+      requests++
+      return new Response(terminalFixtureFrames, { headers: { 'content-type': 'text/event-stream' } })
+    },
+  }), (error) => {
+    assert.equal(error.code, 'MODEL_REQUEST_OUTCOME_UNKNOWN')
+    assert.equal(error.upstreamCode, 'MODEL_STREAM_TRUNCATED')
+    assert.equal(error.unsafeToReplay, true)
+    assert.equal(error.partialGeneration?.content, terminalFixtureText)
+    assert.equal(error.partialGeneration?.toolCalls, undefined)
+    assert.equal(error.partialModelResult, undefined)
+    return true
+  })
+  assert.equal(requests, 1)
+})
+
+test('tracked SSE with a provider finish reason remains definitive even without a DONE trailer', async () => {
+  for (const reason of ['length', 'tool_calls']) {
+    const result = await callStreamingModelWithTools({
+      messages: [{ role: 'user', content: 'Save the result.' }], tools: [terminalFixtureTool],
+      env: failoverEnabledEnv(), modelRequestId: `mr_definite_${reason}`,
+      fetchImpl: async () => new Response(terminalFixtureFrames + terminalFixtureFrame({}, reason), {
+        headers: { 'content-type': 'text/event-stream' },
+      }),
+    })
+    assert.equal(result.finishReason, reason)
+    assert.equal(result.toolCalls.length, 1)
+  }
+})

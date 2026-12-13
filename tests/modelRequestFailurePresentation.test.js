@@ -60,3 +60,16 @@ test('connection, protocol, HTTP and legacy failures keep distinct truthful desc
   assert.doesNotMatch(legacy.reason, /60|180|超时|断开/)
   assert.equal(legacy.title, translateKey('chatMessages.modelRequestUnknownTitle', 'zh'))
 })
+
+test('unknown outcomes direct users to verify before continuing instead of suggesting a blind retry', () => {
+  for (const lang of ['zh', 'en']) {
+    for (const modelRequestDiagnostics of [undefined, { ...diagnostic },
+      { code: diagnostic.code, upstreamCode: 'UND_ERR_SOCKET' },
+      { code: diagnostic.code, upstreamCode: 'MODEL_STREAM_TRUNCATED' },
+      { code: diagnostic.code, upstreamStatus: 503 }]) {
+      const { reason } = modelRequestFailureCopy({ code: diagnostic.code, modelRequestDiagnostics }, t(lang))
+      assert.match(reason, lang === 'zh' ? /核对/ : /verify/i)
+      assert.doesNotMatch(reason, /请稍后重试|切换其他模型|retry shortly|switch models/i)
+    }
+  }
+})

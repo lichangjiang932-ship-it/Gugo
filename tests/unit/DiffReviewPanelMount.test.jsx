@@ -5,6 +5,9 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import DiffReviewPanel from '../../src/pages/ChatSplit/rightWorkbench/diffReview/DiffReviewPanel.jsx'
+import DiffViewerPane from '../../src/pages/ChatSplit/rightWorkbench/diffReview/DiffViewerPane.jsx'
+import { buildFileDiff } from '../../src/lib/diffRows.js'
+import { diffTextFromEdits } from '../../src/lib/sessionChangesFeed.js'
 
 function setupDom() {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/chat' })
@@ -19,6 +22,25 @@ function setupDom() {
 }
 
 const t = (key, vars = {}) => key.replace(/\{(\w+)\}/gu, (_, name) => String(vars[name] ?? ''))
+
+test('unified session review shows both sides of a replacement and no phantom trailing line', async context => {
+  const dom = setupDom()
+  const container = dom.window.document.getElementById('root')
+  const root = createRoot(container)
+  context.after(async () => {
+    await act(async () => root.unmount())
+    dom.window.close()
+  })
+  const diff = buildFileDiff(diffTextFromEdits([{ removed: ['first'], added: ['second'] }]))
+  for (const highlightWords of [true, false]) {
+    await act(async () => root.render(<DiffViewerPane file={{ path: 'sample.txt' }} diff={diff} t={t} view={{ highlightWords }} />))
+    const removed = [...container.querySelectorAll('.diff-row-removed')].map(item => item.textContent).join('')
+    assert.match(removed, /−first/u)
+    assert.match(container.querySelector('.diff-row-added')?.textContent || '', /second/u)
+    assert.equal(container.querySelectorAll('[data-kind="context"]').length, 0)
+    assert.equal(container.querySelectorAll('[data-testid="diff-comment-add"]').length, 1)
+  }
+})
 
 test('the panel mounts and switching every comparison target keeps rendering', async (t2) => {
   const dom = setupDom()

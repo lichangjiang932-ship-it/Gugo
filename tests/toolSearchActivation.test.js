@@ -1,12 +1,27 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { callStreamingModelWithTools } from '../server/adapters/modelProxy.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
 import { getBuiltinSpec } from '../server/services/toolRegistry.js'
 import { resolveTurnToolSpecs } from '../server/services/turnToolSpecs.js'
 
 const SEARCH_TOOLS = getBuiltinSpec('search_tools')
 const SLACK_SEND = SERVER_TOOL_SPECS.find((spec) => spec?.function?.name === 'slack_send_message')
+const DISCOVERY_ENV = {
+  MODEL_BASE_URL: 'https://tool-discovery.example/v1', MODEL_NAME: 'tool-discovery-fixture',
+  MODEL_ACTIVE_CONTEXT_TOKENS: '128000',
+}
+
+function searchFixtureSpec(index) {
+  const name = `fixture_lookup_${String(index).padStart(2, '0')}`
+  return { type: 'function', function: {
+    name, description: `Lookup an inventory record. ${'Context for inventory filters. '.repeat(17)}`,
+    parameters: { type: 'object', additionalProperties: false, properties: Object.fromEntries(
+      Array.from({ length: 10 }, (_, n) => [`filter_${n}`, { type: 'string', description: 'Optional fixture filter for matching a catalog record.' }]),
+    ) },
+  } }
+}
 
 function call(id, name, args) {
   return { id, type: 'function', function: { name, arguments: JSON.stringify(args) } }
@@ -110,6 +125,58 @@ test('search_tools additively activates an authorized hidden tool and persists t
   })
   assert.equal(restored.text, 'Restored.')
   assert.ok(restoredTools.includes('slack_send_message'))
+})
+
+test('broad search returns compact candidates without mounting the catalogue into the next wire request', async (t) => {
+  const candidates = Array.from({ length: 20 }, (_, index) => searchFixtureSpec(index))
+  const chosen = [candidates[18].function.name, candidates[19].function.name]
+  const blocked = 'fixture_lookup_not_authorized'
+  const snapshots = []
+  const dispatched = []
+  const prompt = 'Find the appropriate inventory lookup tool.'
+  const result = await runToolsLoop({
+    job: { id: 'tool-search-wire-fixture', userId: 'tool-search-fixture-user', origin: 'chat', prompt },
+    step: { id: 'tool-search-wire-fixture', kind: 'chat' },
+    messages: [{ role: 'user', content: prompt }],
+    toolSpecs: [SEARCH_TOOLS], fallbackToolSpecs: candidates,
+    maxIters: 4, enableToolHooks: false,
+    runModel: (request) => callStreamingModelWithTools({
+      ...request, env: DISCOVERY_ENV,
+      fetchImpl: async (url, init) => {
+        assert.equal(new URL(url).hostname, 'tool-discovery.example')
+        const body = JSON.parse(init.body)
+        snapshots.push({ body, bytes: Buffer.byteLength(init.body) })
+        const turn = snapshots.length
+        const nextCall = turn === 1 ? call('search-1', 'search_tools', { query: 'inventory lookup', limit: 20 })
+          : turn === 2 ? call('search-2', 'search_tools', { query: `select:${[...chosen, blocked].join(',')}`, limit: 20 })
+            : null
+        if (!nextCall) assert.equal(turn, 3, 'one search, one exact selection, one answer')
+        const delta = nextCall ? { tool_calls: [{ index: 0, ...nextCall }] } : { content: 'Inventory tools are ready.' }
+        const frame = { choices: [{ index: 0, delta, finish_reason: nextCall ? 'tool_calls' : 'stop' }] }
+        return new Response(`data: ${JSON.stringify(frame)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      },
+    }),
+    executeTool: async ({ name }) => {
+      dispatched.push(name)
+      assert.equal(name, 'search_tools')
+      return { ok: true }
+    },
+  })
+  assert.equal(result.text, 'Inventory tools are ready.', JSON.stringify({ code: result.code, reason: result.reason, sends: snapshots.length }))
+  assert.deepEqual(dispatched, ['search_tools', 'search_tools'])
+  const names = ({ body }) => body.tools.map((entry) => entry.function.name)
+  const discovery = JSON.parse(snapshots[1].body.messages.find((item) => item.role === 'tool').content)
+  t.diagnostic(JSON.stringify({ requestBytes: snapshots.map(({ bytes }) => bytes),
+    toolCounts: snapshots.map((entry) => names(entry).length), searchReceiptBytes: Buffer.byteLength(JSON.stringify(discovery)) }))
+  assert.equal(discovery.matches.length, 20)
+  assert.deepEqual(discovery.activatedToolNames, [candidates[0].function.name])
+  for (const name of chosen) assert.equal(discovery.matches.find((entry) => entry.name === name)?.activated, false)
+  assert.match(discovery.hint, /select:/u)
+  assert.ok(Buffer.byteLength(JSON.stringify(discovery)) < 4500)
+  assert.deepEqual(names(snapshots[0]), ['search_tools'])
+  assert.deepEqual(names(snapshots[1]), ['search_tools', candidates[0].function.name])
+  assert.deepEqual(names(snapshots[2]), ['search_tools', candidates[0].function.name, ...chosen])
+  assert.ok(snapshots[1].bytes - snapshots[0].bytes < 6000, 'discovery should not add 20 full schemas')
 })
 
 test('search_tools restores a deferred static verification tool by exact name', async () => {

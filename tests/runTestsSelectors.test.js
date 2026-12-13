@@ -90,3 +90,21 @@ test('short filename aliases retain explicit-file compatibility', (t) => {
 test('invalid offline flags also stop before test root allocation', (t) => {
   rejectedBeforeWork(run(t, ['--eval-unknown', valid]), 'unknown offline eval option')
 })
+
+test('invalid CI shard arguments fail before allocating roots or launching tests', (t) => {
+  for (const args of [
+    ['--ci-shard'], ['--ci-shard='], ['--ci-shard', '1/4'], ['--ci-shard=0/4'],
+    ['--ci-shard=5/4'], ['--ci-shard=1/0'], ['--ci-shard=1.5/4'], ['--ci-shard=1/04'],
+    ['--ci-shard=1/9007199254740992'], ['--ci-shard=1/4 '],
+    ['--ci-shard=1/4', '--ci-shard=2/4'],
+  ]) {
+    rejectedBeforeWork(run(t, args), 'TEST_SHARD_USAGE')
+  }
+})
+
+test('CI shard is restricted to regular full-suite runs and must be nonempty', (t) => {
+  for (const arg of [valid, 'offline-eval', '--eval-suite=smoke', '--coverage', '--test-name-pattern=foo']) {
+    rejectedBeforeWork(run(t, [arg, '--ci-shard=1/4']), 'TEST_SHARD_USAGE')
+  }
+  rejectedBeforeWork(run(t, ['--ci-shard=50000/50000']), 'TEST_SHARD_USAGE')
+})

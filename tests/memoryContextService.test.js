@@ -36,6 +36,26 @@ function prepare(query) {
   })
 }
 
+test('a matching project and code path win a tight recall budget, duplicates do not consume a second slot', () => {
+  const memories = [
+    { id: 'generic', type: 'project', title: 'Other', body: 'Use this unrelated convention. '.repeat(40) },
+    { id: 'current', type: 'project', title: 'src/pricing.js', body: 'Round at checkout only.', frontmatter: { workspace: '/project' } },
+    { id: 'older', type: 'project', title: 'Pricing reminder', body: '  Round at checkout only.  ', frontmatter: { workspace: '/project' } },
+    { id: 'foreign', type: 'project', title: 'src/pricing.js', body: 'Other project.', frontmatter: { workspace: '/other' } },
+  ]
+  const touched = []
+  const result = prepareMemoryInjectionContext({ userId: 'user-1', projectDirectory: '/project',
+    query: 'Fix src/pricing.js rounding', linkDepth: 0, tokenCap: 120 }, {
+    selectActiveMemoriesForInjection: () => ({ memories }),
+    buildMemorySystemBlock: rows => rows.map(memory => memory.body).join('\n'),
+    touchMemoryUsage: (_user, ids) => touched.push(...ids),
+  })
+  assert.equal(result.memories[0].id, 'current')
+  assert.equal(result.text.match(/Round at checkout only/gu).length, 1)
+  assert.ok(!touched.includes('foreign') && !touched.includes('older'))
+  assert.ok(textTokens(result.text) <= 120)
+})
+
 test('verified filesystem success suppresses only contradictory capability memory', () => {
   const result = prepare([
     '[VERIFIED LOCAL FILESYSTEM ACCESS]',

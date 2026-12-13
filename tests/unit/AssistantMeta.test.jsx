@@ -9,6 +9,7 @@ import { I18nProvider, useT } from '../../src/i18n/I18nProvider.jsx'
 import { normalizeServerSessionSnapshot } from '../../src/lib/turnClient/sessionSnapshot.js'
 import { dispatchTurnEvent } from '../../src/lib/turnClient/turnEventDispatch.js'
 import { AssistantMeta } from '../../src/pages/ChatSplit/chatMessages/messageRow/MetaActions.jsx'
+import MessageRow from '../../src/pages/ChatSplit/chatMessages/MessageRow.jsx'
 import { reduceMessageState } from '../../src/store/reducers/messageReducer.js'
 
 function setupDom() {
@@ -137,6 +138,42 @@ test('AssistantMeta shows the same turn totals after stream completion and snaps
   }] })
   await view.render(snapshot.messages[0])
   assert.equal(view.read(), '本轮已记录 12.4k token · 用时（含等待）8.2 秒')
+})
+
+test('a chat row shows turn time once, retaining tokens and keeping time when execution has no clock', async (context) => {
+  const dom = setupDom()
+  const rootElement = document.getElementById('root')
+  const root = createRoot(rootElement)
+  context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  dom.window.localStorage.setItem('lang', 'en')
+  function LocalizedMessage({ msg }) {
+    const { lang, t } = useT()
+    return <MessageRow msg={msg} rowKey={msg.id} lang={lang} t={t} />
+  }
+  const message = { id: 'm', role: 'assistant', content: 'Done.', timestamp: 1000 }
+  const timing = { type: 'model_reply', latency: 8000, turnStartedAt: 1000, turnCompletedAt: 9000 }
+  const usage = { turnModelUsage: { promptTokens: 200, completionTokens: 56, totalTokens: 256 } }
+  const execution = { toolCalls: [{ id: 'call', name: 'read_file', status: 'success' }] }
+  const render = (meta) => act(async () => root.render(
+    <I18nProvider><LocalizedMessage msg={{ ...message, meta }} /></I18nProvider>,
+  ))
+  const text = (testId) => rootElement.querySelector(`[data-testid="${testId}"]`)?.textContent ?? null
+
+  await render({ ...timing, ...usage, ...execution })
+  assert.match(text('task-duration-header'), /Execution · 8s/u)
+  assert.equal(text('assistant-turn-usage'), 'Recorded this turn: 256 tokens')
+  assert.doesNotMatch(text('assistant-message-meta'), /8000\s*ms/u)
+
+  await render({ ...timing, ...execution })
+  assert.equal(text('assistant-turn-usage'), null, 'a duration-only footer disappears when redundant')
+
+  await render({ ...timing, ...usage, ...execution, executionStarted: false })
+  assert.doesNotMatch(text('task-duration-header') || '', /8s/u)
+  assert.equal(text('assistant-turn-usage'), 'Recorded this turn: 256 tokens · Elapsed (including waits): 8s')
+
+  await render({ ...timing, ...usage })
+  assert.equal(text('task-duration-header'), null)
+  assert.equal(text('assistant-turn-usage'), 'Recorded this turn: 256 tokens · Elapsed (including waits): 8s')
 })
 
 test('AssistantMeta renders only available turn measurements and hides unfinished values', async (context) => {

@@ -4,6 +4,37 @@ import { computeSessionStats } from '../src/lib/sessionStats.js'
 
 const assistant = (meta) => ({ role: 'assistant', meta })
 
+test('agent totals require attributed turn usage and exclude other agents and unbound historic records', () => {
+  const messages = [assistant({ agentId: 'a', turnModelUsage: { promptTokens: 35, completionTokens: 15 } }),
+    assistant({ agentId: 'b', turnModelUsage: { promptTokens: 120 } }), assistant({ turnModelUsage: { promptTokens: 5 } })]
+  assert.equal(computeSessionStats(messages, 'a').currentAgentTokens, 50)
+  assert.equal(computeSessionStats(messages, 'b').currentAgentTokens, 120)
+  assert.equal(computeSessionStats(messages, 'c').currentAgentTokens, null)
+})
+
+test('compaction is attached to the next real turn and overlapping tools and approvals count once', () => {
+  const stats = computeSessionStats([
+    assistant({ type: 'context_summary', turnModelUsage: { promptTokens: 999 } }),
+    assistant({ turnStartedAt: 1000, turnCompletedAt: 11000, latency: 11000,
+      turnModelUsage: { promptTokens: 110, completionTokens: 50 },
+      modelTiming: { version: 1, startedAt: 1000, firstPublicAt: 2000 },
+      approvalIntervals: [{ startedAt: 2000, completedAt: 4000 }],
+      toolCalls: [
+        { name: 'read_file', startedAt: 3500, completedAt: 5500 },
+        { name: 'read_file', startedAt: 4000, completedAt: 6000 },
+      ],
+    }),
+    assistant({ turnModelUsage: { promptTokens: 120, completionTokens: 1000 } }),
+  ])
+  assert.equal(stats.turnCount, 2)
+  assert.equal(stats.totalInputTokens, 230)
+  assert.deepEqual(stats.turns.map(turn => turn.compactedBefore), [true, false])
+  assert.equal(stats.turns[0].approvalWaitMs, 2000)
+  assert.equal(stats.turns[0].toolDurationMs, 2000)
+  assert.equal(stats.timingBreakdown.genMs, 5000)
+  assert.equal(stats.tps, 10, 'untimed output must not inflate the measured generation rate')
+})
+
 function observation(overrides = {}) {
   return {
     version: 1, stage: 'completed', requestId: 'request-1', physicalAttempt: 1,
@@ -45,6 +76,67 @@ test('request composition counters require exact request and physical-attempt id
   assert.equal(latest({ modelRequestId: null }).wireCounts, null)
   assert.equal(latest({ modelWireDiagnostics: { ...wire, truncated: true } }).wireCounts, null)
   assert.equal(latest({ modelWireDiagnostics: { ...wire, messageCount: '6' } }).wireCounts, null)
+  const countsOnly = computeSessionStats([assistant({ ...meta,
+    modelContextUsage: observation({ inputTokens: null, inputEstimatedTokens: null }),
+  })]).currentComposition
+  assert.deepEqual(countsOnly.wireCounts, { messages: 6, toolDefinitions: 0 })
+  assert.equal(countsOnly.pct, null)
+})
+
+test('recent request keeps observed counts and does not infer a token breakdown from later content or candidate tools', () => {
+  const request = assistant({ modelContextUsage: observation() })
+  const before = computeSessionStats([request]).currentComposition
+  const after = computeSessionStats([
+    request,
+    { role: 'user', content: 'New draft submitted after the request'.repeat(1000) },
+    { ...assistant({ streaming: true }), content: 'New response without context evidence' },
+  ], { contextUsage: { systemTokens: 10, toolSpecTokens: 100_000 }, activeModel: 'selected-later' }).currentComposition
+
+  assert.deepEqual(after, before)
+  assert.equal(after.turnIndex, 1)
+  assert.equal(after.reportedInputTokens, 500)
+  assert.equal(after.wireCounts, null)
+  assert.equal(after.parts, undefined)
+  assert.equal(computeSessionStats([assistant({ modelContextUsage: observation({ modelName: null }) })],
+    { activeModel: 'selected-later' }).currentComposition.modelName, null)
+})
+
+test('timeline compares only adjacent, same-scope reported inputs and preserves gaps and recorded zeros', () => {
+  const stats = computeSessionStats([
+    assistant({ turnModelUsage: { promptTokens: 700 }, modelContextUsage: observation() }),
+    assistant({ modelContextUsage: observation({ inputTokens: null, inputEstimatedTokens: 800 }) }),
+    assistant({ turnModelUsage: { promptTokens: 500, completionTokens: 20 } }),
+    assistant({ turnModelUsage: { promptTokens: 0 } }),
+    assistant({ modelUsage: { promptTokens: 200 } }),
+    assistant({ modelUsage: { promptTokens: 220 } }),
+  ])
+
+  assert.deepEqual(stats.timelinePoints.map(({ displayTokens, deltaTokens }) => [displayTokens, deltaTokens]), [
+    [700, null], [null, null], [500, null], [0, -500], [200, null], [220, 20],
+  ])
+  assert.equal(stats.totalInputTokens, 1620)
+  assert.equal(stats.totalOutputTokens, 20)
+  assert.deepEqual(stats.tokenBreakdown, [{ key: 'input', value: 1620 }, { key: 'output', value: 20 }])
+})
+
+test('stream replacements reuse historical timing text but reflect new evidence and replaced history immediately', () => {
+  let historicalTextReads = 0
+  const history = Array.from({ length: 1000 }, (_, i) => Object.freeze({
+    id: `history-${i}`, role: 'assistant', meta: { latency: 100, modelUsage: { promptTokens: 1 } },
+    get content() { historicalTextReads += 1; return 'Historical response' },
+  }))
+  const draft = { id: 'live', role: 'assistant', content: 'a', meta: { streaming: true } }
+  assert.equal(computeSessionStats([...history, draft]).totalInputTokens, 1000)
+  assert.equal(historicalTextReads, history.length)
+
+  const live = { ...draft, content: 'ab', meta: { streaming: true, modelContextUsage: observation() } }
+  assert.equal(computeSessionStats([...history, live]).latestContext.inputTokens, 500)
+  const done = { ...live, meta: { ...live.meta, streaming: false, latency: 150, turnModelUsage: { promptTokens: 600 } } }
+  assert.equal(computeSessionStats([...history, done]).totalInputTokens, 1600)
+  assert.equal(historicalTextReads, history.length)
+  const replacement = { ...assistant({ modelUsage: { promptTokens: 9 } }), id: history[0].id }
+  assert.equal(computeSessionStats([replacement, ...history.slice(1), done]).totalInputTokens, 1608)
+  assert.equal(historicalTextReads, history.length)
 })
 
 test('reported totals choose one usage source per turn and count real zero toward field coverage', () => {
@@ -107,7 +199,7 @@ test('dsh-context telemetry aggregates IO categories, shell commands, cache hit,
         ],
       },
     },
-  ], { contextUsage: { systemTokens: 200, toolSpecTokens: 300 } })
+  ])
 
   assert.equal(stats.ioCounts.user, 1)
   assert.equal(stats.ioCounts.read, 1)
@@ -119,9 +211,9 @@ test('dsh-context telemetry aggregates IO categories, shell commands, cache hit,
   assert.equal(stats.subagentSummary.count, 1)
   assert.equal(stats.cacheHitPercent, 80)
   assert.ok(stats.tps > 0)
-  assert.ok(stats.tokenBreakdown.length >= 3)
+  assert.deepEqual(stats.tokenBreakdown, [{ key: 'input', value: 1000 }, { key: 'output', value: 200 }])
   assert.ok(stats.timingBreakdown.spans.length >= 2)
   assert.equal(stats.currentComposition.window, 100_000)
-  assert.equal(stats.currentComposition.reserve.threshold, 75_000)
+  assert.equal(stats.currentComposition.pct, 1)
   assert.equal(stats.timelinePoints.length, 1)
 })

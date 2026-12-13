@@ -2,13 +2,28 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import test from 'node:test'
+import Database from 'better-sqlite3'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-session-deletion-governance-'))
 process.env.APP_DATA_DIR = path.join(root, 'data')
 process.env.APP_DB_PATH = path.join(root, 'data', 'app.db')
 
-const { closeDb, createUser, getDb } = await import('../server/db.js')
+const { closeDb, getDb } = await import('../server/db.js')
+const { withDiagnosticRuntimeScope } = await import('../server/core/diagnosticRuntimeScope.js')
+const { handleSessionRequest } = await import('../server/routes/sessionRoutes.js')
+const { handleTurnEventRequest } = await import('../server/routes/turnEventRoutes.js')
+const { TurnEngine } = await import('../server/services/TurnEngine.js')
+const { createTurnExecutionLeaseCoordinator } = await import('../server/services/turnExecutionLeaseRuntime.js')
+const {
+  claimTurnExecutionLease,
+  getTurnExecutionLease,
+  hasActiveTurnExecutionLeaseForSession,
+  renewTurnExecutionLease,
+} = await import('../server/services/turnExecutionLeaseStore.js')
+const { SQLITE_TURN_PERSISTENCE_ADAPTER } = await import('../server/adapters/sqliteTurnPersistenceAdapter.js')
+const { issueTestSession } = await import('./helpers/testAuth.js')
 const { acquireCompactionArchiveGovernanceLease } = await import(
   '../server/services/compactionArchiveGovernanceRuntime.js'
 )
@@ -20,19 +35,18 @@ const {
   recoverPendingSessionDeletion,
   runGovernedSessionDeletion,
 } = await import('../server/services/sessionDeletionGovernanceRuntime.js')
-const { upsertSession } = await import('../server/services/sessionStore.js')
+const { deleteSession, getSession, upsertSession } = await import('../server/services/sessionStore.js')
 const { activateTestCompactionArchivePort } = await import('./helpers/testCompactionArchivePort.js')
 
 const db = getDb()
 const controller = activateTestCompactionArchivePort({ env: process.env })
 
 function fixture(label) {
-  const userId = `session-delete-governance-${label}`
-  const sessionId = `${userId}-session`
-  createUser({ id: userId, email: `${userId}@example.com` })
-  upsertSession({ id: sessionId, userId, title: label })
+  const sessionId = `session-delete-governance-${label}`
+  const { token, userId } = issueTestSession({ email: `${sessionId}@example.com` })
+  const { revision } = upsertSession({ id: sessionId, userId, title: label })
   const archive = createCompactionArchiveRecord({
-    id: `${userId}-archive`,
+    id: `${sessionId}-archive`,
     userId,
     sessionId,
     archivedMessages: [{ role: 'user', content: `private-${label}` }],
@@ -56,7 +70,25 @@ function fixture(label) {
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND token = ?').run(userId, sessionId)
     return { deleted: true }
   }
-  return { userId, sessionId, archive, archivePath, validate, commitDatabaseDeletion }
+  return { token, userId, sessionId, revision, archive, archivePath, validate, commitDatabaseDeletion }
+}
+
+function secondConnection(t) {
+  const database = new Database(process.env.APP_DB_PATH, { fileMustExist: true, timeout: 0 })
+  database.pragma('foreign_keys = ON')
+  t.after(() => database.close())
+  return (work) => withDiagnosticRuntimeScope({ database, env: process.env }, work)
+}
+
+async function invokeRoute(handler, current, { method, url, body }, ...services) {
+  const req = Readable.from([Buffer.from(JSON.stringify(body))])
+  Object.assign(req, { method, url, headers: { authorization: `Bearer ${current.token}` } })
+  const res = {
+    writeHead(statusCode) { this.statusCode = statusCode },
+    end(payload) { this.payload = JSON.parse(payload) },
+  }
+  await handler(req, res, ...services)
+  return res
 }
 
 function acquireWrappedLease(overrides = {}) {
@@ -67,7 +99,11 @@ function acquireWrappedLease(overrides = {}) {
     apiVersion: source.apiVersion,
     governanceApiVersion: source.governanceApiVersion,
     previewDeletion: overrides.previewDeletion || ((input) => source.previewDeletion(input)),
-    stageDeletion: overrides.stageDeletion || ((input) => source.stageDeletion(input)),
+    stageDeletion(input) {
+      const staged = source.stageDeletion(input)
+      overrides.afterStage?.()
+      return staged
+    },
     assertDeletionStable: overrides.assertDeletionStable
       || ((input) => source.assertDeletionStable(input)),
     commitDeletion: overrides.commitDeletion || ((input) => source.commitDeletion(input)),
@@ -109,6 +145,153 @@ test.after(() => {
   closeDb()
   fs.rmSync(root, { recursive: true, force: true })
 })
+
+test('DELETE refuses a live lease committed on another connection after the HTTP precheck', async (t) => {
+  const current = fixture('lease-before-stage')
+  const { userId, sessionId, revision, archive, archivePath } = current
+  const scope = { userId, sessionId, turnId: 'live-turn' }
+  const other = secondConnection(t)
+  const admin = {
+    ...SQLITE_TURN_PERSISTENCE_ADAPTER.sessionAdmin,
+    deleteSession: (input) => deleteSession(input, {
+      acquireGovernanceLease: () => acquireWrappedLease({
+        previewDeletion: () => assert.fail('an already-live turn must be rejected before preview'),
+      }),
+    }),
+  }
+  const response = await invokeRoute(handleSessionRequest, current, {
+    method: 'DELETE', url: `/api/sessions/${sessionId}`, body: { expectedRevision: revision },
+  }, {
+    hasActiveSession() {
+      const beforeClaim = hasActiveTurnExecutionLeaseForSession(scope)
+      assert.equal(beforeClaim, false)
+      assert.equal(other(() => claimTurnExecutionLease({ ...scope, ownerId: 'other-worker' })), true)
+      return beforeClaim
+    },
+  }, admin)
+
+  assert.equal(response.statusCode, 409)
+  assert.deepEqual(response.payload.error, { code: 'SESSION_ACTIVE', message: 'session has an active turn' })
+  assert.equal(getSession(scope)?.revision, revision)
+  assert.equal(getTurnExecutionLease(scope)?.ownerId, 'other-worker')
+  assert.equal(fs.existsSync(archivePath), true)
+  assert.ok(db.prepare('SELECT id FROM compaction_archive WHERE id = ?').get(archive.id))
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM user_data_clear_operations').get().count, 0)
+})
+
+test('DELETE rechecks a renewed lease in its final write transaction and restores staged data', (t) => {
+  const { userId, sessionId, revision, archive, archivePath } = fixture('lease-during-stage')
+  const scope = { userId, sessionId, turnId: 'renewed-turn', ownerId: 'other-worker' }
+  const other = secondConnection(t)
+  const beforeExpiry = Date.now() - 2_000
+  assert.equal(other(() => claimTurnExecutionLease({ ...scope, now: beforeExpiry, leaseMs: 1_000 })), true)
+  const { fencingToken } = getTurnExecutionLease(scope)
+  assert.equal(hasActiveTurnExecutionLeaseForSession(scope), false)
+  const archived = fs.readFileSync(archivePath)
+  let staged = false
+  const acquireGovernanceLease = () => acquireWrappedLease({
+    afterStage() {
+      assert.equal(fs.existsSync(archivePath), false)
+      assert.equal(db.inTransaction, false)
+      staged = true
+      // Model a heartbeat that captured its clock before expiry but obtained the write slot after staging.
+      assert.deepEqual(other(() => renewTurnExecutionLease({ ...scope, fencingToken, now: beforeExpiry })), {
+        renewed: true, cancelRequested: false,
+      })
+      assert.equal(hasActiveTurnExecutionLeaseForSession(scope), true)
+    },
+  })
+
+  assert.throws(() => deleteSession({ userId, sessionId, expectedRevision: revision }, { acquireGovernanceLease }), {
+    code: 'SESSION_ACTIVE', statusCode: 409,
+  })
+  assert.equal(staged, true)
+  assert.equal(getSession(scope)?.revision, revision)
+  assert.equal(getTurnExecutionLease(scope)?.fencingToken, fencingToken)
+  assert.deepEqual(fs.readFileSync(archivePath), archived)
+  assert.ok(db.prepare('SELECT id FROM compaction_archive WHERE id = ?').get(archive.id))
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM user_data_clear_operations').get().count, 0)
+})
+
+test('DELETE ignores expired and unrelated leases; a later claim cannot orphan rows', (t) => {
+  const { userId, sessionId, revision, archivePath } = fixture('expired-lease')
+  const other = secondConnection(t)
+  const scope = { userId, sessionId, turnId: 'expired-turn' }
+  const unrelated = { userId, sessionId: `${sessionId}-other`, turnId: 'unrelated-turn' }
+  upsertSession({ id: unrelated.sessionId, userId, title: 'Unrelated' })
+  const intruder = issueTestSession().userId
+  other(() => {
+    assert.throws(() => claimTurnExecutionLease({ ...scope, userId: intruder, ownerId: 'wrong-user' }), {
+      code: 'SESSION_NOT_FOUND', statusCode: 404,
+    })
+    assert.equal(claimTurnExecutionLease({ ...scope, ownerId: 'old-worker', now: 1, leaseMs: 1_000 }), true)
+    assert.equal(claimTurnExecutionLease({ ...unrelated, ownerId: 'other-worker' }), true)
+  })
+
+  assert.deepEqual(deleteSession({ userId, sessionId, expectedRevision: revision }), {
+    deleted: true, previousRevision: revision,
+  })
+  assert.equal(getSession(scope), null)
+  assert.equal(fs.existsSync(archivePath), false)
+  assert.equal(hasActiveTurnExecutionLeaseForSession(unrelated), true)
+  assert.throws(() => other(() => claimTurnExecutionLease({ ...scope, ownerId: 'late-worker' })), {
+    code: 'SESSION_NOT_FOUND', statusCode: 404,
+  })
+  assert.equal(getTurnExecutionLease(scope), null)
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM turn_execution_fences WHERE session_id = ?')
+    .get(sessionId).count, 0)
+  assert.deepEqual(db.pragma('foreign_key_check'), [])
+})
+
+for (const boundary of ['before-start-commit', 'before-session-readback', 'before-lease-claim']) {
+  test(`HTTP turn admission returns 404 if deletion wins ${boundary}`, async (t) => {
+    const current = fixture(boundary)
+    const { userId, sessionId, archivePath } = current
+    const other = secondConnection(t)
+    const { transactions } = SQLITE_TURN_PERSISTENCE_ADAPTER
+    const deleteOnOtherConnection = () => other(() => {
+      const { revision } = getSession({ userId, sessionId })
+      assert.deepEqual(deleteSession({ userId, sessionId, expectedRevision: revision }), {
+        deleted: true, previousRevision: revision,
+      })
+    })
+    const engine = new TurnEngine({
+      async commitTurnStart(input) {
+        const started = await transactions.commitTurnStart(input)
+        if (boundary === 'before-session-readback') deleteOnOtherConnection()
+        return started
+      },
+      commitTurnCheckpoint: transactions.commitTurnCheckpoint,
+      commitTurnBoundary: transactions.commitTurnBoundary,
+      resolveModelBinding: () => ({ modelName: 'test-model', modelProviderId: 'test-provider', env: {} }),
+      resolveProjectDirectory() {
+        if (boundary === 'before-start-commit') deleteOnOtherConnection()
+        return {}
+      },
+      executionLeases: createTurnExecutionLeaseCoordinator({
+        claimLease(scope) {
+          if (boundary === 'before-lease-claim') deleteOnOtherConnection()
+          return claimTurnExecutionLease(scope)
+        },
+      }),
+      runLoop: () => assert.fail('a losing turn must never execute'),
+      scheduleMemoryExtraction: () => {},
+    })
+    t.after(() => engine.shutdown())
+
+    const response = await invokeRoute(handleTurnEventRequest, current, {
+      method: 'POST', url: '/api/turns/run', body: { sessionId, turnId: 'racing-turn', content: 'Test' },
+    }, engine)
+    assert.equal(response.statusCode, 404)
+    assert.equal(response.payload.error.code, 'SESSION_NOT_FOUND')
+    assert.equal(engine.eventWriters.size, 0)
+    assert.equal(getSession({ userId, sessionId }), null)
+    assert.equal(fs.existsSync(archivePath), false)
+    for (const table of ['messages', 'turn_events', 'turn_execution_leases', 'turn_execution_fences', 'event_write_failures']) {
+      assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE session_id = ?`).get(sessionId).count, 0)
+    }
+  })
+}
 
 test('a failed database transaction restores staged session archives and releases its journal', () => {
   const current = fixture('rollback')

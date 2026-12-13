@@ -90,6 +90,28 @@ test('the scope-only getter requires the exact caller and performs no filesystem
   assert.equal(getScopedTurnProjectDirectory({ userId: alice }), null)
 })
 
+test('nested workspace scopes retain job grant validation only for the same owner', () => {
+  const revoked = Object.assign(new Error('fixture job grant revoked'), { code: 'WORKSPACE_GRANT_REVOKED' })
+  let validateCount = 0
+  let valid = true
+  withTurnProjectDirectory({
+    userId: alice,
+    projectDirectory: projectB,
+    validateJobDirectory() { validateCount += 1; if (!valid) throw revoked },
+  }, () => {
+    withTurnProjectDirectory({ userId: alice, projectDirectory: projectB }, () => {
+      assert.equal(getScopedTurnProjectDirectory({ userId: alice }), projectB)
+      valid = false
+      assert.throws(() => getScopedTurnProjectDirectory({ userId: alice }), revoked)
+    })
+    withTurnProjectDirectory({ userId: bob, projectDirectory: projectC }, () => {
+      assert.equal(getScopedTurnProjectDirectory({ userId: bob }), projectC)
+      assert.equal(getScopedTurnProjectDirectory({ userId: alice }), null)
+    })
+  })
+  assert.equal(validateCount, 2)
+})
+
 test('scheduled main and background subagent prompts read the same authorized project as file tools', async () => {
   const active = new Map()
   let observed = false

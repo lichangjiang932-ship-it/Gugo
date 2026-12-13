@@ -417,6 +417,21 @@ test('runtime implementation size governance covers every host implementation ro
   )
 })
 
+test('benchmark adapters stay within the 600-line implementation ceiling', () => {
+  const oversized = walk('benchmarks')
+    .filter((file) => /\.(?:js|mjs|cjs|ts)$/.test(file))
+    .map((file) => ({
+      file: repositoryPath(file),
+      lines: readFileSync(file, 'utf8').split(/\r?\n/).length,
+    }))
+    .filter((entry) => entry.lines > RUNTIME_IMPLEMENTATION_LINE_LIMIT)
+  assert.deepEqual(
+    oversized,
+    [],
+    'Split benchmark modules cleanly instead of bypassing the 600-line ceiling',
+  )
+})
+
 test('kernel transition debt rows reference open canonical debt records', () => {
   const debtSource = readFileSync('docs/DEBT.md', 'utf8')
   const debtMatches = [...debtSource.matchAll(/^## (DEBT-[A-Z]+-\d{3})\b/gm)]

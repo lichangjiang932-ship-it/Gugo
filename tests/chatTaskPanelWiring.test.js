@@ -13,16 +13,17 @@ test('chat split keeps task details out of the main chat surface', () => {
   assert.doesNotMatch(source, /<ChatTaskPanel/)
 })
 
-test('chat keeps a real abort action without exposing the task strip', () => {
+test('chat keeps a real pause action without exposing the task strip', () => {
   const chatSource = readSourceTree('../src/pages/ChatSplit/')
   const chatEntrySource = fs.readFileSync(new URL('../src/pages/ChatSplit/index.jsx', import.meta.url), 'utf8')
   const recoverySource = fs.readFileSync(new URL('../src/pages/ChatSplit/useChatTurnRecovery.js', import.meta.url), 'utf8')
   const viewSource = fs.readFileSync(new URL('../src/pages/ChatSplit/ChatSplitView.jsx', import.meta.url), 'utf8')
   const detailSource = fs.readFileSync(new URL('../src/pages/TaskRunPanel.jsx', import.meta.url), 'utf8')
 
-  assert.match(recoverySource, /cancelTurnRun\(activeSessionId\)/)
-  assert.match(chatEntrySource, /onAbort=\{handleAbort\}/)
-  assert.match(viewSource, /onAbort=\{onAbort\}/)
+  assert.match(recoverySource, /pauseServerTurn\(/)
+  assert.match(chatEntrySource, /onPause=\{handlePause\}/)
+  assert.match(viewSource, /onPause=\{onPause\}/)
+  assert.doesNotMatch(chatEntrySource, /onAbort=\{handleAbort\}/)
   assert.doesNotMatch(chatSource, /onAbortTask=\{handleAbortTask\}/)
   assert.doesNotMatch(chatSource, /status:\s*'paused'/)
   assert.doesNotMatch(chatSource, /status:\s*'stopped'/)

@@ -754,12 +754,33 @@ test('schema migration registry is contiguous and owns the latest version', () =
     plan.map(({ version }) => version),
     Array.from({ length: LATEST_SCHEMA_VERSION }, (_, index) => index + 1),
   )
-  // 122 adds the per-conversation tool disclosure table; the contiguity check
+  // 123 adds background job workspace bindings; the contiguity check
   // above proves the sequence has no gap, so a new migration cannot be added
   // without landing here.
-  assert.equal(LATEST_SCHEMA_VERSION, 122)
+  assert.equal(LATEST_SCHEMA_VERSION, 123)
   assert.equal(DB_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
   assert.equal(schemaMigrations.at(-1).version, LATEST_SCHEMA_VERSION)
+})
+
+test('v123 leaves existing Jobs unbound and preserves their stored data', () => {
+  const db = new Database(':memory:')
+  try {
+    assert.equal(migrateThroughVersion(db, 122), 122)
+    assert.equal(hasColumn(db, 'jobs', 'workspace_binding_json'), false)
+    db.prepare('INSERT INTO users (id, email, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .run('owner-v123', 'owner-v123@example.test', 1, 1)
+    db.prepare(`
+      INSERT INTO jobs (id, user_id, title, prompt, status, progress, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('job-v123', 'owner-v123', 'kept title', 'kept prompt', 'waiting', 42, 2, 3)
+    const before = db.prepare('SELECT * FROM jobs WHERE id = ?').get('job-v123')
+    assert.equal(runSchemaMigrations(db), 123)
+    assert.deepEqual(db.prepare('SELECT * FROM jobs WHERE id = ?').get('job-v123'), {
+      ...before, workspace_binding_json: null,
+    })
+  } finally {
+    db.close()
+  }
 })
 
 test('v109 adds nullable workspace metadata without changing existing Session data', () => {

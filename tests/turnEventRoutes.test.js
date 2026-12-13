@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
@@ -14,7 +15,7 @@ const { createTurnPersistenceAdapterController } = await import('../server/core/
 const { closeDb, createUser, getDb } = await import('../server/db.js')
 const { closeTurnEngine } = await import('../server/services/turnEngineHost.js')
 const { upsertSession } = await import('../server/services/sessionStore.js')
-const { appendTurnEvent } = await import('../server/services/turnEventStore.js')
+const { appendTurnEvent, listTurnEvents } = await import('../server/services/turnEventStore.js')
 const { publishTurnActivity } = await import('../server/services/turnActivityBus.js')
 const { handleTurnEventRequest } = await import('../server/routes/turnEventRoutes.js')
 const { TurnSteeringError } = await import('../server/services/turnSteeringStore.js')
@@ -868,6 +869,92 @@ test('turn event stream polls cross-instance database writes without duplicating
   assert.equal(frames.match(/"id":"cross-instance-local"/g)?.length, 1)
   assert.equal(frames.match(/"id":"cross-instance-remote"/g)?.length, 1)
   assert.ok(frames.indexOf('cross-instance-local') < frames.indexOf('cross-instance-remote'))
+})
+
+function readTurnSse(response) {
+  assert.equal(response.status, 200)
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  return async (throughSequence) => {
+    while (throughSequence === undefined || !text.includes(`\nid: ${throughSequence}\n`)) {
+      const { done, value } = await reader.read()
+      if (done) {
+        assert.equal(throughSequence, undefined, `stream ended before event ${throughSequence}`)
+        return text + decoder.decode()
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+    return text
+  }
+}
+
+test('turn SSE subscribers with different cursors receive replay and live events exactly once', { timeout: 10_000 }, async (t) => {
+  const { userId, token } = issueTestSession({ email: 'turn-route-two-cursors@example.com' })
+  const sessionId = 'session-route-two-cursors'
+  const turnId = 'turn-route-two-cursors'
+  upsertSession({ id: sessionId, userId, title: 'Two cursor turn' })
+  const types = ['turn.started', 'assistant.delta', 'assistant.delta', 'assistant.delta', 'turn.completed']
+  const append = (sequence) => {
+    const type = types[sequence]
+    appendTurnEvent({
+      userId,
+      event: createTurnEvent({
+        id: `${turnId}:${sequence}`, sessionId, turnId, sequence, type,
+        payload: type === 'assistant.delta' ? { text: `delta ${sequence}` } : {}, createdAt: sequence + 1,
+      }),
+    })
+  }
+  for (const sequence of [0, 1, 2]) append(sequence)
+
+  const olderReplay = new EventTarget()
+  const releaseReplay = Promise.withResolvers()
+  const engine = {
+    listEvents(options) {
+      const snapshot = listTurnEvents(options)
+      if (options.after !== 0) return snapshot
+      olderReplay.dispatchEvent(new Event('snapshot'))
+      return releaseReplay.promise.then(() => snapshot)
+    },
+  }
+  await withTurnRouteEngine(engine, async (routeOrigin) => {
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, t.signal])
+    const open = async (after) => readTurnSse(await fetch(
+      `${routeOrigin}/api/turns/stream?sessionId=${sessionId}&turnId=${turnId}&after=${after}`,
+      { headers: auth(token), signal },
+    ))
+    try {
+      const [, older, newer] = await Promise.all([
+        once(olderReplay, 'snapshot', { signal }), open(0), open(1),
+      ])
+      await newer(2)
+      // Sequence 3 reaches the newer subscriber live while the older snapshot is still held.
+      append(3)
+      await newer(3)
+      releaseReplay.resolve()
+      await older(3)
+      append(4)
+
+      const transcripts = await Promise.all([older(), newer()])
+      const expected = types.map((type, sequence) => [String(sequence), `${turnId}:${sequence}`, sequence, type])
+      for (const [after, text] of transcripts.entries()) {
+        assert.doesNotMatch(text, /^event: error$/m)
+        const delivered = text.split('\n\n').filter((frame) => /^event: turn_event$/m.test(frame)).map((frame) => {
+          const sseId = frame.match(/^id: (\d+)$/m)?.[1]
+          const event = JSON.parse(frame.match(/^data: (.+)$/m)?.[1])
+          return [sseId, event.id, event.sequence, event.type]
+        })
+        assert.deepEqual(delivered, expected.slice(after + 1), `after=${after}`)
+      }
+    } finally {
+      releaseReplay.resolve()
+      controller.abort()
+    }
+  }, {
+    // Do not let polling hide a missed live notification in this test.
+    env: { AUTH_MODE: 'multi_user', TURN_EVENT_STREAM_POLL_INTERVAL_MS: '30000' },
+  })
 })
 
 test('turn event replay is isolated per user', async () => {

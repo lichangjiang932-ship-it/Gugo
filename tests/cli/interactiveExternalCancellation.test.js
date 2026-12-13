@@ -19,7 +19,8 @@ test('external session cancellation closes a pending approval and never consumes
         turns++
         const pending = input.onApproval({ payload: { toolName: 'write_file', args: { path: 'fixture' } } })
         controller.abort(reason)
-        assert.deepEqual(await pending, { decision: 'deny' })
+        // External cancellation closes the channel without a human decision.
+        assert.deepEqual(await pending, { decision: 'unanswered' })
         decisions++
         throw reason
       },

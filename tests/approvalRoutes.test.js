@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { PassThrough } from 'node:stream'
 import test from 'node:test'
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yma-approval-routes-'))
@@ -10,6 +12,8 @@ process.env.APP_DATA_DIR = tempDir
 const { createAppServer } = await import('../server/appServer.js')
 const { closeDb } = await import('../server/db.js')
 const { createPendingApproval } = await import('../server/services/approvalStore.js')
+const { setJobRuntimeForTesting } = await import('../server/services/jobRuntime.js')
+const { createJob } = await import('../server/services/jobStore.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
 
 const server = createAppServer({ getEnv: () => ({}) })
@@ -39,6 +43,36 @@ function seed(userId, overrides = {}) {
     ...overrides,
   })
 }
+
+test('denial feedback survives reload and never replaces the proposed tool arguments', async () => {
+  const { userId, token } = issueTestSession({ email: 'approval-feedback@example.com' })
+  const approval = seed(userId)
+  const url = `${origin}/api/approvals/${approval.id}`
+  const response = await fetch(`${url}/decide`, {
+    method: 'POST', headers: headers(token), body: JSON.stringify({ decision: 'deny', feedback: '  先确认目标文件  ' }),
+  })
+  assert.equal(response.status, 200)
+  const saved = (await (await fetch(url, { headers: headers(token) })).json()).approval
+  assert.equal(saved.feedback, '先确认目标文件')
+  assert.equal(saved.decidedArgs, null)
+  assert.deepEqual(saved.effectiveArgs, approval.args)
+})
+
+test('a late approval returns the expired receipt without remembering authority', async () => {
+  const { userId, token } = issueTestSession({ email: 'approval-deadline-route@example.com' })
+  const approval = seed(userId, { toolName: 'write_file', expiresAt: Date.now() - 1 })
+  const response = await fetch(`${origin}/api/approvals/${approval.id}/decide`, {
+    method: 'POST', headers: headers(token), body: JSON.stringify({ decision: 'approve', remember: true }),
+  })
+  assert.equal(response.status, 200)
+  const result = await response.json()
+  assert.equal(result.ok, false)
+  assert.equal(result.alreadyDecided, true)
+  assert.equal(result.approval.status, 'expired')
+  assert.equal(result.rememberedGrants, null)
+  const settings = await fetch(`${origin}/api/approvals/settings`, { headers: headers(token) })
+  assert.deepEqual((await settings.json()).rememberedGrants, [])
+})
 
 test('all approval endpoints reject unauthenticated requests', async () => {
   const list = await fetch(`${origin}/api/approvals`)
@@ -301,6 +335,52 @@ test('deciding twice is idempotent, not an error', async () => {
   assert.equal(body.ok, false)
   // 第一次的决策依然是权威结果
   assert.equal(body.approval.status, 'denied')
+})
+
+test('overlapping deny and remember-approve requests settle the approval only once', { timeout: 10_000 }, async (t) => {
+  const { userId, token } = issueTestSession({ email: 'approval-race@example.com' })
+  const jobId = 'approval-race-job'
+  createJob({ id: jobId, userId, title: 'Approval race', prompt: 'Approval race', status: 'awaiting_approval' })
+  const created = seed(userId, { jobId, toolName: 'write_file', expiresAt: Date.now() + 60_000 })
+  const resumeAfterApproval = t.mock.fn()
+  setJobRuntimeForTesting({ resumeAfterApproval, stop() {} })
+  t.after(() => setJobRuntimeForTesting(null))
+
+  const decidePath = `/api/approvals/${created.id}/decide`
+  const request = { method: 'POST', headers: headers(token), signal: t.signal }
+  const approveBody = new PassThrough()
+  approveBody.write(JSON.stringify({ decision: 'approve', remember: true }))
+  const approveArrived = once(server, 'request', { signal: t.signal })
+  const approve = fetch(`${origin}${decidePath}`, { ...request, body: approveBody, duplex: 'half' })
+  const deny = approveArrived.then(([req]) => {
+    assert.equal(req.url, decidePath)
+    // Both requests are in flight; hold the approval body open so that deny wins deterministically.
+    return fetch(`${origin}${decidePath}`, { ...request, body: JSON.stringify({ decision: 'deny' }) })
+  }).finally(() => { approveBody.end() })
+
+  const [approveResponse, denyResponse] = await Promise.all([approve, deny])
+  assert.equal(denyResponse.status, 200)
+  assert.equal(approveResponse.status, 200)
+  const winner = await denyResponse.json()
+  const loser = await approveResponse.json()
+  assert.equal(winner.ok, true)
+  assert.equal(winner.alreadyDecided, false)
+  assert.equal(winner.approval.id, created.id)
+  assert.equal(winner.approval.status, 'denied')
+  assert.equal(winner.approval.decidedBy, userId)
+  assert.equal(loser.ok, false)
+  assert.equal(loser.alreadyDecided, true)
+  assert.deepEqual(loser.approval, winner.approval)
+  assert.equal(loser.rememberedGrants, null)
+  assert.equal(loser.rememberedTools, null)
+  assert.deepEqual(resumeAfterApproval.mock.calls.map(({ arguments: args }) => args), [
+    [jobId, { userId, approvalId: created.id, stepId: null }],
+  ])
+
+  const settled = await fetch(`${origin}/api/approvals?status=all`, { headers: headers(token), signal: t.signal })
+  assert.deepEqual((await settled.json()).approvals, [winner.approval])
+  const settings = await fetch(`${origin}/api/approvals/settings`, { headers: headers(token), signal: t.signal })
+  assert.deepEqual((await settings.json()).rememberedGrants, [])
 })
 
 test('bogus status filter is rejected with 400', async () => {

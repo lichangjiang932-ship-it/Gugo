@@ -77,6 +77,26 @@ test('ordinary questions retain the complete stable tool catalog', () => {
   assert.ok(namesOf(selectChat({ prompt: '查一下今天有什么科技新闻' })).includes('web_search'))
 })
 
+test('code impact queries and multi-file edits surface eligible analysis tools on the initial chat request', () => {
+  const chat = (prompt, options = {}) => namesOf(selectJobToolSpecs({ origin: 'chat', prompt, ...options }))
+  for (const prompt of ['只读查找 calculate 在 src/price.ts 的调用方及哪些测试会受影响', 'Trace the callers of calculate in this project']) {
+    const names = chat(prompt)
+    assert.ok(names.includes('find_symbol'))
+    assert.ok(!names.includes('edit_file'))
+  }
+  const prompt = 'Fix amount.js and price.js. Preserve the tests and run npm test.'
+  for (const loopPolicyMode of ['guided', 'light']) {
+    const names = chat(prompt, { loopPolicyMode })
+    assert.ok(names.includes('find_symbol') && names.includes('manage_todos'))
+  }
+  const localized = chat('请修改 金额.ts 和 价格.ts，并运行测试。')
+  assert.ok(localized.includes('find_symbol') && localized.includes('manage_todos'))
+  const limited = SERVER_TOOL_SPECS.filter(item => !['find_symbol', 'manage_todos'].includes(item.function.name))
+  assert.ok(!chat(prompt, { specs: limited }).some(name => ['find_symbol', 'manage_todos'].includes(name)))
+  assert.ok(!chat('Summarize package.json').includes('find_symbol'))
+  assert.deepEqual(chat('Do not use any tools. Explain how to find callers.'), [])
+})
+
 test('production chat uses a compact recoverable initial catalog', () => {
   const selectProduction = (prompt, options = {}) => {
     let decision = null

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { JSDOM } from 'jsdom'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import { I18nProvider } from '../../src/i18n/I18nProvider.jsx'
@@ -61,6 +63,26 @@ test('pure reasoning keeps a compact status and never exposes raw text', () => {
   }, 'zh')
   assert.match(withTiming, /模型正在思考并撰写回复/)
   assert.doesNotMatch(withTiming, /已收到模型进展|secret chain of thought/)
+})
+
+test('the 1:00 model activity clock is centered without changing the state row alignment', (context) => {
+  context.mock.method(Date, 'now', () => 61_000)
+  const markup = render({ meta: {
+    streaming: true,
+    modelActivity: { kind: 'model', phase: 'idle', idleMs: 2000, startedAt: 1000 },
+  } })
+  const dom = new JSDOM(markup)
+  context.after(() => dom.window.close())
+  const { document, getComputedStyle } = dom.window
+  const style = document.createElement('style')
+  style.textContent = readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8')
+    .replace(/^@import .*;$/gm, '')
+  document.head.append(style)
+  const row = document.querySelector('[data-testid="model-activity"]')
+  const clock = row.querySelector('[data-testid="live-elapsed"]')
+  assert.equal(clock.textContent, '1:00')
+  assert.equal(getComputedStyle(row).alignItems, 'flex-start')
+  assert.equal(getComputedStyle(clock).alignSelf, 'center')
 })
 
 test('drafting a reply is distinct from receiving one, including later tool rounds', () => {
@@ -255,6 +277,11 @@ test('a reply the reader has not received yet is not described as arriving', () 
 })
 
 test('activity status follows the supported UI languages and falls back to English', () => {
+  for (const phase of ['tools_scheduled', 'tool_completed', 'batch_completed']) {
+    const msg = { meta: { streaming: true, progress: { phase } } }
+    assert.match(render(msg, 'zh'), /正在继续处理/u)
+    assert.match(render(msg, 'en'), /Continuing the task/u)
+  }
   const expected = {
     zh: '模型正在思考并撰写回复，内容就绪后会显示。',
     en: 'The model is thinking and drafting its reply; it appears when it is ready.',

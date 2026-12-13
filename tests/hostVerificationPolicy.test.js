@@ -31,6 +31,8 @@ import { executeServerTool } from '../server/services/loop/heuristics/toolExecut
 import { executeServerTool as compatibilityExecutor } from '../server/services/toolLoopHeuristics.js'
 import { createTurnExecutionToolContextRuntime } from '../server/services/turnExecutionToolContextRuntime.js'
 import { projectToolSpecsForRuntimePolicy, resolveTurnToolSpecs } from '../server/services/turnToolSpecs.js'
+import { runToolsLoop } from '../server/services/jobTools.js'
+import { createLoopEvents } from '../server/services/loop/events.js'
 import { registerDynamicTool, unregisterDynamicTool } from '../server/utils/toolSchemaCatalog.js'
 import { classifyToolRisk } from '../server/utils/approvalPolicy.js'
 
@@ -270,6 +272,72 @@ test('normal, fallback, deferred and directory-restored catalogs all pass throug
     assert.deepEqual(names(result.deferredToolSpecs), ['read_file'], scenario)
     assert.equal(result.resolvedToolSpecs[0], input[0])
   }
+})
+
+test('an explicit tool allowlist intersects permission and the deferred directory catalog', async () => {
+  const supplied = ['read_file', 'write_file', 'bash_exec', 'set_deliverables', 'search_tools'].map(spec)
+  const toolsConfig = { enabled: ['bash_exec'], disabled: ['write_file'], allowed: ['read_file', 'write_file'] }
+  const runtime = createTurnExecutionToolContextRuntime({
+    readApprovalMode: () => 'bypass', readFileAccessStatus: writableAccess,
+    resolveToolSpecs: async ({ onDeferredSpecs }) => { onDeferredSpecs(supplied); return supplied },
+  })
+  const result = await runtime.resolve({ baseToolSpecs: supplied, toolsConfig,
+    resumeResolution: { type: 'directory_authorization', access_mode: 'read_write' } })
+  assert.deepEqual(names(result.resolvedToolSpecs), ['read_file'])
+  assert.deepEqual(names(result.deferredToolSpecs), ['read_file'])
+  assert.deepEqual(result.effectiveToolsConfig.allowed, ['read_file', 'write_file'])
+  assert.deepEqual(projectToolSpecsForRuntimePolicy(supplied, { toolsConfig: { allowed: [] }, fileAccessStatus: writableAccess() }), [])
+  assert.deepEqual(projectToolSpecsForRuntimePolicy(supplied, { toolsConfig: { allowed: 'bad-input' }, fileAccessStatus: writableAccess() }), [])
+})
+
+test('direct loop rejects hidden control and execution tools before approval or dispatch', async () => {
+  const supplied = ['read_file', 'bash_exec', 'set_deliverables', 'Agent'].map(spec)
+  const toolCalls = ['set_deliverables', 'bash_exec', 'Agent', 'read_file'].map((name, i) => ({
+    id: `tool-allow-${i}`, type: 'function', function: { name, arguments: JSON.stringify({ path: 'README.md' }) },
+  }))
+  const projected = [], executed = [], receipts = [], hooksSeen = []
+  const loopEvents = createLoopEvents()
+  loopEvents.on('pre-tool', call => { hooksSeen.push(['pre', call.name]); return call })
+  loopEvents.on('post-tool', ({ call }) => { hooksSeen.push(['post', call.name]) })
+  let round = 0
+  await runToolsLoop({
+    job: { id: 'tool-allowlist-loop', userId: 'tool-allowlist-fixture-user', origin: 'chat', locale: 'en', prompt: 'Read README.md.' },
+    step: { id: 'inspect', kind: 'chat' }, messages: [{ role: 'user', content: 'Read README.md.' }],
+    toolSpecs: supplied, fallbackToolSpecs: supplied, toolsConfig: { allowed: ['read_file', 'Agent'] }, approvalMode: 'bypass',
+    maxIters: 4, enableToolHooks: false, loopEvents,
+    runModel: async ({ tools }) => { projected.push(names(tools)); return ++round === 1
+      ? { content: '', toolCalls } : { content: 'Read the file.', toolCalls: [] } },
+    requestToolApproval: async ({ toolName, args }) => {
+      assert.equal(toolName, 'read_file', 'an excluded tool cannot reach approval')
+      return { proceed: true, args, approvalId: 'fixture-only-approval' }
+    },
+    executeTool: async ({ name }) => { executed.push(name); return { ok: true, path: 'README.md', content: 'fixture' } },
+    onToolCompleted: async ({ call, result }) => { receipts.push([call.name, result.code ?? null, result.executed ?? null]) },
+  })
+  assert.ok(projected.length > 0)
+  assert.ok(projected.every(tools => tools.every(name => name === 'read_file')), JSON.stringify(projected))
+  assert.deepEqual(executed, ['read_file'], JSON.stringify(receipts))
+  assert.deepEqual(hooksSeen, [['pre', 'read_file'], ['post', 'read_file']])
+  assert.deepEqual(receipts, [['set_deliverables', 'tool_outside_allowlist', false],
+    ['bash_exec', 'tool_outside_allowlist', false], ['Agent', 'tool_outside_allowlist', false], ['read_file', null, null]])
+})
+
+test('a restricted loop cannot remount static tools removed from its host-projected catalog on directory restore', async () => {
+  const permitted = [spec('request_directory')]
+  const messages = [{ role: 'user', content: 'Inspect the workspace and report back.' }]
+  const projected = []
+  await runToolsLoop({
+    job: { id: 'strict-restore', origin: 'chat', prompt: messages[0].content }, step: { id: 'strict-restore', kind: 'chat' },
+    messages, approvalMode: 'plan', toolSpecs: permitted, fallbackToolSpecs: permitted,
+    toolsConfig: { allowed: ['request_directory', 'read_file', 'write_file'] }, enableToolHooks: false, maxIters: 1,
+    loadCheckpoint: async () => ({ iterations: 0, messages,
+      directoryAuthorizationResolution: { type: 'directory_authorization', approved: true,
+        access_mode: 'read_write', grant_id: 'fixture-scope', path: path.resolve('project'), authorization_scope: 'session' } }),
+    runModel: async ({ tools }) => { projected.push(names(tools)); return { content: 'No matching inspection tool.', toolCalls: [] } },
+    executeTool: async () => assert.fail('the fixture must not run a tool'),
+  })
+  assert.ok(projected.length > 0)
+  assert.ok(projected.every(tools => tools.every(name => name === 'request_directory')), JSON.stringify(projected))
 })
 
 test('a projection failure cannot escape through optional-discovery fallback', async t => {

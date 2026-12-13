@@ -24,6 +24,8 @@ const { listJobs } = await import('../server/services/jobStore.js')
 const { listNotifications } = await import('../server/services/notificationsStore.js')
 const { closeDb, getDb } = await import('../server/db.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
+const { grantLocalPath, setDefaultOutputDirectory } = await import('../server/services/localFileAccessService.js')
+const { setWorkspaceTrust } = await import('../server/services/workspaceTrustService.js')
 
 function installCronJobRuntime() {
   const runtime = new JobRuntime({
@@ -210,6 +212,10 @@ test('startup catch-up runs one missed occurrence and records missedRun', async 
 test('tick agent_session creates a background job', async () => {
   installCronJobRuntime()
   const { userId } = issueTestSession()
+  const directory = fs.realpathSync(fs.mkdtempSync(path.join(process.env.APP_DATA_DIR, 'workspace-')))
+  grantLocalPath({ userId, rootPath: directory })
+  setWorkspaceTrust({ userId, rootPath: directory, trusted: true, confirmation: 'TRUST_WORKSPACE_CONFIG' })
+  setDefaultOutputDirectory({ userId, rootPath: fs.mkdtempSync(path.join(process.env.APP_DATA_DIR, 'default-')) })
   const job = createCronJob({
     userId,
     title: 'Agent session cron',
@@ -217,7 +223,7 @@ test('tick agent_session creates a background job', async () => {
     scheduleType: 'every',
     scheduleValue: '60000',
     execType: 'agent_session',
-    execPayload: { prompt: 'Summarize the day', agentId: 'agt_external' },
+    execPayload: { prompt: 'Summarize the day', agentId: 'agt_external', workspacePath: directory },
     grants: [{ tool: 'bash_exec', target: ['git', 'pull'], scope: 'forever' }],
   })
   const scheduler = new CronScheduler()
@@ -229,6 +235,7 @@ test('tick agent_session creates a background job', async () => {
   assert.match(after[0].prompt, /Summarize the day/)
   assert.equal(after[0].sourceType, 'cron')
   assert.equal(after[0].sourceId, job.id)
+  assert.equal(after[0].workspaceBinding?.project.path, directory)
   assert.deepEqual(after[0].grants, [
     { tool: 'bash_exec', target: ['git', 'pull'], scope: 'forever' },
   ])

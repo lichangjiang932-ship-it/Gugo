@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { callStreamingModelWithTools, callBackgroundModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
+import { callBackgroundModel, callStreamingModelWithTools, callBackgroundModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
 import { modelHttpResponseError, parseModelProviderResponse } from '../server/adapters/modelProviderResponse.js'
 import { modelRequestOutcomeUnknown } from '../server/adapters/modelRequestOutcome.js'
 import { isContextLengthError } from '../server/adapters/modelProxyErrors.js'
@@ -194,4 +194,89 @@ test('known overflow uses only the existing bounded recovery with a genuinely re
   assert.ok(JSON.stringify(bodies[1].messages).length < JSON.stringify(bodies[0].messages).length)
   assert.ok(JSON.stringify(bodies[1].messages).includes('Current objective must remain.'))
   assert.deepEqual(result.messages, original, 'outbound recovery must not erase canonical history')
+})
+
+test('in-band overflow after a model redirect cannot trigger another POST through context recovery', async () => {
+  const original = [{ role: 'system', content: 'fixed' },
+    ...Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user',
+      content: i % 2 ? `Earlier assistant answer ${i}: ${'reference text '.repeat(350)}` : `Earlier question ${i}.` })),
+    { role: 'user', content: 'Current objective must remain.' }]
+  const fallbackEnv = { ...env, MODEL_PROVIDERS: 'fixture', MODEL_PROVIDER_FIXTURE_BASE_URL: env.MODEL_BASE_URL,
+    MODEL_PROVIDER_FIXTURE_MODELS: env.MODEL_NAME, MODEL_PROVIDER_FIXTURE_PROFILE: '{"kind":"openai-compatible","supportsStreaming":false}' }
+  const variants = [
+    { label: 'SSE', env, stream: true, reply: payload => sse(frame(payload)) },
+    { label: 'stream JSON', env, stream: true, reply: payload => Response.json(payload) },
+    { label: 'non-stream fallback', env: fallbackEnv, stream: false, reply: payload => Response.json(payload) },
+  ]
+  const results = []
+  for (const variant of variants) {
+    const methods = [], streams = []
+    let invocations = 0, outcome
+    try {
+      await callModelWithContextRecovery({ messages: original, tools, contextWindow: 1_000_000,
+        semanticSummary: false, isContextLengthError,
+        callModel: (input) => callStreamingModelWithTools({ ...input, env: variant.env, modelRequestId: `mr-redirected-overflow-${++invocations}`,
+          fetchImpl: async (_url, init) => {
+            methods.push(init.method)
+            if (init.body) streams.push(JSON.parse(init.body).stream)
+            if (methods.length === 1) return new Response(null, { status: 303, headers: { location: '/v1/result' } })
+            if (methods.length === 2) return variant.reply({ error: detail, usage: { prompt_tokens: 17 } })
+            return Response.json({ choices: [{ message: { content: 'Unexpected replay.' }, finish_reason: 'stop' }] })
+          },
+        }),
+      })
+      outcome = { code: 'UNEXPECTED_COMPLETION' }
+    } catch (error) {
+      outcome = { code: error.code, upstreamCode: error.upstreamCode, retryable: isRetryableError(error),
+        contextReplayEligible: isContextLengthError(error), modelRequestId: error.modelRequestId, usage: error.usage }
+    }
+    results.push({ label: variant.label, methods, streams, invocations, ...outcome })
+  }
+  assert.deepEqual(results, variants.map(({ label, stream }) => ({ label, methods: ['POST', 'GET'], streams: [stream], invocations: 1,
+    code: 'MODEL_REQUEST_OUTCOME_UNKNOWN', upstreamCode: 'MODEL_REDIRECT_CONTEXT_OUTCOME_UNPROVEN', retryable: false,
+    contextReplayEligible: false, modelRequestId: 'mr-redirected-overflow-1', usage: { promptTokens: 17 },
+  })))
+})
+
+test('background JSON overflow requires first-hop evidence before context recovery can resubmit', async () => {
+  const original = [{ role: 'system', content: 'fixed' },
+    ...Array.from({ length: 32 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user',
+      content: i % 2 ? `Earlier assistant answer ${i}: ${'reference text '.repeat(350)}` : `Earlier question ${i}.` })),
+    { role: 'user', content: 'Current objective must remain.' }]
+  const variants = [['background text', callBackgroundModel], ['background tools', callBackgroundModelWithTools]]
+  const outcomes = []
+  for (const [label, invoke] of variants) {
+    for (const redirect of [false, true]) {
+      const methods = [], bodyLengths = []
+      let invocations = 0, outcome
+      try {
+        const result = await callModelWithContextRecovery({ messages: original, tools, contextWindow: 1_000_000,
+          semanticSummary: false, isContextLengthError,
+          callModel: async (input) => {
+            const response = await invoke({ ...input, env, modelRequestId: `mr-background-attribution-${++invocations}`,
+              fetchImpl: async (_url, init) => {
+                methods.push(init.method)
+                if (typeof init.body === 'string') bodyLengths.push(init.body.length)
+                if (redirect && methods.length === 1) return new Response(null, { status: 303, headers: { location: '/v1/result' } })
+                if (methods.length === (redirect ? 2 : 1)) return Response.json({ error: detail, usage: { prompt_tokens: 17 } })
+                return Response.json({ choices: [{ message: { content: 'Completed.' }, finish_reason: 'stop' }] })
+              },
+            })
+            return typeof response === 'string' ? { content: response } : response
+          },
+        })
+        outcome = { content: result.response.content, reduced: bodyLengths[1] < bodyLengths[0] }
+      } catch (error) {
+        outcome = { code: error.code, upstreamCode: error.upstreamCode, retryable: isRetryableError(error),
+          contextReplayEligible: isContextLengthError(error), modelRequestId: error.modelRequestId, usage: error.usage }
+      }
+      outcomes.push({ label, redirect, methods, invocations, ...outcome })
+    }
+  }
+  assert.deepEqual(outcomes, variants.flatMap(([label]) => [
+    { label, redirect: false, methods: ['POST', 'POST'], invocations: 2, content: 'Completed.', reduced: true },
+    { label, redirect: true, methods: ['POST', 'GET'], invocations: 1, code: 'MODEL_REQUEST_OUTCOME_UNKNOWN',
+      upstreamCode: 'MODEL_REDIRECT_CONTEXT_OUTCOME_UNPROVEN', retryable: false, contextReplayEligible: false,
+      modelRequestId: 'mr-background-attribution-1', usage: { promptTokens: 17 } },
+  ]))
 })

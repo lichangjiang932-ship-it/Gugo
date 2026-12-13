@@ -166,7 +166,7 @@ test('composer places compact project selection outside the input upper-left and
   }
 })
 
-test('running composer sends text, stops with an attachment, and pauses only an empty draft', async () => {
+test('running composer sends text, keeps pause reachable with an attachment, and pauses an empty draft', async () => {
   const dom = setupDom()
   const element = document.getElementById('root')
   const root = createRoot(element)
@@ -175,7 +175,7 @@ test('running composer sends text, stops with an attachment, and pauses only an 
   const render = async ({ input = '', attachments = [], isGenerating = true } = {}) => act(async () => root.render(
     <ChatComposer
       input={input} attachments={attachments} setInput={() => {}} setAttachments={() => {}}
-      onSend={() => { sent += 1 }} onAbort={() => { paused += 1 }}
+      onSend={() => { sent += 1 }} onPause={() => { paused += 1 }}
       isGenerating={isGenerating} modelPickerOpen={false} modelOptions={[]} selectedModel="local-model"
       onFileChange={() => {}} onOpenModelPicker={() => {}} onCloseModelPicker={() => {}}
       onModelChange={() => {}} onManageModels={() => {}}
@@ -201,9 +201,10 @@ test('running composer sends text, stops with an attachment, and pauses only an 
     assert.ok(primary.querySelector('.lucide-arrow-up'))
     assert.equal(primary.disabled, true, 'attachment-only steering is not sendable while running')
     assert.match(primary.getAttribute('aria-label'), /任务运行中|text guidance/i)
-    const attachmentStop = element.querySelector('[data-testid="composer-stop-action"]')
-    assert.ok(attachmentStop, 'Stop stays reachable for an attachment-only draft')
-    await act(async () => attachmentStop.click())
+    const attachmentPause = element.querySelector('[data-testid="composer-pause-action"]')
+    assert.equal(element.querySelector('[data-testid="composer-stop-action"]'), null)
+    assert.ok(attachmentPause, 'Pause stays reachable for an attachment-only draft')
+    await act(async () => attachmentPause.click())
     assert.equal(paused, 1)
     assert.equal(sent, 1)
 

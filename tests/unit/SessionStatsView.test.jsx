@@ -44,6 +44,13 @@ const sampleContext = {
   configRevision: null, contextWindow: 1000, inputEstimatedTokens: 375, inputTokens: 500, retainedEstimatedTokens: 600,
 }
 
+const zeroToolWire = {
+  version: 1, stage: 'wire', comparisonScope: 'same_owner_endpoint_model_config', prefixKind: 'leading_instructions',
+  available: true, truncated: false, bodyBytes: 1200, ownerScopeFingerprint: null, endpointFingerprint: null,
+  modelFingerprint: null, configFingerprint: null, bodyFingerprint: null, prefixFingerprint: null, toolsFingerprint: null,
+  identityComparable: false, prefixBlocks: 1, messageCount: 2, toolCount: 0,
+}
+
 const assistant = (meta, id = 'message') => ({ id, role: 'assistant', meta })
 
 function json(value) {
@@ -66,7 +73,7 @@ test('statistics show observed request input separately from partial recorded se
   assert.equal(metric(latest, '宿主估算输入'), '375')
   assert.equal(metric(latest, '输入占记录窗口'), '50%')
   assert.doesNotMatch(latest.textContent, /600|700/)
-  assert.ok(latest.querySelector('.lc-stacked'), 'Current Context renders dsh-context stacked bar')
+  assert.equal(latest.querySelector('.lc-stacked > div').style.width, '50%', 'request meter shows occupancy without inferred components')
   const usage = view.findSection('会话已报告用量')
   assert.equal(metric(usage, '输入 Token'), '700')
   assert.equal(metric(usage, '输出 Token'), '未记录')
@@ -84,6 +91,94 @@ test('statistics show observed request input separately from partial recorded se
   assert.match(toolChips.textContent, /1/)
   assert.ok(document.querySelector('[data-testid="dsh-timeline-chart"]'), 'Context Timeline chart is rendered')
   assert.ok(document.querySelector('[data-testid="dsh-turn-inspector"]'), 'Turn Inspector is rendered')
+})
+
+test('pure chat shows zero wire tool definitions without candidate tool shares and keeps request evidence stable', async (context) => {
+  const view = mountStats(context, 'en')
+  const request = assistant({ modelContextUsage: sampleContext, modelWireDiagnostics: zeroToolWire,
+    modelRequestId: 'request', modelPhysicalAttempt: 1, turnModelUsage: { promptTokens: 700, completionTokens: 55, costUsd: 0.02 } })
+  const candidates = { systemTokens: 1, toolSpecTokens: 100_000 }
+  await view.render({ messages: [request], contextUsage: candidates })
+  const latest = view.findSection('Latest recorded request context')
+  assert.match(latest.textContent, /2 messages and 0 tool definitions/)
+  assert.match(latest.textContent, /Token breakdown was not recorded/)
+  assert.equal(latest.querySelector('.lc-legend'), null)
+  assert.doesNotMatch(latest.textContent, /Tool Schemas|99\./)
+  const observed = latest.textContent
+  await view.render({ messages: [request, { role: 'user', content: 'later message'.repeat(1000) }],
+    contextUsage: { toolSpecTokens: 1 }, selectedModel: 'selected-later' })
+  assert.equal(latest.textContent, observed)
+
+  const stats = view.findSection('Context Stats')
+  assert.match(stats.textContent, /Current Agent usageNot recorded/)
+  assert.doesNotMatch(stats.textContent, /755|0\.02/)
+  const usage = view.findSection('Reported session usage')
+  assert.equal(metric(usage, 'Host-estimated cost'), (0.02).toLocaleString(undefined, { style: 'currency', currency: 'USD' }))
+})
+
+test('timeline does not replace missing reported input with a host estimate or output tokens', async (context) => {
+  const view = mountStats(context, 'en')
+  const estimated = { ...sampleContext, requestId: 'estimated', stage: 'prepared', inputTokens: null, inputEstimatedTokens: 901 }
+  await view.render({ messages: [
+    assistant({ turnModelUsage: { promptTokens: 700 } }, 'reported'),
+    assistant({ modelUsage: { promptTokens: 0, completionTokens: 33 } }, 'legacy'),
+    assistant({ modelContextUsage: estimated }, 'estimated'),
+  ] })
+  const latest = view.findSection('Latest recorded request context')
+  assert.equal(metric(latest, 'Reported input'), 'Not recorded')
+  assert.equal(metric(latest, 'Host-estimated input'), '901')
+  assert.match(latest.textContent, /Request message and tool definition counts were not recorded/)
+  const usage = view.findSection('Reported session usage')
+  assert.equal(metric(usage, 'Input tokens'), '700')
+  assert.match(usage.textContent, /1 turn totals, 1 last-request-only records/)
+  assert.doesNotMatch(usage.textContent, /901/)
+  const turns = view.findSection('Turn records')
+  assert.match(turns.querySelector('.lc-turn-inspector').textContent, /Input tokens Not recorded/)
+  assert.match(turns.querySelector('.lc-bar:nth-of-type(2)').getAttribute('aria-label'), /#2 0/)
+  assert.match(turns.querySelector('.lc-bar:nth-of-type(3)').getAttribute('aria-label'), /#3 Not recorded/)
+  const delta = [...turns.querySelectorAll('button')].find((button) => button.textContent === 'Input change')
+  await act(async () => delta.click())
+  assert.equal(turns.querySelector('[data-testid="dsh-timeline-chart"]'), null, 'neither a scope change nor a gap creates a delta')
+})
+
+test('signed token deltas use both sides of zero and a lone timed turn has a visible point', async context => {
+  const view = mountStats(context, 'zh')
+  await view.render({ messages: [
+    assistant({ turnModelUsage: { promptTokens: 120 }, latency: 3200 }, 'first'),
+    assistant({ turnModelUsage: { promptTokens: 80 } }, 'later'),
+    assistant({ turnModelUsage: { promptTokens: 100 } }, 'last'),
+  ] })
+  assert.ok(document.querySelector('.lc-duration circle'))
+  await view.click('.lc-gran button:nth-child(2)')
+  const bars = document.querySelectorAll('.lc-bar-stack')
+  assert.equal(bars[0].style.top, '50%')
+  assert.equal(bars[1].style.bottom, '50%')
+  assert.equal(document.querySelector('.lc-axis-mid').textContent, '0')
+})
+
+test('explicit server approval denials are not shown as generic execution failures', async (context) => {
+  const view = mountStats(context, 'zh')
+  const turn = (id, meta) => assistant(meta, id)
+  await view.render({ messages: [
+    turn('waiting', { pendingToolApprovals: [{ toolCallId: 'tool' }], toolCalls: [{ name: 'write_file', status: 'pending_approval' }] }),
+    turn('failed', { failed: true, serverFailure: { code: 'TURN_FAILED' }, toolCalls: [{ name: 'write_file', status: 'error', errorCode: 'approval_denied' }] }),
+    turn('code', { failed: true, serverFailure: { code: ' APPROVAL_DENIED ' } }),
+    turn('reason', { failed: true, serverFailure: { incompleteReason: 'approval_denied', code: 'TURN_INCOMPLETE' }, toolCalls: [
+      { name: 'write_file', status: 'error', errorCode: 'approval_denied' },
+      { name: 'read_file', status: 'error', errorCode: 'read_failed' },
+    ] }),
+  ] })
+  const turns = view.findSection('逐轮记录')
+  const [reason, code, failure, waiting] = [...turns.querySelectorAll('ol > li')]
+  for (const row of [reason, code, turns.querySelector('.lc-turn-inspector')]) {
+    assert.match(row.textContent, /审批已拒绝/)
+    assert.doesNotMatch(row.textContent, /本轮失败/)
+  }
+  assert.match(failure.textContent, /本轮失败/)
+  assert.doesNotMatch(failure.textContent, /审批已拒绝/)
+  assert.doesNotMatch(waiting.textContent, /审批已拒绝|本轮失败/)
+  const activity = view.findSection('上下文统计')
+  assert.match(activity.textContent, /4 次调用 · 2 次失败/, 'only the matching denied call is excluded from tool failures')
 })
 
 test('older requests without a validated context projection show an empty context and bounded turn history', async (context) => {

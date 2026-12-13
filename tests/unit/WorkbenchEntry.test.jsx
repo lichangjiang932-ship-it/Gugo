@@ -31,27 +31,22 @@ test('the entry page lists every tool with the key that reaches it', async () =>
     root.render(<HashRouter><WorkbenchEntry onTabChange={(tool) => picked.push(tool)} t={t} /></HashRouter>)
   })
   const rows = [...document.querySelectorAll('[data-testid="workbench-entry-row"]')]
-  assert.deepEqual(rows.map((row) => row.dataset.tool), ['files', 'browser', 'terminal'])
+  assert.deepEqual(rows.map((row) => row.dataset.tool), ['files', 'browser', 'terminal', 'diff'])
   // Each row shows its own shortcut, from the same definitions the key handler uses.
   const chips = [...document.querySelectorAll('[data-testid="workbench-entry-shortcut"]')]
     .map((chip) => chip.textContent)
-  assert.equal(chips.length, 3)
+  assert.equal(chips.length, 4)
   assert.match(chips[0], /Alt\+F$/u)
   assert.match(chips[1], /T$/u)
   // One click on a row picks that tool.
   await act(async () => {
     rows[1].dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
-  // All three are tabs of this panel. The browser and the terminal used to be
-  // handed to the dock instead, which meant the same two surfaces existed twice —
-  // once here and once there — and choosing one moved the reader out of the panel
-  // they had just opened.
-  assert.deepEqual(picked, ['browser'])
+  await act(async () => rows[3].click())
+  assert.deepEqual(picked, ['browser', 'diff'])
   assert.equal(readDockState().panel, '', 'the dock is not asked for a tool any more')
-  // The panel offers the three tools and nothing that leaves the conversation:
-  // the Git workbench is not reached from here (it is a page, not a tab).
   assert.equal(document.querySelector('[data-testid="workbench-entry-git"]'), null)
-  assert.equal(document.querySelectorAll('[data-testid="workbench-entry-row"]').length, 3)
+  assert.equal(document.querySelectorAll('[data-testid="workbench-entry-row"]').length, 4)
   assert.equal(window.location.hash, '#/')
   await act(async () => root.unmount())
 })

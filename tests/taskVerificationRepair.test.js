@@ -66,6 +66,71 @@ function runToolsLoop(options = {}) {
   })
 }
 
+test('failure diagnosis survives noisy output and distinguishes changed code, repeated symptoms and new failures', () => {
+  const state = restoreTaskVerificationRepair({}, { maxFailures: 6 })
+  const call = { name: 'run_project_check', args: { check: 'test' } }
+  const fail = (batchId, line, error) => observeTaskVerificationRepair(state, call, {
+    ok: false, check: 'test', exitCode: 1, stderr: 'ExperimentalWarning: ignored',
+    stdout: `AssertionError: ${error}\n    at calculate (src/price.js:${line}:5)\n${'noise\n'.repeat(300)}`,
+  }, { mutationObserved: true, batchId })
+  observeTaskVerificationMutation(state, ['src/price.js'])
+  fail('batch-1', 12, 'expected 24 but got 20')
+  fail('batch-1', 12, 'expected 24 but got 20')
+  const pending = () => [...state.pending.values()][0]
+  assert.equal(pending().sameFailureCount, 1)
+  assert.match(pending().message, /expected 24 but got 20/u)
+  assert.deepEqual(pending().locations[0], { path: 'src/price.js', line: 12 })
+  assert.match(buildTaskVerificationRepairPrompt(state), /1\/6/u)
+  observeTaskVerificationMutation(state, ['src/price.js'])
+  assert.match(buildTaskVerificationRepairPrompt(state), /changed since this failure/iu)
+  fail('batch-2', 15, 'expected 24 but got 20')
+  const restored = restoreTaskVerificationRepair(serializeTaskVerificationRepair(state))
+  assert.equal([...restored.pending.values()][0].sameFailureCount, 2)
+  assert.match(buildTaskVerificationRepairPrompt(restored), /different hypothesis/iu)
+  assert.doesNotMatch(buildTaskVerificationRepairPrompt(restored), /expected 24 but got 20/u)
+  fail('batch-3', 15, 'expected 18 but got 25')
+  assert.equal(pending().sameFailureCount, 1)
+  assert.equal(pending().failures, 3)
+})
+
+test('a premature answer during repair schedules one authorized line window on the changed source, then requires a fresh check', async () => {
+  const prompt = 'Fix src/price.js and run the project tests.'
+  const checkpoints = [], requests = [], executed = []
+  let tests = 0
+  const result = await runToolsLoop({
+    job: { id: 'repair-window', origin: 'chat', prompt, userPrompt: prompt, projectDirectory: workspace },
+    step: { id: 'repair-window-step', kind: 'chat' }, messages: [{ role: 'user', content: prompt }],
+    intentMode: 'execute', maxIters: 12, toolSpecs: ['write_file', 'edit_file', 'read_file', 'run_project_check'].map(spec),
+    saveCheckpoint: async state => { checkpoints.push(structuredClone(state)); return true },
+    runModel: async ({ messages }) => {
+      requests.push(structuredClone(messages))
+      switch (requests.length) {
+        case 1: return toolCall('write', 'write_file', { path: 'src/price.js', content: 'return 20' })
+        case 2: return toolCall('check', 'run_project_check', { check: 'test' })
+        case 3: return { content: 'Done.', toolCalls: [] }
+        case 4: return toolCall('fix', 'edit_file', { path: 'src/price.js', old_string: 'return 20', new_string: 'return 24' })
+        case 5: return toolCall('check-again', 'run_project_check', { check: 'test' })
+        default: return { content: 'Verified the calculation.', toolCalls: [] }
+      }
+    },
+    executeTool: async ({ name, args }) => {
+      executed.push({ name, args })
+      if (name === 'run_project_check') return ++tests === 1
+        ? { ok: false, exitCode: 1, check: 'test', stderr: 'AssertionError: price mismatch\n    at calculate (src/price.js:84:5)' }
+        : { ok: true, exitCode: 0, check: 'test', stdout: '1 test passed' }
+      if (name === 'read_file') return { ok: true, path: args.path, content: 'return 20' }
+      return { ok: true, path: args.path, changedPaths: [args.path], changed: true }
+    },
+  })
+  assert.equal(result.incomplete, undefined)
+  assert.deepEqual(executed.map(call => call.name), ['write_file', 'run_project_check', 'read_file', 'edit_file', 'run_project_check'])
+  assert.equal(executed[2].args.path, 'src/price.js')
+  assert.ok(executed[2].args.offset < 84 && executed[2].args.offset + executed[2].args.limit >= 84)
+  assert.ok(checkpoints.some(state => state.toolCalls?.some(call => call.verificationRecoveryKey && call.args.offset)))
+  assert.ok(requests[3].some(message => message.name === 'read_file' && message.content.includes('return 20')))
+  assert.ok(requests[4].some(message => message.content?.includes?.('rerun_check')))
+})
+
 test('task verification repair state round-trips without trusting an unmodified test failure', () => {
   const state = restoreTaskVerificationRepair()
   const call = { name: 'run_project_check', args: { check: 'test' } }
@@ -907,4 +972,25 @@ test('a report-only failing test does not authorize an automatic code repair', a
     0,
   )
   assert.doesNotMatch(result.text, /correction attempts|Task verification did not pass/)
+})
+
+test('ANSI colored runner diagnostics preserve failure locations for automatic repair inspection', () => {
+  const state = restoreTaskVerificationRepair(null)
+  observeTaskVerificationMutation(state, ['src/price.js'])
+  const outcome = observeTaskVerificationRepair(
+    state,
+    { name: 'run_test', args: { command: 'npx vitest run tests/price.test.js' } },
+    {
+      ok: false,
+      passed: false,
+      exitCode: 1,
+      stderr: '\x1b[31mFAIL\x1b[39m \x1b[36msrc/price.js\x1b[39m:15:3\n\x1b[31mAssertionError\x1b[39m: expected 10 to equal 12',
+    },
+    { mutationObserved: true },
+  )
+  assert.equal(outcome.failed, true)
+  const entry = [...state.pending.values()][0]
+  assert.ok(entry)
+  assert.deepEqual(entry.locations, [{ path: 'src/price.js', line: 15 }])
+  assert.match(buildTaskVerificationRepairPrompt(state), /"path":"src\/price\.js","line":15/u)
 })

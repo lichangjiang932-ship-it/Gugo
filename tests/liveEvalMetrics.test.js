@@ -88,9 +88,10 @@ test('single-repetition runs and non-finite durations are handled', () => {
   assert.equal(aggregate.byTerminalType['turn.failed'], 1)
 })
 
-test('comparison shows the rate movement and flags a changed fingerprint', () => {
+test('comparison shows measured reference levels and flags a changed fingerprint', () => {
   const baseline = {
     generatedAt: '2026-10-01T00:00:00Z',
+    fingerprint: 'a'.repeat(64),
     results: [
       result('A', [run(), run()]),
       result('B', [run({ passed: false }), run({ passed: false })]),
@@ -98,45 +99,44 @@ test('comparison shows the rate movement and flags a changed fingerprint', () =>
   }
   const current = {
     generatedAt: '2026-10-09T00:00:00Z',
+    fingerprint: 'b'.repeat(64),
     results: [
       result('A', [run(), run()]),
       result('B', [run(), run()]),
     ],
   }
-  const comparison = liveEvalComparison(current, baseline, {
-    status: 'ok',
-    comparable: true,
-    fingerprintChanged: false,
-    regressions: [],
-    fixes: [{ id: 'B', from: 'failed', to: 'passed' }],
-  })
+  const comparison = liveEvalComparison(current, baseline)
   const successRow = comparison.rows.find((row) => row.metric.includes('success_rate'))
   assert.equal(successRow.before, 0.5)
   assert.equal(successRow.after, 1)
-  assert.equal(successRow.delta, 0.5)
-  assert.equal(comparison.fixes.length, 1)
+  assert.equal(successRow.delta, null)
+  assert.equal(comparison.fixes.length, 0)
+  assert.equal(comparison.fingerprintChanged, true)
+  assert.equal(comparison.comparable, false)
+})
 
-  const stale = liveEvalComparison(current, baseline, {
-    status: 'not_comparable',
-    comparable: false,
-    fingerprintChanged: true,
-    regressions: [],
-    fixes: [],
+test('comparison without evidence shows observations but no score or usage delta', () => {
+  const baseline = { results: [result('A', [run({ passed: false })])] }
+  const current = { results: [result('A', [run({ metrics: { promptTokens: 25 } })])] }
+  const comparison = liveEvalComparison(current, baseline)
+  assert.equal(comparison.status, 'not_comparable')
+  assert.equal(comparison.comparable, false)
+  assert.equal(comparison.rows.every((row) => row.delta === null), true)
+  assert.deepEqual(comparison.rows.find((row) => row.metric === 'mean_prompt_tokens'), {
+    metric: 'mean_prompt_tokens', unit: 'count', before: null, after: 25, delta: null,
   })
-  assert.equal(stale.fingerprintChanged, true)
-  assert.equal(stale.comparable, false)
+  assert.match(renderComparisonTable(comparison), /mean_prompt_tokens\s+—\s+25\s+—/u)
 })
 
 test('renderComparisonTable prints rates as percentages and a verdict line', () => {
   const comparison = liveEvalComparison(
     { results: [result('A', [run()])] },
     { results: [result('A', [run({ passed: false })])] },
-    { status: 'ok', comparable: true, fingerprintChanged: false, regressions: [], fixes: [] },
   )
   const text = renderComparisonTable(comparison)
   assert.match(text, /success_rate/)
   assert.match(text, /100\.0%/)
-  assert.match(text, /status: ok/)
+  assert.match(text, /status: not_comparable.*reference only; no deltas/u)
 })
 
 test('aggregateLiveEval computes cacheHitRate, toolFailureRate, wire churn, and token/TTFT means', () => {
@@ -228,8 +228,8 @@ test('aggregateLiveEval separates behavior success from doc-wording-only failure
   const comparison = liveEvalComparison(report, { results: [result('legacy', [run()])] })
   const behaviorRow = comparison.rows.find((row) => row.metric === 'behavior_success_rate')
   const docOnlyRow = comparison.rows.find((row) => row.metric === 'doc_wording_only_failures')
-  assert.equal(behaviorRow.before, 1)
+  assert.equal(behaviorRow.before, null)
   assert.equal(behaviorRow.after, Number((2 / 3).toFixed(4)))
-  assert.equal(docOnlyRow.before, 0)
+  assert.equal(docOnlyRow.before, null)
   assert.equal(docOnlyRow.after, 1)
 })

@@ -7,7 +7,7 @@ process.env.APP_DATA_DIR = path.join(os.tmpdir(), 'yma-job-approval-restart-test
 process.env.APPROVAL_MODE = 'unattended'
 
 const { JobRuntime } = await import('../server/services/jobRuntime.js')
-const { appendJobSteps, createJob, getJobWithChildren, updateJob } = await import('../server/services/jobStore.js')
+const { appendJobEvent, appendJobSteps, createJob, getJobWithChildren, updateJob } = await import('../server/services/jobStore.js')
 const { runToolsLoop } = await import('../server/services/jobTools.js')
 const {
   createPendingApproval,
@@ -15,6 +15,8 @@ const {
   listPendingApprovals,
 } = await import('../server/services/approvalStore.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
+const { claimJobExecutionLease } = await import('../server/services/jobExecutionLeaseStore.js')
+const { getJobTurnCheckpoint, saveJobTurnCheckpoint } = await import('../server/services/jobTurnCheckpointStore.js')
 
 const userId = issueTestSession({ email: 'approval-restart@example.com' }).userId
 
@@ -38,9 +40,147 @@ function createApproval(job) {
   })
 }
 
+test('startup settles a job with overdue approval without requeueing work', async () => {
+  const job = createAwaitingJob('approval-expired-before-restart')
+  const approval = createPendingApproval({
+    userId, jobId: job.id, stepId: job.steps[0].id, toolName: 'write_file', expiresAt: Date.now() - 1,
+  })
+  let executions = 0
+  const runtime = new JobRuntime({ executeStep: async () => { executions += 1; return { ok: true } } })
+  const recovered = runtime.getJob(job.id, { userId })
+  assert.equal(recovered.status, 'failed')
+  assert.equal(recovered.steps[0].status, 'failed')
+  assert.equal(recovered.events.at(-1)?.code, 'JOB_APPROVAL_EXPIRED')
+  assert.equal(listPendingApprovals({ userId, status: 'expired' })[0]?.id, approval.id)
+  await runtime.drain()
+  assert.equal(executions, 0)
+})
+
+test('live maintenance settles orphaned expired approvals once and leaves newer requests alone', async (t) => {
+  const now = 1_800_000_000_000
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const runtime = new JobRuntime({ executeStep: async () => { assert.fail('an expired or still-pending job must not run') } })
+  const overdue = createAwaitingJob('approval-expires-while-idle')
+  const fresh = createAwaitingJob('approval-has-newer-request')
+  const seed = (job, expiresAt) => createPendingApproval({
+    userId, jobId: job.id, stepId: job.steps[0].id, toolName: 'write_file', expiresAt,
+  })
+  seed(overdue, now + 100)
+  seed(fresh, now + 100)
+  seed(fresh, now + 500)
+  const currentOwner = runtime.runtimeCore.lease.acquire({ jobId: overdue.id })
+  assert.ok(currentOwner)
+  try {
+    assert.deepEqual(runtime.recoverParkedApprovals(), [])
+    t.mock.timers.setTime(now + 100)
+    assert.deepEqual(runtime.recoverParkedApprovals(), [])
+    assert.equal(runtime.getJob(overdue.id, { userId }).status, 'awaiting_approval')
+  } finally {
+    currentOwner.release()
+  }
+  assert.deepEqual(runtime.recoverParkedApprovals().map((job) => job.id), [overdue.id])
+  assert.deepEqual(runtime.recoverParkedApprovals(), [])
+  assert.equal(runtime.getJob(overdue.id, { userId }).status, 'failed')
+  assert.equal(runtime.getJob(fresh.id, { userId }).status, 'awaiting_approval')
+  await runtime.drain()
+  updateJob(fresh.id, { status: 'completed', progress: 100, finishedAt: Date.now() })
+})
+
+function persistApprovalWait(job, approval, override = {}) {
+  const scope = { jobId: job.id, stepId: job.steps[0].id, userId }
+  const state = restoredApprovalBatch(approval.id)
+  Object.assign(state.toolCalls[1], override)
+  assert.ok(saveJobTurnCheckpoint({ ...scope, state }))
+  return scope
+}
+
+test('a decision recorded before an old owner expires wakes exactly once without a restart', async (t) => {
+  const now = 1_800_000_000_000
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const runtime = new JobRuntime({ executeStep: async () => { assert.fail('use the restored loop fixture below') } })
+  const job = createAwaitingJob('decided-during-old-lease')
+  const approval = createApproval(job)
+  const scope = persistApprovalWait(job, approval)
+  assert.equal(claimJobExecutionLease({ jobId: job.id, ownerId: 'stopped-before-decision', now, leaseMs: 1_000 }), true)
+  assert.equal(decideApproval({ userId, id: approval.id, decision: 'approve' }).ok, true)
+  assert.equal(runtime.resumeAfterApproval(job.id, { userId, stepId: scope.stepId, approvalId: approval.id }).status, 'awaiting_approval')
+  assert.deepEqual(runtime.recoverParkedApprovals(), [])
+  t.mock.timers.setTime(now + 1_000)
+  runtime.activeControllers.set(job.id, new AbortController())
+  try {
+    assert.deepEqual(runtime.recoverParkedApprovals(), [], 'do not reuse a lease while a local executor is still unwinding')
+  } finally {
+    runtime.activeControllers.delete(job.id)
+  }
+  assert.deepEqual(runtime.recoverParkedApprovals().map(({ id }) => id), [job.id])
+  assert.deepEqual(runtime.recoverParkedApprovals(), [])
+  const recovered = runtime.getJob(job.id, { userId })
+  assert.equal(recovered.status, 'queued')
+  assert.equal(recovered.steps[0].status, 'queued')
+  assert.equal(recovered.events.filter((event) => event.code === 'JOB_APPROVAL_RECOVERED').length, 1)
+
+  let executions = 0
+  await runToolsLoop({
+    job, step: job.steps[0], messages: [], enableToolHooks: false,
+    loadCheckpoint: async () => getJobTurnCheckpoint(scope),
+    saveCheckpoint: async (state) => saveJobTurnCheckpoint({ ...scope, state }),
+    requestToolApproval: async () => { assert.fail('a second approval must not be created') },
+    executeTool: async () => { executions += 1; return { ok: true, stdout: 'fixture only' } },
+    runModel: async () => ({ content: 'Fixture finished.', toolCalls: [] }),
+  })
+  assert.equal(executions, 1)
+  assert.deepEqual(listPendingApprovals({ userId, status: 'all' }).filter((row) => row.jobId === job.id).map((row) => row.id), [approval.id])
+  updateJob(job.id, { status: 'completed', progress: 100, finishedAt: Date.now() })
+})
+
+test('a closed approval with no matching checkpoint does not silently rerun its job', () => {
+  const runtime = new JobRuntime({ executeStep: async () => { assert.fail('must not dispatch') } })
+  const job = createAwaitingJob('decision-without-checkpoint')
+  const approval = createApproval(job)
+  assert.equal(decideApproval({ userId, id: approval.id, decision: 'approve' }).ok, true)
+  runtime.recoverParkedApprovals()
+  const recovered = runtime.getJob(job.id, { userId })
+  assert.equal(recovered.status, 'failed')
+  assert.equal(recovered.events.at(-1)?.code, 'JOB_APPROVAL_CHECKPOINT_UNVERIFIED')
+})
+
+test('recovery wakes only the request recorded when the job parked, not a later unrelated decision', () => {
+  const runtime = new JobRuntime({ executeStep: async () => { assert.fail('must not dispatch') } })
+  const job = createAwaitingJob('parked-exact-approval')
+  const original = createApproval(job)
+  persistApprovalWait(job, original)
+  appendJobEvent({
+    jobId: job.id, stepId: job.steps[0].id, type: 'awaiting_approval', code: 'JOB_AWAITING_APPROVAL',
+    payload: { approvalId: original.id },
+  })
+  const later = createApproval(job)
+  assert.equal(decideApproval({ userId, id: later.id, decision: 'approve' }).ok, true)
+  assert.equal(runtime.resumeAfterApproval(job.id, { userId, approvalId: later.id }).status, 'awaiting_approval')
+  assert.deepEqual(runtime.recoverParkedApprovals(), [])
+  assert.equal(decideApproval({ userId, id: original.id, decision: 'approve' }).ok, true)
+  assert.deepEqual(runtime.recoverParkedApprovals().map(({ id }) => id), [job.id])
+  const recovered = runtime.getJob(job.id, { userId })
+  assert.equal(recovered.events.at(-1)?.payload?.approvalId, original.id)
+  updateJob(job.id, { status: 'completed', progress: 100, finishedAt: Date.now() })
+})
+
+test('an approval does not authorize relaunching a call already marked executing', () => {
+  const runtime = new JobRuntime({ executeStep: async () => { assert.fail('must not dispatch') } })
+  const job = createAwaitingJob('decision-with-unknown-effect')
+  const approval = createApproval(job)
+  const scope = persistApprovalWait(job, approval, { checkpointStatus: 'executing' })
+  assert.equal(decideApproval({ userId, id: approval.id, decision: 'approve' }).ok, true)
+  const recovered = runtime.resumeAfterApproval(job.id, { userId, approvalId: approval.id })
+  assert.equal(recovered.status, 'failed')
+  assert.equal(recovered.events.at(-1)?.code, 'JOB_APPROVAL_CHECKPOINT_UNVERIFIED')
+  assert.equal(getJobTurnCheckpoint(scope).state.toolCalls[1].checkpointStatus, 'executing', 'retain the unknown outcome for review')
+  assert.deepEqual(runtime.recoverParkedApprovals(), [])
+})
+
 test('startup recovery requeues an awaiting job whose durable approval is already decided', () => {
   const job = createAwaitingJob('approval-decided-before-restart')
   const approval = createApproval(job)
+  persistApprovalWait(job, approval)
   assert.equal(decideApproval({ userId, id: approval.id, decision: 'approve' }).ok, true)
 
   const runtime = new JobRuntime({ executeStep: async () => ({ ok: true, output: { text: 'done' } }) })
@@ -56,6 +196,7 @@ test('startup recovery requeues an awaiting job whose durable approval is alread
 test('a decision made after restart requeues the job when no in-memory waiter exists', () => {
   const job = createAwaitingJob('approval-decided-after-restart')
   const approval = createApproval(job)
+  persistApprovalWait(job, approval)
   const runtime = new JobRuntime({ executeStep: async () => ({ ok: true, output: { text: 'done' } }) })
   assert.equal(runtime.getJob(job.id, { userId }).status, 'awaiting_approval')
 

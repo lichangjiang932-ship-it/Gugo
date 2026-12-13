@@ -45,12 +45,23 @@ test('the approval port approves on y and denies otherwise', async () => {
   }
 })
 
-test('an aborted signal denies without prompting', async () => {
+test('EOF before a submitted approval answer is neither an approval nor a human denial', async () => {
+  for (const partial of ['', 'y']) {
+    const io = ttyStreams()
+    const ports = createRunInteractionPorts({ stdin: io.stdin, diagnostics: io.diagnostics })
+    const result = ports.onApproval({ payload: { toolName: 'write_file' } })
+    if (partial) io.write(partial)
+    io.write(null)
+    assert.deepEqual(await result, { decision: 'unanswered' })
+  }
+})
+
+test('an aborted signal stops without recording a human answer', async () => {
   const io = ttyStreams('y\n')
   const controller = new AbortController()
   controller.abort()
   const ports = createRunInteractionPorts({ stdin: io.stdin, diagnostics: io.diagnostics, signal: controller.signal })
-  assert.deepEqual(await ports.onApproval({ payload: { toolName: 'write_file' } }), { decision: 'deny' })
+  assert.deepEqual(await ports.onApproval({ payload: { toolName: 'write_file' } }), { decision: 'unanswered' })
   assert.equal(io.text(), '', 'no prompt is shown for an aborted turn')
 })
 

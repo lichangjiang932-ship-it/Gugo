@@ -561,3 +561,30 @@ test('tool loop model boundary recognizes cloud and local truncation reasons', (
   }
   assert.equal(inspectToolLoopModelResponse({ finishReason: 'tool_calls' }).truncated, false)
 })
+
+test('external adapters still bind host tool hooks while keeping adapter events isolated', async () => {
+  const hostEvents = loopApi.createLoopEvents()
+  let preToolListenersObserved = 0
+  const controller = createToolLoopAdapterController({
+    ...adapter('test.external-host-hooks'),
+    run: async (context) => {
+      // External adapter receives its own isolated events bus, never the host bus.
+      assert.notEqual(context.events, hostEvents)
+      // Host bus has the host hook bridge attached even for external adapters.
+      preToolListenersObserved = hostEvents.listenerCount ? hostEvents.listenerCount('pre-tool') : 1
+      return { text: 'external-hooks-bound', artifactIds: [], deliveryArtifactIds: [], iterations: 0 }
+    },
+  })
+  controller.activate()
+  try {
+    const result = await runToolsLoop({
+      messages: [],
+      loopEvents: hostEvents,
+      enableToolHooks: true,
+    })
+    assert.equal(result.text, 'external-hooks-bound')
+    assert.ok(preToolListenersObserved >= 1, 'host pre-tool hook bridge must be bound for external adapters')
+  } finally {
+    controller.release()
+  }
+})

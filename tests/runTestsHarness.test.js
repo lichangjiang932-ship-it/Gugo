@@ -37,7 +37,7 @@ function dataImport(source) {
   return `data:text/javascript,${encodeURIComponent(source)}`
 }
 
-function fakeSpawnPreload({ status = null, signal = null, errorCode = null, output = '' } = {}) {
+function fakeSpawnPreload({ status = null, signal = null, errorCode = null, output = '', recordArgs = false } = {}) {
   const outcome = errorCode
     ? `const error = Object.assign(new Error('spawn failed'), { code: ${JSON.stringify(errorCode)} }); child.emit('error', error)`
     : `child.emit('close', ${JSON.stringify(status)}, ${JSON.stringify(signal)})`
@@ -46,12 +46,13 @@ function fakeSpawnPreload({ status = null, signal = null, errorCode = null, outp
     import { EventEmitter } from 'node:events'
     import { syncBuiltinESMExports } from 'node:module'
     import { PassThrough } from 'node:stream'
-    childProcess.spawn = () => {
+    childProcess.spawn = (_command, args) => {
       const child = new EventEmitter()
       child.stdout = new PassThrough()
       child.stderr = new PassThrough()
       child.stdin = null
       queueMicrotask(() => {
+        ${recordArgs ? "child.stdout.write('SPAWN_ARGS ' + JSON.stringify(args) + '\\n')" : ''}
         child.stdout.end(${JSON.stringify(output)})
         child.stderr.end()
         ${outcome}
@@ -519,6 +520,48 @@ test('normal test mode continues to honor the configured batch size', () => {
   assert.equal(result.status, 0)
   assert.match(output, /finished batch 1\/2 \(1 files\).*status=0/u)
   assert.match(output, /finished batch 2\/2 \(1 files\).*status=0/u)
+})
+
+function inspectTestDispatch(args) {
+  const result = runRunner(args, {
+    preloadSource: fakeSpawnPreload({ status: 0, recordArgs: true }),
+    env: childEnv({ TEST_BATCH_SIZE: '50' }),
+    timeout: 30_000,
+  })
+  const output = combinedOutput(result)
+  assert.equal(result.status, 0, output)
+  return [...output.matchAll(/^SPAWN_ARGS (.+)$/gmu)].map((match) => JSON.parse(match[1]))
+}
+
+function dispatchedTestFiles(spawns) {
+  return spawns.flatMap((args) => args.filter((arg) => /\.test\.jsx?$/u.test(arg)))
+    .map((file) => file.replaceAll('\\', '/'))
+}
+
+test('CI shards partition the default suite exactly once before batching and JSX isolation', () => {
+  const expected = walkTestFiles('tests').map((file) => file.replaceAll('\\', '/'))
+    .filter((file) => file !== 'tests/offlineCapabilityEval.test.js').sort()
+  const viteWrappers = new Set(findViteWrapperTests())
+  assert.deepEqual(dispatchedTestFiles(inspectTestDispatch([])).sort(), expected)
+
+  const union = []
+  for (let shard = 1; shard <= 4; shard += 1) {
+    const spawns = inspectTestDispatch([`--ci-shard=${shard}/4`])
+    const files = dispatchedTestFiles(spawns)
+    assert.deepEqual(files.toSorted(), expected.filter((_, index) => index % 4 === shard - 1))
+    assert.ok(files.some((file) => file.endsWith('.test.jsx')), `shard ${shard} lost its JSX tests`)
+    for (const command of spawns) {
+      const selected = dispatchedTestFiles([command])
+      const isolated = selected.some((file) => file.endsWith('.jsx') || viteWrappers.has(file))
+      assert.equal(command.includes('--test'), !isolated)
+      assert.equal(command.includes('./scripts/jsxRegister.mjs'), selected.some((file) => file.endsWith('.jsx')))
+      assert.ok(isolated ? selected.length === 1 : selected.length > 0 && selected.length <= 50)
+      assert.ok(command.every((arg) => !/^--(?:ci-shard|test-shard|experimental-test-coverage)\b/u.test(arg)))
+    }
+    union.push(...files)
+  }
+  assert.equal(new Set(union).size, union.length)
+  assert.deepEqual(union.sort(), expected)
 })
 
 test('Vite wrapper tests stay isolated and use worker-local optimizer caches', () => {

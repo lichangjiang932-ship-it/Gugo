@@ -244,6 +244,19 @@ test('turn start leaves no durable state when workspace validation fails', async
   assert.equal(emitterFactory.emitters.length, 0)
 })
 
+test('restricted turn start fails before persistence without a verified host file-binding port', async () => {
+  const { ports, emitterFactory } = createPorts({ ports: {
+    resolveProjectDirectory: async () => ({ workspacePath: 'C:\\Fixture', projectDirectory: 'C:\\Fixture' }),
+    writeSession: () => assert.fail('an unbound restricted turn must not create a session'),
+    writeMessage: () => assert.fail('an unbound restricted turn must not persist a message'),
+    commitTurnStart: () => assert.fail('an unbound restricted turn must not commit an event'),
+  } })
+  await assert.rejects(createTurnStartRuntime(ports).initialize({ ...BASE_INPUT, workspacePath: 'C:\\Fixture',
+    toolsConfig: { allowed: ['read_file', 'edit_file'], editExistingPaths: ['src/main.js'] },
+  }), { code: 'TURN_EDIT_SCOPE_UNAVAILABLE', status: 400 })
+  assert.equal(emitterFactory.emitters.length, 0)
+})
+
 test('headless creation-only workspace binding is durable without replacing the actual execution directory', async () => {
   let aggregate
   const { ports } = createPorts({ ports: {

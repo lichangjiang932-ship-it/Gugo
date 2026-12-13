@@ -52,13 +52,34 @@ test('tracked progress wiring ignores blank content, forwards safe argument meta
   assert.equal(phases.length, count, 'callbacks retained by a provider cannot revive a stopped heartbeat')
 })
 
-test('revoked tracked requests reject late argument progress before appending a durable phase or checkpoint', async () => {
+test('buffered reasoning advances model activity without publishing a text or tool delta', async () => {
+  const phases = []
+  const deltas = []
+  let reportProgress
+  const { state } = await prepareState(async (request) => {
+    reportProgress = request.onBufferedReasoningProgress
+    await reportProgress({ reasoning: 'private-thought' })
+    await reportProgress({ reasoning: 'private-thought' })
+    assert.deepEqual(phases.map((event) => event.phase), ['started', 'waiting_first_token', 'streaming'])
+    return { content: 'Done.', toolCalls: [] }
+  }, (event) => phases.push(event))
+  await invoke(state, { onTextDelta: (delta) => deltas.push(delta), onReasoningDelta: (delta) => deltas.push(delta) })
+  assert.deepEqual(deltas, [])
+  assert.equal(JSON.stringify(phases).includes('private-'), false)
+  const count = phases.length
+  await reportProgress()
+  assert.equal(phases.length, count)
+})
+
+test('revoked tracked requests reject late progress before appending a durable phase or checkpoint', async () => {
   const started = deferred()
   const response = deferred()
   const phases = []
   let reportProgress
+  let reportBufferedReasoning
   const { state, checkpoints } = await prepareState(async (request) => {
     reportProgress = request.onToolCallProgress
+    reportBufferedReasoning = request.onBufferedReasoningProgress
     started.resolve()
     return response.promise
   }, (event) => phases.push(event))
@@ -71,6 +92,8 @@ test('revoked tracked requests reject late argument progress before appending a 
   active = false
   await assert.rejects(() => reportProgress({ toolName: 'read_file', toolCallId: 'call-progress', toolArgumentsChars: 5 }),
     (error) => error === revoked)
+  assert.equal(typeof reportBufferedReasoning, 'function')
+  await assert.rejects(() => reportBufferedReasoning(), (error) => error === revoked)
   response.resolve({ content: 'Too late.', toolCalls: [] })
   await rejected
   assert.equal(phases.length, phaseCount)

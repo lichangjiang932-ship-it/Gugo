@@ -208,6 +208,114 @@ test('unmodified page shortcuts and Escape within the approval card remain usabl
   assert.deepEqual(decisions, [{ approved: true }, { approved: false }])
 })
 
+function renderApprovalCards(context) {
+  const dom = setupDom()
+  // React DOM is imported before jsdom in this file and uses its legacy input shim.
+  dom.window.HTMLTextAreaElement.prototype.attachEvent = () => {}
+  dom.window.HTMLTextAreaElement.prototype.detachEvent = () => {}
+  const doc = dom.window.document
+  const decisions = []
+  const root = createRoot(doc.getElementById('root'))
+  const render = (cards) => act(async () => root.render(
+    <I18nProvider>
+      <div id="outside-approval" tabIndex={-1} />
+      {cards.map(({ id, request = FILE_REQUEST, busy }) => (
+        <div id={id} key={id}>
+          <ToolApprovalCard open request={request} busy={busy} onDecide={(decision) => decisions.push([id, decision])} />
+        </div>
+      ))}
+    </I18nProvider>,
+  ))
+  context.after(async () => {
+    await act(async () => root.unmount())
+    dom.window.close()
+  })
+  return {
+    dom, doc, decisions, render,
+    card: (id) => doc.getElementById(id).querySelector('[data-testid="tool-approval-card"]'),
+    hint: (id) => doc.getElementById(id).querySelector('[data-testid="tool-approval-hint"]').textContent,
+  }
+}
+
+for (const [first, second] of [['inline', 'overlay'], ['overlay', 'inline']]) {
+  test(`approval keyboard ownership does not depend on mounting ${first} before ${second}`, async (context) => {
+    const { dom, doc, decisions, render, card, hint } = renderApprovalCards(context)
+    const press = (target, key) => pressApprovalKey(dom, target, { key })
+    await render([{ id: first }])
+    assert.match(hint(first), /Enter 允许 · Esc 拒绝/)
+
+    await render([{ id: first }, { id: second }])
+    for (const id of [first, second]) assert.match(hint(id), /焦点不在卡片上/)
+    const outside = doc.getElementById('outside-approval')
+    const unclaimed = []
+    dom.window.addEventListener('keydown', (event) => {
+      if (!event.defaultPrevented) unclaimed.push(event.key)
+    })
+    await act(async () => { outside.focus() })
+    for (const key of ['Enter', 'Escape']) assert.equal((await press(outside, key)).defaultPrevented, false)
+    assert.deepEqual(decisions, [])
+    assert.deepEqual(unclaimed, ['Enter', 'Escape'], 'other page shortcuts can still handle both keys')
+
+    const secondDeny = card(second).querySelector('[data-testid="tool-approval-actions"] button')
+    await act(async () => { secondDeny.focus() })
+    assert.match(hint(second), /触发当前聚焦的按钮 · Esc 拒绝/)
+    assert.match(hint(first), /焦点不在卡片上/)
+    assert.equal((await press(secondDeny, 'Enter')).defaultPrevented, false)
+    assert.deepEqual(decisions, [], 'keydown leaves native button activation to the browser')
+    const mismatched = await press(card(first).querySelector('pre'), 'Escape')
+    assert.equal(mismatched.defaultPrevented, false, 'conflicting target and focus must not choose a card')
+    assert.equal((await press(dom.window, 'Escape')).defaultPrevented, true)
+    assert.deepEqual(decisions, [[second, { approved: false }]])
+
+    await act(async () => { outside.focus() })
+    assert.equal((await press(card(second).querySelector('pre'), 'Enter')).defaultPrevented, true)
+    assert.deepEqual(decisions.at(-1), [second, { approved: true }], 'a card can own the event target without focus')
+
+    await act(async () => { secondDeny.focus() })
+    await render([{ id: first }])
+    assert.match(hint(first), /Enter 允许 · Esc 拒绝/, 'unmounting the other card restores page shortcuts')
+    for (const key of ['Enter', 'Escape']) assert.equal((await press(doc.body, key)).defaultPrevented, true)
+    assert.deepEqual(decisions, [
+      [second, { approved: false }],
+      [second, { approved: true }],
+      [first, { approved: true }],
+      [first, { approved: false }],
+    ])
+    await render([])
+    assert.equal((await press(doc.body, 'Escape')).defaultPrevented, false)
+    assert.equal(decisions.length, 4)
+  })
+}
+
+test('a busy, high-risk or feedback scope never redirects the key to another approval', async (context) => {
+  const { dom, doc, decisions, render, card, hint } = renderApprovalCards(context)
+  const press = (target, key) => pressApprovalKey(dom, target, { key })
+  const cards = [{ id: 'ready' }, { id: 'other', busy: true }]
+  await render(cards)
+  for (const key of ['Enter', 'Escape']) {
+    assert.equal((await press(doc.body, key)).defaultPrevented, false)
+    assert.equal((await press(card('other').querySelector('pre'), key)).defaultPrevented, false)
+  }
+  assert.match(hint('ready'), /焦点不在卡片上/)
+  assert.match(hint('other'), /正在提交决定/)
+  assert.deepEqual(decisions, [])
+
+  await render([cards[0], { id: 'other', request: SHELL_REQUEST }])
+  assert.equal((await press(card('other').querySelector('pre'), 'Enter')).defaultPrevented, false)
+  assert.deepEqual(decisions, [])
+
+  await act(async () => { card('other').querySelector('[data-testid="tool-approval-suggest"]').click() })
+  const note = card('other').querySelector('textarea')
+  assert.equal(doc.activeElement, note)
+  assert.match(hint('other'), /Enter 提交建议/)
+  assert.match(hint('ready'), /焦点不在卡片上/)
+  assert.equal((await press(note, 'Enter')).defaultPrevented, true)
+  assert.equal((await press(note, 'Escape')).defaultPrevented, true)
+  assert.equal(card('other').querySelector('textarea'), null)
+  assert.match(hint('other'), /焦点不在卡片上/, 'the removed note no longer owns the focus')
+  assert.deepEqual(decisions, [])
+})
+
 for (const options of [{ busy: true }, { request: null }]) {
   test(`approval shortcuts do nothing without an actionable request: ${JSON.stringify(options)}`, async (context) => {
     const { dom, decisions } = await renderKeyboardApproval(context, options)

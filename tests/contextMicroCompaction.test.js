@@ -115,6 +115,37 @@ test('compactForModel avoids destructive full compaction when collapsing superse
   assert.equal(rNew.content, 'export const x = 2\n')
 })
 
+test('clearing the active checklist prevents an older tool result from restoring it during compaction', () => {
+  const todos = [{ content: 'Obsolete work', status: 'pending' }]
+  const messages = callPair('old', 'manage_todos', { todos }, { ok: true, todos })
+  assert.deepEqual(extractCompactionState(messages).todos, todos)
+  assert.deepEqual(extractCompactionState(messages, { pendingMutations: ['new.js'] }).todos, todos)
+  assert.deepEqual(extractCompactionState(messages, { todos: [] }).todos, [])
+  const work = { toolResults: 5, impact: { tests: ['direct.test.js'], dependentTests: ['indirect.test.js'], partial: true } }
+  const result = extractCompactionState(messages, { todos: [], work })
+  assert.deepEqual(result.todos, [])
+  assert.deepEqual(result.progress.tests, ['direct.test.js'])
+  assert.deepEqual(result.progress.dependentTests, ['indirect.test.js'])
+  assert.equal(result.progress.impactPartial, true)
+})
+
+test('compaction separates proposals, dry runs, rejected edits, and failed reads from observed work', () => {
+  const state = extractCompactionState([
+    ...callPair('denied', 'edit_file', { path: 'a.js' }, { ok: false, path: 'a.js', code: 'approval_denied' }),
+    ...callPair('dry', 'apply_patch', { patch: '*** Update File: dry.js' }, { ok: true, dry_run: true, changedPaths: ['dry.js'] }),
+    ...callPair('read', 'read_file', { path: 'absent.js' }, { ok: false, path: 'absent.js' }),
+    ...callPair('todo', 'manage_todos', { todos: [{ content: 'pretend', status: 'completed' }] }, { ok: false }),
+    ...callPair('actual', 'edit_file', { path: 'proposed.js' }, { ok: true, path: 'changed.js', changed: true }),
+    ...callPair('noop', 'write_file', { path: 'noop.js' }, { ok: true, path: 'noop.js', changed: false }),
+    callPair('pending', 'write_file', { path: 'future.js' }, { ok: true })[0],
+  ])
+  assert.deepEqual(state.modifiedFiles, ['changed.js'])
+  assert.deepEqual(state.readFiles, [])
+  assert.deepEqual(state.todos, [])
+  assert.equal(state.pendingToolCalls[0].id, 'pending')
+  assert.ok(state.files.includes('future.js'))
+})
+
 test('extractCompactionState and buildCompaction preserve modified vs inspected files, failed diagnostics, todos, and active verification debt', () => {
   const messages = [
     { role: 'user', content: 'Fix billing calculation and verify tests.' },

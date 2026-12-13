@@ -53,6 +53,24 @@ test('renders one structured row per present progress field', async () => {
   }
 })
 
+test('the task status presents the observed repair state and clears stale action hints', async () => {
+  const dom = setupDom()
+  const element = dom.window.document.getElementById('root')
+  const root = createRoot(element)
+  try {
+    await renderProgress(root, { phase: 'tools_scheduled', openSteps: 3, pendingChecks: 1, nextAction: 'rerun_check' })
+    assert.match(element.querySelector('[data-testid="task-progress-row-phase"]').textContent, /工具调用已排队|Tool calls queued/u)
+    assert.match(element.querySelector('[data-testid="task-progress-row-next"]').textContent, /复测|fresh check/u)
+    assert.match(element.querySelector('[data-testid="task-progress-row-open"]').textContent, /3/u)
+    assert.match(element.querySelector('[data-testid="task-progress-row-checks"]').textContent, /1/u)
+    await renderProgress(root, { completed: 5, total: 5 })
+    assert.equal(element.querySelector('[data-testid="task-progress-row-next"]'), null)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
 test('omits rows whose fields are absent and prefers combined step counter', async () => {
   const dom = setupDom()
   const rootElement = dom.window.document.getElementById('root')

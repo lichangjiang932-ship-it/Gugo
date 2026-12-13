@@ -1221,6 +1221,10 @@ test('manual failed retry atomically resets only task verification repair failur
   const state = getTurnCheckpoint({ userId, sessionId, turnId }).state
   assert.equal(state.final, null)
   assert.equal(state.budget.used, 0)
+  assert.equal(state.budget.priorUsage.used, 8)
+  assert.equal(state.budget.priorUsage.modelCalls, 3)
+  assert.equal(state.budget.priorUsage.modelTokens, 120)
+  assert.equal(state.budget.priorUsage.costEvidenceComplete, false)
   assert.equal(state.completionGuards.taskVerificationRepair.consecutiveFailures, 0)
   assert.equal(state.completionGuards.taskVerificationRepair.lastFailureBatchId, '')
   assert.equal(state.completionGuards.taskVerificationRepair.pending[0].failures, 0)

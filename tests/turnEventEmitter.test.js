@@ -10,6 +10,9 @@ import {
   EventWriteBehindError,
 } from '../server/services/eventWriteBehind.js'
 
+import { normalizeTurnFailure } from '../server/services/turnTerminalProjection.js'
+import { formatRunEvent } from '../bin/cli/runOutput.js'
+
 function emitterScope(overrides = {}) {
   let nextId = 0
   return {
@@ -77,6 +80,71 @@ test('turn event emitter flushes deferred deltas before durable lifecycle events
     emit('turn.progress', { phase: 'late' }),
     (error) => error?.code === 'TURN_EVENT_EMITTER_CLOSED',
   )
+})
+
+test('a durable approval-required boundary cannot inherit the generic retry action', async () => {
+  const stored = []
+  const emit = createTurnEventEmitter(emitterScope({
+    createEventWriteBehind: () => ({ enqueue: entry => entry, flush: async () => {} }),
+    appendEvent: async ({ event }) => { stored.push(event); return event },
+  }))
+  await emit('turn.failed', { code: 'APPROVAL_REQUIRED', nextAction: 'retry_turn',
+    error: { code: 'APPROVAL_REQUIRED', retryable: true, nextAction: 'retry_turn' } })
+  const { payload } = stored[0]
+  assert.deepEqual(payload.missingRequirements, ['tool_approval'])
+  assert.equal(payload.incompleteReason, 'approval_required')
+  assert.equal(payload.nextAction, 'obtain_tool_approval')
+  assert.equal(payload.error.nextAction, 'obtain_tool_approval')
+  assert.equal(payload.error.retryable, false)
+  assert.equal(Object.hasOwn(payload, 'retryable'), false, 'turn.failed keeps retryability in its strict error envelope')
+})
+
+test('the durable reasoning stop and CLI do not recommend retry when manual recovery is explicitly unavailable', async () => {
+  for (const [manualRetryable, action] of [[false, 'adjust_task_or_model'], [true, 'retry_turn'], [undefined, 'retry_turn']]) {
+    const stored = []
+    const emit = createTurnEventEmitter(emitterScope({
+      createEventWriteBehind: () => ({ enqueue: entry => entry, flush: async () => {} }),
+      appendEvent: async ({ event }) => { stored.push(event); return event },
+    }))
+    const error = normalizeTurnFailure({ code: 'REASONING_RUNAWAY', incompleteReason: 'reasoning_runaway',
+      retryable: false, manualRetryable })
+    await emit('turn.failed', { code: error.code, error })
+    const event = stored[0]
+    const publicEvent = JSON.parse(formatRunEvent(event, { format: 'jsonl' }).stdout)
+    assert.equal(publicEvent.payload.nextAction, action)
+    assert.equal(publicEvent.payload.error.retryable, false)
+    assert.equal(publicEvent.payload.error.manualRetryable, manualRetryable)
+    assert.deepEqual(publicEvent.payload.missingRequirements, ['bounded_model_response'])
+    assert.equal(publicEvent.payload.error.nextAction, manualRetryable === false ? action : undefined)
+  }
+})
+
+test('lifecycle emitter checks the persisted start before live extension delivery', async () => {
+  for (const kind of ['restricted', 'ordinary', 'unknown']) {
+    const published = []
+    let lookups = 0
+    const scope = emitterScope()
+    const emit = createTurnEventEmitter({ ...scope,
+      createEventWriteBehind: () => ({ enqueue: entry => entry, flush: async () => {} }),
+      appendEvent: async ({ event }) => event,
+      readStartEvent: async (identity) => {
+        lookups++
+        assert.deepEqual(identity, { userId: scope.userId, sessionId: scope.sessionId, turnId: scope.turnId })
+        if (kind === 'unknown') throw new Error('test persistence lookup unavailable')
+        return { sessionId: scope.sessionId, turnId: scope.turnId, type: 'turn.started', sequence: 0,
+          payload: kind === 'restricted' ? { toolsConfig: { editExistingPaths: ['src/main.js'] } } : {},
+        }
+      },
+      publishCommittedEvent: ({ event }) => { published.push(event.type) },
+    })
+    const resumed = await emit('turn.resumed', { resolution: { type: 'user_paused_resume', paused_sequence: 2 }, pausedSequence: 2 })
+    const cancelled = await emit('turn.cancelled', { code: 'TURN_CANCELLED' })
+    await emit.close()
+    assert.equal(resumed.type, 'turn.resumed')
+    assert.equal(cancelled.type, 'turn.cancelled')
+    assert.equal(lookups, 1)
+    assert.deepEqual(published, kind === 'ordinary' ? ['turn.resumed', 'turn.cancelled'] : [])
+  }
 })
 
 test('turn event emitter publishes the authoritative stored event only after append succeeds', async () => {

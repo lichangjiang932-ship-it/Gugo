@@ -39,7 +39,10 @@ async function mount(panel) {
 // ---------------------------------------------------------------------------
 
 test('exactly the three tool combinations open a tool, and nothing else does', () => {
-  assert.deepEqual(WORKBENCH_TOOLS.map((entry) => entry.id), ['files', 'browser', 'terminal'])
+  assert.deepEqual(WORKBENCH_TOOLS.map((entry) => entry.id), ['files', 'browser', 'terminal', 'diff'])
+  assert.equal(matchWorkbenchShortcut({ key: 'd', ctrlKey: true, altKey: true }), 'diff')
+  assert.equal(matchWorkbenchShortcut({ key: 't', metaKey: true }, { platform: 'MacIntel' }), 'browser')
+  assert.equal(matchWorkbenchShortcut({ key: 'ƒ', code: 'KeyF', metaKey: true, altKey: true }, { platform: 'MacIntel' }), 'files')
   assert.equal(matchWorkbenchShortcut({ key: 'f', ctrlKey: true, altKey: true }), 'files')
   // The side chat's old key opens nothing now.
   assert.equal(matchWorkbenchShortcut({ key: 's', ctrlKey: true, altKey: true }), null)

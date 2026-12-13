@@ -295,7 +295,7 @@ test('text terminal failures stay out of stdout and use stderr diagnostics', () 
     ],
     [
       { type: 'turn.blocked', payload: { code: 'APPROVAL_REQUIRED', message: 'approval required' } },
-      'Blocked [APPROVAL_REQUIRED]\nReason: approval required\nNext: inspect the stable code and terminal record before retrying.\n',
+      'Blocked [APPROVAL_REQUIRED]\nReason: approval required\nNext: review any saved changes, then continue in an interactive terminal to review the specific approval request.\n',
     ],
     [
       { type: 'turn.cancelled', payload: { code: 'TURN_CANCELLED' } },
@@ -623,12 +623,54 @@ test('a non-interactive approval denial names the real remedy instead of retry_t
   assert.match(diagnostic, /Reason: approval_denied/u)
   assert.match(diagnostic, /Missing: user_direction/u)
   assert.match(diagnostic, /no interactive terminal was available/u)
-  assert.match(diagnostic, /--mode acceptEdits or --mode bypass/u)
+  assert.match(diagnostic, /interactive terminal/u)
+  assert.doesNotMatch(diagnostic, /--mode bypass/u)
   assert.doesNotMatch(
     diagnostic,
     /Next: retry_turn/u,
     'a script cannot retry a decision that no one was ever asked to make',
   )
+})
+
+test('a non-interactive approval requirement gives a human next step without bypass or retry advice', () => {
+  const diagnostic = formatRunEvent({ type: 'turn.failed', payload: {
+    code: 'approval_required', incompleteReason: 'approval_required', missingRequirements: ['tool_approval'], nextAction: 'retry_turn',
+  } }, { format: 'text', interactive: false }).stderr
+  assert.match(diagnostic, /Failed \[APPROVAL_REQUIRED\]/u)
+  assert.match(diagnostic, /Missing: tool_approval/u)
+  assert.match(diagnostic, /no interactive terminal was available/u)
+  assert.doesNotMatch(diagnostic, /user_direction|--mode bypass|Next: retry_turn/u)
+})
+
+test('interactive approval unavailable and standalone CLI errors never advise a retry without approval', () => {
+  const failure = { code: 'APPROVAL_REQUIRED', nextAction: 'retry_turn', retryable: true }
+  const rendered = formatRunEvent({ type: 'turn.failed', payload: { error: failure } }, { format: 'text', interactive: true })
+  assert.match(rendered.stderr, /interactive terminal to review the specific approval request/u)
+  assert.doesNotMatch(rendered.stderr, /Next: retry_turn|--mode bypass/u)
+  const cli = formatRunError(Object.assign(new Error('Approval not received'), failure), { format: 'jsonl' })
+  const { error } = JSON.parse(cli.stdout)
+  assert.equal(error.nextAction, 'obtain_tool_approval')
+  assert.equal(error.retryable, false)
+  assert.match(cli.stderr, /interactive terminal to review the specific approval request/u)
+})
+
+test('JSONL normalizes legacy approval advice whether a terminal is delivered or only returned', async () => {
+  for (const streamed of [false, true]) {
+    const stdout = capture()
+    const formatter = createRunOutputFormatter({ format: 'jsonl', stdout: stdout.stream, stderr: capture().stream })
+    const lastEvent = { type: 'turn.failed', payload: { code: 'APPROVAL_REQUIRED', nextAction: 'retry_turn',
+      error: { code: 'APPROVAL_REQUIRED', retryable: true, nextAction: 'retry_turn' } } }
+    try {
+      if (streamed) await formatter.onEvent(lastEvent)
+      await formatter.finish({ status: 'failed', exitCode: 1, lastEvent })
+      const output = stdout.chunks.join('').trim().split('\n').map(line => JSON.parse(line))
+      assert.equal(output.length, 1)
+      assert.equal(output[0].payload.nextAction, 'obtain_tool_approval')
+      assert.equal(output[0].payload.error.nextAction, 'obtain_tool_approval')
+      assert.equal(output[0].payload.error.retryable, false)
+      assert.equal(formatter.resolveExitCode({ status: 'failed', lastEvent }), 1)
+    } finally { await formatter.dispose() }
+  }
 })
 
 test('an interactive approval denial keeps the shared user-decision advice', () => {

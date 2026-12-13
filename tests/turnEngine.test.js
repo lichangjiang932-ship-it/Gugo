@@ -12,6 +12,8 @@ const { decideApproval } = await import('../server/services/approvalStore.js')
 const { releaseApproval } = await import('../server/services/approvalGate.js')
 const { setApprovalMode } = await import('../server/services/approvalSettingsStore.js')
 const { TurnEngine } = await import('../server/services/TurnEngine.js')
+const { agentEventConsumerHost } = await import('../server/core/agentEventConsumerRuntime.js')
+const { AGENT_EVENT_CONSUMER_CONTRACT_VERSION } = await import('../server/core/agentEventConsumerHost.js')
 const { modelRequestOutcomeUnknown } = await import('../server/adapters/modelRequestOutcome.js')
 const { TURN_ENGINE_FLAT_PERSISTENCE_OPTIONS } = await import('../server/services/turnEnginePersistenceBundle.js')
 const { createTurnExecutionEnvironmentSnapshot } = await import('../server/services/turnExecutionEnvironment.js')
@@ -31,7 +33,7 @@ const {
   validateToolCallChain,
 } = await import('../server/services/compactionService.js')
 const { prepareTurnPromptContext } = await import('../server/services/turnPromptContext.js')
-const { appendTurnEvent, appendTurnEvents, listTurnEvents } = await import('../server/services/turnEventStore.js')
+const { appendTurnEvent, appendTurnEvents, listTurnEvents, turnEventForClient } = await import('../server/services/turnEventStore.js')
 const { createEventWriteBehind } = await import('../server/services/eventWriteBehind.js')
 const { getTurnCheckpoint } = await import('../server/services/turnCheckpointStore.js')
 const { getTurnRecoveryState } = await import('../server/services/turnRecoveryStateStore.js')
@@ -56,6 +58,92 @@ test.after(() => {
   compactionArchiveController.release()
   closeDb()
   fs.rmSync(tempDir, { recursive: true, force: true })
+})
+
+test('TurnEngine records an opt-in host verification mode and forwards it to the loop', async () => {
+  const scope = { userId, sessionId: 'turn-engine-session', turnId: 'configured-host-verification-handoff' }
+  const config = { enabled: [], disabled: [], allowed: ['edit_file', 'read_file'], hostVerificationHandoff: 'project_tests_by_host' }
+  let received = null
+  const engine = createTestEngine({ runLoop: async options => {
+    received = options.toolsConfig
+    return { text: 'No source edits were executed in this contract fixture.', iterations: 1 }
+  } })
+  await engine.startTurn({ ...scope, content: 'Inspect the fixture.', toolsConfig: config })
+  await engine.waitForTurn(scope)
+  const start = events(scope.turnId).find(event => event.type === 'turn.started')
+  assert.deepEqual(start?.payload?.toolsConfig, config)
+  assert.deepEqual(received, config)
+})
+
+test('an existing-file turn persists a host binding before its first checkpoint', async () => {
+  const root = fs.mkdtempSync(path.join(tempDir, 'existing-edit-start-'))
+  fs.writeFileSync(path.join(root, 'main.js'), 'export const value = 1\n')
+  const scope = { userId, sessionId: 'turn-engine-session', turnId: 'existing-edit-start-binding' }
+  const engine = createTestEngine({
+    resolveProjectDirectory: () => ({ workspacePath: root, projectDirectory: root }),
+    runLoop: async () => ({ text: 'No source edits were executed.', iterations: 1 }),
+  })
+  await engine.startTurn({ ...scope, workspacePath: root, content: 'Inspect the fixture.',
+    toolsConfig: { allowed: ['read_file', 'edit_file'], editExistingPaths: ['main.js'] },
+  })
+  await engine.waitForTurn(scope)
+  const start = events(scope.turnId)[0]
+  assert.equal(start.type, 'turn.started')
+  assert.match(start.payload.editExistingBinding, /^sha256-[a-f0-9]{64}$/u)
+  assert.equal(turnEventForClient(start).payload.editExistingBinding, undefined)
+  assert.deepEqual(turnEventForClient(start).payload.toolsConfig.editExistingPaths, ['main.js'])
+  const outboxEntry = getDb().prepare('SELECT 1 FROM agent_event_outbox WHERE event_id = ?')
+  assert.ok(events(scope.turnId).every(event => !outboxEntry.get(event.id)))
+
+  const otherRoot = fs.mkdtempSync(path.join(tempDir, 'existing-edit-other-'))
+  fs.copyFileSync(path.join(root, 'main.js'), path.join(otherRoot, 'main.js'))
+  for (const [suffix, resumedRoot, startBinding, permitted] of [
+    ['legacy', root, undefined, false],
+    ['different-root', otherRoot, start.payload.editExistingBinding, false],
+    ['original', root, start.payload.editExistingBinding, true],
+  ]) {
+    const resumedScope = { ...scope, turnId: `${scope.turnId}-${suffix}` }
+    appendTurnEvent({ userId, event: createTurnEvent({ ...resumedScope, id: `${resumedScope.turnId}-start`, sequence: 0,
+      type: 'turn.started', payload: { ...start.payload, editExistingBinding: startBinding },
+    }) })
+    assert.equal(getTurnCheckpoint(resumedScope), null)
+    let calls = 0
+    const resumedEngine = createTestEngine({
+      resolveProjectDirectory: () => ({ workspacePath: resumedRoot, projectDirectory: resumedRoot }),
+      runLoop: async () => { calls++; return { text: 'No source edits were executed.', iterations: 1 } },
+    })
+    if (permitted) {
+      await resumedEngine.resumeTurn(resumedScope)
+      await resumedEngine.waitForTurn(resumedScope)
+      assert.equal(calls, 1)
+    } else {
+      await assert.rejects(resumedEngine.resumeTurn(resumedScope), { code: 'TURN_EDIT_SCOPE_DRIFT', retryable: false, unsafeToReplay: true })
+      assert.equal(calls, 0)
+      assert.deepEqual(events(resumedScope.turnId).map(event => event.type), ['turn.started'])
+    }
+  }
+})
+
+test('cancelled inactive turns keep client evidence without dispatching a restricted lifecycle event to extensions', async t => {
+  const received = []
+  const registration = agentEventConsumerHost.register({
+    id: 'test.existing-edit.inactive-cancellation', contractVersion: AGENT_EVENT_CONSUMER_CONTRACT_VERSION,
+    eventTypes: ['turn.cancelled'], listener: ({ event }) => { received.push(event.turnId) },
+  })
+  t.after(() => registration.revoke())
+  const engine = createTestEngine({ runLoop: () => assert.fail('inactive cancellation must not start a loop') })
+  for (const suffix of ['restricted', 'ordinary']) {
+    const scope = { userId, sessionId: 'turn-engine-session', turnId: `cancel-inactive-${suffix}` }
+    const toolsConfig = suffix === 'restricted' ? { allowed: ['read_file', 'edit_file'], editExistingPaths: ['main.js'] } : {}
+    appendTurnEvent({ userId, event: createTurnEvent({ ...scope, id: `${scope.turnId}-start`, sequence: 0,
+      type: 'turn.started', payload: { content: 'Fixture', toolsConfig },
+    }) })
+    const cancelled = await engine.cancelTurn(scope)
+    assert.equal(cancelled.status, 'cancelled')
+    assert.equal(events(scope.turnId).at(-1)?.type, 'turn.cancelled')
+  }
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(received, ['cancel-inactive-ordinary'])
 })
 
 test('TurnEngine exposes only structured recovery metadata for unknown side effects', async () => {
@@ -191,6 +279,8 @@ test('TurnEngine projects an unresolved wrap-up as blocked and retains the in-fl
   assert.equal(checkpoint?.modelInvocation?.id, modelRequestId)
   assert.equal(checkpoint?.modelInvocation?.status, 'in_flight')
   assert.ok(!checkpoint?.final)
+  await assert.rejects(engine.resumeTurn({ ...scope, retryFailed: true }), { code: 'TURN_FAILED_RETRY_CONFLICT' })
+  assert.equal(requests.length, 2)
 })
 
 test('TurnEngine does not reopen an ordinary failed turn for blocked-recovery retry', async () => {
@@ -4352,6 +4442,44 @@ test('TurnEngine executes one explicit manual retry and resets the exhausted ver
   assert.equal(loopCalls, 2)
 })
 
+test('manual retry of a restricted turn refuses a different workspace before changing failure evidence', async () => {
+  const original = fs.mkdtempSync(path.join(tempDir, 'retry-bound-original-'))
+  const different = fs.mkdtempSync(path.join(tempDir, 'retry-bound-other-'))
+  for (const root of [original, different]) fs.writeFileSync(path.join(root, 'main.js'), 'export const value = 1\n')
+  const scope = { userId, sessionId: 'turn-engine-session', turnId: 'retry-bound-original' }
+  let root = original
+  let loopCalls = 0
+  const engine = createTestEngine({
+    resolveProjectDirectory: () => ({ workspacePath: root, projectDirectory: root }),
+    runLoop: async ({ saveCheckpoint }) => {
+      if (++loopCalls > 1) return { text: 'Finished without a new edit.', iterations: 4 }
+      await saveCheckpoint({ messages: [], artifactIds: [], iterations: 3, final: { incomplete: true } })
+      return { incomplete: true, code: 'TASK_VERIFICATION_REPAIR_EXHAUSTED', reason: 'task_verification_repair_exhausted',
+        retryable: false, manualRetryable: true, iterations: 3 }
+    },
+  })
+  await engine.startTurn({ ...scope, workspacePath: original, content: 'Repair the fixture.',
+    toolsConfig: { allowed: ['read_file', 'edit_file'], editExistingPaths: ['main.js'] },
+  })
+  await engine.waitForTurn(scope)
+  const failedEvents = events(scope.turnId)
+  const checkpoint = getTurnCheckpoint(scope)
+  const assistantMessage = getMessage({ userId, id: `${scope.turnId}:assistant` })
+  assert.equal(failedEvents.at(-1)?.type, 'turn.failed')
+  assert.equal(failedEvents.at(-1)?.payload?.error?.manualRetryable, true)
+  root = different
+  await assert.rejects(engine.resumeTurn({ ...scope, retryFailed: true }), { code: 'TURN_EDIT_SCOPE_DRIFT' })
+  assert.deepEqual(events(scope.turnId), failedEvents)
+  assert.deepEqual(getTurnCheckpoint(scope), checkpoint)
+  assert.deepEqual(getMessage({ userId, id: `${scope.turnId}:assistant` }), assistantMessage)
+  assert.equal(loopCalls, 1)
+  root = original
+  await engine.resumeTurn({ ...scope, retryFailed: true })
+  await engine.waitForTurn(scope)
+  assert.equal(loopCalls, 2)
+  assert.equal(events(scope.turnId).at(-1)?.type, 'turn.completed')
+})
+
 test('TurnEngine projects reasoning runaway with a stable reason and concrete missing requirement', async () => {
   const turnId = 'turn-reasoning-runaway-incomplete'
   const engine = createTestEngine({
@@ -4380,6 +4508,113 @@ test('TurnEngine projects reasoning runaway with a stable reason and concrete mi
   assert.equal(failed.payload.error.incompleteReason, 'reasoning_runaway')
   assert.deepEqual(failed.payload.error.missingRequirements, ['bounded_model_response'])
   assert.equal(failed.payload.error.retryable, false)
+})
+
+test('TurnEngine continues a conclusively stopped reasoning request only on explicit same-turn retry', async (t) => {
+  for (const mode of ['current', 'historical', 'runaway-again', 'unknown-model', 'unknown-tool']) {
+    await t.test(mode, async () => {
+      const scope = { userId, sessionId: `turn-runaway-session-${mode}`, turnId: `turn-runaway-retry-${mode}` }
+      const loadEvents = () => listTurnEvents({ ...scope, limit: 2000 })
+      const requests = []
+      const executions = []
+      const specs = SERVER_TOOL_SPECS.filter((spec) => ['write_file', 'read_file'].includes(spec.function?.name))
+      const engine = createTestEngine({
+        ...checkpointEnvironmentEngineOptions(specs),
+        readApprovalMode: () => 'bypass',
+        autoRecoverModelStreamTimeouts: mode === 'historical' ? 0 : 2,
+        autoRecoverModelStreamRetryDelayMs: 0,
+        runModel: async ({ messages, modelRequestId, onReasoningDelta }) => {
+          requests.push({ messages, modelRequestId })
+          if (requests.length === 2 || (requests.length === 3 && mode === 'runaway-again')) {
+            await onReasoningDelta?.('unproductive reasoning sent by the fixture')
+            if (mode === 'current') {
+              await engine.steerTurn({ ...scope, content: 'Keep the final answer concise.', clientRequestId: 'steering-during-runaway' })
+            }
+            throw Object.assign(new Error('synthetic local safety stop'), { code: 'REASONING_RUNAWAY' })
+          }
+          if (requests.length === 4) return { content: 'Verified the saved note.', toolCalls: [] }
+          const first = requests.length === 1
+          return { content: '', toolCalls: [{
+            id: first ? 'durable-write-once' : 'verify-after-runaway',
+            function: { name: first ? 'write_file' : 'read_file', arguments: JSON.stringify({
+              path: 'bounded-result.txt', ...(first ? { content: 'bounded-result' } : {}),
+            }) },
+          }] }
+        },
+        executeTool: async ({ name, args }) => {
+          executions.push(name)
+          return { ok: true, path: args.path, content: 'bounded-result' }
+        },
+      })
+      await engine.startTurn({ ...scope, content: 'Write bounded-result.txt with bounded-result and read it back to verify.', intentMode: 'execute' })
+      await engine.waitForTurn(scope)
+      const failure = loadEvents().at(-1)
+      const checkpoint = getTurnCheckpoint(scope)
+      assert.equal(failure.type, 'turn.failed')
+      assert.equal(failure.payload.error.code, 'REASONING_RUNAWAY')
+      assert.equal(failure.payload.error.retryable, false)
+      assert.equal(checkpoint.state.modelInvocation.status, 'failed')
+      assert.equal(checkpoint.state.modelInvocation.id, requests[1]?.modelRequestId)
+      assert.deepEqual(executions, ['write_file'])
+      assert.equal(requests.length, 2, 'opt-in transport recovery must not resend a runaway request')
+      await engine.resumeTurn(scope)
+      assert.equal(requests.length, 2, 'resuming without explicit failed retry must not call a model')
+
+      if (mode === 'historical') {
+        // Recreate the pre-fix persisted terminal, including the synthetic assistant stop notice.
+        delete failure.payload.error.manualRetryable
+        delete checkpoint.state.final.manualRetryable
+        delete checkpoint.state.final.retryable
+        if (checkpoint.state.messages.at(-1)?.content !== checkpoint.state.final.text) {
+          checkpoint.state.messages.push({ role: 'assistant', content: checkpoint.state.final.text })
+        }
+        getDb().prepare('UPDATE turn_events SET payload_json = ? WHERE id = ?').run(JSON.stringify(failure.payload), failure.id)
+      } else {
+        assert.equal(failure.payload.error.manualRetryable, true)
+      }
+      if (mode === 'unknown-model') checkpoint.state.modelInvocation.status = 'in_flight'
+      if (mode === 'unknown-tool') checkpoint.state.toolCalls = [{ id: 'durable-write-once', checkpointStatus: 'executing' }]
+      if (['historical', 'unknown-model', 'unknown-tool'].includes(mode)) {
+        getDb().prepare('UPDATE turn_checkpoints SET state_json = ? WHERE user_id = ? AND session_id = ? AND turn_id = ?')
+          .run(JSON.stringify(checkpoint.state), userId, scope.sessionId, scope.turnId)
+      }
+      if (mode.startsWith('unknown-')) {
+        await assert.rejects(engine.resumeTurn({ ...scope, retryFailed: true }), { code: 'TURN_FAILED_RETRY_NOT_ALLOWED' })
+        assert.equal(loadEvents().some(({ type }) => type === 'turn.attempt'), false)
+        assert.equal(requests.length, 2)
+        assert.deepEqual(executions, ['write_file'])
+        return
+      }
+
+      await engine.resumeTurn({ ...scope, retryFailed: true })
+      await engine.waitForTurn(scope)
+      const timeline = loadEvents()
+      const attempts = timeline.filter(({ type }) => type === 'turn.attempt')
+      assert.equal(attempts.length, 1)
+      assert.equal(attempts[0].payload.manualRetry, true)
+      const resumed = requests[2]
+      assert.notEqual(resumed.modelRequestId, requests[1].modelRequestId)
+      assert.ok(resumed.messages.some(({ role, content }) => role === 'system' && /do not repeat.*completed tool/u.test(content)))
+      assert.ok(resumed.messages.some((message) => message.role === 'tool' && message.tool_call_id === 'durable-write-once'))
+      assert.equal(resumed.messages.some((message) => message.content === checkpoint.state.final.text), false)
+      assert.equal(resumed.messages.some((message) => message.content === 'unproductive reasoning sent by the fixture'), false)
+      if (mode === 'current') {
+        assert.ok(resumed.messages.some(({ role, content }) => role === 'user' && content === 'Keep the final answer concise.'))
+      }
+      assert.deepEqual(validateToolCallChain(resumed.messages), { ok: true })
+      if (mode === 'runaway-again') {
+        assert.equal(timeline.at(-1).type, 'turn.failed')
+        assert.equal(timeline.at(-1).payload.error.manualRetryable, false)
+        await assert.rejects(engine.resumeTurn({ ...scope, retryFailed: true }), { code: 'TURN_FAILED_RETRY_LIMIT_REACHED' })
+        assert.equal(requests.length, 3)
+        assert.deepEqual(executions, ['write_file'])
+      } else {
+        assert.equal(timeline.at(-1).type, 'turn.completed')
+        assert.equal(requests.length, 4)
+        assert.deepEqual(executions, ['write_file', 'read_file'])
+      }
+    })
+  }
 })
 
 test('TurnEngine preserves deterministic no-progress failures and forbids failed retry', async () => {
@@ -4751,6 +4986,28 @@ test('TurnEngine preserves approval metadata source in the durable approval even
 
   const required = events(turnId).find((event) => event.type === 'approval.required')
   assert.equal(required.payload.metadataSource, 'declared')
+})
+
+test('shutdown waits for a concurrent resume to finish releasing its lease', async () => {
+  const engine = createTestEngine({})
+  const scope = { userId, sessionId: 'shutdown-resume-session', turnId: 'shutdown-resume-turn' }
+  const started = Promise.withResolvers()
+  const released = Promise.withResolvers()
+  engine.resumeRuntime = { resumeTurn: async () => {
+    started.resolve()
+    await released.promise
+    return { turn: scope, scheduled: false }
+  } }
+  const resume = engine.resumeTurn(scope)
+  await started.promise
+  let closed = false
+  const shutdown = engine.shutdown().then(() => { closed = true })
+  await new Promise(resolve => setImmediate(resolve))
+  const prematureClose = closed
+  released.resolve()
+  await Promise.all([resume, shutdown])
+  assert.equal(prematureClose, false)
+  assert.equal(engine.startingSessions.size, 0)
 })
 
 test('TurnEngine lease prevents duplicate resume and carries cancellation across instances', async () => {

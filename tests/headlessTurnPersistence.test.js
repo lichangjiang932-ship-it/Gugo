@@ -1129,6 +1129,24 @@ test('headless continues attaching while a remote owner is active without a loca
   assert.deepEqual(harness.delivered, ['turn.started', 'turn.completed'])
 })
 
+test('headless drains pending approval writes after a successful local waiter settles', async () => {
+  const harness = createHeadlessSettlementHarness()
+  harness.dependencies.engine.startTurn = async () => {
+    harness.emit('turn.started')
+    harness.emit('approval.required', { approvalId: 'late-decision' })
+  }
+  harness.dependencies.releaseApproval = async () => {
+    await new Promise(resolve => setImmediate(resolve))
+    harness.emit('turn.completed', { text: 'finished' })
+  }
+  const result = await harness.run({ interactive: true, onApproval: () => {
+    harness.resolveExecution()
+    return 'approve'
+  } })
+  assert.equal(result.status, 'completed')
+  assert.equal(harness.calls.decisions, 1)
+})
+
 test('headless exits on lease loss while approval input is pending and ignores a late decision', { timeout: 1_000 }, async () => {
   const harness = createHeadlessSettlementHarness()
   const fence = Object.assign(new Error('approval wait lost execution lease'), { code: 'TURN_LEASE_LOST' })

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { selectJobToolSpecs, SERVER_TOOL_SPECS } from '../server/services/toolLoopRuntime.js'
+import { hasEffectiveReadOnlyBoundary } from '../server/services/chatToolSelection.js'
 import { buildDocxArtifactBuffer } from '../server/services/docxArtifactFormat.js'
 import { buildPptxArtifactBuffer } from '../server/services/pptxArtifactFormat.js'
 import { buildXlsxArtifactBuffer } from '../server/services/xlsxArtifactFormat.js'
@@ -27,10 +29,7 @@ import {
   selectStratifiedSubset,
   validatePredictionRecord,
 } from '../benchmarks/swe-bench/datasetLoader.mjs'
-import {
-  extractCleanGitDiff,
-  runSweBenchSuite,
-} from '../benchmarks/swe-bench/run-swe-bench.mjs'
+import { buildSweBenchPrompt, checkoutSweBenchWorkspace, extractCleanGitDiff, observeHarnessCheckout, runSweBenchSuite, planSweBenchSuite } from '../benchmarks/swe-bench/run-swe-bench.mjs'
 import { evaluateOfficeBenchRules } from '../benchmarks/office-bench/officeBenchEvaluator.mjs'
 import {
   discoverOfficeBenchTasks,
@@ -38,6 +37,31 @@ import {
 } from '../benchmarks/office-bench/run-office-bench.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+async function gitPatchFixture(t) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-swebench-patch-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const workspace = path.join(root, 'workspace')
+  const clean = path.join(root, 'clean')
+  await fs.mkdir(workspace)
+  const git = (args, cwd = workspace) => execFileSync('git', args, { cwd, encoding: 'utf8', windowsHide: true }).trim()
+  git(['init'])
+  git(['config', 'user.email', 'benchmark@example.invalid'])
+  git(['config', 'user.name', 'Benchmark fixture'])
+  git(['config', 'core.autocrlf', 'false'])
+  await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 1\n', 'utf8')
+  git(['add', '.'])
+  git(['commit', '-m', 'fixture baseline'])
+  const baseCommit = git(['rev-parse', 'HEAD'])
+  git(['clone', '--no-hardlinks', '--config', 'core.autocrlf=false', workspace, clean], root)
+  return { workspace, clean, baseCommit, git }
+}
+
+function gitApplyToCleanFixture(cwd, patch) {
+  const options = { cwd, input: patch, encoding: 'utf8', windowsHide: true }
+  execFileSync('git', ['apply', '--check', '--cached', '-'], options)
+  execFileSync('git', ['apply', '-'], options)
+}
 
 function makeMockTurnResult({ passed = true, promptTokens = 2000, cacheHitTokens = 1600, completionTokens = 300 } = {}) {
   const events = [
@@ -216,6 +240,382 @@ test('Terminal-Bench Node runner discovers conformance fixtures, verifies worksp
   }
 })
 
+test('SWE opt-in omits only supplemental dataset hints in both generation modes', () => {
+  const instance = { instance_id: 'fixture__repo-one', repo: 'fixture/repo', base_commit: 'a'.repeat(40),
+    problem_statement: 'Retain the original problem and instructions.', hints_text: 'Fixture supplemental hint.' }
+  for (const fileToolsOnly of [false, true]) {
+    const original = buildSweBenchPrompt(instance, { fileToolsOnly })
+    assert.match(original, /## Hints\nFixture supplemental hint\./u)
+    const actual = buildSweBenchPrompt(instance, { fileToolsOnly, omitDatasetHints: true })
+    assert.equal(actual, original.replace('\n\n## Hints\nFixture supplemental hint.', ''))
+    assert.equal(instance.hints_text, 'Fixture supplemental hint.')
+  }
+})
+
+test('SWE file-only instructions do not turn a source edit into a read-only request', () => {
+  const instance = { instance_id: 'fixture__native-file-scope', repo: 'fixture/native-file-scope', base_commit: 'a'.repeat(40),
+    problem_statement: 'Update fixture.mjs so the exported limit is 2. Preserve all unrelated files.' }
+  const prompt = buildSweBenchPrompt(instance, { fileToolsOnly: true })
+  assert.equal(hasEffectiveReadOnlyBoundary(prompt), false, 'the scoped test restriction must not block source edits')
+  assert.match(prompt, /Do not edit tests\./u)
+  assert.match(prompt, /Do not add temporary files\./u)
+  assert.match(prompt, /do not run commands\./u)
+  const readOnly = buildSweBenchPrompt({ ...instance,
+    problem_statement: `${instance.problem_statement} Do not modify any files.` }, { fileToolsOnly: true })
+  assert.equal(hasEffectiveReadOnlyBoundary(readOnly), true)
+})
+
+test('SWE planning pins full base commits and task content without running attempts', async (t) => {
+  const { baseCommit, workspace } = await gitPatchFixture(t)
+  const rows = ['one', 'two'].map((suffix) => ({
+    instance_id: `fixture__repo-${suffix}`, repo: 'fixture/repo', base_commit: baseCommit,
+    problem_statement: `Fix fixture ${suffix}.`, test_patch: 'held-out test fixture', hints_text: 'Fixture generation hint.',
+  }))
+  const first = await planSweBenchSuite({ dataset: rows, subsetSize: 0 })
+  const reordered = await planSweBenchSuite({ dataset: [...rows].reverse(), subsetSize: 0 })
+  const changed = await planSweBenchSuite({ dataset: [rows[0], { ...rows[1], problem_statement: 'Different problem under the same ID.' }], subsetSize: 0 })
+  assert.equal(first.manifest.selectedCount, 2)
+  assert.deepEqual(first.manifest.instanceIds, rows.map(row => row.instance_id))
+  assert.equal(first.manifest.instanceContentSha256, reordered.manifest.instanceContentSha256)
+  assert.equal(first.manifest.subsetFingerprint, changed.manifest.subsetFingerprint)
+  assert.notEqual(first.manifest.instanceContentSha256, changed.manifest.instanceContentSha256)
+  assert.doesNotMatch(JSON.stringify(first.manifest), /Fix fixture|held-out test fixture/u)
+  await assert.rejects(planSweBenchSuite({ dataset: [rows[0], rows[0]], subsetSize: 0 }), /duplicate/u)
+  for (const subsetSize of ['two', 1.5, -1, 200]) {
+    await assert.rejects(planSweBenchSuite({ dataset: rows, subsetSize }), /subset size/u)
+  }
+  await assert.rejects(planSweBenchSuite({ dataset: [{ ...rows[0], base_commit: 'main' }], subsetSize: 0 }), /base.commit/u)
+  await assert.rejects(runSweBenchSuite({ dataset: rows, subsetSize: 0, expectedContentSha256: '0'.repeat(64),
+    executor: () => assert.fail('mismatched cohort must stop before an attempt') }), /pinned SHA-256/u)
+  const datasetFile = path.join(workspace, 'dataset.json')
+  const output = path.join(workspace, 'plan')
+  await fs.writeFile(datasetFile, JSON.stringify(rows), 'utf8')
+  const entry = path.join(REPO_ROOT, 'benchmarks', 'swe-bench', 'run-swe-bench.mjs')
+  const cliOptions = { cwd: workspace, encoding: 'utf8', windowsHide: true }
+  const cliPlan = [entry, '--plan-only', '--dataset', datasetFile, '--subset-size', '0', '--output', output]
+  const plan = JSON.parse(execFileSync(process.execPath, cliPlan, cliOptions))
+  const omitted = JSON.parse(execFileSync(process.execPath, [...cliPlan, '--omit-dataset-hints', '--timeout-ms', '180000'], cliOptions))
+  assert.equal(plan.modelRequests, 0)
+  assert.equal(omitted.modelRequests, 0)
+  assert.equal(plan.generationTimeoutMs, 1_200_000)
+  assert.equal(omitted.generationTimeoutMs, 180_000)
+  assert.equal(plan.generationDatasetHints, 'included_when_present')
+  assert.equal(omitted.generationDatasetHints, 'omitted')
+  assert.equal(omitted.scoringDatasetSha256, plan.scoringDatasetSha256)
+  assert.equal(omitted.instanceContentSha256, plan.instanceContentSha256)
+  assert.equal(omitted.generationPrompts.coverage, 'initial_adapter_prompt_only')
+  assert.match(omitted.generationPrompts.sha256, /^[a-f0-9]{64}$/u)
+  assert.notEqual(omitted.generationPrompts.sha256, plan.generationPrompts.sha256)
+  assert.deepEqual(omitted.generationPrompts.instances.map(row => row.instanceId), first.manifest.instanceIds)
+  assert.doesNotMatch(JSON.stringify(omitted.generationPrompts), /Fix fixture|Fixture generation hint/u)
+  const scoreOnly = spawnSync(process.execPath, [entry, '--score-only', '--plan-only', '--dataset', datasetFile,
+    '--output', output, '--manifest', path.join(output, 'subset_manifest.json'),
+    '--predictions', path.join(workspace, 'unused-predictions.jsonl'), '--omit-dataset-hints'], cliOptions)
+  assert.equal(scoreOnly.status, 1)
+  assert.match(scoreOnly.stderr, /--score-only cannot be combined with --omit-dataset-hints/u)
+  assert.equal(plan.harnessCheckout.coverage, 'git_tracked_and_visible_untracked')
+  assert.equal(plan.harnessCheckout.exactRuntimeIdentityProven, false)
+  assert.equal(plan.expectedCleanHarnessCommit, null)
+  assert.deepEqual(await fs.readdir(output), ['subset_manifest.json'])
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(output, 'subset_manifest.json'), 'utf8')), first.manifest)
+})
+
+test('SWE rejects malformed and unsafe deadline values without writing a plan', async t => {
+  const { workspace, baseCommit } = await gitPatchFixture(t)
+  const datasetFile = path.join(workspace, 'dataset.json')
+  const output = path.join(workspace, 'invalid-deadline-plan')
+  await fs.writeFile(datasetFile, JSON.stringify([{ instance_id: 'fixture__repo-one', repo: 'fixture/repo',
+    base_commit: baseCommit, problem_statement: 'Update the fixture.' }]))
+  const entry = path.join(REPO_ROOT, 'benchmarks', 'swe-bench', 'run-swe-bench.mjs')
+  const args = [entry, '--plan-only', '--dataset', datasetFile, '--output', output, '--timeout-ms']
+  for (const invalid of ['0', '180000ms', '180000.5', '-10000', '9999', '1073741824']) {
+    const result = spawnSync(process.execPath, [...args, invalid], { cwd: workspace, encoding: 'utf8', windowsHide: true })
+    assert.equal(result.status, 1, `timeout ${invalid} must not silently change the budget`)
+    assert.match(result.stderr, /SWE_TIMEOUT_INVALID/u)
+  }
+  await assert.rejects(fs.stat(output), { code: 'ENOENT' })
+  await assert.rejects(runSweBenchSuite({ output, dataset: [], timeoutMs: Infinity,
+    executor: () => assert.fail('invalid budget must not reach an executor') }), { code: 'SWE_TIMEOUT_INVALID' })
+})
+
+test('SWE harness observation does not mistake a matching HEAD or hidden index paths for a clean checkout', async t => {
+  const { workspace, baseCommit, git } = await gitPatchFixture(t)
+  const clean = await observeHarnessCheckout(workspace)
+  assert.equal(clean.state, 'clean')
+  assert.equal(clean.baseCommit, baseCommit)
+  assert.equal(clean.atomicSnapshot, false)
+  const main = path.join(workspace, 'main.mjs')
+  const initial = await fs.readFile(main)
+  await fs.writeFile(main, 'export const modified = true\n')
+  const dirty = await observeHarnessCheckout(workspace)
+  assert.equal(dirty.baseCommit, baseCommit)
+  assert.equal(dirty.state, 'dirty')
+  assert(!JSON.stringify(dirty).includes('main.mjs'), 'do not expose local filenames as evidence')
+  await fs.writeFile(main, initial)
+  git(['update-index', '--assume-unchanged', 'main.mjs'])
+  await fs.writeFile(main, 'export const hiddenModification = true\n')
+  assert.equal(git(['status', '--porcelain=v1']), '')
+  const hidden = await observeHarnessCheckout(workspace)
+  assert.equal(hidden.baseCommit, baseCommit)
+  assert.equal(hidden.state, 'unverified')
+  assert.equal(hidden.reason, 'nonstandard_or_hidden_index_paths')
+})
+
+test('a pinned SWE harness commit mismatch refuses generation before loading tasks or calling a model', async () => {
+  let modelCalls = 0
+  await assert.rejects(runSweBenchSuite({ dataset: [], expectedCleanHarnessCommit: '0'.repeat(40),
+    executor: () => { modelCalls += 1; assert.fail('unbound harness must not send a model request') },
+  }), { code: 'SWE_HARNESS_CHECKOUT_MISMATCH' })
+  assert.equal(modelCalls, 0)
+})
+
+async function loadSweAdapterFromFixture({ workspace, git }) {
+  const entry = 'benchmarks/swe-bench/run-swe-bench.mjs'
+  // Copy the entry and the module that binds its repo root. Forward pure
+  // helpers so the fixture needs neither node_modules nor a full runtime copy.
+  const localModules = [entry, 'benchmarks/shared/runGugoTask.mjs']
+  const helperModules = [
+    'benchmarks/shared/benchmarkTelemetry.mjs', 'benchmarks/shared/readEvidenceFile.mjs',
+    'benchmarks/swe-bench/datasetLoader.mjs', 'benchmarks/swe-bench/evaluateOfficialRun.mjs',
+    'benchmarks/swe-bench/sweBenchGit.mjs', 'benchmarks/swe-bench/scoreSweBenchRun.mjs',
+    'scripts/gitChildEnvironment.mjs', 'server/utils/sensitiveEnv.js',
+    'shared/existingFileEditScope.js', 'shared/turnToolAllowlist.js',
+  ]
+  await fs.writeFile(path.join(workspace, 'package.json'), '{"type":"module"}\n')
+  for (const relative of [...localModules, ...helperModules]) {
+    const source = path.join(REPO_ROOT, relative)
+    const target = path.join(workspace, relative)
+    await fs.mkdir(path.dirname(target), { recursive: true })
+    if (localModules.includes(relative)) await fs.copyFile(source, target)
+    else await fs.writeFile(target, `export * from ${JSON.stringify(pathToFileURL(source).href)}\n`)
+  }
+  git(['add', '.'])
+  git(['commit', '-m', 'fixture adapter'])
+  const entryPath = path.join(workspace, entry)
+  return { entryPath, commit: git(['rev-parse', 'HEAD']), adapter: await import(pathToFileURL(entryPath).href) }
+}
+
+test('a locked SWE suite preserves the first candidate and stops generation and scoring after checkout drift', async t => {
+  const origin = await gitPatchFixture(t)
+  const harness = await gitPatchFixture(t)
+  const { entryPath, commit, adapter } = await loadSweAdapterFromFixture(harness)
+  const dataset = [1, 2].map(n => ({ instance_id: `fixture__project-000${n}`, repo: 'fixture/project',
+    base_commit: origin.baseCommit, problem_statement: 'Update the exported value.' }))
+  const output = path.join(path.dirname(harness.workspace), 'out')
+  let attemptCount = 0
+  let scorerCalls = 0
+  const { report, predictions } = await adapter.runSweBenchSuite({
+    dataset, output, localRepos: { 'fixture/project': origin.workspace },
+    expectedCleanHarnessCommit: commit, evaluate: true,
+    runHarness: () => { scorerCalls += 1; assert.fail('an unbound run must not score') },
+    executor: async ({ workspace }) => {
+      attemptCount += 1
+      await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 2\n')
+      await fs.appendFile(entryPath, '\n// Simulate harness checkout drift between instances.\n')
+      return makeMockTurnResult()
+    },
+  })
+  assert.equal(attemptCount, 1)
+  assert.equal(scorerCalls, 0)
+  assert.match(predictions[0].model_patch, /\+export const original = 2/u)
+  assert.equal(predictions[1].model_patch, '')
+  assert.match(report.instances[1].error, /harness checkout is not the expected visibly clean commit/u)
+  assert.equal(report.provenance.officialHarnessEvaluated, false)
+  const proof = report.provenance.harnessCheckout
+  assert.equal(proof.before.state, 'clean')
+  assert.equal(proof.after.state, 'dirty')
+  assert.equal(proof.after.baseCommit, commit)
+  assert.equal(proof.generationBlocked, true)
+  assert.equal(proof.lockSatisfiedAtObservations, false)
+})
+
+test('a pinned SWE generation prompt mismatch refuses the suite before checkout or model execution', async t => {
+  const { workspace, baseCommit } = await gitPatchFixture(t)
+  const output = path.join(path.dirname(workspace), 'rejected-prompt-run')
+  let modelCalls = 0
+  await assert.rejects(runSweBenchSuite({ output, expectedGenerationPromptsSha256: '0'.repeat(64),
+    dataset: [{ instance_id: 'fixture__repo-one', repo: 'fixture/repo', base_commit: baseCommit, problem_statement: 'Update the fixture.' }],
+    localRepos: { 'fixture/repo': workspace },
+    executor: () => { modelCalls += 1; return makeMockTurnResult() },
+  }), { code: 'SWE_GENERATION_PROMPTS_MISMATCH' })
+  assert.equal(modelCalls, 0)
+  await assert.rejects(fs.stat(output), { code: 'ENOENT' })
+})
+
+test('SWE withholds an outer-watchdog patch, verification and scoring without deleting its worktree', async t => {
+  const origin = await gitPatchFixture(t)
+  const output = path.join(path.dirname(origin.workspace), 'watchdog-results')
+  const ids = ['fixture__repo-cli', 'fixture__repo-outer', 'fixture__repo-tail']
+  const attempts = new Map()
+  let runRoot, scorerCalls = 0
+  t.after(() => runRoot ? fs.rm(runRoot, { recursive: true, force: true }) : undefined)
+  const { report, predictions } = await runSweBenchSuite({ output, evaluate: true,
+    dataset: ids.map(instance_id => ({ instance_id, repo: 'fixture/repo', base_commit: origin.baseCommit, problem_statement: 'Update the fixture.' })),
+    localRepos: { 'fixture/repo': origin.workspace },
+    verifyCmd: `"${process.execPath}" -e "require('node:fs').writeFileSync('verify.marker','fixture')"`,
+    runHarness: () => { scorerCalls += 1; return { code: 0, stdout: '', stderr: '', timedOut: false } },
+    executor: async ({ workspace }) => {
+      const id = path.basename(path.dirname(workspace))
+      attempts.set(id, workspace)
+      runRoot = path.dirname(path.dirname(workspace))
+      await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 2\n')
+      const timedOut = id === 'fixture__repo-outer'
+      const deadlineSource = timedOut ? 'benchmark_watchdog' : 'gugo_cli_deadline'
+      const mock = makeMockTurnResult()
+      return { ...mock, completedCleanly: false, execution: { ...mock.execution, timedOut, code: timedOut ? null : 124 },
+        telemetry: { ...mock.telemetry, timedOut, deadlineSource, terminalType: timedOut ? null : 'turn.cancelled' } }
+    },
+  })
+  assert.match(predictions[0].model_patch, /\+export const original = 2/u, 'cooperative CLI cancellation still has a candidate')
+  assert.equal(predictions[1].model_patch, '', 'the parent watchdog cannot establish a stable patch')
+  assert.equal(predictions[2].model_patch, '')
+  assert.deepEqual([...attempts.keys()], ids.slice(0, 2))
+  assert.equal(scorerCalls, 0)
+  assert.equal(report.provenance.officialHarnessEvaluated, false)
+  assert.equal(report.provenance.retainedRunRoot, runRoot)
+  assert.equal(report.instances[1].patchUnavailableReason, 'parent_watchdog_workspace_unquiesced')
+  assert.equal(report.instances[1].localVerifyPassed, null)
+  assert((await fs.stat(path.join(attempts.get(ids[0]), 'verify.marker'))).isFile())
+  assert((await fs.stat(path.join(attempts.get(ids[1]), 'main.mjs'))).isFile())
+  await assert.rejects(fs.stat(path.join(attempts.get(ids[1]), 'verify.marker')), { code: 'ENOENT' })
+})
+
+test('SWE does not treat verifier edits as a passing verification of the original prediction', async t => {
+  const origin = await gitPatchFixture(t)
+  const output = path.join(path.dirname(origin.workspace), 'mutating-verifier-results')
+  let attemptWorkspace
+  t.after(() => attemptWorkspace ? fs.rm(path.dirname(path.dirname(attemptWorkspace)), { recursive: true, force: true }) : undefined)
+  const { report, predictions } = await runSweBenchSuite({ output, keep: true,
+    dataset: [{ instance_id: 'fixture__repo-verifier', repo: 'fixture/repo', base_commit: origin.baseCommit, problem_statement: 'Update the fixture.' }],
+    localRepos: { 'fixture/repo': origin.workspace },
+    verifyCmd: `"${process.execPath}" -e "require('node:fs').writeFileSync('main.mjs','export const original = 3')"`,
+    executor: async ({ workspace }) => {
+      attemptWorkspace = workspace
+      await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 2\n')
+      return makeMockTurnResult()
+    },
+  })
+  assert.equal(await fs.readFile(path.join(attemptWorkspace, 'main.mjs'), 'utf8'), 'export const original = 3')
+  assert.match(predictions[0].model_patch, /\+export const original = 2/u)
+  assert.doesNotMatch(predictions[0].model_patch, /original = 3/u)
+  assert.equal(report.instances[0].localVerifyPassed, false)
+  assert.equal(report.instances[0].localVerifyPatchChanged, true)
+  assert.equal(report.instances[0].passed, false)
+  assert.equal(report.provenance.officialHarnessEvaluated, false)
+})
+
+test('SWE local verifier gets a private profile and no ambient model or custom credentials', async t => {
+  const origin = await gitPatchFixture(t)
+  const root = path.dirname(origin.workspace)
+  const evidenceFile = path.join(root, 'verifier-environment.json')
+  const markers = { MODEL_PROVIDER_SWE_VERIFY_FIXTURE_API_KEY: 'synthetic-model-marker', SWE_VERIFY_AMBIENT_FIXTURE: 'synthetic-custom-marker' }
+  const previous = Object.fromEntries(Object.keys(markers).map(name => [name, process.env[name]]))
+  Object.assign(process.env, markers)
+  t.after(() => {
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  })
+  const script = [
+    "const fs=require('node:fs'),path=require('node:path')",
+    "const home=process.env.HOME || '.', temporary=process.env.TMPDIR || '.'",
+    "const modelMarker=!!process.env.MODEL_PROVIDER_SWE_VERIFY_FIXTURE_API_KEY,ambientMarker=!!process.env.SWE_VERIFY_AMBIENT_FIXTURE",
+    "const privateHome=path.basename(home)==='home' && path.basename(path.dirname(home)).startsWith('verifier-profile-') && home===process.env.USERPROFILE && home===process.env.APPDATA",
+    "const privateTemp=path.basename(temporary)==='tmp' && path.dirname(temporary)===path.dirname(home) && temporary===process.env.TEMP",
+    "fs.writeFileSync(process.argv[1],JSON.stringify({modelMarker,ambientMarker,privateHome,privateTemp,profileExists:fs.existsSync(home) && fs.existsSync(temporary),hasCommandPath:!!(process.env.PATH || process.env.Path)}))",
+  ].join(';')
+  const { report } = await runSweBenchSuite({ output: path.join(root, 'verifier-env-results'),
+    dataset: [{ instance_id: 'fixture__repo-verifier-env', repo: 'fixture/repo', base_commit: origin.baseCommit, problem_statement: 'Update the fixture.' }],
+    localRepos: { 'fixture/repo': origin.workspace },
+    verifyCmd: `"${process.execPath}" -e "${script}" "${evidenceFile}"`,
+    executor: async ({ workspace }) => {
+      await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 2\n')
+      return makeMockTurnResult()
+    },
+  })
+  const observed = JSON.parse(await fs.readFile(evidenceFile, 'utf8'))
+  assert.deepEqual(observed, { modelMarker: false, ambientMarker: false, privateHome: true, privateTemp: true, profileExists: true, hasCommandPath: true })
+  assert.equal(report.instances[0].localVerifyPassed, true)
+  assert.equal(report.provenance.localVerifierEnvironment, 'os_allowlist_and_attempt_profile')
+  assert.equal(process.env.MODEL_PROVIDER_SWE_VERIFY_FIXTURE_API_KEY, markers.MODEL_PROVIDER_SWE_VERIFY_FIXTURE_API_KEY)
+})
+
+test('SWE checkouts keep base ancestors but exclude later Git refs and objects from local sources and mirrors', async t => {
+  const { workspace, baseCommit: parent, git } = await gitPatchFixture(t)
+  const repo = 'fixture/project'
+  const baseContent = 'export const original = 2\n'
+  await fs.writeFile(path.join(workspace, 'main.mjs'), baseContent)
+  git(['add', '.'])
+  git(['commit', '-m', 'benchmark base'])
+  const baseCommit = git(['rev-parse', 'HEAD'])
+  const baseTree = git(['rev-parse', 'HEAD^{tree}'])
+  await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const laterFix = 3\n')
+  git(['add', '.'])
+  git(['commit', '-m', 'unrelated later commit'])
+  const laterCommit = git(['rev-parse', 'HEAD'])
+  const laterBlob = git(['rev-parse', 'HEAD:main.mjs'])
+  git(['tag', 'later-release'])
+  const root = path.dirname(workspace)
+  const reposCache = path.join(root, 'cache')
+  const mirror = path.join(reposCache, 'fixture__project.git')
+  await fs.mkdir(reposCache)
+  git(['clone', '--mirror', workspace, mirror], root)
+  const objectExists = (cwd, oid) => spawnSync('git', ['cat-file', '-e', oid], { cwd, windowsHide: true }).status === 0
+
+  for (const [label, opts] of [['local', { localRepos: { [repo]: workspace } }], ['cached', { reposCache }]]) {
+    const copied = await checkoutSweBenchWorkspace({ repo, base_commit: baseCommit }, path.join(root, label), opts)
+    assert.equal(git(['rev-parse', 'HEAD'], copied), baseCommit)
+    assert.equal(git(['rev-parse', 'HEAD^{tree}'], copied), baseTree)
+    assert.equal(git(['rev-parse', 'HEAD^'], copied), parent)
+    assert.deepEqual({ laterCommit: objectExists(copied, laterCommit), laterBlob: objectExists(copied, laterBlob),
+      refs: git(['for-each-ref', '--format=%(refname)'], copied), remotes: git(['remote'], copied),
+      status: git(['status', '--porcelain'], copied) }, { laterCommit: false, laterBlob: false, refs: '', remotes: '', status: '' }, label)
+    assert.equal(await fs.readFile(path.join(copied, 'main.mjs'), 'utf8'), baseContent)
+    await assert.rejects(fs.stat(path.join(copied, '.git', 'FETCH_HEAD')), { code: 'ENOENT' })
+    await assert.rejects(fs.stat(path.join(copied, '.git', 'objects', 'info', 'alternates')), { code: 'ENOENT' })
+    await fs.writeFile(path.join(copied, 'main.mjs'), 'export const candidate = 4\n')
+    assert.match(await extractCleanGitDiff(copied, { baseCommit }), /\+export const candidate = 4/u)
+  }
+  assert.equal(git(['rev-parse', 'HEAD']), laterCommit)
+  assert.equal(git(['rev-parse', 'refs/tags/later-release'], mirror), laterCommit)
+})
+
+test('SWE patch export preserves the original index and includes literal Unicode and binary files', async (t) => {
+  const { workspace, clean, baseCommit, git } = await gitPatchFixture(t)
+  const index = path.join(workspace, '.git', 'index')
+  const unicodeFile = '新 helper.mjs'
+  const binary = Buffer.from([0, 0x80, 0xff, 1])
+  await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 2\n', 'utf8')
+  git(['add', 'main.mjs'])
+  await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 3\n', 'utf8')
+  await fs.writeFile(path.join(workspace, unicodeFile), 'export const marker = true\n', 'utf8')
+  await fs.writeFile(path.join(workspace, 'fixture.dat'), binary)
+  await fs.writeFile(path.join(workspace, 'scratch.tmp'), 'not a deliverable', 'utf8')
+  const originalIndex = await fs.readFile(index)
+  const patch = await extractCleanGitDiff(workspace, { baseCommit })
+  assert.deepEqual(await fs.readFile(index), originalIndex, 'patch export must not touch the main index')
+  assert.match(patch, /\+export const original = 3/u)
+  assert.match(patch, /\+export const marker = true/u)
+  assert.match(patch, /GIT binary patch/u)
+  assert.doesNotMatch(patch, /scratch\.tmp/u)
+  gitApplyToCleanFixture(clean, patch)
+  assert.equal(await fs.readFile(path.join(clean, unicodeFile), 'utf8'), 'export const marker = true\n')
+  assert.deepEqual(await fs.readFile(path.join(clean, 'fixture.dat')), binary)
+  assert.equal(git(['rev-parse', 'HEAD']), baseCommit)
+})
+
+test('SWE patch export is anchored to the requested base even if HEAD moved', async (t) => {
+  const { workspace, clean, baseCommit, git } = await gitPatchFixture(t)
+  await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 9\n', 'utf8')
+  git(['add', 'main.mjs'])
+  git(['commit', '-m', 'simulated moved HEAD in the isolated benchmark checkout'])
+  const patch = await extractCleanGitDiff(workspace, { baseCommit })
+  assert.match(patch, /\+export const original = 9/u)
+  gitApplyToCleanFixture(clean, patch)
+  assert.equal(await fs.readFile(path.join(clean, 'main.mjs'), 'utf8'), 'export const original = 9\n')
+})
+
 test('SWE-bench Verified adapter selects deterministic stratified 100-slice and extracts clean git diff predictions.jsonl', async () => {
   const synthetic = []
   const repos = [
@@ -261,19 +661,21 @@ test('SWE-bench Verified adapter selects deterministic stratified 100-slice and 
     git(['init'])
     git(['config', 'user.email', 'bench@example.com'])
     git(['config', 'user.name', 'Bench'])
+    git(['config', 'core.autocrlf', 'false'])
     await fs.writeFile(path.join(repoDir, 'math.mjs'), 'export const add = (a, b) => a - b\n', 'utf8')
     git(['add', '.'])
     git(['commit', '-m', 'base buggy commit'])
     const baseCommit = git(['rev-parse', 'HEAD']).trim()
 
     const outDir = path.join(tempRoot, 'out')
+    let observedPromptSha256 = null
+    const selectedRow = {
+      instance_id: 'acme__demo-0001', repo: 'acme/demo', base_commit: baseCommit,
+      problem_statement: 'Fix add(a, b) to add instead of subtract.', eval_script: 'pinned verifier bytes',
+      hints_text: 'Fixture generation-only hint omitted from the prompt, not from the dataset.',
+    }
     const { report, predictionsPath, predictions } = await runSweBenchSuite({
-      dataset: [{
-        instance_id: 'acme__demo-0001',
-        repo: 'acme/demo',
-        base_commit: baseCommit,
-        problem_statement: 'Fix add(a, b) to add instead of subtract.',
-      }],
+      dataset: [selectedRow], omitDatasetHints: true, timeoutMs: 180_000,
       localRepos: { 'acme/demo': repoDir },
       output: outDir,
       subsetSize: 0,
@@ -285,6 +687,10 @@ test('SWE-bench Verified adapter selects deterministic stratified 100-slice and 
         assert.deepEqual(args.slice(0, 2), ['-m', 'swebench.harness.run_evaluation'])
         const id = 'acme__demo-0001'
         assert.equal(args[args.indexOf('--instance_ids') + 1], id)
+        const datasetArg = args[args.indexOf('--dataset_name') + 1]
+        assert.equal(path.dirname(datasetArg), cwd, 'score the staged dataset, never a bare remote dataset name')
+        assert.deepEqual(JSON.parse(await fs.readFile(datasetArg, 'utf8')), [{ ...selectedRow, eval_script: 'pinned verifier bytes' }])
+        assert.equal(path.dirname(args[args.indexOf('--predictions_path') + 1]), cwd, 'predictions must be a staged snapshot')
         const runId = args[args.indexOf('--run_id') + 1]
         const dir = path.join(cwd, 'logs', 'run_evaluation', runId)
         await fs.mkdir(dir, { recursive: true })
@@ -295,7 +701,12 @@ test('SWE-bench Verified adapter selects deterministic stratified 100-slice and 
         return { code: 0, timedOut: false, stdout: 'Resolved: 1', stderr: '' }
       },
       verifyCmd: `"${process.execPath}" -e "import('./math.mjs').then(m => { if (m.add(2, 3) !== 5) process.exit(1) })"`,
-      executor: async ({ workspace }) => {
+      executor: async ({ workspace, prompt, timeoutMs }) => {
+        assert.equal(timeoutMs, 180_000)
+        assert.match(prompt, /Fix add\(a, b\) to add instead of subtract\./u)
+        assert.doesNotMatch(prompt, /## Hints|Fixture generation-only hint/u)
+        observedPromptSha256 = createHash('sha256').update(prompt).digest('hex')
+        selectedRow.eval_script = 'late caller mutation must not affect scoring'
         await fs.writeFile(path.join(workspace, 'math.mjs'), 'export const add = (a, b) => a + b\n', 'utf8')
         await fs.writeFile(path.join(workspace, 'helper.mjs'), 'export const ok = true\n', 'utf8')
         const diffCheck = await extractCleanGitDiff(workspace)
@@ -307,6 +718,13 @@ test('SWE-bench Verified adapter selects deterministic stratified 100-slice and 
 
     assert.equal(report.metrics.resolvedInstances, 1)
     assert.equal(report.provenance.officialHarnessEvaluated, true)
+    assert.equal(report.provenance.workspaceHistory, 'pinned_ancestors_only')
+    assert.equal(report.provenance.generationDatasetHints, 'omitted')
+    assert.match(observedPromptSha256 || '', /^[a-f0-9]{64}$/u)
+    assert.deepEqual(report.provenance.generationPrompts.instances, [{ instanceId: selectedRow.instance_id, sha256: observedPromptSha256 }])
+    assert.equal(report.provenance.harnessCheckout.lockSatisfiedAtObservations, null)
+    assert.equal(report.provenance.harnessCheckout.exactRuntimeIdentityProven, false)
+    assert.equal(report.provenance.harnessCheckout.after.ignoredAndInstalledFilesCovered, false)
     assert.equal(report.official.resolveRate, 0, 'official resolution wins over any optimistic stdout or local pass')
     assert.equal(report.instances[0].evaluatedByHarness, true)
     assert.equal(report.instances[0].officialOutcome, 'unresolved')
@@ -318,8 +736,68 @@ test('SWE-bench Verified adapter selects deterministic stratified 100-slice and 
     assert.equal(parsedPred.model_name_or_path, 'gugo/auto/gpt-6.1-sol')
     assert.match(parsedPred.model_patch, /\+export const add = \(a, b\) => a \+ b/)
     assert.equal(formatPredictionJsonlLine(parsedPred), rawLine)
+    assert.equal(report.instances[0].patchApplicable, true)
+    gitApplyToCleanFixture(repoDir, parsedPred.model_patch)
+    assert.equal(await fs.readFile(path.join(repoDir, 'helper.mjs'), 'utf8'), 'export const ok = true\n')
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true })
+  }
+})
+
+test('SWE file-only pilot requires actual tool and host handoff receipts before exporting a patch', async (t) => {
+  const origin = await gitPatchFixture(t)
+  const names = ['edit_file', 'find_files', 'grep_code', 'list_directory', 'read_file', 'write_file']
+  const modes = ['bound', 'missing', 'outside', 'outside-started', 'outside-completed', 'foreign-tool', 'foreign-terminal', 'missing-scope']
+  const rows = modes.map((name) => ({
+    instance_id: `fixture__project-${name}`, repo: 'fixture/project', base_commit: origin.baseCommit,
+    problem_statement: `Change the source file for case ${name}.`,
+  }))
+  const options = { dataset: rows, subsetSize: 0, output: path.join(path.dirname(origin.workspace), 'report'),
+    localRepos: { 'fixture/project': origin.workspace }, fileToolsOnly: true }
+  await assert.rejects(runSweBenchSuite({ ...options, mode: 'bypass', executor: assert.fail }), /acceptEdits/u)
+  await assert.rejects(runSweBenchSuite({ ...options, verifyCmd: 'must-not-run', executor: assert.fail }), /verify-cmd/u)
+  const { report, predictions } = await runSweBenchSuite({
+    ...options,
+    executor: async ({ workspace, prompt, mode, allowedTools, hostProjectTests }) => {
+      assert.equal(mode, 'acceptEdits')
+      assert.deepEqual([...allowedTools].sort(), names)
+      assert.equal(hostProjectTests, true)
+      assert.doesNotMatch(prompt, /Run the relevant unit tests/u)
+      assert.match(prompt, /host.*tests/iu)
+      await fs.writeFile(path.join(workspace, 'main.mjs'), 'export const original = 2\n')
+      const turn = makeMockTurnResult()
+      turn.events[0].payload.approvalMode = 'acceptEdits'
+      turn.events[0].payload.toolsConfig = { allowed: [...names] }
+      const label = path.basename(path.dirname(workspace)).slice('fixture__project-'.length)
+      if (label !== 'missing') turn.events[0].payload.toolsConfig.hostVerificationHandoff = 'project_tests_by_host'
+      const outsideEventType = { outside: 'tool.call', 'outside-started': 'tool.started', 'outside-completed': 'tool.completed' }[label]
+      if (outsideEventType) turn.events.splice(4, 0, { type: outsideEventType, payload: { name: 'bash_exec' } })
+      else turn.events.splice(4, 0, { type: 'tool.started', payload: { name: 'edit_file' } })
+      turn.events = turn.events.map(event => ({ ...event, turnId: 'fixture-bound-turn', sessionId: 'fixture-bound-session' }))
+      turn.terminal = turn.events.at(-1)
+      if (label === 'foreign-tool') turn.events[4].turnId = 'fixture-other-turn'
+      if (label === 'foreign-terminal') turn.terminal.sessionId = 'fixture-other-session'
+      if (label === 'missing-scope') delete turn.events[0].turnId
+      return turn
+    },
+  })
+  assert.equal(report.provenance.scope, 'third_party_pilot')
+  assert.equal(report.provenance.approvalMode, 'acceptEdits')
+  assert.deepEqual(report.provenance.generationToolScope.allowed, names)
+  assert.equal(report.provenance.officialHarnessEvaluated, false)
+  for (const [index, label] of modes.entries()) {
+    const id = rows[index].instance_id
+    const row = report.instances.find((instance) => instance.instanceId === id)
+    assert.equal(row.passed, label === 'bound', `unexpected local pass for ${label}`)
+    assert.equal(row.generationToolScope.bound, label !== 'missing' && label !== 'missing-scope' && !label.startsWith('foreign-'))
+    assert.equal(row.generationToolScope.outsideToolCalls, label === 'outside' ? 1 : 0)
+    assert.equal(Boolean(predictions.find((prediction) => prediction.instance_id === id).model_patch), label === 'bound')
+  }
+  for (const [index, label] of modes.entries()) {
+    const row = report.instances.find((instance) => instance.instanceId === rows[index].instance_id)
+    assert.equal(row.generationToolScope.outsideToolLifecycleEvents, label.startsWith('outside-') ? 1 : 0)
+    assert.equal(row.generationToolScope.mismatchedScopeEvents, label === 'missing-scope' ? null : label.startsWith('foreign-') ? 1 : 0)
+    assert.doesNotMatch(JSON.stringify(row.generationToolScope), /fixture-(?:bound|other)-(?:turn|session)/u)
   }
 })
 

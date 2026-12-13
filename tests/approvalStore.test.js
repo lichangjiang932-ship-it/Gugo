@@ -36,6 +36,25 @@ function jobFor(userId, id) {
   return id
 }
 
+test('the decision deadline is inclusive and never overturns an earlier decision', (t) => {
+  const userId = userFor('approval-deadline@example.com')
+  const now = 1_800_000_000_000
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const seed = () => createPendingApproval({ userId, toolName: 'write_file', expiresAt: now + 100 })
+  const inTime = seed()
+  const due = seed()
+  t.mock.timers.setTime(now + 99)
+  assert.equal(decideApproval({ userId, id: inTime.id, decision: 'approve' }).ok, true)
+  t.mock.timers.setTime(now + 100)
+  const result = decideApproval({ userId, id: due.id, decision: 'edit', editedArgs: { path: 'example.txt' } })
+  assert.equal(result.ok, false)
+  assert.equal(result.alreadyDecided, true)
+  assert.equal(result.approval.status, 'expired')
+  assert.equal(result.approval.decidedBy, null)
+  assert.equal(result.approval.decidedArgs, null)
+  assert.equal(decideApproval({ userId, id: inTime.id, decision: 'deny' }).approval.status, 'approved')
+})
+
 test('createPendingApproval returns mapped pending row with parsed args', () => {
   const userId = userFor('approval-create@example.com')
   const args = { path: 'C:/tmp/a.txt', content: 'hi' }

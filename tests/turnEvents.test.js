@@ -25,6 +25,7 @@ test('turn event protocol accepts known events and rejects protocol drift', () =
       model: 'test',
       locale: 'zh',
       approvalMode: 'acceptEdits',
+      toolsConfig: { allowed: ['read_file', 'edit_file'], editExistingPaths: ['src/main.js'], hostVerificationHandoff: 'project_tests_by_host' },
       skillIds: ['local-writer'],
       skillDefinitions: [{
         id: 'local-writer',
@@ -37,6 +38,12 @@ test('turn event protocol accepts known events and rejects protocol drift', () =
   })
   assert.equal(event.type, 'turn.started')
   assert.equal(event.payload.approvalMode, 'acceptEdits')
+  const restoredTools = parseTurnEvent(JSON.parse(JSON.stringify(event))).payload.toolsConfig
+  assert.equal(restoredTools.hostVerificationHandoff, 'project_tests_by_host')
+  assert.deepEqual(restoredTools.editExistingPaths, ['src/main.js'])
+  assert.throws(() => parseTurnEvent({ ...event, payload: { ...event.payload, toolsConfig: {
+    ...restoredTools, allowed: ['read_file', 'edit_file', 'write_file'],
+  } } }))
   assert.equal(event.payload.locale, 'zh')
   assert.equal(event.payload.skillDefinitions[0].id, 'local-writer')
   assert.throws(() => parseTurnEvent({ ...event, type: 'text' }))
@@ -526,6 +533,10 @@ test('turn progress events require bounded structured progress', () => {
   })
   assert.throws(() => createTurnEvent({ ...event, id: 'empty-progress', payload: {} }))
   assert.throws(() => createTurnEvent({ ...event, id: 'negative-progress', payload: { additions: -1 } }))
+  const work = { openSteps: 2, pendingChecks: 1, nextAction: 'rerun_check' }
+  assert.deepEqual(createTurnEvent({ ...event, payload: work }).payload, work)
+  assert.throws(() => createTurnEvent({ ...event, payload: { nextAction: 'execute_some_command' } }))
+  assert.throws(() => createTurnEvent({ ...event, payload: { pendingChecks: -1 } }))
   assert.throws(() => createTurnEvent({ ...event, id: 'over-complete-progress', payload: { completed: 5, total: 4 } }))
   assert.throws(() => createTurnEvent({ ...event, id: 'drifted-progress', payload: { phase: 'verify', percent: 50 } }))
 })

@@ -92,49 +92,26 @@ test('a pending approval never names a tool step as the one waiting', () => {
     pending: 'open',
   })
   const calls = callsOf(state)
-  // The step of that tool cannot be proven to be executing, so it says so.
-  assert.equal(calls[0].approvalState, 'approval_unconfirmed')
-  assert.notEqual(calls[0].approvalState, 'awaiting_approval')
-  // A step of another tool is not touched at all.
-  assert.equal(calls[1].approvalState, undefined)
+  assert.strictEqual(calls[0], SHELL_CALL)
+  assert.strictEqual(calls[1], READ_CALL)
+  assert.equal(metaOf(state).pendingApprovals['approval-1'].toolName, 'bash_exec')
 })
 
-test('F01 a step that arrives after the request never claims to be running', () => {
-  // The real pending step shows up late: it must not fall back to "running"
-  // with a running clock just because the request arrived first.
-  let state = stateWithCalls([])
-  state = dispatch(state, { approvalId: 'approval-late', toolName: 'bash_exec', pending: 'open' })
-  state = appendCall(state, { ...SHELL_CALL, id: 'call-late' })
-  const late = callsOf(state)[0]
-  assert.equal(late.status, 'running')
-  assert.equal(late.approvalState, 'approval_unconfirmed')
-  const markup = renderCall(late)
-  assert.doesNotMatch(markup, />Running</)
-  assert.doesNotMatch(markup, /data-testid="live-elapsed"/)
-  assert.match(markup, /Execution unconfirmed/)
-})
-
-test('F01 the late step stays unconfirmed in every phase of the request', () => {
-  const phases = []
-  // Phase 1: the request arrives with no candidate at all.
-  let state = dispatch(stateWithCalls([]), {
-    approvalId: 'approval-late', toolName: 'bash_exec', pending: 'open',
-  })
-  phases.push(callsOf(state))
-  // Phase 2: the real step arrives while the request is still open.
-  state = appendCall(state, { ...SHELL_CALL, id: 'call-late' })
-  phases.push(callsOf(state))
-  // Phase 3: another step of the same tool and arguments shows up too.
-  state = appendCall(state, { ...SHELL_CALL, id: 'call-other' })
-  phases.push(callsOf(state))
-  for (const calls of phases) {
-    for (const call of calls) {
-      assert.equal(call.approvalState, 'approval_unconfirmed', 'no step may claim to be the waiting one')
-      const markup = renderCall(call)
-      assert.doesNotMatch(markup, />Running</)
-      assert.doesNotMatch(markup, /data-testid="live-elapsed"/)
-    }
-  }
+test('call declaration is not a start, even with an approval and a running same-name sibling', async () => {
+  const declared = await applyTurnEvents(stateWithCalls([SHELL_CALL]), [
+    { type: 'approval.required', payload: { approvalId: 'approval-late', toolName: 'bash_exec' } },
+    { type: 'tool.call', payload: { toolCallId: 'call-late', name: 'bash_exec' } },
+  ])
+  const [unrelated, late] = callsOf(declared)
+  assert.match(renderCall(unrelated), />Running</)
+  assert.match(renderCall(late), /Waiting to start/)
+  assert.doesNotMatch(renderCall(late), /data-testid="live-elapsed"/)
+  assert.equal(late.approvalState, undefined)
+  const started = await applyTurnEvents(declared, [
+    { type: 'tool.started', sequence: 3, payload: { toolCallId: 'call-late', name: 'bash_exec' } },
+  ])
+  assert.match(renderCall(callsOf(started)[1]), />Running</)
+  assert.ok(metaOf(started).pendingApprovals['approval-late'], 'a start is not a decision for an unidentified request')
 })
 
 test('F01 a tool that is provably running keeps its own state', () => {
@@ -149,7 +126,7 @@ test('F01 a tool that is provably running keeps its own state', () => {
   assert.match(markup, />Running</)
 })
 
-test('two identical running steps are both unconfirmed and neither is marked as waiting', () => {
+test('two identical running steps are not relabeled by an approval without a call id', () => {
   const first = { ...SHELL_CALL, id: 'call-a' }
   const second = { ...SHELL_CALL, id: 'call-b' }
   const state = dispatch(stateWithCalls([first, second]), {
@@ -157,7 +134,8 @@ test('two identical running steps are both unconfirmed and neither is marked as 
     toolName: 'bash_exec',
     pending: 'open',
   })
-  assert.deepEqual(callsOf(state).map((call) => call.approvalState), ['approval_unconfirmed', 'approval_unconfirmed'])
+  assert.strictEqual(callsOf(state)[0], first)
+  assert.strictEqual(callsOf(state)[1], second)
 })
 
 test('the pending request is recorded on the turn and cleared when decided', () => {
@@ -195,9 +173,9 @@ test('a refused tool result lands on its own step because it carries the call id
     toolName: 'bash_exec',
     pending: 'open',
   })
-  state = dispatch(state, { toolCallId: 'call-b', state: 'rejected' })
+  state = appendCall(state, { id: 'call-b', status: 'error', approvalState: 'rejected' })
   const calls = callsOf(state)
-  assert.equal(calls[0].approvalState, 'approval_unconfirmed', 'the other identical step keeps its own state')
+  assert.strictEqual(calls[0], first, 'the other identical step keeps its own state')
   assert.equal(calls[0].status, 'running')
   assert.equal(calls[1].approvalState, 'rejected')
 })
@@ -214,7 +192,7 @@ test('F03 one request settling leaves the other request waiting', () => {
   assert.deepEqual(Object.keys(metaOf(state).pendingApprovals), ['approval-b'])
   const calls = callsOf(state)
   assert.equal(calls[0].approvalState, undefined, 'the settled request releases its own step')
-  assert.equal(calls[1].approvalState, 'approval_unconfirmed', 'the other request keeps its step unconfirmed')
+  assert.strictEqual(calls[1], writeCall, 'the other request stays on the turn and does not change the call')
 })
 
 test('F03 a tool result without a request id settles no request', () => {
@@ -222,9 +200,9 @@ test('F03 a tool result without a request id settles no request', () => {
   let state = dispatch(stateWithCalls([SHELL_CALL, writeCall]), {
     approvalId: 'approval-b', toolName: 'write_file', pending: 'open',
   })
-  state = dispatch(state, { toolCallId: 'call-shell', state: 'rejected' })
+  state = appendCall(state, { id: 'call-shell', status: 'error', approvalState: 'rejected' })
   assert.deepEqual(Object.keys(metaOf(state).pendingApprovals), ['approval-b'], 'the other request is still waiting')
-  assert.equal(callsOf(state)[1].approvalState, 'approval_unconfirmed')
+  assert.strictEqual(callsOf(state)[1], writeCall)
 })
 
 test('F05 a cancelled turn stops waiting without deciding anything', () => {
@@ -317,8 +295,7 @@ test('an approval that arrives before its own step still names no step', async (
   ])
   const calls = callsOf(state)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].approvalState, 'approval_unconfirmed')
-  assert.notEqual(calls[0].approvalState, 'awaiting_approval')
+  assert.strictEqual(calls[0], SHELL_CALL)
   assert.equal(metaOf(state).pendingApprovals['approval-early'].toolName, 'bash_exec')
 })
 
@@ -343,6 +320,66 @@ test('the approval event and the refusal outcome both reach the store', async ()
   assert.equal(calls[1].approvalState, 'rejected')
   assert.equal(calls[1].status, 'error')
   assert.equal(metaOf(state).pendingApprovals, undefined)
+})
+
+test('an older, duplicate or wrong-turn tool completion cannot write just the refusal', async () => {
+  const failure = { toolCallId: SHELL_CALL.id, name: SHELL_CALL.name, result: { ok: false, code: 'approval_denied' } }
+  const state = stateOnTurn([SHELL_CALL], { turnId: 'live', lastSequence: 20 })
+  const next = await applyTurnEvents(state, [
+    { type: 'tool.completed', turnId: 'live', sequence: 20, payload: failure },
+    { type: 'tool.completed', turnId: 'live', sequence: 19, payload: failure },
+    { type: 'tool.completed', turnId: 'other', sequence: 99, payload: failure },
+  ])
+  assert.strictEqual(callsOf(next)[0], SHELL_CALL)
+  assert.equal(metaOf(next).serverLastSequence, 20)
+  const completed = await applyTurnEvents(next, [{
+    type: 'tool.completed', turnId: 'live', sequence: 21,
+    payload: { toolCallId: failure.toolCallId, name: failure.name, error: { code: 'approval_denied' } },
+  }])
+  assert.equal(callsOf(completed)[0].status, 'error')
+  assert.equal(callsOf(completed)[0].approvalState, 'rejected')
+  assert.equal(metaOf(completed).serverLastSequence, 21)
+})
+
+test('a lost connection leaves the approval unverified until its own durable update', async () => {
+  let state = await applyTurnEvents(stateWithCalls([SHELL_CALL]), [
+    { type: 'approval.required', payload: { approvalId: 'a', toolName: 'bash_exec' } },
+    { type: 'approval.required', payload: { approvalId: 'b', toolName: 'read_file' } },
+  ])
+  state = reduceMessageState(state, {
+    type: 'UPDATE_LAST_MESSAGE_META', sessionId: SESSION_ID, messageId: MESSAGE_ID,
+    payload: { streaming: true, serverConnectionState: 'reconnecting' },
+  })
+  state = reduceMessageState(state, {
+    type: 'UPDATE_LAST_MESSAGE_META', sessionId: SESSION_ID, messageId: MESSAGE_ID,
+    payload: { serverConnectionState: 'connected' },
+  })
+  assert.equal(metaOf(state).pendingApprovals.a.unverified, true, 'transport recovery is not a decision receipt')
+  assert.equal(metaOf(state).pendingApprovals.b.unverified, true)
+  const checked = dispatch(state, { approvalId: 'a', pending: 'verified' })
+  assert.equal(metaOf(checked).pendingApprovals.a.unverified, undefined)
+  assert.equal(metaOf(checked).pendingApprovals.b.unverified, true)
+  const closed = dispatch(checked, { approvalId: 'b', pending: 'closed' })
+  assert.equal(metaOf(dispatch(closed, { approvalId: 'b', pending: 'verified' })).pendingApprovals.b, undefined)
+  assert.match(renderExecutionHeader(metaOf(state)), /审批状态待核对/)
+  assert.doesNotMatch(renderExecutionHeader(metaOf(state)), /审批待决/)
+  assert.equal(callsOf(state)[0].approvalState, undefined)
+  state = await applyTurnEvents(state, [
+    { type: 'approval.required', sequence: 3, payload: { approvalId: 'a', toolName: 'bash_exec' } },
+    { type: 'approval.resolved', sequence: 4, payload: { approvalId: 'b', proceed: false } },
+  ])
+  assert.equal(metaOf(state).pendingApprovals.a.unverified, undefined)
+  assert.deepEqual(Object.keys(metaOf(state).pendingApprovals), ['a'])
+  assert.match(renderExecutionHeader(metaOf(state)), /审批待决：运行命令/)
+})
+
+test('an interrupted turn does not infer a decision for an open approval', async () => {
+  const state = await applyTurnEvents(stateWithCalls([SHELL_CALL]), [
+    { type: 'approval.required', payload: { approvalId: 'interrupted', toolName: 'bash_exec' } },
+    { type: 'turn.interrupted', payload: { code: 'TURN_INTERRUPTED', retryable: true } },
+  ])
+  assert.equal(metaOf(state).pendingApprovals.interrupted.unverified, true)
+  assert.equal(callsOf(state)[0].approvalState, undefined)
 })
 
 test('F05 a cancelled turn without any decision stops showing the request', async () => {
@@ -403,7 +440,7 @@ test('R02 a terminal event from another turn does not clear a newer request', as
     { type: 'turn.cancelled', turnId: 'old-turn', sequence: 99, payload: { reason: 'stale' } },
   ])
   assert.ok(metaOf(state).pendingApprovals?.NEW, 'the newer request is still waiting')
-  assert.equal(callsOf(state)[0].approvalState, 'approval_unconfirmed', 'and its step still says so')
+  assert.strictEqual(callsOf(state)[0], SHELL_CALL, 'the tool step stays independent of the approval request')
   assert.equal(metaOf(state).serverTurnId, 'new-turn', 'the stale event changed nothing')
   assert.equal(metaOf(state).streaming, true)
 })
@@ -416,7 +453,7 @@ test('R02 a terminal event with an older sequence does not clear the request', a
     { type: 'turn.cancelled', turnId: 'new-turn', sequence: 10, payload: { reason: 'stale' } },
   ])
   assert.ok(metaOf(state).pendingApprovals?.NEW, 'a stale sequence is not a terminal state')
-  assert.equal(callsOf(state)[0].approvalState, 'approval_unconfirmed')
+  assert.strictEqual(callsOf(state)[0], SHELL_CALL)
   assert.equal(metaOf(state).serverLastSequence, 20)
 })
 
@@ -495,5 +532,5 @@ test('R02 a request of another session is not touched by this turn', async () =>
   })
   assert.equal(next.sessions[0].messages[0].meta.pendingApprovals, undefined, 'the ended turn stops waiting')
   assert.ok(next.sessions[1].messages[0].meta.pendingApprovals?.['NEW-B'], 'the other session still waits')
-  assert.equal(next.sessions[1].messages[0].meta.toolCalls[0].approvalState, 'approval_unconfirmed')
+  assert.deepEqual(next.sessions[1].messages[0].meta.toolCalls[0], other.messages[0].meta.toolCalls[0])
 })

@@ -32,6 +32,7 @@ const { closeDb, createUser, setUserToolPermission } = await import('../server/d
 const { grantLocalPath } = await import('../server/services/localFileAccessService.js')
 const { getBuiltinSpec } = await import('../server/services/toolRegistry.js')
 const { runToolsLoop } = await import('../server/services/toolLoopRuntime.js')
+const { executeServerTool } = await import('../server/services/loop/heuristics/toolExecutor.js')
 
 let permissionUserSequence = 0
 function createPermissionUser(label) {
@@ -160,12 +161,9 @@ test('patch_file replaces an exact line range and preserves CRLF newlines', asyn
   fs.writeFileSync(target, original, 'utf8')
   const expected = createHash('sha256').update(original).digest('hex')
 
-  const result = await patchFileTool({
-    path: target,
-    start_line: 2,
-    end_line: 2,
-    replacement: 'new second\ninserted',
-    expected_sha256: expected,
+  const result = await executeServerTool({
+    name: 'patch_file',
+    args: { path: target, start_line: 2, end_line: 2, replacement: 'new second\ninserted', expected_sha256: expected },
   })
 
   assert.equal(result.ok, true)

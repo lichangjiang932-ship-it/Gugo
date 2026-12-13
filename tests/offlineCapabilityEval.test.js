@@ -18,6 +18,7 @@ import {
 const REQUIRED_FULL_GATE_SUITE_IDS = Object.freeze([
   'compaction-fidelity',
   'task-verification-repair',
+  'tool-discovery',
 ])
 
 function assertRequiredFullGateSuites(suites) {

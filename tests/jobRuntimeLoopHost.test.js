@@ -3,6 +3,35 @@ import test from 'node:test'
 
 import { createJobRuntimeLoopHost } from '../server/services/jobRuntimeLoopHost.js'
 
+test('approval maintenance runs outside occupied execution slots and stops with the host', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  let sweepCount = 0
+  let releaseTick
+  const host = createJobRuntimeLoopHost({
+    tickMs: 1, maxConcurrency: 1, approvalSweepMs: 10,
+    runTick: () => new Promise((resolve) => { releaseTick = resolve }),
+    sweepApprovals: () => { sweepCount += 1 },
+  })
+  assert.equal(host.start(), true)
+  assert.equal(host.start(), false)
+  t.mock.timers.tick(1)
+  await Promise.resolve()
+  assert.equal(host.activeTicks.size, 1)
+  t.mock.timers.tick(9)
+  assert.equal(sweepCount, 1)
+  host.stop()
+  t.mock.timers.tick(20)
+  assert.equal(sweepCount, 1)
+  assert.equal(host.start(), true)
+  t.mock.timers.tick(10)
+  assert.equal(sweepCount, 2)
+  const closing = host.shutdown()
+  t.mock.timers.tick(20)
+  assert.equal(sweepCount, 2)
+  releaseTick(true)
+  await closing
+})
+
 test('job runtime loop host tracks active ticks and coalesces shutdown', async () => {
   let releaseTick
   const host = createJobRuntimeLoopHost({

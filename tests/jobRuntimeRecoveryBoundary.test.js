@@ -10,6 +10,7 @@ const recoverySource = readFileSync(
   new URL('../server/services/jobRuntimeRecovery.js', import.meta.url),
   'utf8',
 )
+const recoveryTransitionSource = readFileSync(new URL('../server/services/jobRuntimeTransitionStore.js', import.meta.url), 'utf8')
 const eventHubSource = readFileSync(
   new URL('../server/services/jobRuntimeEventHub.js', import.meta.url),
   'utf8',
@@ -168,13 +169,17 @@ test('job runtime delegates concrete tick dependencies to a focused provider', (
 })
 
 test('job runtime delegates crash recovery to the focused recovery service', () => {
-  assert.match(jobRuntimeSource, /recoverRuntimeJobs\(\{/u)
+  assert.match(jobRuntimeSource, /recoverRuntimeJobs\(/u)
+  assert.match(jobRuntimeSource, /recoverParkedJobApprovals\(/u)
+  assert.match(jobRuntimeSource, /recoverOneParkedJobApproval\(/u)
+  assert.match(recoverySource, /resumeJobAfterApprovalTransition\(/u)
+  assert.match(recoveryTransitionSource, /JOB_APPROVAL_RECOVERED/u)
+  assert.doesNotMatch(jobRuntimeSource, /JOB_APPROVAL_RECOVERED/u)
 
   for (const forbidden of [
-    'getLatestJobApproval',
+    'getParkedJobApproval',
     'releaseAllJobSteeringLeases',
     'JOB_PROCESS_RESTART_RECOVERED',
-    'JOB_APPROVAL_RECOVERED',
   ]) {
     assert.equal(
       jobRuntimeSource.includes(forbidden),

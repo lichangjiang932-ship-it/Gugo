@@ -3768,3 +3768,41 @@ test('runServerTurn over WebSocket wakes a waiting approval when out-of-band app
     assert.equal(activeApproval, null)
   })
 })
+
+test('model.phase and reasoning.delta keep structured turn.progress visible until assistant text or completion', async () => {
+  let state = {
+    activeSessionId: 's',
+    sessions: [{
+      id: 's',
+      messages: [{ id: 'assistant-1', role: 'assistant', content: '', meta: { streaming: true } }],
+    }],
+  }
+  const dispatch = (action) => {
+    const next = reduceMessageState(state, action)
+    if (next) state = next
+  }
+  const options = { dispatch, taskId: 'task', messageTarget: { sessionId: 's', messageId: 'assistant-1' } }
+  await dispatchTurnEvent(createTurnEvent({
+    id: 'prog-1', sessionId: 's', turnId: 't', sequence: 1, type: 'turn.progress',
+    payload: { phase: 'batch_completed', nextAction: 'rerun_check', openSteps: 2, pendingChecks: 1 }, createdAt: 10,
+  }), options)
+  await dispatchTurnEvent(createTurnEvent({
+    id: 'phase-1', sessionId: 's', turnId: 't', sequence: 2, type: 'model.phase',
+    payload: { phase: 'started', iteration: 1 }, createdAt: 11,
+  }), options)
+  await dispatchTurnEvent(createTurnEvent({
+    id: 'reason-1', sessionId: 's', turnId: 't', sequence: 3, type: 'reasoning.delta',
+    payload: { text: 'checking test', iteration: 1 }, createdAt: 12,
+  }), options)
+
+  const midMeta = state.sessions[0].messages[0].meta
+  assert.equal(midMeta.progress?.nextAction, 'rerun_check')
+  assert.equal(midMeta.progress?.pendingChecks, 1)
+  assert.equal(midMeta.modelActivity?.kind, 'reasoning')
+
+  await dispatchTurnEvent(createTurnEvent({
+    id: 'delta-1', sessionId: 's', turnId: 't', sequence: 4, type: 'assistant.delta',
+    payload: { text: 'Fixed.' }, createdAt: 13,
+  }), options)
+  assert.equal(state.sessions[0].messages[0].meta.progress, null)
+})

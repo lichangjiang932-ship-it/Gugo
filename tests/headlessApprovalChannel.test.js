@@ -35,7 +35,8 @@ test('a non-interactive deny is attributed to the runtime and explained', async 
   assert.deepEqual(result, { decision: 'deny', decidedBy: NO_APPROVAL_CHANNEL_DECIDED_BY })
   assert.equal(diagnostics.length, 1)
   assert.match(diagnostics[0], /bash_exec/u)
-  assert.match(diagnostics[0], /--mode acceptEdits/u)
+  assert.match(diagnostics[0], /interactive terminal/u)
+  assert.doesNotMatch(diagnostics[0], /bypass/u)
 })
 
 test('a prompt that fails is denied without blaming the user', async () => {
@@ -52,6 +53,12 @@ test('a prompt that fails is denied without blaming the user', async () => {
   assert.deepEqual(result, { decision: 'deny', decidedBy: NO_APPROVAL_CHANNEL_DECIDED_BY })
   assert.match(diagnostics[0], /approval prompt failed/u)
   assert.match(diagnostics[0], /stdin closed/u)
+})
+
+test('a closed terminal is fail-closed but is not recorded as a user answer', async () => {
+  const result = await resolveHeadlessApprovalDecision({ interactive: true,
+    onApproval: async () => ({ decision: 'unanswered' }), userId: 'user-1' })
+  assert.deepEqual(result, { decision: 'deny', decidedBy: NO_APPROVAL_CHANNEL_DECIDED_BY })
 })
 
 test('only approve and deny survive normalization; anything else denies', () => {

@@ -147,6 +147,48 @@ test('turn execution environment snapshot is deterministic across input ordering
   assert.equal(Object.isFrozen(compatible.toolCatalog[0].spec.function.parameters.properties.path), true)
 })
 
+test('stored execution fingerprints bind a tool allowlist even through directory upgrade', () => {
+  const original = snapshot({ toolsConfig: { allowed: ['read_file'] } })
+  assert.deepEqual(normalizeTurnExecutionEnvironmentSnapshot(JSON.parse(JSON.stringify(original))).toolsConfig.allowed, ['read_file'])
+  assert.notEqual(snapshot().components.toolsConfig, original.components.toolsConfig)
+  const widened = snapshot({ toolsConfig: { allowed: ['read_file', 'bash_exec'], enabled: ['read_file'] } })
+  assert.throws(() => assertTurnExecutionEnvironmentCompatible(original, widened, {
+    directoryAuthorization: { type: 'directory_authorization', access_mode: 'read_write',
+      path: 'D:/workspace', grant_id: 'directory-grant', authorization_scope: 'session' },
+  }), { code: TURN_PERMISSION_CONTEXT_DRIFT })
+})
+
+test('host verification handoff is persisted and cannot be changed through directory recovery', () => {
+  const scope = { allowed: ['read_file', 'edit_file'] }
+  const normal = snapshot({ toolsConfig: scope })
+  const chosen = snapshot({ toolsConfig: { ...scope, hostVerificationHandoff: 'project_tests_by_host' } })
+  assert.notEqual(chosen.components.toolsConfig, normal.components.toolsConfig)
+  assert.deepEqual(normalizeTurnExecutionEnvironmentSnapshot(JSON.parse(JSON.stringify(chosen))).toolsConfig, chosen.toolsConfig)
+  assert.throws(() => assertTurnExecutionEnvironmentCompatible(normal, chosen, {
+    directoryAuthorization: { type: 'directory_authorization', access_mode: 'read_write',
+      path: 'D:/workspace', grant_id: 'directory-grant', authorization_scope: 'session' },
+  }), { code: TURN_PERMISSION_CONTEXT_DRIFT })
+  assert.throws(() => snapshot({ toolsConfig: { allowed: ['read_file', 'edit_file', 'bash_exec'], hostVerificationHandoff: 'project_tests_by_host' } }),
+    { code: TURN_EXECUTION_ENVIRONMENT_PROJECTION_INVALID })
+})
+
+test('existing edit paths are persisted in the execution fingerprint, including under directory recovery', () => {
+  const scope = { allowed: ['read_file', 'edit_file'] }
+  const chosen = snapshot({ toolsConfig: { ...scope, editExistingPaths: ['src/b.js', 'src/a.js'] } })
+  const equivalent = snapshot({ toolsConfig: { ...scope, editExistingPaths: ['src/a.js', 'src/b.js'] } })
+  assert.equal(chosen.fingerprint, equivalent.fingerprint)
+  const stored = normalizeTurnExecutionEnvironmentSnapshot(JSON.parse(JSON.stringify(chosen)))
+  assert.deepEqual(stored.toolsConfig.editExistingPaths, ['src/a.js', 'src/b.js'])
+  for (const toolsConfig of [scope, { ...scope, editExistingPaths: ['src/a.js', 'package.json'] }]) {
+    assert.throws(() => assertTurnExecutionEnvironmentCompatible(stored, snapshot({ toolsConfig }), {
+      directoryAuthorization: { type: 'directory_authorization', access_mode: 'read_write',
+        path: 'D:/workspace', grant_id: 'directory-grant', authorization_scope: 'session' },
+    }), { code: TURN_PERMISSION_CONTEXT_DRIFT })
+  }
+  assert.throws(() => snapshot({ toolsConfig: { allowed: ['read_file', 'edit_file', 'write_file'], editExistingPaths: ['src/a.js'] } }),
+    { code: TURN_EXECUTION_ENVIRONMENT_PROJECTION_INVALID })
+})
+
 test('run_code deployment capability is pinned into the execution environment fingerprint', () => {
   const enabled = snapshot({
     fileAccess: {

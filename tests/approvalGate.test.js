@@ -37,6 +37,8 @@ const { createJob } = await import('../server/services/jobStore.js')
 const { closeDb } = await import('../server/db.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
 const { registerDynamicTool } = await import('../server/utils/toolSchemaCatalog.js')
+const { NO_APPROVAL_CHANNEL_DECIDED_BY } = await import('../server/services/headlessApprovalChannel.js')
+const { toolStopBoundary } = await import('../server/services/loop/runtimeToolStop.js')
 
 const POLL = 20
 
@@ -81,6 +83,34 @@ test.after(() => {
   _resetWaiters()
   closeDb()
   fs.rmSync(TMP_DIR, { recursive: true, force: true })
+})
+
+test('a job lease loss ends only the local waiter and preserves its pending decision', async () => {
+  const { userId, jobId } = newUser('job-lease-lost')
+  const controller = new AbortController()
+  const waiting = requestApproval({
+    userId, jobId, origin: 'job', toolName: 'write_file', args: { path: 'fixture.txt' },
+    mode: 'all', signal: controller.signal,
+  })
+  const approval = await waitForPendingRow(userId)
+  controller.abort(Object.assign(new Error('Job lease lost'), { code: 'JOB_EXECUTION_LEASE_LOST' }))
+  const result = await waiting
+  assert.equal(result.proceed, false)
+  assert.equal(result.systemFailure, true)
+  assert.equal(result.cancelled, undefined)
+  assert.deepEqual(listPendingApprovals({ userId }).map((row) => row.id), [approval.id])
+})
+
+test('a waiter expires only its own due approval', async () => {
+  const { userId } = newUser('scoped-expiration')
+  const expiresAt = Date.now() - 1
+  const a = createPendingApproval({ userId, origin: 'chat', toolName: 'write_file', expiresAt })
+  const b = createPendingApproval({ userId, origin: 'chat', toolName: 'write_file', expiresAt })
+  const result = await waitForDecision({ approvalId: a.id, expectedApprovalContext: expectedContextFor(a) })
+  assert.equal(result.expired, true)
+  const rows = new Map(listPendingApprovals({ userId, status: 'all' }).map((row) => [row.id, row.status]))
+  assert.equal(rows.get(a.id), 'expired')
+  assert.equal(rows.get(b.id), 'pending')
 })
 
 test('NEVER_APPROVE 工具(read_file)立即放行且不建行', async () => {
@@ -634,6 +664,26 @@ test('DENY:拒绝后 proceed 为 false 且带 reason', async () => {
   assert.equal(result.proceed, false)
   assert.equal(typeof result.reason, 'string')
   assert.ok(result.reason.length > 0)
+})
+
+test('a persisted no-channel decision stops for approval without claiming a user refusal', async () => {
+  const { userId } = newUser('approval-channel-unavailable')
+  const row = createPendingApproval({ userId, origin: 'chat', toolName: 'bash_exec', args: { command: 'node --test' } })
+  const pending = waitForDecision({ approvalId: row.id, expectedApprovalContext: expectedContextFor(row) })
+  decideApproval({ userId, id: row.id, decision: 'deny', decidedBy: NO_APPROVAL_CHANNEL_DECIDED_BY })
+  releaseApproval(row.id)
+  const result = await pending
+  assert.equal(result.proceed, false)
+  assert.equal(result.approvalRequired, true)
+  assert.equal(result.deniedByUser, undefined)
+  const toolResult = formatDeniedToolResult(result, 'en')
+  assert.equal(toolResult.code, 'approval_required')
+  assert.equal(toolResult.approvalChannelUnavailable, true)
+  assert.equal(toolResult.executed, false)
+  assert.equal(toolResult.retryable, false)
+  assert.equal(toolResult.deniedByUser, undefined)
+  assert.match(toolResult.error, /interactive approval channel/u)
+  assert.deepEqual(toolStopBoundary(toolResult), { kind: 'denied', code: 'approval_required', reason: 'approval_required' })
 })
 
 test('ABORT:挂起中 abort 立即解除等待,不 hang', async () => {

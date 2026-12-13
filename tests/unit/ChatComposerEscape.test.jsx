@@ -27,7 +27,7 @@ test('Esc in the composer pauses a running turn, and does nothing when idle', as
   const render = (isGenerating) => act(async () => root.render(
     <ChatComposer
       input="" attachments={[]} setInput={() => {}} setAttachments={() => {}}
-      onSend={() => {}} onAbort={() => { paused += 1 }}
+      onSend={() => {}} onPause={() => { paused += 1 }}
       isGenerating={isGenerating} modelPickerOpen={false} modelOptions={[]} selectedModel="local-model"
       onFileChange={() => {}} onOpenModelPicker={() => {}} onCloseModelPicker={() => {}}
       onModelChange={() => {}} onManageModels={() => {}}
@@ -65,7 +65,7 @@ test('F06 Escape in the composer does not pause a turn that waits for an approva
   const render = (toolApprovalOpen) => act(async () => root.render(
     <ChatComposer
       input="" attachments={[]} setInput={() => {}} setAttachments={() => {}}
-      onSend={() => {}} onAbort={() => { paused += 1 }}
+      onSend={() => {}} onPause={() => { paused += 1 }}
       isGenerating modelPickerOpen={false} modelOptions={[]} selectedModel="local-model"
       onFileChange={() => {}} onOpenModelPicker={() => {}} onCloseModelPicker={() => {}}
       onModelChange={() => {}} onManageModels={() => {}}

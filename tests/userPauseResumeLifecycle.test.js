@@ -221,4 +221,27 @@ test('turnResolutionRuntime supports user_paused_resume with optional steering r
   const steeredApplied = runtime.applyToCheckpoint(state, { resolution: normalizedSteered, pausedSequence: 5 })
   assert.equal(steeredApplied.messages.length, 2)
   assert.match(steeredApplied.messages[1].content, /改用 TypeScript 实现/)
+  assert.equal(steeredApplied.pendingResumeSteering?.content, '改用 TypeScript 实现')
+
+  // Pending pre-pause tool calls must be superseded when the user sends a new
+  // message after pausing so the model reads the latest message first.
+  const midToolState = {
+    messages: [
+      { role: 'user', content: 'old task' },
+      {
+        role: 'assistant',
+        content: null,
+        tool_calls: [{ id: 'stale-call-1', type: 'function', function: { name: 'bash_exec', arguments: '{"command":"echo hi"}' } }],
+      },
+    ],
+    toolCalls: [{ id: 'stale-call-1', name: 'bash_exec', checkpointStatus: 'pending' }],
+    final: { paused: true, text: '已暂停。' },
+  }
+  const redirected = runtime.applyToCheckpoint(midToolState, { resolution: normalizedSteered, pausedSequence: 5 })
+  assert.deepEqual(redirected.toolCalls, [])
+  assert.equal(redirected.messages[2].role, 'tool')
+  assert.equal(redirected.messages[2].tool_call_id, 'stale-call-1')
+  assert.match(redirected.messages[2].content, /tool_execution_superseded_by_steering/)
+  assert.equal(redirected.messages[3].role, 'user')
+  assert.match(redirected.messages[3].content, /改用 TypeScript 实现/)
 })

@@ -25,6 +25,39 @@ test('extractObjectiveRequirements classifies test checks, deliverables, error c
   assert.ok(reqs.some((r) => r.kind === 'preserve'))
 })
 
+test('test evidence is specific to its family and a zero count cannot erase a later failing suite', () => {
+  const reqs = extractObjectiveRequirements('', ['npm test passes', 'lint passes'])
+  const failed = { tool: 'run_test', succeeded: false }
+  const lint = { tool: 'bash_exec', arguments: JSON.stringify({ command: 'npm run lint' }), succeeded: true }
+  const statuses = toolEvidence => verifyRequirementEvidenceCoverage(reqs, { toolEvidence }).coverage.map(entry => entry.status)
+  assert.deepEqual(statuses([failed, lint]), ['contradicted', 'verified'])
+  assert.deepEqual(statuses([lint]), ['unverified', 'verified'])
+  assert.deepEqual(statuses([failed, lint, { ...failed, succeeded: true }]), ['verified', 'verified'])
+  const mixed = ['Suite A: 0 failed. Suite B: 3 failed', 'A failed: 0, B failed: 2']
+  for (const text of mixed) {
+    const result = verifyRequirementEvidenceCoverage(reqs, { evidence: [text] })
+    assert.equal(result.coverage[0].status, 'contradicted')
+  }
+})
+
+test('preserve constraints see git porcelain, renames and both sides of unified patches', () => {
+  const reqs = extractObjectiveRequirements('', ['Do not modify src/a.js'])
+  for (const [tool, result] of [['git_status', ' M src/a.js'], ['git_status', 'R  src/a.js -> src/b.js'],
+    ['git_diff', '--- a/src/a.js\n+++ /dev/null'], ['git_diff', JSON.stringify({ diff: '--- /dev/null\n+++ b/src/a.js' })]]) {
+    const { coverage } = verifyRequirementEvidenceCoverage(reqs, { toolEvidence: [{ tool, result, succeeded: true }] })
+    assert.equal(coverage[0].status, 'contradicted', result)
+  }
+})
+
+test('a repeated pass claim requires a matching test receipt even when lint succeeded', () => {
+  for (const toolEvidence of [[], [{ tool: 'bash_exec', arguments: 'npm run lint', succeeded: true }]]) {
+    for (const answer of ['所有测试已通过。', '测试全过。', 'All tests passed.']) {
+      const audit = auditFinalAnswerClaims(answer, { execution: { mutationExecutionObserved: true }, toolEvidence })
+      assert.equal(audit.hardContradiction, true, answer)
+    }
+  }
+})
+
 test('verifyRequirementEvidenceCoverage rejects stale and foreign-scope evidence records', () => {
   const reqs = extractObjectiveRequirements('', ['npm test passes', 'docs/report.md exists'])
   const cov = verifyRequirementEvidenceCoverage(reqs, {

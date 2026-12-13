@@ -21,17 +21,18 @@ test('project and recent new-chat actions use the inline plus glyph and preserve
   assert.equal(recent, 1)
 })
 
-test('new chat renders crisp Lucide compose and inline-plus variants with consistent stroke geometry', () => {
-  for (const [variant, expectedGlyph, expectedClass] of [
-    ['compose', 'compose', 'lucide-message-square-plus'],
-    ['inline', 'inline-plus', 'lucide-plus'],
+test('both new-chat affordances are plain plus glyphs, with their own stroke widths', () => {
+  for (const [variant, expectedGlyph, strokeWidth] of [
+    ['compose', 'compose', '1.65'],
+    ['inline', 'inline-plus', '1.75'],
   ]) {
     const dom = new JSDOM(renderToStaticMarkup(<NewChatGlyph variant={variant} className="h-[17px] w-[17px]" />))
     const svg = dom.window.document.querySelector('svg')
     assert.equal(svg.getAttribute('data-new-chat-glyph'), expectedGlyph)
-    assert.ok(svg.classList.contains(expectedClass))
+    assert.ok(svg.classList.contains('lucide-plus'))
     assert.equal(svg.getAttribute('viewBox'), '0 0 24 24')
     assert.equal(svg.getAttribute('stroke'), 'currentColor')
+    assert.equal(svg.getAttribute('stroke-width'), strokeWidth)
     assert.equal(svg.getAttribute('aria-hidden'), 'true')
     assert.equal(Boolean(svg.querySelector('circle')), false)
     assert.equal(Boolean(svg.querySelector('[class*=fill-accent]')), false)

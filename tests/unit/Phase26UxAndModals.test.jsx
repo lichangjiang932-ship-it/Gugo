@@ -67,7 +67,7 @@ async function loadUiModules() {
   }
 }
 
-test('ComposerActions shows distinct Stop beside Pause when onPause and onAbort differ', async (tContext) => {
+test('ComposerActions exposes only Pause and hides Stop while generating', async (tContext) => {
   const dom = setupDom()
   const { act, createRoot, ComposerActions } = await loadUiModules()
   const rootEl = document.getElementById('root')
@@ -103,13 +103,11 @@ test('ComposerActions shows distinct Stop beside Pause when onPause and onAbort 
   })
 
   const pauseBtn = rootEl.querySelector('[data-testid="composer-primary-action"]')
-  const stopBtn = rootEl.querySelector('[data-testid="composer-stop-action"]')
   assert.ok(pauseBtn)
-  assert.ok(stopBtn)
+  assert.equal(rootEl.querySelector('[data-testid="composer-stop-action"]'), null)
   await act(async () => pauseBtn.click())
-  await act(async () => stopBtn.click())
   assert.equal(pauses, 1)
-  assert.equal(stops, 1)
+  assert.equal(stops, 0)
 })
 
 test('ToolApprovalCard blocks bare Enter on high-risk tools and sends open feedback on Deny click', async (tContext) => {
@@ -396,6 +394,26 @@ test('GlobalApprovalOverlay pops pending approvals inline and approves without l
   assert.equal(decided[0].id, 'appr-job-1')
   assert.equal(decided[0].decision, 'approve')
   assert.equal(rootEl.querySelector('[data-testid="global-inline-approval-overlay"]'), null)
+
+  const refresh = () => act(async () => window.dispatchEvent(new CustomEvent('gugo:approvals-changed')))
+  queue = [{ id: 'lost-stream', origin: 'chat', sessionId: 'disconnected', toolName: 'edit_file',
+    args: { path: 'app.js', old_string: 'old', new_string: 'new' } }]
+  await refresh()
+  const pending = rootEl.querySelector('[data-testid="global-inline-approval-overlay"]')
+  assert.match(pending.textContent, /\+new/)
+  await act(async () => pending.querySelector('[data-testid="tool-approval-suggest"]').click())
+  const textarea = pending.querySelector('textarea')
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set
+  await act(async () => {
+    setter.call(textarea, 'Keep the original')
+    textarea.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  queue = structuredClone(queue)
+  await refresh()
+  assert.equal(pending.querySelector('textarea')?.value, 'Keep the original')
+  await act(async () => pending.querySelector('[data-testid="tool-approval-actions"] button').click())
+  assert.equal(decided[1].decision, 'deny')
+  assert.equal(decided[1].opts.feedback, 'Keep the original')
 })
 
 test('GlobalApprovalOverlay with default props keeps stable effect identity without re-fetch loops', async (tContext) => {

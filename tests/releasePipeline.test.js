@@ -92,7 +92,7 @@ test('Windows startup diagnostics are opt-in and cannot publish or replace relea
   assert.match(diagnostics, /persist-credentials: false/)
   assert.doesNotMatch(diagnostics, /(?:contents|id-token|attestations): write/)
   assert.doesNotMatch(diagnostics, /publish-github-release|desktop:publish|git push/)
-  assert.match(read('.github/workflows/release.yml'), /needs:\s*ci/)
+  assert.match(read('.github/workflows/release.yml'), /needs:\s*\[target, ci\]/)
 })
 
 test('Release workflow is gated by reusable CI and never overwrites a published release', () => {
@@ -106,6 +106,15 @@ test('Release workflow is gated by reusable CI and never overwrites a published 
   )?.[0] || ''
   assert.match(ci, /workflow_call:/)
   assert.match(ci, /checkout_ref:/)
+  const qualityJob = ci.match(/\n {2}quality-gates:[\s\S]*?(?=\n {2}[a-z][a-z-]+:|$)/)?.[0] || ''
+  assert.match(qualityJob, /run:\s*npm run lint\s*$/m)
+  assert.match(qualityJob, /run:\s*npm run typecheck\s*$/m)
+  assert.match(qualityJob, /run:\s*npm run audit:functions -- --check\s*$/m)
+  assert.match(qualityJob, /run:\s*npm run debt:check\s*$/m)
+  assert.match(qualityJob, /run:\s*npm run deps:check\s*$/m)
+  assert.match(qualityJob, /run:\s*npm run i18n:keys\s*$/m)
+  assert.match(qualityJob, /run:\s*npm run i18n:check\s*$/m)
+  assert.match(qualityJob, /run:\s*npm run verify:receipt:check\s*$/m)
   assert.match(offlineGate, /run:\s*npm run eval:offline\s*$/m)
   assert.doesNotMatch(offlineGate, /--eval-suite/)
   assert.equal(packageMetadata.scripts['eval:offline'], 'node scripts/run-tests.js offline-eval')
@@ -120,7 +129,7 @@ test('Release workflow is gated by reusable CI and never overwrites a published 
   assert.match(ci, /docker build --tag gugo:ci/)
   assert.match(release, /Windows differential update blockmap was not generated/)
   assert.match(release, /uses:\s*\.\/\.github\/workflows\/ci\.yml/)
-  assert.match(release, /needs:\s*ci/)
+  assert.match(release, /needs:\s*\[target, ci\]/)
   assert.match(release, /npm run desktop:check/)
   assert.match(release, /scripts\/release\/package-web\.mjs/)
   assert.match(release, /scripts\/release\/verify-web-release\.ps1/)
@@ -166,7 +175,7 @@ test('Release full offline gate cannot omit compaction fidelity', () => {
   )?.[0] || ''
 
   assert.match(release, /uses:\s*\.\/\.github\/workflows\/ci\.yml/)
-  assert.match(release, /needs:\s*ci/)
+  assert.match(release, /needs:\s*\[target, ci\]/)
   assert.match(offlineGate, /run:\s*npm run eval:offline\s*$/m)
   assert.doesNotMatch(offlineGate, /--eval-suite/)
   assert.match(
@@ -200,15 +209,20 @@ test('CI keeps required Node 22 tests cross-platform and gates Node 20 and 24 ru
     /^ {2}coverage:\r?\n([\s\S]*?)(?=^ {2}[a-z0-9-]+:\r?$)/m,
   )?.[0] || ''
 
-  assert.match(testJob, /name:\s*test \(\$\{\{ matrix\.os \}\}, Node \$\{\{ matrix\.node-version \}\}\)/)
+  assert.match(testJob, /name:\s*test \(\$\{\{ matrix\.os \}\}, Node \$\{\{ matrix\.node-version \}\}, shard \$\{\{ matrix\.shard \}\}\)/)
   assert.match(testJob, /os:\s*\[ubuntu-latest, windows-latest\]/)
   assert.match(testJob, /node-version:\s*\[22\.x\]/)
+  assert.match(testJob, /shard:\s*\['1\/4', '2\/4', '3\/4', '4\/4'\]/)
+  assert.match(testJob, /fail-fast:\s*false/)
+  assert.doesNotMatch(testJob, /continue-on-error|^\s+(?:include|exclude):/m)
+  assert.match(testJob, /ref:\s*\$\{\{ inputs\.checkout_ref \|\| github\.sha \}\}/)
   assert.match(
     testJob,
     /TEST_CONCURRENCY:\s*\$\{\{ runner\.os == 'Windows' && '1' \|\| '4' \}\}/,
   )
   assert.match(testJob, /- name:\s*Test\s*\r?\n\s*timeout-minutes:\s*45/)
-  assert.match(testJob, /run:\s*npm test/)
+  assert.match(testJob, /run:\s*npm test -- --ci-shard=\$\{\{ matrix\.shard \}\}/)
+  assert.doesNotMatch(coverageJob, /--ci-shard|matrix\.shard/)
   assert.match(compatibilityJob, /runs-on:\s*ubuntu-latest/)
   assert.match(compatibilityJob, /node-version:\s*\[20\.19\.x, 24\.x\]/)
   assert.match(compatibilityJob, /node-version:\s*\$\{\{ matrix\.node-version \}\}/)
@@ -222,6 +236,20 @@ test('CI keeps required Node 22 tests cross-platform and gates Node 20 and 24 ru
   assert.match(coverageJob, /run:\s*npm run test:coverage/)
   assert.match(release, /uses:\s*\.\/\.github\/workflows\/ci\.yml/)
   assert.match(release, /node-version:\s*22\.x/)
+})
+
+test('every CI gate and the release package test the same immutable commit', () => {
+  const ci = read('.github/workflows/ci.yml')
+  const release = read('.github/workflows/release.yml')
+  const checkoutRefs = [...ci.matchAll(/^\s+ref: (.+)$/gm)].map(([, ref]) => ref.trim())
+  assert.ok(checkoutRefs.length > 1)
+  assert.deepEqual(new Set(checkoutRefs), new Set(['${{ inputs.checkout_ref || github.sha }}']))
+  assert.match(release, /target:\s*\r?\n[\s\S]*?commit:\s*\$\{\{ steps\.commit\.outputs\.sha \}\}/)
+  assert.match(release, /ref:\s*\$\{\{ github\.event_name == 'workflow_dispatch' && format\('refs\/tags\/\{0\}', inputs\.tag\) \|\| github\.sha \}\}/)
+  assert.match(release, /git rev-parse --verify 'HEAD\^\{commit\}'/)
+  assert.match(release, /\n {2}ci:\r?\n[\s\S]*?needs: target[\s\S]*?checkout_ref: \$\{\{ needs\.target\.outputs\.commit \}\}/)
+  assert.match(release, /\n {2}release:\r?\n\s+needs: \[target, ci\][\s\S]*?ref: \$\{\{ needs\.target\.outputs\.commit \}\}/)
+  assert.match(release, /git rev-parse --verify "refs\/tags\/\$env:RELEASE_TAG\^\{commit\}"/)
 })
 
 test('scheduled debt check is read-only, lightweight, and manually runnable', () => {

@@ -513,6 +513,7 @@ test('bash_exec:expected_outputs 验证新建二进制文件并返回真实 chan
   assert.equal(result.exitCode, 0)
   assert.deepEqual(result.changedPaths, ['fresh.bin'])
   assert.deepEqual(result.unverifiedOutputs, [])
+  assert.equal(result.verifiedOutputs[0].absolutePath, path.join(workspace, 'fresh.bin'))
   assert.equal(result.verifiedOutputs[0].status, 'created')
   assert.equal(result.verifiedOutputs[0].type, 'file')
   assert.equal(result.verifiedOutputs[0].size, 4)

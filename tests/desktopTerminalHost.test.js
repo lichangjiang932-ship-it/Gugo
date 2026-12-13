@@ -35,7 +35,10 @@ function createFakePty() {
   }
 }
 
-function createHarness({ platform = 'win32' } = {}) {
+function createHarness({
+  platform = 'win32',
+  env = { COMSPEC: 'C:\\Windows\\system32\\cmd.exe', USERPROFILE: 'C:\\Users\\tester' },
+} = {}) {
   const handlers = new Map()
   const sent = []
   const closed = []
@@ -44,7 +47,6 @@ function createHarness({ platform = 'win32' } = {}) {
   const ptys = []
   const spawnOptions = []
   const treeKills = []
-  const env = { COMSPEC: 'C:\\Windows\\system32\\cmd.exe', USERPROFILE: 'C:\\Users\\tester' }
   const webListeners = new Map()
   const window = {
     isDestroyed: () => false,
@@ -138,6 +140,57 @@ test('a session is started for the trusted frame only, sized within limits', () 
     /only available to the main window/,
   )
   assert.equal(untrusted.ptys.length, 0)
+})
+
+test('Windows PTYs receive normal shell variables but not credentials or runtime hooks', () => {
+  const normal = {
+    COMSPEC: 'C:\\Windows\\system32\\cmd.exe',
+    Path: 'C:\\tools;C:\\Windows\\system32',
+    PATHEXT: '.EXE;.CMD',
+    SystemRoot: 'C:\\Windows',
+    USERPROFILE: 'C:\\Users\\tester',
+    SAFE_FLAG: 'preserved',
+  }
+  const blocked = {
+    GUGO_DESKTOP_BRIDGE_SECRET: 'synthetic',
+    gugo_desktop_bridge_secret: 'synthetic',
+    model_api_key: 'synthetic',
+    MODEL_PROVIDERS: 'example',
+    model_provider_example_headers: '{"Authorization":"Bearer synthetic"}',
+    OPENAI_API_KEY: 'synthetic',
+    CUSTOM_TOKEN: 'synthetic',
+    DATABASE_URL: 'synthetic',
+    node_options: 'synthetic',
+    PYTHONPATH: 'synthetic',
+    ELECTRON_RUN_AS_NODE: '1',
+  }
+  const env = Object.freeze({ PATH: 'C:\\unused', ...normal, ...blocked })
+  const { invoke, spawnOptions } = createHarness({ env })
+
+  assert.equal(invoke('desktop:terminal-start', {}).shell, normal.COMSPEC)
+  const childEnv = spawnOptions[0].env
+  for (const key of Object.keys(blocked)) assert.equal(Object.hasOwn(childEnv, key), false, key)
+  assert.notStrictEqual(childEnv, env)
+  assert.deepEqual(childEnv, normal)
+})
+
+test('POSIX PTYs filter the shell environment, with TERM defaulting only when absent', () => {
+  const normal = { SHELL: '/usr/bin/zsh', HOME: '/home/tester', PATH: '/usr/bin', LANG: 'en_US.UTF-8' }
+  const blocked = {
+    MODEL_HEADERS: '{"Authorization":"Bearer synthetic"}',
+    BASH_ENV: 'synthetic',
+    LD_PRELOAD: 'synthetic',
+    DYLD_INSERT_LIBRARIES: 'synthetic',
+  }
+  for (const [termEnv, expectedTerm] of [[{}, 'xterm-256color'], [{ TERM: 'screen' }, 'screen'], [{ TERM: '' }, '']]) {
+    const env = Object.freeze({ ...normal, ...blocked, ...termEnv })
+    const { invoke, spawnOptions } = createHarness({ env, platform: 'linux' })
+
+    assert.equal(invoke('desktop:terminal-start', {}).shell, normal.SHELL)
+    const childEnv = spawnOptions[0].env
+    for (const key of Object.keys(blocked)) assert.equal(Object.hasOwn(childEnv, key), false, key)
+    assert.deepEqual(childEnv, { ...normal, TERM: expectedTerm })
+  }
 })
 
 test('output, keystrokes and resizes are routed by session id', () => {
