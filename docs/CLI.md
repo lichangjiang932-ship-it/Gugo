@@ -358,16 +358,16 @@ gugo memory reindex [--limit 200] [--batch 8] [--all-agents | --agent <agentId>]
 
 ```powershell
 $env:GUGO_LIVE_EVAL=1
-npm run eval:live -- --dataset evals/starter-suite.json --output output/live-eval.json
-npm run eval:live -- --dataset evals/starter-suite.json --baseline output/live-eval.json --repeat 3
+npm run eval:live -- --dataset evals/starter-suite.json --repeat 3 --output output/live-eval.json
 ```
 
-- **必须显式授权**：`GUGO_LIVE_EVAL=1`，否则在启动任何任务前就拒绝。需要已配置的模型端点。
-- **数据集指纹**：报告带 `fingerprint`，覆盖任务定义、验证器脚本**内容**和 fixture 工作区内容。
-  换了验证器或改了一个夹具，指纹就变——这是防止“把验证器改绿”当成绩的前提。
-- **基线对比**：`--baseline <report.json>` 输出 `baseline` 字段，区分 `regressions` / `fixes` /
-  `metricDeltas`；指纹不一致时状态为 `not_comparable`（除非 `--allow-fingerprint-change`），
-  退出码非零，不会拿陈旧基线给新结果背书。
+有两份报告后，可用 `npm run eval:live -- --current-report output/current.json --baseline output/live-eval.json`
+离线比较，不启动 Agent、不请求模型。`--output` 可另存对比结果，不会覆盖既有报告。
+
+- **实跑必须显式授权**：`GUGO_LIVE_EVAL=1`，否则在启动任何任务前就拒绝。需要已配置的模型端点。
+- **数据集指纹**：报告带 `fingerprint`，覆盖任务定义、声明在数据集内的脚本入口内容和 fixture 工作区内容；运行后再次读取，发现变化会阻止比较。不能确认输入范围的验证器（如任意 `verify.command`）仍可试跑，但结果只作参考。
+- **基线对比**：v3 核对完整题集、逐次回执、重复次数、CLI 超时、实测审批模式和模型路由。路由名不是模型快照，审批模式也不是完整授权策略。只有可信评测宿主能提供匹配的逐次 `executionEvidence`（已核实的模型版本、执行预算和权限策略摘要）；普通实跑不会伪造这些字段。这是对可信报告的一致性检查，并不验证报告来源，也不是官方榜单评分。
+- 缺失或不一致时，`baseline.status` 为 `not_comparable`，`reasons` 说明原因；保留可读观测，不给出修复、回归或指标差值。缺乏完整采样的指标显示 `—`，不是 `0`。旧 `--allow-fingerprint-change` 参数仅为兼容旧命令保留，不再豁免校验。
 - **重复运行**：`--repeat <1-5>`；任务只有在**每一次**都通过时才算 `passed`，并同时报告
   `passedRuns` / `passRate`，单次幸运通过不能变成绿。
 - 退出码：`failed > 0` 或基线 `regressed` / `not_comparable` 时为 1。
@@ -546,12 +546,18 @@ gugo run --resume <turnId> [--session-id <id>] [--cwd <dir>]
 | `--session-id <id>` | 指定新 Turn 所属的会话 |
 | `--resume <turnId>` | 从持久化状态恢复一个未完成 Turn，不能组合新 Prompt 或附件 |
 | `--file <path>` / `--image <path>` | 可重复；合计最多 8 个、每个最多 10 MiB；由认证后的宿主存入受管理附件再传 ID |
+| `--allow-tools <names>` | 逗号分隔工具名，只缩小本轮已授权范围；不授予额外权限 |
+| `--edit-existing-paths <paths>` | 逗号分隔已有文件的工作区相对路径；需显式 `--cwd`，工具名单须包含 `read_file`、`edit_file`，其余只能是内置文件查看和搜索工具 |
 | `--timeout <ms>` | 限制 Turn 执行时间；到期后安全取消并以退出码 124 结束 |
 | `--output jsonl\|text` | 选择 stdout 输出格式，默认 `jsonl`；值不区分大小写 |
 | `--progress` | 将简洁的事实性进度写入 stderr（复用 Turn 事件），不影响 stdout 契约；不带值 |
 | `--` | 其后的值一律作为 Prompt 文本，不再解析为选项 |
 
 同一个单值选项不能重复。未知选项、空选项值和既无 Prompt 也无附件的调用以退出码 `2` 失败。允许仅附文件的 run；宿主补充“请分析附件内容”的新任务提示，绝不用于 resume。
+
+`--edit-existing-paths` 最多列 64 个普通文件，按路径实际大小写写明，用 `/` 分隔；不接受符号链接、目录联接或硬链接。它不允许新建文件、Shell、委派或目录授权扩张；原本需要的审批仍然有效。受限回合不调用扩展工具或 Hook，匹配的阻塞型前置 Hook 会阻止工具，而不是视作允许。恢复沿用最初持久化的名单和文件身份；无法验证原目录或文件时不继续。此选项限制 Gugo 的工具执行，不隔离其他本机进程或已加载的宿主代码。
+
+受限回合里，若 `read_file` 回执带有 `version_ref`，`edit_file.expected_sha256` 可以填该完整短引用，不必抄写 64 位 SHA‑256。引用只匹配当次运行中同一文件的最新可用读取；写入前仍比较原完整 SHA‑256。尝试编辑、用户转向或回合恢复后，需重新读取取得新引用；直接传完整摘要的用法不变。
 
 附件路径按选定工作目录解析，图片/PDF 校验内容签名及当前模型能力；不支持时发模型请求前拒绝。`--resume` 与附件冲突在 argv 阶段报 `CLI_RESUME_ATTACHMENT_CONFLICT`，不先读 stdin 或文件。原文件不被修改或授予父目录权限；字节、摘要、owner/session 和 message ID 由受管理存储绑定，不能靠模型参数伪造。自定义持久化/附件后端必须提供匹配的上传端口，不能偷偷回退写入本地 SQLite。
 
@@ -568,7 +574,7 @@ chat 启动附件和 `/attach` 队列仅作用于下一轮。提交（含失败�
 
 权限模式仅作用于当前用户、会话和 Turn，不修改账户的长期权限设置，也不会泄漏给并行任务。账户权限在执行中收紧时，本次任务也会收紧；恢复检查点不能借此扩大原有权限。
 
-当 stdin 和 stderr 都连接到 TTY 时，CLI 可在 stderr 显示单次工具审批问题。非交互运行不会等待人工输入，仍需人工审批的操作会保守拒绝；显式 `bypass` 不会仅因没有 TTY 就退回 `normal`。`bypass` 不会跳过产物校验、检查点持久化或执行所有权检查。
+当 stdin 和 stderr 都连接到 TTY 时，CLI 可在 stderr 显示单次工具审批问题。非交互运行不会等待人工输入；没有审批渠道、或终端在回答前关闭时，仍需人工审批的操作不会执行，CLI 以非零退出并报告 `APPROVAL_REQUIRED`，而不是 `APPROVAL_DENIED`。JSONL 的 `nextAction` 为 `obtain_tool_approval`，失败事件的 `error.retryable` 为 `false`；调用方不要自动重试。应先核对已保存的改动，再在交互终端中明确审批具体操作。真正的用户拒绝仍是 `APPROVAL_DENIED`；没有 TTY 不会自动改变已选择的权限模式。`bypass` 不会跳过产物校验、检查点持久化或执行所有权检查。
 
 拒绝、过期、取消、授权身份不可核实和未知结果会停止本批后续工具及自动模型收尾，并保留已确认结果。`bypass` 不代表目标计划已获批准，也不能覆盖用户的明确只读约束。子代理继承这些约束；不支持逐工具治理的 opaque Provider 在无法维持边界时明确拒绝，不静默更换执行方式。
 

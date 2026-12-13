@@ -205,7 +205,7 @@
 
 ## 仍开放，不应误读
 
-- 依赖袋已于 2026-12-05 由 243 项解耦收敛至 **41 项**（`-83.1%`），但各阶段仍共享可变状态对象 `s`，`DEBT-COUPLING-001` 仍保持 Open，不冒称全仓解耦完成。
+- `DEBT-COUPLING-001` 已于 2026-12-05 关闭（`s.d` 依赖袋由 243 项收敛至 19 项声明端口，全部 14 阶段通过 `runtimePhaseSurface.js` + `deps:check` 门禁）；跨层依赖由 `tests/layerBoundaries.test.js` 零依赖 AST 棘轮冻结（`shared` 零反向依赖，`services/adapters/utils/plugins -> routes` 零违规，存量 `adapters -> services <= 51`、`services -> adapters <= 89` 只降不增）。
 - 自然语言目标不会自动变成可靠判定器；严格 contract 必须显式声明，不能证明的审美/外部行为需人工或独立验证。
 - 旧记录/旧验收数组保持兼容，不等于旧的通用 tool 条件升级成强目标证据。
 - OS 网络隔离、签名/原生桌面验收及真实模型成功率不能用离线通过代替。
