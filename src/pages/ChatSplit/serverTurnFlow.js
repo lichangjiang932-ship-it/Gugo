@@ -224,6 +224,7 @@ export async function runServerChatTurn({
         content: '',
         meta: {
           skillId,
+          agentId: agentId || null,
           artifactType: initialArtifactType,
           artifactTitle: initialArtifactType ? taskName : undefined,
           streaming: true,
@@ -459,6 +460,7 @@ export async function runServerChatTurn({
     if (isUserStopped(error)) {
       dispatchMessage('UPDATE_LAST_MESSAGE_META', {
         streaming: false,
+        markPendingApprovalsUnverified: true,
         cancelled: true,
         failed: false,
         interrupted: false,
@@ -493,6 +495,7 @@ export async function runServerChatTurn({
       })
       dispatchMessage('UPDATE_LAST_MESSAGE_META', {
         streaming: false,
+        markPendingApprovalsUnverified: true,
         executionStarted,
         ...(failedBeforeExecution ? {} : {
           latency: Math.max(0, completedAt - startedAt),

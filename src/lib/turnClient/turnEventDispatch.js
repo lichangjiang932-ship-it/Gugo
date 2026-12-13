@@ -1,6 +1,7 @@
 import { TOOL_CALL_STATUS } from '../../store/taskStatus.js'
 import { withModelTimingSignal } from '../modelRequestTiming.js'
 import { approvalRequest, dispatchApprovalEvents } from './turnApprovalEvents.js'
+import { approvalOutcomeFromToolResult } from '../approvalToolState.js'
 import { normalizeModelUsage } from '../../../shared/modelUsage.js'
 import { modelContextDiagnosticsSchema } from '../../../shared/modelContextDiagnostics.js'
 import { modelWireDiagnosticsSchema } from '../../../shared/modelWireDiagnostics.js'
@@ -187,7 +188,8 @@ export async function dispatchTurnEvent(sourceEvent, {
   if (event.type === 'turn.started') {
     dispatchMessage({
       type: 'UPDATE_LAST_MESSAGE_META',
-      payload: { modelActivity: { kind: 'preparing' }, turnStartedAt: event.createdAt },
+      payload: { modelActivity: { kind: 'preparing' }, turnStartedAt: event.createdAt,
+        ...(Object.hasOwn(payload, 'agentId') ? { agentId: payload.agentId } : {}) },
       ...streamCursor,
     })
     cursorCommitted = true
@@ -260,14 +262,14 @@ export async function dispatchTurnEvent(sourceEvent, {
     if (payload.phase === 'streaming' || payload.phase === 'tool_arguments') {
       dispatchMessage({
         type: 'UPDATE_LAST_MESSAGE_META',
-        payload: { progress: null, modelActivity: modelActivityFromPhase(payload, event.createdAt) },
+        payload: { modelActivity: modelActivityFromPhase(payload, event.createdAt) },
         ...streamCursor,
       })
       cursorCommitted = true
     } else if (['started', 'waiting_first_token', 'idle', 'retrying', 'compacting', 'compaction_fallback'].includes(payload.phase)) {
       dispatchMessage({
         type: 'UPDATE_LAST_MESSAGE_META',
-        payload: { progress: null, modelActivity: modelActivityFromPhase(payload, event.createdAt) },
+        payload: { modelActivity: modelActivityFromPhase(payload, event.createdAt) },
         ...streamCursor,
       })
       cursorCommitted = true
@@ -314,7 +316,7 @@ export async function dispatchTurnEvent(sourceEvent, {
     dispatchMessage({
       type: 'APPEND_REASONING_TO_LAST_MESSAGE',
       payload: payload.text || '',
-      meta: { progress: null, modelActivity: { kind: 'reasoning', phase: 'streaming', iteration: payload.iteration } },
+      meta: { modelActivity: { kind: 'reasoning', phase: 'streaming', iteration: payload.iteration } },
       ...streamCursor,
     })
     cursorCommitted = true
@@ -329,7 +331,7 @@ export async function dispatchTurnEvent(sourceEvent, {
         name: payload.name,
         ...(payload.args !== undefined ? { arguments: JSON.stringify(payload.args) } : {}),
         ...(payload.outputReplay ? { outputReplay: payload.outputReplay } : {}),
-        ...(event.type === 'tool.started' ? { startedAt: event.createdAt } : {}),
+        ...(event.type === 'tool.started' ? { startedAt: event.createdAt } : { awaitingExecutionStart: true }),
         status: TOOL_CALL_STATUS.RUNNING,
       },
       meta: { modelActivity: null },
@@ -338,7 +340,7 @@ export async function dispatchTurnEvent(sourceEvent, {
     dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel: `Calling ${payload.name || 'tool'}` } } })
     cursorCommitted = true
   } else if (event.type === 'tool.completed') {
-    const failed = payload.result?.ok === false
+    const failed = payload.result?.ok === false || Boolean(payload.error)
     const failure = payload.error || (failed ? {
       code: payload.result?.code || 'tool_execution_failed',
       message: payload.result?.error || 'Tool call failed',
@@ -363,11 +365,11 @@ export async function dispatchTurnEvent(sourceEvent, {
         errorHint: failed ? failure?.hint : undefined,
         attempts: failed ? failure?.attempts : undefined,
         approvalAuthorization: payload.result?.approvalAuthorization || null,
+        approvalState: failed ? approvalOutcomeFromToolResult({ code: failure?.code || payload.result?.code }) || undefined : undefined,
       },
       meta: { modelActivity: { kind: 'reviewing' } },
       ...streamCursor,
     })
-    dispatchApprovalEvents(dispatchMessage, { event, payload, failed })
     const completedArtifacts = Array.isArray(payload.artifacts) && payload.artifacts.length > 0
       ? payload.artifacts
       : Array.isArray(payload.result?.artifacts) && payload.result.artifacts.length > 0
@@ -391,15 +393,15 @@ export async function dispatchTurnEvent(sourceEvent, {
       if (todos && sessionId) dispatch?.({ type: 'SET_TODOS', payload: { sessionId, todos } })
     }
     cursorCommitted = true
-  } else if (event.type === 'approval.required') {
-    if (!approvalAlreadyResolved) {
-      dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel: 'Waiting for approval' } } })
-      dispatchApprovalEvents(dispatchMessage, { event, payload, cursor: streamCursor })
-      await onApproval?.(approvalRequest(payload))
+  } else if (event.type === 'approval.required' || event.type === 'approval.resolved') {
+    const open = event.type === 'approval.required' && !approvalAlreadyResolved
+    dispatchApprovalEvents(dispatchMessage, { open, payload, cursor: streamCursor, createdAt: event.createdAt })
+    cursorCommitted = true
+    if (open || event.type === 'approval.resolved') {
+      const stepLabel = open ? 'Waiting for approval' : payload.proceed ? 'Approval granted' : 'Approval not granted'
+      dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel } } })
     }
-  } else if (event.type === 'approval.resolved') {
-    dispatch?.({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { stepLabel: 'Approval resolved, continuing' } } })
-    dispatchApprovalEvents(dispatchMessage, { event, payload, cursor: streamCursor })
+    if (open) await onApproval?.(approvalRequest(payload))
   } else if (event.type === 'turn.paused') {
     const partialText = Object.hasOwn(payload, 'partialText')
       ? String(payload.partialText ?? '')
@@ -556,7 +558,8 @@ export async function dispatchTurnEvent(sourceEvent, {
         ...(failure.verifiedLocalFiles !== undefined ? { verifiedLocalFiles: failure.verifiedLocalFiles } : {}),
         ...(failure.retainedLocalFiles !== undefined ? { retainedLocalFiles: failure.retainedLocalFiles } : {}),
         ...(failure.iterations !== undefined ? { serverIterations: failure.iterations } : {}),
-        clearPendingApprovals: true,
+        clearPendingApprovals: event.type === 'turn.failed',
+        markPendingApprovalsUnverified: event.type !== 'turn.failed',
         finalizeRunningToolCalls: terminalToolFinalizer,
         ...(failure.modelUsage
           ? { modelUsage: failure.modelUsage, actualPromptTokens: failure.modelUsage.promptTokens }

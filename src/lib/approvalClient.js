@@ -75,8 +75,9 @@ export async function fetchApproval(id, { fetchImpl = fetch } = {}) {
  * @param {object} [options]
  * @param {boolean} [options.remember] 批准的同时「总是允许这个工具」
  */
-export async function decideApproval(id, decision, args = null, { fetchImpl = fetch, remember = false } = {}) {
+export async function decideApproval(id, decision, args = null, { fetchImpl = fetch, remember = false, feedback } = {}) {
   const payload = { decision }
+  if (decision === 'deny' && feedback?.trim()) payload.feedback = feedback.trim()
   if (args) payload.args = args
   if (remember) payload.remember = true
   const res = await fetchImpl(`/api/approvals/${encodeURIComponent(id)}/decide`, {

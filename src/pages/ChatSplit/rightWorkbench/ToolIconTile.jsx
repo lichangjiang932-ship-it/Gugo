@@ -7,6 +7,7 @@ const TINT = Object.freeze({
   files: 'bg-accent/10 text-accent-ink',
   browser: 'bg-running/10 text-running',
   terminal: 'bg-ink/[0.07] text-ink-soft',
+  diff: 'bg-success/10 text-success',
   fallback: 'bg-paper-2 text-ink-fade',
 })
 

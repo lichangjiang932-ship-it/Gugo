@@ -14,9 +14,7 @@ import { TOOL_GLYPHS } from './workbenchToolGlyphs.js'
  * order: the tool name ellipsizes before the key chip is clipped, because the
  * name is recoverable from the icon and the tooltip while the key is not.
  *
- * The three tools are the whole list: the panel offers what belongs beside the
- * conversation, and a page that wants the full width of the window (the Git
- * workbench) is not reached from here.
+ * The conversation diff is a panel tab. Repository-wide Git stays on its page.
  */
 export default function WorkbenchEntry({ contributedTabs = [], onTabChange, t }) {
   // Every tool is a tab of this panel. The browser and the terminal used to be

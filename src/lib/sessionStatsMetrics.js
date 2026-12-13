@@ -1,5 +1,3 @@
-import { textTokens as estimateTextTokens } from '../../shared/textTokenEstimate.js'
-
 const READ_TOOLS = new Set([
   'read_file', 'list_directory', 'inspect_file', 'read_document', 'read_pdf',
   'read_spreadsheet', 'read_pptx', 'get_file_outline', 'view_file',
@@ -21,8 +19,6 @@ const SKILL_TOOLS = new Set(['load_skill', 'use_skill', 'activate_skill'])
 const SUBAGENT_TOOLS = new Set(['Agent', 'agent', 'spawn_subagent', 'invoke_subagent', 'delegate_task'])
 
 const COMMAND_WRAPPERS = new Set(['env', 'sudo', 'npx', 'cmd', 'cmd.exe', 'sh', 'bash', 'pwsh', 'powershell', 'powershell.exe'])
-const AUTO_COMPACT_RATIO = 0.75
-const OUTPUT_RESERVE_RATIO = 0.08
 
 function parseToolArgs(call) {
   const raw = call?.args ?? call?.arguments ?? call?.function?.arguments
@@ -83,127 +79,42 @@ export function callDurationMs(call) {
   return Number.isFinite(direct) && direct >= 0 ? direct : 0
 }
 
-function estimateAssistantParts(msg) {
-  const text = typeof msg?.content === 'string' ? msg.content : ''
-  const reasoning = typeof msg?.meta?.reasoning === 'string'
-    ? msg.meta.reasoning
-    : Array.isArray(msg?.meta?.reasoningTrace)
-      ? msg.meta.reasoningTrace.map((entry) => entry?.text || '').join('\n')
-      : ''
-  const calls = Array.isArray(msg?.meta?.toolCalls) ? msg.meta.toolCalls : []
-  let toolArgsTokens = 0
-  let toolResultTokens = 0
-  for (const call of calls) {
-    const args = call?.args ?? call?.arguments ?? ''
-    const result = call?.result ?? call?.error ?? ''
-    toolArgsTokens += estimateTextTokens(args)
-    toolResultTokens += estimateTextTokens(result)
+function coveredMs(windows) {
+  let end = 0
+  let total = 0
+  for (const [start, stop] of windows.sort((a, b) => a[0] - b[0])) {
+    total += Math.max(0, stop - Math.max(end, start))
+    end = Math.max(end, stop)
   }
-  return {
-    answerTokens: estimateTextTokens(text),
-    reasoningTokens: estimateTextTokens(reasoning),
-    toolArgsTokens,
-    toolResultTokens,
-  }
+  return total
 }
 
-export function estimateMessageBuckets(messages = [], contextUsage = null) {
-  let user = 0
-  let inject = 0
-  let assistantAnswers = 0
-  let assistantReasoning = 0
-  let toolArgs = 0
-  let toolResults = 0
-  let userImageCount = 0
-
-  for (const msg of Array.isArray(messages) ? messages : []) {
-    if (!msg) continue
-    if (msg.role === 'user') {
-      user += estimateTextTokens(msg.content || '')
-      const attachments = Array.isArray(msg.attachments) ? msg.attachments : (Array.isArray(msg.meta?.attachments) ? msg.meta.attachments : [])
-      for (const att of attachments) {
-        if (/image/iu.test(att?.kind || att?.type || '')) userImageCount += 1
-        inject += estimateTextTokens(att?.text || att?.name || '') + (/image/iu.test(att?.kind || att?.type || '') ? 256 : 0)
-      }
-      continue
-    }
-    if (msg.role === 'assistant') {
-      if (msg.meta?.contextInjection) {
-        inject += estimateTextTokens(msg.meta.contextInjection)
-      }
-      const est = estimateAssistantParts(msg)
-      assistantAnswers += est.answerTokens
-      assistantReasoning += est.reasoningTokens
-      toolArgs += est.toolArgsTokens
-      toolResults += est.toolResultTokens
-    }
+export function executionIntervals(meta) {
+  const start = Number(meta.turnStartedAt) || 0
+  const end = Number(meta.turnCompletedAt) || Infinity
+  const intervals = []
+  let unanchored = 0
+  const collect = record => {
+    const from = Number(record?.startedAt)
+    const until = Number(record?.completedAt)
+    if (!(from > 0 && until >= from)) return false
+    if (until > start && from < end) intervals.push([Math.max(from, start), Math.min(until, end)])
+    return true
   }
-
-  const system = Number.isFinite(Number(contextUsage?.systemTokens)) ? Math.max(0, Math.round(Number(contextUsage.systemTokens))) : 0
-  const tools = Number.isFinite(Number(contextUsage?.toolSpecTokens)) ? Math.max(0, Math.round(Number(contextUsage.toolSpecTokens))) : 0
-  const attachmentFallback = Number.isFinite(Number(contextUsage?.attachmentTokens)) ? Math.max(0, Math.round(Number(contextUsage.attachmentTokens))) : 0
-
-  return {
-    system,
-    tools,
-    user,
-    inject: Math.max(inject, attachmentFallback),
-    assistant: assistantAnswers + assistantReasoning + toolArgs,
-    assistantAnswers,
-    assistantReasoning,
-    toolArgs,
-    toolResults,
-    userImageCount,
+  for (const wait of Array.isArray(meta.approvalIntervals) ? meta.approvalIntervals : []) collect(wait)
+  const approvalWaitMs = coveredMs(intervals)
+  for (const call of Array.isArray(meta.toolCalls) ? meta.toolCalls : []) {
+    if (call?.name && !collect(call)) unanchored += callDurationMs(call)
   }
+  // Tool timestamps can straddle the approval itself or another parallel tool.
+  return { approvalWaitMs, toolDurationMs: coveredMs(intervals) - approvalWaitMs + unanchored }
 }
 
-function scaleBuckets(entries, targetTotal) {
-  const positive = entries.filter((item) => item.raw > 0)
-  const rawSum = positive.reduce((sum, item) => sum + item.raw, 0)
-  if (targetTotal <= 0 || rawSum <= 0) {
-    return entries.map((item) => ({ key: item.key, value: 0, raw: item.raw }))
-  }
-  const scaled = entries.map((item) => ({
-    key: item.key,
-    raw: item.raw,
-    value: item.raw > 0 ? Math.round((item.raw / rawSum) * targetTotal) : 0,
-  }))
-  const assigned = scaled.reduce((sum, item) => sum + item.value, 0)
-  const largest = scaled.reduce((best, item) => (item.value > (best?.value ?? -1) ? item : best), null)
-  if (largest) largest.value = Math.max(0, largest.value + targetTotal - assigned)
-  return scaled
-}
-
-export function buildTokenBreakdown({ totalInputTokens, totalOutputTokens, buckets }) {
-  const input = totalInputTokens ?? 0
-  const output = totalOutputTokens ?? 0
-  if (input <= 0 && output <= 0) return []
-
-  const inputRaw = [
-    { key: 'system', raw: buckets.system },
-    { key: 'tools', raw: buckets.tools },
-    { key: 'user', raw: Math.max(buckets.user, input > 0 && buckets.system === 0 && buckets.tools === 0 && buckets.toolResults === 0 ? input : 0) },
-    { key: 'inject', raw: buckets.inject },
-    { key: 'toolCalls', raw: buckets.toolResults + buckets.toolArgs },
-  ]
-  const outputRaw = [
-    { key: 'thinking', raw: buckets.assistantReasoning },
-    { key: 'answers', raw: buckets.assistantAnswers },
-    { key: 'toolCalls', raw: buckets.toolArgs },
-  ]
-  const scaledIn = scaleBuckets(inputRaw, input)
-  const scaledOut = scaleBuckets(
-    outputRaw.some((item) => item.raw > 0) ? outputRaw : [{ key: 'answers', raw: output }],
-    output,
-  )
-  const merged = new Map()
-  for (const item of [...scaledIn, ...scaledOut]) {
-    merged.set(item.key, (merged.get(item.key) || 0) + item.value)
-  }
-  const order = ['system', 'tools', 'user', 'inject', 'toolCalls', 'thinking', 'answers']
-  return order
-    .map((key) => ({ key, value: merged.get(key) || 0 }))
-    .filter((item) => item.value > 0)
+export function buildTokenBreakdown({ totalInputTokens, totalOutputTokens }) {
+  return [
+    { key: 'input', value: totalInputTokens },
+    { key: 'output', value: totalOutputTokens },
+  ].filter((item) => item.value !== null)
 }
 
 export function buildTimingBreakdown(turns = []) {
@@ -217,6 +128,8 @@ export function buildTimingBreakdown(turns = []) {
   let reasoningBlocks = 0
   let textBlocks = 0
   let toolRuns = 0
+  let timedTokens = 0
+  let timedGenerationMs = 0
   const spans = []
 
   for (const turn of turns) {
@@ -230,14 +143,23 @@ export function buildTimingBreakdown(turns = []) {
       spans.push({ kind: 'ttft', durationMs: ttft, turnIndex: turn.index })
     }
     const remainingAfterTtft = Math.max(0, dur - ttft)
-    const tools = Math.min(turn.toolDurationMs || 0, remainingAfterTtft)
+    const wait = Math.min(turn.approvalWaitMs || 0, remainingAfterTtft)
+    if (wait > 0) {
+      otherMs += wait
+      spans.push({ kind: 'other', durationMs: wait, turnIndex: turn.index })
+    }
+    const tools = Math.min(turn.toolDurationMs || 0, remainingAfterTtft - wait)
     if (tools > 0) {
       toolMs += tools
       toolRuns += turn.toolCount
       spans.push({ kind: 'tools', durationMs: tools, turnIndex: turn.index })
     }
-    const gen = Math.max(0, remainingAfterTtft - tools)
+    const gen = Math.max(0, remainingAfterTtft - tools - wait)
     if (gen > 0) {
+      if (turn.outputTokens > 0) {
+        timedTokens += turn.outputTokens
+        timedGenerationMs += gen
+      }
       const rTok = turn.reasoningTokens || 0
       const aTok = turn.answerTokens || 0
       if (rTok > 0 && aTok > 0) {
@@ -275,83 +197,41 @@ export function buildTimingBreakdown(turns = []) {
     { key: 'tools', ms: toolMs, count: toolRuns },
     { key: 'other', ms: otherMs, count: 0 },
   ]
-  return { totalMs, slices, spans, genMs: reasoningMs + textMs }
+  return { totalMs, slices, spans, genMs: reasoningMs + textMs, timedTokens, timedGenerationMs }
 }
 
-export function buildCurrentComposition({ latestContext, buckets, contextUsage, activeModel }) {
+export function buildCurrentComposition(latestContext) {
   if (!latestContext) return null
-  const totalTokens = latestContext.inputTokens ?? latestContext.inputEstimatedTokens
-  if (totalTokens === null) return null
-  const windowTokens = latestContext.contextWindow
-  const pct = windowTokens && windowTokens > 0 ? (totalTokens / windowTokens) * 100 : null
-
-  const rawParts = [
-    { key: 'system', raw: buckets.system },
-    { key: 'tools', raw: buckets.tools },
-    { key: 'user', raw: buckets.user },
-    { key: 'inject', raw: buckets.inject },
-    { key: 'assistant', raw: buckets.assistant },
-    { key: 'tool', raw: buckets.toolResults },
-  ]
-  const hasAnyRaw = rawParts.some((item) => item.raw > 0)
-  const parts = hasAnyRaw
-    ? scaleBuckets(rawParts, totalTokens).filter((item) => item.value > 0)
-    : (totalTokens > 0 ? [{ key: 'assistant', value: totalTokens, raw: totalTokens }] : [])
-
-  let reserve = null
-  if (windowTokens && windowTokens > 0) {
-    const threshold = Math.round(windowTokens * AUTO_COMPACT_RATIO)
-    const output = Math.round(windowTokens * OUTPUT_RESERVE_RATIO)
-    const headroom = Math.max(0, windowTokens - threshold - output)
-    reserve = { threshold, headroom, output }
-  }
-
+  const { turnIndex, modelName, inputTokens, inputEstimatedTokens, contextWindow, wireCounts } = latestContext
+  const tokens = inputTokens ?? inputEstimatedTokens
   return {
-    turnIndex: latestContext.turnIndex,
-    modelName: latestContext.modelName || activeModel || '',
-    tokens: totalTokens,
-    reportedInputTokens: latestContext.inputTokens,
-    estimatedInputTokens: latestContext.inputEstimatedTokens,
-    window: windowTokens,
-    pct,
-    isEstimated: latestContext.inputTokens === null,
-    wireCounts: latestContext.wireCounts,
-    parts,
-    reserve,
-    hasLiveBreakdown: Boolean(contextUsage && (buckets.system > 0 || buckets.tools > 0)),
+    turnIndex,
+    modelName,
+    tokens,
+    reportedInputTokens: inputTokens,
+    estimatedInputTokens: inputEstimatedTokens,
+    window: contextWindow,
+    pct: tokens === null || contextWindow === null ? null : (tokens / contextWindow) * 100,
+    isEstimated: inputTokens === null && inputEstimatedTokens !== null,
+    wireCounts,
   }
 }
 
-export function buildTimelinePoints(turns = [], buckets = null) {
-  let prevTotal = 0
-  return turns.map((turn) => {
-    const input = turn.inputTokens ?? turn.contextInputTokens ?? 0
-    const output = turn.outputTokens ?? 0
-    const total = input > 0 ? input : output
-    const delta = total - prevTotal
-    prevTotal = total
-
-    const baseParts = [
-      { key: 'system', raw: buckets?.system || 0 },
-      { key: 'tools', raw: buckets?.tools || 0 },
-      { key: 'user', raw: Math.max(1, turn.userTokens || 0) },
-      { key: 'assistant', raw: (turn.answerTokens || 0) + (turn.reasoningTokens || 0) },
-      { key: 'tool', raw: turn.toolTokens || 0 },
-    ]
-    const parts = total > 0
-      ? scaleBuckets(baseParts, total).filter((item) => item.value > 0)
-      : []
-
-    const cachePct = turn.cacheHitTokens !== null && turn.inputTokens > 0
-      ? Math.round((turn.cacheHitTokens / turn.inputTokens) * 1000) / 10
+export function buildTimelinePoints(turns = []) {
+  return turns.map((turn, index) => {
+    const previous = turns[index - 1]
+    const input = turn.inputTokens
+    // A turn total and a last-request-only report cover different work.
+    const comparable = input !== null && previous && previous.inputTokens !== null
+      && previous.usageSource === turn.usageSource
+    const cachePct = turn.cacheHitTokens !== null && input > 0
+      ? Math.round((turn.cacheHitTokens / input) * 1000) / 10
       : null
-
     return {
       ...turn,
-      displayTokens: total,
-      deltaTokens: delta,
+      displayTokens: input,
+      deltaTokens: comparable ? input - previous.inputTokens : null,
       cachePct,
-      parts,
     }
   })
 }

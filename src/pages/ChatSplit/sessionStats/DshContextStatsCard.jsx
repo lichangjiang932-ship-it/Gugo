@@ -5,7 +5,7 @@
  */
 import { useState } from 'react'
 import { Activity, Terminal, Wrench } from 'lucide-react'
-import { DSH_IO_COLOR, dshToolShade, formatCompact } from './dshFormatters.js'
+import { DSH_IO_COLOR, dshToolShade } from './dshFormatters.js'
 
 const DEFAULT_CHIP_LIMIT = 5
 
@@ -28,10 +28,6 @@ export default function DshContextStatsCard({ stats, t }) {
     ? stats.commandExecutions.top
     : stats.commandExecutions.top.slice(0, DEFAULT_CHIP_LIMIT)
   const extraCommands = Math.max(0, stats.commandExecutions.top.length - DEFAULT_CHIP_LIMIT)
-
-  const costLabel = stats.subagentSummary.totalCostUsd !== null
-    ? `$${stats.subagentSummary.totalCostUsd.toFixed(stats.subagentSummary.totalCostUsd >= 0.1 ? 3 : 4)}`
-    : null
 
   return (
     <section className="lc-card" data-testid="dsh-context-stats-card">
@@ -175,24 +171,17 @@ export default function DshContextStatsCard({ stats, t }) {
           <div className="lc-ledger-team">
             <div className="lc-ledger-head">
               <span className="lc-ledger-label">{t('chatMessages.dshSessionFleet')}</span>
-              <span className="lc-ledger-total">
-                {formatCompact(stats.totalTokens)}
-                {costLabel ? ` / ${costLabel}` : ''}
-              </span>
             </div>
             <div className="lc-ledger-out-body2">
               <div className="lc-strip-cell">
                 <i>{t('chatMessages.dshCurrentAgent')}</i>
                 <span className="lc-strip-pair">
-                  <b>{formatCompact(stats.totalTokens)}</b>
-                  {stats.cacheHitPercent !== null ? <i>· {stats.cacheHitPercent}%</i> : null}
+                  <b>{stats.currentAgentTokens == null ? t('usage.diagnosticUnknown') : `${stats.currentAgentTokens.toLocaleString()} tokens`}</b>
                 </span>
               </div>
               <div className="lc-strip-cell">
-                <i>{t('chatMessages.dshSubagents', { count: stats.subagentSummary.count })}</i>
-                <span className="lc-strip-pair">
-                  <b>{stats.subagentSummary.count > 0 ? stats.subagentSummary.count : '—'}</b>
-                </span>
+                <i>{t('chatMessages.dshSubagents')}</i>
+                <span className="lc-strip-pair"><b>{stats.subagentSummary.count}</b></span>
               </div>
             </div>
           </div>

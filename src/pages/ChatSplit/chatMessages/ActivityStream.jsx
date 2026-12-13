@@ -1,6 +1,7 @@
 import { TOOL_CALL_STATUS } from '../../../store/taskStatus.js'
 import { useT } from '../../../i18n/I18nProvider.jsx'
 import { ReasoningTrace } from './ActivityTraces.jsx'
+import { TOOL_PHASE_LABEL_KEYS } from './messageRow/taskProgressPresentation.js'
 import { toolCallLabel } from '../../../lib/toolCallPresentation.js'
 
 /**
@@ -121,6 +122,8 @@ function activityLabel(meta, toolCalls, t, hasAnswerText = false) {
   // activity is the current work and must win, otherwise the UI can remain on
   // a stale "batch_completed" label while the next model call is running.
   const progress = meta?.progress
+  // TaskProgressTable already displays the last tool batch in detail.
+  if (Object.hasOwn(TOOL_PHASE_LABEL_KEYS, progress?.phase)) return t('chatMessages.continuingTask')
   if (progress?.phase) return t('chatMessages.activityWorkingPhase', { phase: progress.phase })
   if (Number.isFinite(progress?.completed) && Number.isFinite(progress?.total) && progress.total > 0) {
     return t('chatMessages.activityProcessing', { completed: progress.completed, total: progress.total })

@@ -86,7 +86,10 @@ export default function useChatApprovals({ setWorkbenchMessage, toast, t, ownerS
       toolApprovalResolveRef.current = async (decision) => {
         try {
           const result = await decideApprovalApi(request.id, decision?.approved ? 'approve' : 'deny', null, { remember: !!decision?.remember })
-          if (canNotify()) publishApprovalNotice(decisionReceiptNotice(result, request, owner), request, targetScope)
+          if (canNotify()) {
+            const receipt = decisionReceiptNotice(result, request, owner)
+            publishApprovalNotice({ ...receipt, turnId: owner?.turnId }, request, targetScope)
+          }
           const noticeKey = approvalDecisionNoticeKey(result)
           if (noticeKey && canNotify()) setWorkbenchMessage(t(noticeKey))
           resolve()

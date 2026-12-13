@@ -53,9 +53,9 @@ export function formatDurationShort(ms) {
   if (val === 0) return '0ms'
   if (val < 1_000) return `${Math.round(val)}ms`
   const sec = val / 1_000
-  if (sec < 60) return `${sec < 10 ? sec.toFixed(1) : Math.round(sec)}s`
+  if (sec < 60) return `${sec < 10 ? sec.toFixed(1) : Math.floor(sec)}s`
   const min = Math.floor(sec / 60)
-  const rem = Math.round(sec % 60)
+  const rem = Math.floor(sec % 60)
   if (min < 60) return rem > 0 ? `${min}m${rem}s` : `${min}m`
   const hr = Math.floor(min / 60)
   return `${hr}h${min % 60}m`

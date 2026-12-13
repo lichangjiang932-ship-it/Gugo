@@ -2,6 +2,18 @@ import { getVisibleModelErrorMessage } from '../../../../lib/chatFlowGuards.js'
 import { normalizePublicFailureCode } from '../../../../../shared/turnEventProjection.js'
 import { modelRequestFailureCopy } from '../../../../lib/modelRequestDiagnostics.js'
 import { modelProviderStopDiagnostic } from '../../../../../shared/modelProviderStopDiagnostic.js'
+import { SUPPORTED_LANGUAGES, translateKey } from '../../../../i18n/translations.js'
+
+const SAVED_INCOMPLETE_COPY = new Set(SUPPORTED_LANGUAGES.flatMap(({ code }) => [
+  translateKey('chatMessages.replyPartiallyCompleted', code),
+  translateKey('errors.turnIncomplete', code),
+]))
+
+// Only the entire persisted status is a match; quoting it in prose is not.
+export function savedIncompleteSummary(content) {
+  const text = typeof content === 'string' ? content.trim() : ''
+  return SAVED_INCOMPLETE_COPY.has(text) ? text : ''
+}
 
 // Validate the original text before case normalization. Unicode case folding can
 // otherwise turn confusables such as `K` into an apparently valid ASCII code.

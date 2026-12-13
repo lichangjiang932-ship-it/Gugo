@@ -1,3 +1,12 @@
+import { normalizeOptionalUsageNumber } from '../../shared/modelUsage.js'
+
+export function recordedTurnDuration(meta = {}) {
+  const started = normalizeOptionalUsageNumber(meta.turnStartedAt)
+  const completed = normalizeOptionalUsageNumber(meta.turnCompletedAt)
+  if (started !== null && completed !== null) return started > 0 && completed >= started ? completed - started : null
+  return normalizeOptionalUsageNumber(meta.latency)
+}
+
 const PHASES = new Set(['started', 'waiting_first_token', 'streaming', 'tool_arguments', 'completed', 'failed'])
 const time = (value) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : null
 const duration = (value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null

@@ -80,7 +80,7 @@ export default function LeftRail() {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
       const key = String(event.key || '').toLowerCase()
-      if (key === 'n') {
+      if (key === 'n' || event.code === 'KeyN') {
         event.preventDefault()
         handleNewChat()
       } else if (key === ',') {

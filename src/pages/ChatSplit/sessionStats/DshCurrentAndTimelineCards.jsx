@@ -1,22 +1,14 @@
 /**
- * Current Context stacked-bar card & Context Timeline chart + Turn Inspector
+ * Request context, reported input timeline, and turn inspector
  * adapted from bowenliang123/dsh-context (Apache-2.0).
  */
 import { useState } from 'react'
 import { BarChart3, Gauge, Scissors } from 'lucide-react'
-import {
-  DshLegend,
-  DshStackedBar,
-} from './DshPrimitives.jsx'
-import {
-  DSH_CAT_COLOR,
-  formatCompact,
-  formatDurationShort,
-} from './dshFormatters.js'
+import { formatCompact, formatDurationShort } from './dshFormatters.js'
 
 const ROWS_PER_PAGE = 10
 const CHART_PLOT_HEIGHT = 112
-const BAR_STEP_PX = 18
+const BAR_STEP_PX = 32
 const unknown = (t) => t('usage.diagnosticUnknown')
 
 function numberText(value, t) {
@@ -29,7 +21,6 @@ function percentText(ratio) {
 }
 
 export function DshCurrentContextCard({ composition, t }) {
-  const [hoverKey, setHoverKey] = useState(null)
   const title = t('chatMessages.statsLatestContext')
   if (!composition) {
     return (
@@ -45,17 +36,7 @@ export function DshCurrentContextCard({ composition, t }) {
     )
   }
 
-  const labels = {
-    system: t('chatMessages.dshCatSystem'),
-    tools: t('chatMessages.dshCatTools'),
-    user: t('chatMessages.dshCatUser'),
-    inject: t('chatMessages.dshCatInject'),
-    assistant: t('chatMessages.dshCatAssistant'),
-    tool: t('chatMessages.dshCatToolResults'),
-  }
-  const occupancyText = composition.window === null
-    ? unknown(t)
-    : percentText(composition.tokens / composition.window)
+  const occupancyText = composition.pct === null ? unknown(t) : percentText(composition.pct / 100)
 
   return (
     <section className="lc-card" data-testid="dsh-current-context-card">
@@ -70,32 +51,11 @@ export function DshCurrentContextCard({ composition, t }) {
         </span>
       </div>
 
-      <div className="lc-overview-num">
-        <b>{formatCompact(composition.tokens)}</b>
-        <span>
-          {composition.window
-            ? `/ ${formatCompact(composition.window)} tokens`
-            : t('chatMessages.statsContextScope')}
-        </span>
-        {composition.pct !== null ? (
-          <span className="lc-overview-pct">
-            <b>{`${composition.pct.toFixed(1)}%`}</b>
-            {t('chatMessages.dshOfContextUsed')}
-          </span>
-        ) : null}
-      </div>
-
-      <DshStackedBar
-        parts={composition.parts}
-        max={composition.window}
-        height={16}
-        hoverKey={hoverKey}
-        onHoverKey={setHoverKey}
-        reserve={composition.reserve}
-        labels={labels}
-        t={t}
-      />
-      <DshLegend parts={composition.parts} hoverKey={hoverKey} onHoverKey={setHoverKey} labels={labels} />
+      {composition.pct !== null ? (
+        <div className="lc-stacked" style={{ height: 16 }} aria-hidden="true">
+          <div style={{ width: `${Math.min(100, composition.pct)}%`, background: 'var(--dsh-blue)' }} />
+        </div>
+      ) : null}
 
       <dl className="lc-compact-dl">
         <div>
@@ -116,16 +76,39 @@ export function DshCurrentContextCard({ composition, t }) {
         </div>
       </dl>
 
-      {composition.wireCounts ? (
-        <p className="chat-stats-note mt-1.5">
-          {t('chatMessages.statsRequestShape', {
-            messages: numberText(composition.wireCounts.messages, t),
-            tools: numberText(composition.wireCounts.toolDefinitions, t),
-          })}
-        </p>
-      ) : null}
+      <p className="chat-stats-note mt-1.5">
+        {composition.wireCounts ? t('chatMessages.statsRequestShape', {
+          messages: numberText(composition.wireCounts.messages, t),
+          tools: numberText(composition.wireCounts.toolDefinitions, t),
+        }) : t('chatMessages.statsRequestShapeUnknown')}
+        {' '}{t('chatMessages.statsRequestBreakdownUnknown')}
+      </p>
     </section>
   )
+}
+
+function turnStatus(turn, t) {
+  if (turn.approvalDenied) return <span className="lc-turn-row-badge">{t('chatMessages.statsTurnApprovalDenied')}</span>
+  return turn.failed ? <span className="text-xs text-danger">{t('chatMessages.statsTurnFailed')}</span> : null
+}
+
+function durationSegments(points, maxDuration) {
+  const segments = []
+  let segment = null
+  points.forEach((point, index) => {
+    if (point.durationMs === null) {
+      segment = null
+      return
+    }
+    if (segment === null) {
+      segment = []
+      segments.push(segment)
+    }
+    const x = index * BAR_STEP_PX + (BAR_STEP_PX - 4) / 2
+    const y = CHART_PLOT_HEIGHT - (point.durationMs / maxDuration) * (CHART_PLOT_HEIGHT - 8)
+    segment.push({ x, y: y.toFixed(1) })
+  })
+  return segments
 }
 
 export function DshTimelineCard({ stats, t }) {
@@ -133,22 +116,15 @@ export function DshTimelineCard({ stats, t }) {
   const [showDuration, setShowDuration] = useState(true)
   const [selectedIndex, setSelectedIndex] = useState(null)
   const [hoverIndex, setHoverIndex] = useState(null)
-  const [barHoverKey, setBarHoverKey] = useState(null)
   const [shownRows, setShownRows] = useState(ROWS_PER_PAGE)
 
-  const points = stats.timelinePoints || []
-  const labels = {
-    system: t('chatMessages.dshCatSystem'),
-    tools: t('chatMessages.dshCatTools'),
-    user: t('chatMessages.dshCatUser'),
-    assistant: t('chatMessages.dshCatAssistant'),
-    tool: t('chatMessages.dshCatToolResults'),
-  }
-
+  const points = stats.timelinePoints
+  const signed = mode === 'delta'
+  const chartValue = (point) => mode === 'delta' ? point.deltaTokens : point.displayTokens
   const maxTokens = points.reduce((best, point) => {
-    const val = mode === 'delta' ? Math.abs(point.deltaTokens) : point.displayTokens
-    return Math.max(best, val)
-  }, 0)
+    const value = chartValue(point)
+    return value === null ? best : Math.max(best ?? 0, Math.abs(value))
+  }, null)
   const maxDuration = points.reduce((best, point) => Math.max(best, point.durationMs || 0), 0)
   const activePoint = (hoverIndex !== null ? points[hoverIndex] : null)
     || (selectedIndex !== null ? points[selectedIndex] : null)
@@ -156,15 +132,7 @@ export function DshTimelineCard({ stats, t }) {
     || null
 
   const chartWidth = Math.max(points.length * BAR_STEP_PX, 120)
-  const durationPolyline = showDuration && maxDuration > 0 && points.length > 0
-    ? points
-      .map((point, idx) => {
-        const x = idx * BAR_STEP_PX + 7
-        const y = CHART_PLOT_HEIGHT - ((point.durationMs || 0) / maxDuration) * (CHART_PLOT_HEIGHT - 8)
-        return `${x.toFixed(1)},${y.toFixed(1)}`
-      })
-      .join(' ')
-    : ''
+  const durationLines = showDuration && maxDuration > 0 ? durationSegments(points, maxDuration) : []
 
   return (
     <section className="lc-card" data-testid="dsh-context-timeline-card">
@@ -178,6 +146,7 @@ export function DshTimelineCard({ stats, t }) {
             <button
               type="button"
               className={`lc-gran-btn${mode === 'total' ? ' lc-gran-on' : ''}`}
+              aria-pressed={mode === 'total'}
               onClick={() => setMode('total')}
             >
               {t('chatMessages.dshModeTotal')}
@@ -185,6 +154,7 @@ export function DshTimelineCard({ stats, t }) {
             <button
               type="button"
               className={`lc-gran-btn${mode === 'delta' ? ' lc-gran-on' : ''}`}
+              aria-pressed={mode === 'delta'}
               onClick={() => setMode('delta')}
             >
               {t('chatMessages.dshModeDelta')}
@@ -202,30 +172,32 @@ export function DshTimelineCard({ stats, t }) {
         </div>
       </div>
 
-      {points.length > 0 && maxTokens > 0 ? (
+      <p className="chat-stats-note">{t('chatMessages.statsTimelineScope')}</p>
+      {maxTokens !== null ? (
         <div className="lc-chartrow" data-testid="dsh-timeline-chart">
           <div className="lc-axis" aria-hidden="true">
             <span className="lc-axis-top">{formatCompact(maxTokens)}</span>
-            <span className="lc-axis-mid">{formatCompact(maxTokens / 2)}</span>
-            <span className="lc-axis-bot">0</span>
+            <span className="lc-axis-mid">{signed ? 0 : formatCompact(maxTokens / 2)}</span>
+            <span className="lc-axis-bot">{signed ? formatCompact(-maxTokens) : 0}</span>
           </div>
           <div className="lc-chart-wrap">
             <div className="lc-chart-scroll">
               <div className="lc-chart" style={{ minWidth: `${chartWidth}px` }}>
                 <div className="lc-grid lc-grid-top" />
-                <div className="lc-grid lc-grid-mid" />
+                <div className="lc-grid lc-grid-mid" style={signed ? { borderTopStyle: 'solid' } : undefined} />
                 <div className="lc-grid lc-grid-zero" />
                 {points.map((point, idx) => {
-                  const val = mode === 'delta' ? Math.abs(point.deltaTokens) : point.displayTokens
-                  const heightPct = maxTokens > 0 ? Math.max(val > 0 ? 4 : 0, (val / maxTokens) * 100) : 0
+                  const value = chartValue(point)
+                  const heightPct = value ? Math.max(2, Math.abs(value) / maxTokens * (signed ? 50 : 100)) : 0
+                  const placement = signed ? { position: 'absolute', [value < 0 ? 'top' : 'bottom']: '50%' } : {}
                   const isSelected = activePoint?.id === point.id
-                  const isNegativeDelta = mode === 'delta' && point.deltaTokens < 0
+                  const color = value < 0 ? 'var(--dsh-danger)' : point.usageSource === 'legacy' ? 'var(--dsh-slate)' : 'var(--dsh-blue)'
                   return (
                     <button
                       key={point.id}
                       type="button"
                       className={`lc-bar${isSelected ? ' lc-bar-selected' : ''}`}
-                      aria-label={`#${point.index} ${formatCompact(val)}`}
+                      aria-label={`#${point.index} ${numberText(value, t)}${point.usageSource === 'legacy' ? ` · ${t('chatMessages.statsLastRequestOnly')}` : ''}`}
                       onClick={() => setSelectedIndex(idx)}
                       onMouseEnter={() => setHoverIndex(idx)}
                       onMouseLeave={() => setHoverIndex(null)}
@@ -235,27 +207,13 @@ export function DshTimelineCard({ stats, t }) {
                           <Scissors className="h-3 w-3" aria-hidden="true" />
                         </span>
                       ) : null}
-                      <span className="lc-bar-stack" style={{ height: `${heightPct}%` }}>
-                        {isNegativeDelta ? (
-                          <span style={{ height: '100%', background: 'var(--dsh-danger)' }} />
-                        ) : point.parts.length > 0 ? (
-                          point.parts.map((part) => (
-                            <span
-                              key={part.key}
-                              style={{
-                                height: `${point.displayTokens > 0 ? (part.value / point.displayTokens) * 100 : 0}%`,
-                                background: DSH_CAT_COLOR[part.key],
-                              }}
-                            />
-                          ))
-                        ) : (
-                          <span style={{ height: '100%', background: 'var(--dsh-blue)' }} />
-                        )}
-                      </span>
+                      {value !== null ? (
+                        <span className="lc-bar-stack" style={{ ...placement, height: `${heightPct}%`, background: color }} />
+                      ) : null}
                     </button>
                   )
                 })}
-                {durationPolyline ? (
+                {durationLines.length > 0 ? (
                   <svg
                     className="lc-duration"
                     width={chartWidth}
@@ -263,8 +221,15 @@ export function DshTimelineCard({ stats, t }) {
                     viewBox={`0 0 ${chartWidth} ${CHART_PLOT_HEIGHT}`}
                     aria-hidden="true"
                   >
-                    <polyline className="lc-dur-halo" points={durationPolyline} />
-                    <polyline points={durationPolyline} />
+                    {durationLines.map(line => {
+                      const [first] = line
+                      if (line.length === 1) return <circle key={first.x} cx={first.x} cy={first.y} r="3" fill="var(--color-ink-soft)" />
+                      const coords = line.map(({ x, y }) => `${x},${y}`).join(' ')
+                      return <g key={first.x}>
+                        <polyline className="lc-dur-halo" points={coords} />
+                        <polyline points={coords} />
+                      </g>
+                    })}
                   </svg>
                 ) : null}
               </div>
@@ -297,14 +262,15 @@ export function DshTimelineCard({ stats, t }) {
           <div className="lc-turn-inspector-head">
             <strong>{t('chatMessages.statsRoundNumber', { value: activePoint.index })}</strong>
             {activePoint.modelName ? <span className="lc-card-sub"><bdi>{activePoint.modelName}</bdi></span> : null}
-            {activePoint.failed ? <span className="text-xs text-danger">{t('chatMessages.statsTurnFailed')}</span> : null}
+            {activePoint.usageSource === 'legacy' ? <span className="lc-turn-row-badge">{t('chatMessages.statsLastRequestOnly')}</span> : null}
+            {turnStatus(activePoint, t)}
           </div>
           <div className="lc-turn-pills">
             <span className="lc-turn-pill">
-              {t('chatMessages.statsInputTokens')} <b>{formatCompact(activePoint.inputTokens)}</b>
+              {t('chatMessages.statsInputTokens')} <b>{numberText(activePoint.inputTokens, t)}</b>
             </span>
             <span className="lc-turn-pill">
-              {t('chatMessages.statsOutputTokens')} <b>{formatCompact(activePoint.outputTokens)}</b>
+              {t('chatMessages.statsOutputTokens')} <b>{numberText(activePoint.outputTokens, t)}</b>
             </span>
             {activePoint.cachePct !== null ? (
               <span className="lc-turn-pill">
@@ -324,18 +290,6 @@ export function DshTimelineCard({ stats, t }) {
               <bdi className="truncate">{activePoint.prompt}</bdi>
             </div>
           ) : null}
-          {activePoint.parts.length > 0 ? (
-            <div className="mt-2">
-              <DshStackedBar
-                parts={activePoint.parts}
-                height={10}
-                hoverKey={barHoverKey}
-                onHoverKey={setBarHoverKey}
-                labels={labels}
-                t={t}
-              />
-            </div>
-          ) : null}
         </div>
       ) : null}
 
@@ -352,7 +306,7 @@ export function DshTimelineCard({ stats, t }) {
             {turn.usageSource === 'legacy' ? (
               <span className="lc-turn-row-badge">{t('chatMessages.statsLastRequestOnly')}</span>
             ) : null}
-            {turn.failed ? <span className="text-xs text-danger">{t('chatMessages.statsTurnFailed')}</span> : null}
+            {turnStatus(turn, t)}
             <span className="lc-turn-row-meta">
               {formatCompact(turn.inputTokens)} / {formatCompact(turn.outputTokens)} · {formatDurationShort(turn.durationMs)}
             </span>

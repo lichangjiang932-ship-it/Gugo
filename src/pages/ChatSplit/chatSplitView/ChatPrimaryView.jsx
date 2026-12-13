@@ -6,7 +6,6 @@ import SessionStatsView from '../SessionStatsView.jsx'
 export default function ChatPrimaryView({
   activeSession,
   activeSessionId,
-  contextUsage = null,
   forkingMessageId,
   isGenerating,
   messageRouteHash,
@@ -18,7 +17,6 @@ export default function ChatPrimaryView({
   onExpandCompaction,
   onForkMessage,
   onManageModels,
-  onModelRequestResumed,
   onOpenArtifact,
   onOpenInPreview,
   onPromptSelect,
@@ -26,7 +24,6 @@ export default function ChatPrimaryView({
   onRetryModelFailure,
   onSideEffectResolved,
   recoveryOwnerScope,
-  selectedModel = '',
   selectedWorkspacePath,
   t,
   viewTab = 'chat',
@@ -42,7 +39,6 @@ export default function ChatPrimaryView({
           recoveryOwnerScope={recoveryOwnerScope}
           workspacePath={selectedWorkspacePath || activeSession?.workspacePath || ''}
           onSideEffectResolved={onSideEffectResolved}
-          onModelRequestResumed={onModelRequestResumed}
           messages={messages}
           routeHash={messageRouteHash}
           workbenchMessage={workbenchMessage}
@@ -65,11 +61,10 @@ export default function ChatPrimaryView({
       {viewTab === 'trace' && <SessionTraceView messages={messages} sessionTitle={activeSession?.title || ''} t={t} />}
       {viewTab === 'stats' && (
         <SessionStatsView
+          activeAgentId={activeSession?.agentId}
           messages={messages}
           sessionId={activeSessionId || ''}
           recoveryOwnerScope={recoveryOwnerScope}
-          contextUsage={contextUsage}
-          selectedModel={selectedModel}
           t={t}
         />
       )}

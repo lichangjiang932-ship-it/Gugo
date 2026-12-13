@@ -79,8 +79,16 @@ export function useChatSendActions({
         toast?.info?.(t('chatSteering.textOnly'))
         return
       }
-      await steerActiveTurn(typedContent)
-      return
+      const steered = await steerActiveTurn(typedContent)
+      if (steered !== 'fallback') return
+      // The active turn settled or paused right as the user hit Send; route
+      // the latest message into post-pause resume or a fresh turn instead of
+      // dropping it.
+      if (continueSameTaskAvailable && typeof handleContinueSameTask === 'function'
+        && attachments.length === 0 && !slashEntry) {
+        handleContinueSameTask({ response: typedContent })
+        return
+      }
     }
     if (slashEntry?.kind === 'skill' && !String(parsedSlash.args || '').trim() && attachments.length === 0) {
       setWorkbenchMessage(slashCopy.notices.skillPromptRequired.replace('{name}', slashEntry.name))

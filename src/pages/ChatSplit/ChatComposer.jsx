@@ -33,7 +33,6 @@ export default function ChatComposer({
   selectedModel,
   selectedModelProviderId,
   isGenerating,
-  onAbort,
   onPause,
   onFileChange,
   onToggleContext,
@@ -331,7 +330,7 @@ export default function ChatComposer({
                 if (e.key === 'Escape' && isGenerating && !toolApprovalOpen && !e.nativeEvent?.isComposing
                   && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
                   e.preventDefault()
-                  ;(onPause || onAbort)?.()
+                  onPause?.()
                   return
                 }
                 handleKeyDown(e)
@@ -364,7 +363,6 @@ export default function ChatComposer({
             modelOptions={modelOptions}
             modelReadiness={modelReadiness}
             modelPickerOpen={modelPickerOpen}
-            onAbort={onAbort}
             onPause={onPause}
             onApprovalModeChange={onApprovalModeChange}
             onCloseModelPicker={onCloseModelPicker}

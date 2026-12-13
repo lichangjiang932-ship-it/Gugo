@@ -3,11 +3,9 @@ import { TOOL_CALL_STATUS } from '../store/taskStatus.js'
 /**
  * What the approval layer can say about one tool step.
  *
- * The refusal states are facts about one specific step: they come from the
- * tool result, which carries the call id. "Approval pending" is not — the
- * approval events carry no call id, so no step may claim to be the one
- * waiting. A step only says that its own execution cannot be confirmed while
- * a decision about its tool is outstanding.
+ * Refusal states come from the result of a specific call. Approval requests
+ * carry no call id on the wire and are shown only on the turn. Unconfirmed
+ * remains readable for older traces that persisted it.
  */
 export const APPROVAL_TOOL_STATE = Object.freeze({
   UNCONFIRMED: 'approval_unconfirmed',

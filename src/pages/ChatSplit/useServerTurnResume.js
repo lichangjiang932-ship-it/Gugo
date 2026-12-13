@@ -431,6 +431,7 @@ export default function useServerTurnResume({
         dispatchMessage('UPDATE_LAST_MESSAGE_META', {
           ...timingMeta,
           streaming: false,
+          markPendingApprovalsUnverified: true,
           cancelled: false,
           paused: false,
           failed: true,
@@ -450,6 +451,7 @@ export default function useServerTurnResume({
         dispatchMessage('UPDATE_LAST_MESSAGE_META', {
           ...timingMeta,
           streaming: false,
+          markPendingApprovalsUnverified: true,
           cancelled: true,
           failed: false,
           interrupted: false,

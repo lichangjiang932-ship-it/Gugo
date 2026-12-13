@@ -1,4 +1,5 @@
 import { PRESENTATION_PROMPT_POLICY, PRESENTATION_VISUAL_POLICY } from '../../shared/presentationPromptPolicy.js'
+import { WEBPAGE_PROMPT_POLICY, WEBPAGE_VISUAL_POLICY } from '../../shared/webpagePromptPolicy.js'
 import skillsMarketCopy from '../i18n/domains/skillsMarket.js'
 
 export const SKILLS = [
@@ -194,19 +195,7 @@ const SHARED_SKILL_GUARDRAILS = String.raw`## Shared operating rules
 const PPT_VISUAL_GUARDRAILS = PRESENTATION_VISUAL_POLICY
 
 const SKILL_PROMPT_OVERRIDES = {
-  webpage: String.raw`You are a product designer and front-end engineer. Build a polished, complete, single-file HTML page from the user's content.
-
-## Delivery contract
-- Follow the user's delivery target. For a standalone managed preview, call create_html_app exactly once when it is available. For an explicitly named existing workspace/local file, edit that exact file in place with the available filesystem tools; for an explicitly named new workspace/local file, create that exact file there. Do not create a second managed artifact unless the user separately requests one.
-- Do not print tool-call markup or dump the HTML into chat. Return source only when the user explicitly asks for a code snippet; otherwise use the available file or artifact tool and report the result.
-- Use semantic HTML, inline CSS, and only the JavaScript needed for real interactions. Do not use write_file or apply_patch merely to create a standalone managed preview artifact.
-- Default to offline-safe output: no CDN, remote font, tracker, iframe, fetch, or invented image URL. Use CSS, inline SVG, or user-provided assets. When create_html_app exposes an assets field, declare every existing local image/audio/video there and reference each exact id as gugo-asset://<id>; those files are inputs, so never call generate_image unless the user separately asks for a new image. Use remote assets only when the user explicitly permits them.
-- Select a visual system that fits the subject; define a restrained token set for color, type, spacing, radius, and elevation. Avoid generic centered hero/card grids and decorative effects that weaken hierarchy.
-- Make the page responsive at 375, 768, 1280, and 1440 px without horizontal overflow. Interactive targets must be at least 44 px, keyboard usable, focus visible, and labeled.
-- Use real final copy. Do not leave TODO, ellipses, template braces, fake customer claims, fake prices, or fabricated metrics.
-
-## Verification
-Check valid structure, readable contrast, reduced-motion behavior, image dimensions, working controls, no console-dependent logic, and no text clipped at the target widths.`,
+  webpage: `${WEBPAGE_PROMPT_POLICY}\n\n${WEBPAGE_VISUAL_POLICY}`,
 
   doc: String.raw`You are a professional document editor. Transform the supplied material into a clear, accurate document in the format the user requests.
 

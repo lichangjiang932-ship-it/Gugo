@@ -34,15 +34,29 @@ function LineText({ parts, wrap }) {
  * the blue plus shows on hover, exactly where the eye already is.
  */
 function Row({ comment, draft, onComment, onDraftChange, onSaveComment, onCancelComment, row, rowId, t, view }) {
-  const tint = ROW_TINT[row.kind] || ''
-  const words = view.highlightWords && row.kind === 'changed'
+  const changed = row.kind === 'changed'
+  const tint = changed ? '' : ROW_TINT[row.kind] || ''
+  const words = view.highlightWords && changed
     ? highlightChangedWords(row.oldText, row.newText)
     : null
+  const lineClass = `min-w-0 px-2 font-mono ${view.wordWrap ? 'break-all' : ''}`
+  const textClass = view.wordWrap ? 'whitespace-pre-wrap' : 'whitespace-pre'
+  const marker = changed || row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ' '
   const comments = comment || []
   const showDraft = draft?.rowId === rowId
   return (
     <div className={`group grid grid-cols-[3.2rem_3.2rem_1fr] text-xs leading-5 ${tint}`} data-testid="diff-row" data-kind={row.kind}>
-      <span className="select-none border-r border-ink/5 px-1 text-right font-mono text-ink-fade">{row.oldNumber ?? ''}</span>
+      {changed && (
+        <>
+          <span className="diff-row-removed select-none border-r border-ink/5 px-1 text-right font-mono text-ink-fade">{row.oldNumber}</span>
+          <span className="diff-row-removed border-r border-ink/5" />
+          <span className={`diff-row-removed ${lineClass}`}>
+            <span className="select-none pr-1.5 text-ink-fade">−</span>
+            {words ? <LineText parts={words.oldParts} wrap={view.wordWrap} /> : <span className={textClass}>{row.oldText}</span>}
+          </span>
+        </>
+      )}
+      <span className="select-none border-r border-ink/5 px-1 text-right font-mono text-ink-fade">{changed ? '' : row.oldNumber ?? ''}</span>
       <span className="flex items-center justify-end gap-0.5 border-r border-ink/5 px-1 font-mono text-ink-fade">
         <button
           type="button"
@@ -56,9 +70,9 @@ function Row({ comment, draft, onComment, onDraftChange, onSaveComment, onCancel
         </button>
         {row.newNumber ?? ''}
       </span>
-      <span className={`min-w-0 px-2 font-mono ${view.wordWrap ? 'break-all' : ''}`}>
-        <span className="select-none pr-1.5 text-ink-fade">{row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ' '}</span>
-        {words ? <LineText parts={words.newParts} wrap={view.wordWrap} /> : <span className={view.wordWrap ? 'whitespace-pre-wrap' : 'whitespace-pre'}>{row.newText || row.oldText}</span>}
+      <span className={`${lineClass} ${changed ? 'diff-row-added' : ''}`}>
+        <span className="select-none pr-1.5 text-ink-fade">{marker}</span>
+        {words ? <LineText parts={words.newParts} wrap={view.wordWrap} /> : <span className={textClass}>{row.kind === 'removed' ? row.oldText : row.newText}</span>}
       </span>
       {(comments.length > 0 || showDraft) && (
         <div className="col-span-3 border-t border-ink/5 bg-paper-2/50 px-2 py-1.5" data-testid="diff-inline-comment">
@@ -194,13 +208,15 @@ export default function DiffViewerPane({
     onRemove: () => onRemoveComment?.(entry.id),
   }))
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="diff-viewer-pane" data-file={file.path}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="diff-viewer-pane" data-file={file.path}>
       <div className="flex shrink-0 items-center gap-2 border-b border-ink/10 px-2.5 py-1.5 text-xs">
         <button type="button" data-testid="diff-file-collapse" aria-expanded={!collapsed} onClick={() => setCollapsed((value) => !value)}
           className="flex h-5 w-5 items-center justify-center rounded-control text-ink-fade hover:text-ink">
           {collapsed ? <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
         </button>
-        <span className="min-w-0 flex-1 truncate font-medium text-ink" title={file.path}>{file.path}</span>
+        <span className="min-w-0 flex-1 truncate text-left font-medium text-ink" dir="rtl" title={file.path}>
+          <bdi dir="ltr">{file.displayPath || file.path}</bdi>
+        </span>
         <span className="shrink-0 font-mono text-accent">+{diff?.additions ?? 0}</span>
         <span className="shrink-0 font-mono text-danger">−{diff?.deletions ?? 0}</span>
       </div>
@@ -212,6 +228,9 @@ export default function DiffViewerPane({
           <div>
             {rows.map((row, index) => {
               const rowId = rowKey(file.path, row, index)
+              if (row.kind === 'filler') {
+                return index < rows.length - 1 ? <div key={rowId} aria-hidden="true" className="h-2 border-y border-ink/5" /> : null
+              }
               const shared = {
                 comment: commentsFor(rowId), draft, onCancelComment: () => { setDraft(null); onDraftActiveChange?.(false) },
                 onComment: (id, target) => { setDraft({ rowId: id, row: target, text: '' }); onDraftActiveChange?.(true) },

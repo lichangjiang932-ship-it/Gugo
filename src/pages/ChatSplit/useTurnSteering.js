@@ -117,7 +117,15 @@ export default function useTurnSteering({
       retryRef.current = null
       setWorkbenchMessage(t('chatSteering.sent'))
       return true
-    } catch {
+    } catch (error) {
+      const code = String(error?.code || '').trim().toUpperCase()
+      const settled = code === 'TURN_STEERING_INBOX_CLOSED'
+        || code === 'TURN_STEERING_TURN_FINISHED'
+        || code === 'TURN_STEERING_TURN_INACTIVE'
+      if (settled && !keepDraft) {
+        retryRef.current = null
+        return 'fallback'
+      }
       if (!keepDraft) {
         const restored = mergeSteeringDraft(content, inputRef.current)
         inputRef.current = restored

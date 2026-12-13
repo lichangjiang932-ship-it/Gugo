@@ -1,4 +1,4 @@
-import { ArrowUp, Paperclip, Pause, Square } from 'lucide-react'
+import { ArrowUp, Paperclip, Pause } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef } from 'react'
 import PopoverPortal from '../../../components/ui/PopoverPortal.jsx'
 import { isCompositionEvent } from '../../../lib/compositionEvent.js'
@@ -50,8 +50,8 @@ export default function ComposerActions({
   modelReadiness = { kind: 'ready', canSend: true },
   modelOptions,
   modelPickerOpen,
-  onAbort,
   onPause,
+  onAbort,
   onApprovalModeChange,
   onCloseModelPicker,
   onFileChange,
@@ -87,10 +87,10 @@ export default function ComposerActions({
   // A ready or pending attachment is draft content: the product rule is that an
   // attachment never turns send into pause, so a stray tap cannot freeze a turn
   // the user was still composing for. Only an empty draft pauses.
-  // Pausing is its own action; without a handler it degrades to the previous
-  // stop behaviour rather than becoming a dead button.
+  // Pausing is the sole interruption control while a turn runs. If a legacy
+  // caller only supplies onAbort, treat it as the pause callback rather than
+  // rendering a separate Stop button.
   const requestPause = typeof onPause === 'function' ? onPause : onAbort
-  const hasDistinctPauseAndStop = typeof onPause === 'function' && typeof onAbort === 'function' && onPause !== onAbort
   const hasDraftContent = hasDraftText || hasAttachments
   const primaryActionPausesTurn = isGenerating && !hasDraftContent
   const localSendBlockedReason = primaryActionPausesTurn ? ''
@@ -200,16 +200,16 @@ export default function ComposerActions({
             <ContextRing percent={percent} known={windowKnown} estimated={windowEstimated} />
           </button>
         </div>
-        {isGenerating && (hasDraftContent || hasDistinctPauseAndStop) && (
+        {isGenerating && hasDraftContent && (
           <button
             type="button"
-            data-testid="composer-stop-action"
-            onClick={onAbort}
-            title={t('chatComposer.stop')}
-            aria-label={t('chatComposer.stop')}
+            data-testid="composer-pause-action"
+            onClick={requestPause}
+            title={t('chatComposer.pause')}
+            aria-label={t('chatComposer.pause')}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-ink/10 bg-paper text-ink-soft transition-colors hover:border-ink/20 hover:bg-ink/[0.045]"
           >
-            <Square className="h-3 w-3 fill-current" />
+            <Pause className="h-3.5 w-3.5" />
           </button>
         )}
         <button

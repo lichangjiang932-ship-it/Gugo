@@ -50,7 +50,7 @@ function formatTurnElapsed(seconds, t) {
   })
 }
 
-function turnMeasurements(meta, t) {
+function turnMeasurements(meta, t, showsExecutionElapsed) {
   if (!meta || meta.streaming || meta.paused || meta.interrupted || meta.serverRecoveryBlocked) return null
   const usage = normalizeModelUsage(meta.turnModelUsage)
   const total = usage?.totalTokens ?? (usage?.completionTokens !== undefined
@@ -61,7 +61,7 @@ function turnMeasurements(meta, t) {
   if (Number.isFinite(total)) {
     metrics.push(t('chatMessages.turnTokensCompact', { value: formatCompactTokenCount(total) }))
   }
-  if (hasElapsed) {
+  if (hasElapsed && !showsExecutionElapsed) {
     metrics.push(t('chatMessages.turnWallTime', { value: formatTurnElapsed((end - start) / 1000, t) }))
   }
   return { label: metrics.join(' · '), hasElapsed }
@@ -93,7 +93,7 @@ export function UserMeta({ forking = false, lang, msg, onForkMessage, t }) {
   )
 }
 
-export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang, msg, onForkMessage, onRetryModelFailure, sessionId = '', showArtifactPreview, t }) {
+export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang, msg, onForkMessage, onRetryModelFailure, sessionId = '', showArtifactPreview, showsExecutionElapsed = false, t }) {
   const latency = finiteOptionalNumber(msg.meta?.latency)
   const effectiveUsage = msg.meta?.turnModelUsage || msg.meta?.modelUsage
   const promptTokens = finiteOptionalNumber(effectiveUsage?.promptTokens)
@@ -105,14 +105,14 @@ export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang
     : null
   const turnId = String(msg.meta?.serverTurnId || '').trim()
   const showTurnRewind = Boolean(!isCurrentStreamingMessage && sessionId && turnId && hasTurnFileMutations(msg))
-  const measurements = !isCurrentStreamingMessage && turnMeasurements(msg.meta, t)
+  const measurements = !isCurrentStreamingMessage && turnMeasurements(msg.meta, t, showsExecutionElapsed)
   return (
     <div className={`${showArtifactPreview ? 'mt-2 px-2' : 'mt-1'} flex flex-wrap items-center gap-2 text-xs text-ink-fade/85 tabular-nums`}>
       {measurements?.label && <span data-testid="assistant-turn-usage" className="text-ink-fade">{measurements.label}</span>}
       <div data-testid="assistant-message-meta" className="chat-message-meta pointer-events-none flex items-center gap-2 opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
         <span title={formatMessageDateTime(msg.timestamp, lang)}>{formatMessageTime(msg.timestamp, lang)}</span>
         {msg.meta?.type === 'model_reply' && <span>{t('chatMessages.model', { name: msg.meta.modelName })}</span>}
-        {msg.meta?.type === 'model_reply' && latency !== null && !measurements?.hasElapsed && <span>{t('chatMessages.latency', { value: latency })}</span>}
+        {msg.meta?.type === 'model_reply' && latency !== null && !measurements?.hasElapsed && !showsExecutionElapsed && <span>{t('chatMessages.latency', { value: latency })}</span>}
         {msg.meta?.type === 'model_reply' && promptTokens !== null && promptTokens > 0 && (
           <span data-testid="assistant-message-tokens">{t('chatMessages.inputTokensCompact', { value: formatCompactTokenCount(promptTokens) })}</span>
         )}

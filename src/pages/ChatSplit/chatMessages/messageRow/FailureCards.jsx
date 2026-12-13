@@ -1,12 +1,7 @@
-import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { stripChoices } from '../../../../lib/choices.js'
 import { getVisibleModelErrorMessage } from '../../../../lib/chatFlowGuards.js'
 import { modelRequestFailureCopy } from '../../../../lib/modelRequestDiagnostics.js'
-import {
-  getModelRequestRecoveryApi,
-  resolveModelRequestRecoveryApi,
-} from '../../../../lib/modelRequestRecoveryClient.js'
 
 function FailureLine({ action, className = '', detail, testId, title }) {
   return (
@@ -26,92 +21,26 @@ function FailureLine({ action, className = '', detail, testId, title }) {
 }
 
 const actionClass = 'ml-2 inline-flex font-medium text-accent-ink underline-offset-4 hover:underline focus-visible:underline'
-const inlineContinueClass = 'inline-flex items-center rounded-control border border-accent/35 bg-accent/10 px-2.5 py-0.5 text-xs font-medium text-accent-ink transition-colors hover:bg-accent/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/45 disabled:cursor-not-allowed disabled:opacity-50'
 
-export function SideEffectRecoveryCard({
-  modelRequest = false,
-  msg,
-  sessionId = '',
-  onModelRequestResumed = null,
-  loadModelRequestRecovery = getModelRequestRecoveryApi,
-  resolveModelRequestRecovery = resolveModelRequestRecoveryApi,
-  t,
-}) {
-  const [resuming, setResuming] = useState(false)
-  const [resumeError, setResumeError] = useState('')
-  const modelCopy = modelRequest ? modelRequestFailureCopy(msg?.meta?.serverFailure, t) : null
-  const turnId = String(msg?.meta?.serverTurnId || '')
-  const expectedModelRequestId = String(msg?.meta?.serverRecoveryModelRequestId || '')
-  const recoveryQuery = new URLSearchParams({
-    tab: 'recovery',
-    turnId,
-    modelRequestId: expectedModelRequestId,
-  })
-  const canContinueInline = Boolean(
-    modelRequest && sessionId && turnId && typeof onModelRequestResumed === 'function',
-  )
-
-  const handleContinueInline = async () => {
-    if (!canContinueInline || resuming) return
-    setResuming(true)
-    setResumeError('')
-    try {
-      const recovery = await loadModelRequestRecovery({ sessionId, turnId })
-      if (!recovery || (expectedModelRequestId && recovery.modelRequestId !== expectedModelRequestId)) {
-        throw new Error('recovery_mismatch')
-      }
-      if (recovery.status !== 'resolved_pending_resume') {
-        await resolveModelRequestRecovery({
-          sessionId,
-          turnId,
-          recovery,
-          resolution: 'not_sent',
-          verificationConfirmed: true,
-          confirmModelRequestId: recovery.modelRequestId,
-          note: 'User confirmed inline continuation after interrupted model response',
-        })
-      }
-      const resumed = onModelRequestResumed({
-        sessionId,
-        turnId,
-        code: String(msg?.meta?.serverFailure?.code || 'MODEL_REQUEST_OUTCOME_UNKNOWN'),
-        manualRetryable: true,
-        retryRecovery: true,
-      })
-      if (resumed === false) setResumeError(t('chatMessages.continueModelRequestFailed'))
-    } catch {
-      setResumeError(t('chatMessages.continueModelRequestFailed'))
-    } finally {
-      setResuming(false)
-    }
-  }
-
+export function SideEffectRecoveryCard({ modelRequest = false, msg, sessionId = '', t }) {
   if (modelRequest) {
+    const modelCopy = modelRequestFailureCopy(msg?.meta?.serverFailure, t)
+    const recoveryQuery = new URLSearchParams({
+      tab: 'recovery',
+      sessionId,
+      turnId: String(msg?.meta?.serverTurnId || ''),
+      modelRequestId: String(msg?.meta?.serverRecoveryModelRequestId || ''),
+    })
     return (
       <div
         className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-danger"
         data-testid="model-request-recovery-blocked"
         role="alert"
       >
-        <span>{modelCopy?.reason || t('chatMessages.modelRequestUnknownBody')}</span>
-        {canContinueInline ? (
-          <button
-            type="button"
-            className={inlineContinueClass}
-            data-testid="inline-model-request-continue"
-            disabled={resuming}
-            onClick={() => void handleContinueInline()}
-          >
-            {resuming ? t('chatMessages.continuingModelRequest') : t('chatMessages.continueModelRequest')}
-          </button>
-        ) : null}
-        <a
-          className="text-xs text-ink-fade underline-offset-4 hover:text-ink-soft hover:underline"
-          href={`#/settings?${recoveryQuery}`}
-        >
-          {t(canContinueInline ? 'chatMessages.modelRequestRecoveryDetails' : 'chatMessages.openModelRequestRecovery')}
+        <span>{modelCopy.reason}</span>
+        <a className={actionClass} href={`#/settings?${recoveryQuery}`}>
+          {t('chatMessages.modelRequestRecoveryDetails')}
         </a>
-        {resumeError ? <p className="w-full text-xs text-danger">{resumeError}</p> : null}
       </div>
     )
   }

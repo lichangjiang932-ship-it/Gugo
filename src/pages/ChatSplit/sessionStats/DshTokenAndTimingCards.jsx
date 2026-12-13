@@ -10,7 +10,6 @@ import {
   DshTimingStrip,
 } from './DshPrimitives.jsx'
 import {
-  DSH_CAT_COLOR,
   DSH_TIMING_COLOR,
   formatCompact,
   formatDurationShort,
@@ -36,13 +35,8 @@ export default function DshTokenAndTimingCards({ stats, t }) {
   const [timingHover, setTimingHover] = useState(null)
 
   const tokenLabels = {
-    system: t('chatMessages.dshCatSystem'),
-    tools: t('chatMessages.dshCatTools'),
-    user: t('chatMessages.dshCatUser'),
-    inject: t('chatMessages.dshCatInject'),
-    toolCalls: t('chatMessages.dshCatToolCalls'),
-    thinking: t('chatMessages.dshCatThinking'),
-    answers: t('chatMessages.dshCatAnswers'),
+    input: t('chatMessages.statsInputTokens'),
+    output: t('chatMessages.statsOutputTokens'),
   }
   const timingLabels = {
     ttft: t('chatMessages.dshTimeTtft'),
@@ -54,16 +48,16 @@ export default function DshTokenAndTimingCards({ stats, t }) {
 
   const tokenSegments = stats.tokenBreakdown.map((item) => ({
     key: item.key,
-    color: DSH_CAT_COLOR[item.key],
+    color: item.key === 'input' ? 'var(--dsh-blue)' : 'var(--dsh-pink)',
     value: item.value,
   }))
   const tokenTotal = stats.totalTokens ?? 0
   const tokenRows = tokenSegments.map((seg) => ({
     key: seg.key,
     color: seg.color,
-    label: tokenLabels[seg.key] || seg.key,
-    pct: formatShare(seg.value, tokenTotal),
-    sub: `≈${formatCompact(seg.value)}`,
+    label: tokenLabels[seg.key],
+    pct: tokenTotal > 0 ? formatShare(seg.value, tokenTotal) : '—',
+    sub: numberText(seg.value, t),
   }))
 
   const { totalMs, slices, spans } = stats.timingBreakdown
@@ -106,7 +100,7 @@ export default function DshTokenAndTimingCards({ stats, t }) {
           <DshDonut
             segments={tokenSegments}
             size={96}
-            centerTop={stats.totalTokens === null ? '—' : formatCompact(stats.totalTokens)}
+            centerTop={formatCompact(stats.totalTokens)}
             centerSub={t('chatMessages.dshTotalTokens')}
             hoverKey={tokenHover}
             onHoverKey={setTokenHover}
@@ -114,7 +108,7 @@ export default function DshTokenAndTimingCards({ stats, t }) {
           {tokenRows.length > 0 ? (
             <DshSliceList rows={tokenRows} hoverKey={tokenHover} onHoverKey={setTokenHover} />
           ) : (
-            <p className="chat-stats-note">{t('chatMessages.statsUsageCoverage', { ...stats.coverage, total: stats.turnCount })}</p>
+            <p className="chat-stats-note">{unknown(t)}</p>
           )}
         </div>
 
@@ -131,9 +125,14 @@ export default function DshTokenAndTimingCards({ stats, t }) {
             <dt>{t('chatMessages.statsCacheReadTokens')}</dt>
             <dd>{numberText(stats.totalCacheHitTokens, t)}</dd>
           </div>
+          {stats.totalCostUsd !== null ? <div>
+            <dt>{t('chatMessages.statsEstimatedCost')}</dt>
+            <dd>{stats.totalCostUsd.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 })}</dd>
+          </div> : null}
         </dl>
         <p className="chat-stats-note mt-1.5">
           {t('chatMessages.statsUsageCoverage', { ...stats.coverage, total: stats.turnCount })}
+          {' '}{t('chatMessages.statsUsageScope', stats.coverage)}
         </p>
       </section>
 

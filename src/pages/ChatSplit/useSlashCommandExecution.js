@@ -23,11 +23,13 @@ export default function useSlashCommandExecution({
   setDesktopPetVisible,
   setInput,
   setShowContextUsage,
+  showContextUsage,
   setSlashInlinePanel,
   setWorkbenchMessage,
   slashRegistry,
   stateRef,
   triggerSendFlow,
+  workspacePath,
 }) {
   return useCallback(async (entry, args = '') => {
     if (!entry) return false
@@ -62,11 +64,8 @@ export default function useSlashCommandExecution({
         openModelPicker: onOpenModelPicker,
         setContextUsageVisible: (visible) => setShowContextUsage?.(Boolean(visible)),
         toggleContextUsage: () => {
-          let nextValue = true
-          setShowContextUsage?.((current) => {
-            nextValue = !current
-            return nextValue
-          })
+          const nextValue = !showContextUsage
+          setShowContextUsage?.(nextValue)
           return nextValue
         },
         triggerSendFlow,
@@ -85,6 +84,7 @@ export default function useSlashCommandExecution({
           ...options,
           modelName,
           providerId: modelProviderId,
+          workspacePath,
         }),
         setPetVisible: (visible) => setDesktopPetVisible(Boolean(visible)),
         togglePet: () => setDesktopPetVisible((visible) => !visible),
@@ -111,7 +111,7 @@ export default function useSlashCommandExecution({
   }, [
     changeApprovalMode, dispatch, isGenerating, lang, modelConfigRevision, modelName, modelOptions,
     modelProviderId, modelReadiness, navigate, onModelUnavailable, onOpenModelPicker, onSelectModel,
-    setDesktopPetVisible, setInput, setShowContextUsage, setSlashInlinePanel, setWorkbenchMessage,
-    slashRegistry, stateRef, triggerSendFlow,
+    setDesktopPetVisible, setInput, setShowContextUsage, showContextUsage, setSlashInlinePanel, setWorkbenchMessage,
+    slashRegistry, stateRef, triggerSendFlow, workspacePath,
   ])
 }

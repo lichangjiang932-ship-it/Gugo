@@ -191,17 +191,13 @@ function SnapshotList({ sessionId, messageCount, lastTurnCompletedAt, t }) {
 }
 
 export default function SessionStatsView({
+  activeAgentId,
   messages = EMPTY_MESSAGES,
   sessionId = '',
   recoveryOwnerScope = '',
-  contextUsage = null,
-  selectedModel = '',
   t,
 }) {
-  const stats = useMemo(
-    () => computeSessionStats(messages, { contextUsage, activeModel: selectedModel }),
-    [messages, contextUsage, selectedModel],
-  )
+  const stats = useMemo(() => computeSessionStats(messages, activeAgentId), [messages, activeAgentId])
   const scope = JSON.stringify([recoveryOwnerScope, sessionId])
   const list = Array.isArray(messages) ? messages : EMPTY_MESSAGES
   return (

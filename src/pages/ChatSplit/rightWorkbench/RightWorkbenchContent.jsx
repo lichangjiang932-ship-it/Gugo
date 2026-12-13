@@ -73,6 +73,8 @@ export default function RightWorkbenchContent(props) {
 
       {activeTab === 'diff' && (
         <DiffReviewPanel
+          key={`${props.sessionId || ''}:${workspacePath || ''}`}
+          initialTargetMode="session"
           onClose={() => onTabChange?.('entry')}
           onExpandToggle={onExpandToggle}
           onSendMessage={onSendMessage}

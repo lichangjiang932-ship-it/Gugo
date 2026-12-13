@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { createContext, memo, useContext, useState } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
@@ -69,19 +69,57 @@ function referenceLocalPath(reference) {
   return candidates.find((value) => normalizeArtifactLocalPath(value)) || ''
 }
 
+const StreamingMarkdownContext = createContext(false)
+const CodeBlockContext = createContext(false)
+const streamingRehypePlugins = [[rehypeSanitize, sanitizeSchema]]
+const finishedRehypePlugins = [...streamingRehypePlugins, rehypeHighlight]
+
+// Use stable renderer types even when the per-message link handler or stream
+// state changes. React can keep the code block DOM and its scroll position.
+function MarkdownPre({ children }) {
+  const streaming = useContext(StreamingMarkdownContext)
+  return <CodeBlockContext.Provider value><CodeBlock streaming={streaming}>{children}</CodeBlock></CodeBlockContext.Provider>
+}
+
+function MarkdownCode({ className, children, ...props }) {
+  const block = useContext(CodeBlockContext)
+  if (block || className) return <code className={className} {...props}>{children}</code>
+  return (
+    <code className="rounded-control border border-ink/10 bg-paper-2 px-1.5 py-0.5 text-[0.86em] font-medium text-ink-soft" {...props}>
+      {children}
+    </code>
+  )
+}
+
+function MarkdownTable({ children, ...props }) {
+  return (
+    <div className="my-3 overflow-x-auto rounded-card border border-ink/12">
+      <table className="m-0 w-full border-collapse text-sm [&_tbody_tr:hover]:bg-paper-2/40 [&_tbody_tr:last-child_td]:border-b-0" {...props}>{children}</table>
+    </div>
+  )
+}
+
+function MarkdownHeaderCell({ children, ...props }) {
+  return <th className="whitespace-nowrap border-b border-ink/12 bg-paper-2/75 px-3 py-2 text-left text-xs font-semibold text-ink-soft" {...props}>{children}</th>
+}
+
+function MarkdownCell({ children, ...props }) {
+  const text = nodeText(children).trim()
+  const compact = text.length <= 12 && !text.includes('\n')
+  return <td className={`border-b border-ink/[0.08] px-3 py-2 align-top ${compact ? 'whitespace-nowrap' : ''}`} {...props}>{children}</td>
+}
+
 function MarkdownRenderer({ artifactReferences = [], children, className = '', onLinkClick, streaming = false }) {
   const [fullscreen, setFullscreen] = useState(null)
 
   return (
     <div className={`chat-markdown prose prose-sm max-w-none leading-[1.75] ${streaming ? 'chat-markdown-streaming' : ''} ${className}`}>
       <MarkdownImageProvider loadRemote={!streaming} onOpen={setFullscreen}>
+      <StreamingMarkdownContext.Provider value={streaming}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, [remarkArtifactReferences, { references: artifactReferences }], remarkLocalPathLinks, remarkInlineWebLinks]}
         urlTransform={markdownUrlTransform}
-        rehypePlugins={[
-          [rehypeSanitize, sanitizeSchema],
-          rehypeHighlight,
-        ]}
+        rehypePlugins={streaming ? streamingRehypePlugins : finishedRehypePlugins}
         components={{
           // 自定义链接：本地路径可点击打开;普通链接新标签页打开 + noopener
           a: ({ href, children, ...props }) => {
@@ -152,23 +190,8 @@ function MarkdownRenderer({ artifactReferences = [], children, className = '', o
               </a>
             )
           },
-          // 代码块容器
-          pre: ({ children }) => <CodeBlock streaming={streaming}>{children}</CodeBlock>,
-          // 内联代码
-          code: ({ className, children, ...props }) => {
-            if (!className) {
-              return (
-                <code className="rounded-control border border-ink/10 bg-paper-2 px-1.5 py-0.5 text-[0.86em] font-medium text-ink-soft" {...props}>
-                  {children}
-                </code>
-              )
-            }
-            return (
-              <code className={className} {...props}>
-                {children}
-              </code>
-            )
-          },
+          pre: MarkdownPre,
+          code: MarkdownCode,
           // 图片：点击进入全屏查看器
           img: MarkdownImageRenderer,
           // 引用块
@@ -178,27 +201,14 @@ function MarkdownRenderer({ artifactReferences = [], children, className = '', o
             </blockquote>
           ),
           // 表格
-          table: ({ children, ...props }) => (
-            <div className="my-3 overflow-x-auto rounded-card border border-ink/12">
-              <table className="m-0 w-full border-collapse text-sm [&_tbody_tr:hover]:bg-paper-2/40 [&_tbody_tr:last-child_td]:border-b-0" {...props}>{children}</table>
-            </div>
-          ),
-          th: ({ children, ...props }) => (
-            <th className="whitespace-nowrap border-b border-ink/12 bg-paper-2/75 px-3 py-2 text-left text-xs font-semibold text-ink-soft" {...props}>
-              {children}
-            </th>
-          ),
-          td: ({ children, ...props }) => {
-            const text = nodeText(children).trim()
-            const compact = text.length <= 12 && !text.includes('\n')
-            return <td className={`border-b border-ink/[0.08] px-3 py-2 align-top ${compact ? 'whitespace-nowrap' : ''}`} {...props}>
-              {children}
-            </td>
-          },
+          table: MarkdownTable,
+          th: MarkdownHeaderCell,
+          td: MarkdownCell,
         }}
       >
         {children || ''}
       </ReactMarkdown>
+      </StreamingMarkdownContext.Provider>
       </MarkdownImageProvider>
       {fullscreen && (
         <FullscreenMediaModal

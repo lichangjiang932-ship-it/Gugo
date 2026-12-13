@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getAuthToken, loginWithPassword, sendLoginCode, verifyLoginCode } from '../../lib/accountClient.js'
-import { fetchPendingCount, subscribeToApprovalEvents } from '../../lib/approvalClient.js'
 import { LOGIN_CODE_COUNTDOWN_SECONDS } from '../../lib/loginCountdown.js'
 import { settingsPathAfterLogin } from '../../lib/settingsNavigation.js'
 
@@ -27,11 +26,10 @@ export function localizeLoginError(error, t) {
   return t(LOGIN_ERROR_I18N_KEYS[String(error?.code || '')] || 'errors.unknown')
 }
 
-export default function useLeftRailController({ authMode, dispatch, isLoggedIn = false, location, navigate, t, toast }) {
+export default function useLeftRailController({ authMode, dispatch, navigate, t, toast }) {
   const [login, setLogin] = useState(EMPTY_LOGIN)
   const [openMenuId, setOpenMenuId] = useState(null)
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
-  const [pendingApprovals, setPendingApprovals] = useState(0)
   const accountMenuRef = useRef(null)
   const updateLogin = useCallback((patch) => setLogin((current) => ({ ...current, ...patch })), [])
   const closeSessionMenu = useCallback(() => setOpenMenuId(null), [])
@@ -63,17 +61,6 @@ export default function useLeftRailController({ authMode, dispatch, isLoggedIn =
     const timer = window.setInterval(() => setLogin((current) => ({ ...current, countdown: Math.max(0, current.countdown - 1) })), 1000)
     return () => window.clearInterval(timer)
   }, [login.countdown])
-
-  useEffect(() => {
-    let alive = true
-    if (!getAuthToken()) { Promise.resolve().then(() => { if (alive) setPendingApprovals(0) }); return () => { alive = false } }
-    const refresh = () => fetchPendingCount().then((count) => { if (alive) setPendingApprovals(count) }).catch(() => {})
-    refresh()
-    window.addEventListener('gugo:approvals-changed', refresh)
-    let close
-    try { close = subscribeToApprovalEvents(refresh) } catch { /* SSE is optional. */ }
-    return () => { alive = false; window.removeEventListener('gugo:approvals-changed', refresh); try { close?.() } catch { /* noop */ } }
-  }, [isLoggedIn, location.pathname])
 
   const navigateItem = (item) => {
     closeSessionMenu()
@@ -117,5 +104,5 @@ export default function useLeftRailController({ authMode, dispatch, isLoggedIn =
     finally { updateLogin({ loading: false }) }
   }
 
-  return { accountMenuOpen, accountMenuRef, closeSessionMenu, login, openMenuId, pendingApprovals, navigateItem, sendCode, setAccountMenuOpen, setOpenMenuId, updateLogin, verify }
+  return { accountMenuOpen, accountMenuRef, closeSessionMenu, login, openMenuId, navigateItem, sendCode, setAccountMenuOpen, setOpenMenuId, updateLogin, verify }
 }

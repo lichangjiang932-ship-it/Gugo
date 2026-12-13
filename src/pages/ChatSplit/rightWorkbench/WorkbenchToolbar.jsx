@@ -18,7 +18,6 @@ import { usePreviewPageStatus } from '../../../lib/previewPageStore.js'
 import { WORKBENCH_TOOLS, shortcutLabelFor } from '../../../lib/workbenchShortcuts.js'
 import ToolIconTile from './ToolIconTile.jsx'
 import { TOOL_GLYPHS } from './workbenchToolGlyphs.js'
-import { openDock } from '../dock/dockStore.js'
 
 const BUTTON = 'flex h-7 w-7 items-center justify-center rounded-full text-ink-fade transition-colors hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30 disabled:cursor-default disabled:text-skel-2 disabled:hover:bg-transparent disabled:hover:text-skel-2'
 const MENU_ITEM = 'flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-xs text-ink-soft hover:bg-[var(--color-row-hover)] disabled:opacity-40'
@@ -229,10 +228,6 @@ export default function WorkbenchToolbar({
             className={MENU_ITEM}>
             <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1">{t('workbench.copyWorkspace')}</span>
-          </button>
-          <button type="button" role="menuitem" data-testid="preview-menu-changes" onClick={() => { closeMenu(); openDock() }}
-            className={MENU_ITEM}>
-            {t('diffReview.title')}
           </button>
           <span className="my-1 block h-px bg-ink/10" aria-hidden="true" />
           <button type="button" role="menuitem" data-testid="preview-menu-reset" onClick={() => { closeMenu(); onResetWidth?.() }}

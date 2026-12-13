@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
-import { dirname } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // Anchor the frontend, workspace and default persistence identity to the
@@ -359,6 +360,8 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
     server: {
       host: devHost,
       port: devPort,
+      // A linked node_modules can put the font files outside the checkout.
+      fs: { allow: [runtimeCwd, realpathSync(join(runtimeCwd, 'node_modules', '@fontsource-variable', 'noto-sans-sc'))] },
       watch: {
         ignored: [
           '**/.tmp/**',
@@ -370,6 +373,8 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
       strictPort: true,
     },
     build: {
+      // Even small font subsets must use same-origin URLs under the desktop CSP.
+      assetsInlineLimit: filePath => /\.woff2?$/iu.test(filePath) ? false : undefined,
       chunkSizeWarningLimit: 1100,
       rollupOptions: {
         output: {

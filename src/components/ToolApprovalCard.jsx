@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, CheckCheck, ChevronDown, ChevronRight, Terminal, FilePen, FileText, Globe, MessageSquare, MousePointerClick, X } from 'lucide-react'
 import { useT } from '../i18n/I18nProvider.jsx'
 import { toolCallLabel } from '../lib/toolCallPresentation.js'
@@ -37,17 +37,57 @@ const INTERACTIVE_TARGETS = 'button, a[href], summary, [role="button"], [role="m
 
 // Where the keyboard focus sits, which decides which shortcuts really work.
 const FOCUS_SCOPE = Object.freeze({
-  PAGE: 'page',
-  CARD: 'card',
+  SHORTCUTS: 'shortcuts',
+  CARD_CONTROL: 'card_control',
   FEEDBACK_TEXT: 'feedback_text',
   FEEDBACK_CONTROL: 'feedback_control',
-  EDITABLE: 'editable',
-  CONTROL: 'control',
+  OUTSIDE: 'outside',
 })
 
 const FEEDBACK_FORM = '[data-testid="tool-approval-feedback"]'
 const FEEDBACK_TEXTAREA = `${FEEDBACK_FORM} textarea`
 const FEEDBACK_CONTROL = `${FEEDBACK_FORM} button, ${FEEDBACK_FORM} input, ${FEEDBACK_FORM} select, ${FEEDBACK_FORM} textarea`
+
+// Include busy cards: a key belonging to one must never fall through to a
+// different approval. Scope the registry to the document, not a React root.
+const approvalCardsByDocument = new WeakMap()
+
+function syncApprovalScopes(doc) {
+  const cards = approvalCardsByDocument.get(doc)
+  if (cards) for (const sync of cards.values()) sync()
+}
+
+function registerApprovalCard(card, sync) {
+  const doc = card.ownerDocument
+  const cards = approvalCardsByDocument.get(doc) ?? new Map()
+  approvalCardsByDocument.set(doc, cards)
+  cards.set(card, sync)
+  syncApprovalScopes(doc)
+  return () => {
+    cards.delete(card)
+    // Layout cleanup can run before React removes the focused card from the DOM.
+    if (cards.size) queueMicrotask(() => syncApprovalScopes(doc))
+    else approvalCardsByDocument.delete(doc)
+  }
+}
+
+function closestApprovalCard(cards, target) {
+  for (let node = target; node; node = node.parentElement) {
+    if (cards.has(node)) return node
+  }
+  return null
+}
+
+function approvalShortcutOwner(doc, target) {
+  const cards = approvalCardsByDocument.get(doc)
+  if (!cards) return null
+  const targeted = closestApprovalCard(cards, target)
+  const focused = closestApprovalCard(cards, doc.activeElement)
+  // Real keyboard events normally agree about target and focus. Don't pick
+  // either card if a forwarded or synthetic event points to a different one.
+  if (targeted && focused && targeted !== focused) return null
+  return targeted || focused || (cards.size === 1 ? cards.keys().next().value : null)
+}
 
 function closestKeyboardTarget(target, selector) {
   const element = typeof target?.closest === 'function' ? target : target?.parentElement
@@ -64,17 +104,17 @@ function closestKeyboardTarget(target, selector) {
  * instead of promising one it cannot.
  */
 function approvalFocusScope(card) {
-  const doc = window.document
-  const active = doc?.activeElement
-  if (!active || active === doc.body || active === doc.documentElement) return FOCUS_SCOPE.PAGE
+  const doc = card.ownerDocument
+  if (approvalShortcutOwner(doc) !== card) return FOCUS_SCOPE.OUTSIDE
+  const active = doc.activeElement
   // The note box is a scope of its own: its text field sends the note on
   // Enter, and its submit button submits it. Escape folds the box in both.
   if (closestKeyboardTarget(active, FEEDBACK_TEXTAREA)) return FOCUS_SCOPE.FEEDBACK_TEXT
   if (closestKeyboardTarget(active, FEEDBACK_CONTROL)) return FOCUS_SCOPE.FEEDBACK_CONTROL
-  if (closestKeyboardTarget(active, EDITABLE_TARGETS)) return FOCUS_SCOPE.EDITABLE
-  if (card?.contains(active)) return FOCUS_SCOPE.CARD
-  if (closestKeyboardTarget(active, INTERACTIVE_TARGETS)) return FOCUS_SCOPE.CONTROL
-  return FOCUS_SCOPE.PAGE
+  if (closestKeyboardTarget(active, EDITABLE_TARGETS)) return FOCUS_SCOPE.OUTSIDE
+  const control = closestKeyboardTarget(active, INTERACTIVE_TARGETS)
+  if (control) return card.contains(control) ? FOCUS_SCOPE.CARD_CONTROL : FOCUS_SCOPE.OUTSIDE
+  return FOCUS_SCOPE.SHORTCUTS
 }
 
 /** True while the keyboard is inside the note box, whatever it is focused on. */
@@ -86,7 +126,7 @@ function ignoreApprovalShortcut(event, card) {
   if (event.defaultPrevented || event.isComposing || event.repeat
     || Number(event.keyCode) === 229 || Number(event.which) === 229
     || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return true
-  const targets = [event.target, window.document.activeElement]
+  const targets = [event.target, card.ownerDocument.activeElement]
   if (targets.some((target) => closestKeyboardTarget(target, EDITABLE_TARGETS))) return true
   // Inside the note box every key belongs to the note: Escape folds the box
   // and decides nothing, and Enter belongs to the control that has focus.
@@ -167,61 +207,75 @@ function DiffPreview({ changes, t }) {
  */
 export default function ToolApprovalCard({ open, request, onDecide, busy }) {
   const { t } = useT()
+  const visible = Boolean(open && request)
   const approvalRef = useRef(null)
-  // 用 request 做 key 让 React 自然重置展开态,不必在 effect 里 setState
+  // Polling can replace the object for the same durable approval.
+  const requestKey = request?.id || request
   const [expandedFor, setExpandedFor] = useState(null)
-  const expanded = expandedFor === request
+  const expanded = expandedFor === requestKey
   const [feedbackFor, setFeedbackFor] = useState(null)
   const [feedback, setFeedback] = useState('')
   const [submittingFor, setSubmittingFor] = useState(null)
-  const [focusScope, setFocusScope] = useState(FOCUS_SCOPE.PAGE)
-  const feedbackOpen = feedbackFor === request
-  const isBusy = Boolean(busy) || submittingFor === request
+  const [focusScope, setFocusScope] = useState(FOCUS_SCOPE.OUTSIDE)
+  const feedbackOpen = feedbackFor === requestKey
+  const isBusy = Boolean(busy) || submittingFor === requestKey
   const dispatchDecision = useCallback((decision) => {
     if (isBusy) return
     const result = onDecide?.(decision)
     if (result && typeof result.then === 'function') {
-      setSubmittingFor(request)
+      setSubmittingFor(requestKey)
       Promise.resolve(result).finally(() => {
-        setSubmittingFor((current) => (current === request ? null : current))
+        setSubmittingFor((current) => (current === requestKey ? null : current))
       })
     }
-  }, [isBusy, onDecide, request])
+  }, [isBusy, onDecide, requestKey])
   const submitFeedback = () => { if (!isBusy && feedback.trim()) dispatchDecision({ approved: false, feedback: feedback.trim() }) }
 
-  useEffect(() => {
-    if (!open || !request || isBusy) return undefined
-    const onKey = (e) => {
-      const card = approvalRef.current
-      if (!card || !['Enter', 'Escape'].includes(e.key) || ignoreApprovalShortcut(e, card)) return
-      if (e.key === 'Enter' && request?.risk === 'high') return
-      e.preventDefault()
-      dispatchDecision({ approved: e.key === 'Enter' })
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, request, isBusy, dispatchDecision])
-
-  // The card's shortcut hint follows the keyboard: it must name the shortcut
-  // that works where the reader's focus is, not one that would be swallowed
-  // by the composer, an IME, or another control on the page.
-  useEffect(() => {
-    if (!open || !request) return undefined
-    const doc = window.document
-    const sync = () => setFocusScope(approvalFocusScope(approvalRef.current))
+  useLayoutEffect(() => {
+    const card = approvalRef.current
+    if (!visible || !card) return undefined
+    const doc = card.ownerDocument
+    const view = doc.defaultView
+    let listening = true
+    const sync = () => { if (listening) setFocusScope(approvalFocusScope(card)) }
     const syncSoon = () => { queueMicrotask(sync) }
-    sync()
+    const unregister = registerApprovalCard(card, sync)
     doc.addEventListener('focusin', sync)
     doc.addEventListener('focusout', syncSoon)
-    window.addEventListener('keydown', sync)
+    view?.addEventListener('keydown', sync)
     return () => {
+      listening = false
       doc.removeEventListener('focusin', sync)
       doc.removeEventListener('focusout', syncSoon)
-      window.removeEventListener('keydown', sync)
+      view?.removeEventListener('keydown', sync)
+      unregister()
     }
-  }, [open, request])
+  }, [visible])
 
-  if (!open || !request) return null
+  // Removing the feedback box or disabling its controls can change focus
+  // without a focus event (and feedback Escape stops at the form).
+  useLayoutEffect(() => {
+    const doc = approvalRef.current?.ownerDocument
+    if (doc) syncApprovalScopes(doc)
+  }, [feedbackOpen, isBusy])
+
+  useLayoutEffect(() => {
+    const card = approvalRef.current
+    if (!visible || !card || isBusy) return undefined
+    const doc = card.ownerDocument
+    const view = doc.defaultView
+    const onKey = (event) => {
+      if (event.key !== 'Enter' && event.key !== 'Escape') return
+      if (approvalShortcutOwner(doc, event.target) !== card || ignoreApprovalShortcut(event, card)) return
+      if (event.key === 'Enter' && request?.risk === 'high') return
+      event.preventDefault()
+      dispatchDecision({ approved: event.key === 'Enter' })
+    }
+    view?.addEventListener('keydown', onKey)
+    return () => view?.removeEventListener('keydown', onKey)
+  }, [visible, request, isBusy, dispatchDecision])
+
+  if (!visible) return null
 
   const { name, args, risk, reason, preview } = request
   const metadataSource = request.metadataSource === 'declared' ? 'declared' : 'fallback'
@@ -238,9 +292,9 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
     ? t('toolApproval.hintFeedback')
     : focusScope === FOCUS_SCOPE.FEEDBACK_CONTROL
       ? t('toolApproval.hintFeedbackSubmit')
-      : focusScope === FOCUS_SCOPE.CARD
+      : focusScope === FOCUS_SCOPE.CARD_CONTROL
         ? t('toolApproval.hintFocused')
-        : focusScope === FOCUS_SCOPE.PAGE
+        : focusScope === FOCUS_SCOPE.SHORTCUTS
           ? (isHighRisk ? t('toolApproval.hintHigh') : t('toolApproval.hint'))
           : t('toolApproval.hintOutside')
 
@@ -281,7 +335,7 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
             <button
               type="button"
               aria-expanded={expanded}
-              onClick={() => setExpandedFor(expanded ? null : request)}
+              onClick={() => setExpandedFor(expanded ? null : requestKey)}
               className="inline-flex items-center gap-1 text-xs text-ink-fade transition-colors hover:text-ink-soft"
             >
               {expanded ? <ChevronDown className="h-3 w-3" aria-hidden="true" /> : <ChevronRight className="h-3 w-3" aria-hidden="true" />}
@@ -292,7 +346,7 @@ export default function ToolApprovalCard({ open, request, onDecide, busy }) {
               data-testid="tool-approval-suggest"
               aria-expanded={feedbackOpen}
               disabled={isBusy}
-              onClick={() => { setFeedbackFor(feedbackOpen ? null : request); setFeedback('') }}
+              onClick={() => { setFeedbackFor(feedbackOpen ? null : requestKey); setFeedback('') }}
               className="inline-flex items-center gap-1 text-xs text-ink-fade transition-colors hover:text-ink-soft disabled:opacity-50"
             >
               <MessageSquare className="h-3 w-3" aria-hidden="true" />

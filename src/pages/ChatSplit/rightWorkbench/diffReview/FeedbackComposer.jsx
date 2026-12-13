@@ -8,8 +8,8 @@ import { Send, Sparkles } from 'lucide-react'
 export default function FeedbackComposer({ comments = [], onReviewCode, onSend, sending = false, t }) {
   const count = comments.length
   return (
-    <footer className="flex shrink-0 items-center gap-2 border-t border-ink/10 px-2.5 py-2" data-testid="diff-feedback-composer">
-      <span className="min-w-0 flex-1 truncate text-xs text-ink-fade" data-testid="diff-comment-count">
+    <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-ink/10 px-2.5 py-2" data-testid="diff-feedback-composer">
+      <span className="min-w-0 flex-auto truncate text-xs text-ink-fade" data-testid="diff-comment-count">
         {t('diffReview.comments', { count })}
       </span>
       <button

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import MarkdownRenderer from '../../../../components/MarkdownRenderer.jsx'
-import { isPreExecutionFailure } from '../../../../lib/chatFlowGuards.js'
+import { executionClock } from './timelinePresentation.js'
 import { executionResultSummary } from '../../../../lib/executionResultSummary.js'
 import { toolCallLabel } from '../../../../lib/toolCallPresentation.js'
 import { ToolCallTrace } from '../ActivityTraces.jsx'
@@ -28,12 +28,6 @@ export function TimelineSegments({ artifacts, onLinkClick, onOpenArtifact, segme
   ))
 }
 
-function finiteOptionalNumber(value) {
-  if (value === undefined || value === null || value === '') return null
-  const numeric = Number(value)
-  return Number.isFinite(numeric) ? numeric : null
-}
-
 export function ExecutionDisclosure({ children, hasExecution, msg, running, preserveNarration = false, t }) {
   const [expanded, setExpanded] = useState(running || preserveNarration)
   const wasRunning = useRef(running)
@@ -43,37 +37,24 @@ export function ExecutionDisclosure({ children, hasExecution, msg, running, pres
   const userTouched = useRef(false)
   const contentId = useId()
   const [fallbackStartedAt] = useState(() => Date.now())
-  const storedLatency = finiteOptionalNumber(msg.meta?.latency)
-  const storedStartedAt = finiteOptionalNumber(msg.meta?.turnStartedAt)
-  const storedCompletedAt = finiteOptionalNumber(msg.meta?.turnCompletedAt)
-  const hasStoredLatency = storedLatency !== null
-  const hasStoredInterval = storedStartedAt !== null && storedCompletedAt !== null
-  const hasElapsedTime = msg.meta?.executionStarted !== false
-    && !isPreExecutionFailure(msg)
-    && (running || hasStoredLatency || hasStoredInterval)
-  const derivedLatency = hasStoredInterval
-    ? Math.max(0, storedCompletedAt - storedStartedAt)
-    : null
-  const elapsedMs = !running
-    ? hasStoredLatency ? Math.max(0, storedLatency) : derivedLatency ?? 0
-    : null
-  const startedAt = storedStartedAt ?? finiteOptionalNumber(msg.timestamp) ?? fallbackStartedAt
-  const elapsed = useElapsedMilliseconds({ elapsedMs, running, startedAt })
+  const { hasElapsedTime, elapsedMs, startedAt } = executionClock(msg, running)
+  const elapsed = useElapsedMilliseconds({ elapsedMs, running, startedAt: startedAt ?? fallbackStartedAt })
   const elapsedLabel = hasElapsedTime ? t('chatMessages.elapsed', { value: formatTaskDuration(elapsed, t) }) : ''
   const toolCount = Array.isArray(msg.meta?.toolCalls) ? msg.meta.toolCalls.length : 0
-  // An approval the turn is waiting for is reported here, on the turn, because
-  // the approval events carry no call id: naming a step would be a guess.
-  const pendingNames = [...new Set(Object.values(msg.meta?.pendingApprovals || {})
+  // An approval is scoped to the turn: naming a step would be a guess.
+  const approvals = Object.values(msg.meta?.pendingApprovals || {})
+  const approvalLabel = (unverified) => [...new Set(approvals
+    .filter((entry) => (entry?.unverified === true) === unverified)
     .map((entry) => String(entry?.toolName || '')).filter(Boolean))]
+    .map((name) => toolCallLabel(name, t)).join(t('toolActivity.kindCountSeparator'))
+  const pendingNames = approvalLabel(false)
+  const unverifiedNames = approvalLabel(true)
   const label = [
     t('chatMessages.execution'),
     hasElapsedTime ? formatTaskDuration(elapsed, t) : '',
     toolCount > 0 ? t('chatMessages.executionToolCount', { count: toolCount }) : '',
-    pendingNames.length
-      ? t('chatMessages.executionApprovalPending', {
-        name: pendingNames.map((name) => toolCallLabel(name, t)).join(t('toolActivity.kindCountSeparator')),
-      })
-      : '',
+    pendingNames ? t('chatMessages.executionApprovalPending', { name: pendingNames }) : '',
+    unverifiedNames ? t('chatMessages.executionApprovalUnverified', { name: unverifiedNames }) : '',
   ].filter(Boolean).join(' · ')
   // Collapsed, the fold owes the reader a one-line outcome. Expanded, the tool
   // cards are the outcome, so the summary would only repeat them.

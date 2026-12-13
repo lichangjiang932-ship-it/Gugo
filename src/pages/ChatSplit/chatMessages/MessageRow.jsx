@@ -36,6 +36,7 @@ import { SideEffectRecoveryCard } from './messageRow/FailureCards.jsx'
 import InlineSideEffectRecoveryCard from './messageRow/InlineSideEffectRecoveryCard.jsx'
 import IncompleteTaskNotice from './messageRow/IncompleteTaskNotice.jsx'
 import { normalizeIncompleteReasonCode } from './messageRow/incompleteTaskPresentation.js'
+import { assistantExecutionPresentation, executionClock } from './messageRow/timelinePresentation.js'
 import { AssistantMeta, UserMeta } from './messageRow/MetaActions.jsx'
 import { InlineDirectoryRequestCard, UserBubble } from './messageRow/UserBubble.jsx'
 import InlineClarificationCard from './messageRow/InlineClarificationCard.jsx'
@@ -111,7 +112,6 @@ function MessageRow({
   workspacePath = '',
   recoveryOwnerScope,
   onSideEffectResolved,
-  onModelRequestResumed,
   rowKey,
   turnIndex,
   generatingMessageId,
@@ -183,6 +183,11 @@ function MessageRow({
       content: msg.content,
       artifactSource: msg.meta?.artifactSource,
     })
+  const execution = msg.role === 'assistant' && !collapseArtifact
+    ? assistantExecutionPresentation(msg, isCurrentStreamingMessage)
+    : null
+  const showsExecutionElapsed = Boolean(execution?.hasExecution && !execution.preExecutionFailure
+    && executionClock(msg, isCurrentStreamingMessage).hasElapsedTime)
   const userSkillCommand = msg.role === 'user' ? splitUserSkillCommand(msg.content) : null
   const openArtifactFallback = useCallback((artifact) => {
     if (artifact?.preview) onOpenInPreview?.(msg, artifact.preview)
@@ -232,7 +237,7 @@ function MessageRow({
     && !hasStructuredVerificationChecks
     && msg.meta?.cancelled !== true && msg.meta?.paused !== true && msg.meta?.interrupted !== true
     && msg.meta?.serverConnectionState !== 'blocked'
-    && !['model_request_outcome_unknown', 'side_effect_outcome_unknown'].includes(normalizeIncompleteReasonCode(serverFailure?.incompleteReason))
+    && (!serverFailure?.incompleteReason || serverFailure.incompleteReason === 'post_mutation_verification_missing')
 
   const explicitProviderFailureSummary = (() => {
     const code = String(serverFailure?.code || '').trim().toUpperCase()
@@ -284,6 +289,7 @@ function MessageRow({
           ) : (
             <AssistantAnswer
               completionSummary={explicitProviderFailureSummary || (compactIncomplete ? t('chatMessages.replyPartiallyCompleted') : '')}
+              execution={execution}
               hideCancelledFallback={showIncompleteTaskNotice}
               artifactPreview={artifactPreview}
               artifactReferences={artifactReferences}
@@ -322,7 +328,6 @@ function MessageRow({
             modelRequest
             msg={msg}
             sessionId={sessionId}
-            onModelRequestResumed={onModelRequestResumed}
             t={t}
           />
         ) : null}
@@ -364,11 +369,13 @@ function MessageRow({
             onRetryModelFailure={isModelPreExecutionFailure(msg) ? onRetryModelFailure : null}
             sessionId={sessionId}
             showArtifactPreview={showArtifactPreview}
+            showsExecutionElapsed={showsExecutionElapsed}
             t={t}
           />
         )}
-        {showIncompleteTaskNotice && !compactIncomplete && (
+        {showIncompleteTaskNotice && (
           <IncompleteTaskNotice
+            summaryShown={compactIncomplete || Boolean(explicitProviderFailureSummary)}
             expectsFileReceipt={expectsFileReceipt}
             msg={msg}
             retainedCount={retainedLocalFileReferences.length}

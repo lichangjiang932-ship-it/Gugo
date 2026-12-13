@@ -496,6 +496,7 @@ export function normalizeServerSessionSnapshot(snapshot) {
           meta: {
             serverTurnId: message.modelContext?.turnId || null,
             streaming: false,
+            ...(Object.hasOwn(message.modelContext || {}, 'agentId') ? { agentId: message.modelContext.agentId } : {}),
             serverAuthoritative: true,
             toolCalls,
             ...publicRequestDiagnostics(message.modelContext),

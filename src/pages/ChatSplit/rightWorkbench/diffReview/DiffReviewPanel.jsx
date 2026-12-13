@@ -88,10 +88,15 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
         })
         const payload = await response.json().catch(() => null)
         if (cancelled) return
+        if (!response.ok || !payload || payload.error) {
+          setFiles([])
+          setStatus('error')
+          return
+        }
         setFiles(filesFromStatusPayload(payload))
         setStatus('ready')
       } catch {
-        if (!cancelled) setStatus('error')
+        if (!cancelled) { setFiles([]); setStatus('error') }
       }
     }
     void load()
@@ -109,6 +114,7 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
           body: JSON.stringify({ path: selected, ...(workspacePath ? { cwd: workspacePath } : {}), ...(base ? { base } : {}) }),
         })
         const payload = await response.json().catch(() => null)
+        if (!response.ok || !payload || payload.error) throw new Error('Git diff unavailable')
         const built = buildFileDiff(diffTextFromPayload(payload))
         if (!cancelled) setDiffs((current) => ({ ...current, [selected]: { status: 'ready', ...built } }))
       } catch {
@@ -190,10 +196,11 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
         onToggleFileList={() => setFileListOpen((open) => !open)}
         onViewChange={setView}
         target={target}
-        onTargetChange={next => { setTarget(next); setDiffs({}); setPendingRefresh(false) }}
+        onTargetChange={next => { setTarget(next); setFiles([]); setStatus('loading'); setSelected(''); setDiffs({}); setPendingRefresh(false) }}
         t={t}
         view={view}
       />
+      {!isSession && status === 'error' && <p role="alert" className="px-3 py-2 text-xs text-danger">{t('diffReview.failed')}</p>}
       {pendingRefresh && (
         <button
           type="button"
@@ -206,8 +213,8 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
       )}
       {/* Changes has one reading surface. The ≡ lists only this comparison
           set and selecting a path opens its diff, not another content mode. */}
-      <div className="relative flex min-h-0 flex-1">
-        <div className="flex min-h-0 flex-1 flex-col">
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <DiffViewerPane
               key={`${selected}:${view.collapseToken}:${view.expandToken}`}
               comments={comments}

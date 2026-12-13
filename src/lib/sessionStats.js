@@ -1,16 +1,16 @@
 import { modelContextUsageSchema } from '../../shared/modelContextUsage.js'
-import { normalizeModelUsage, normalizeOptionalUsageNumber } from '../../shared/modelUsage.js'
+import { normalizeModelUsage } from '../../shared/modelUsage.js'
 import { modelWireDiagnosticsSchema } from '../../shared/modelWireDiagnostics.js'
 import { textTokens as estimateTextTokens } from '../../shared/textTokenEstimate.js'
-import { requestTimingSummary } from './modelRequestTiming.js'
+import { normalizePublicFailureCode } from '../../shared/turnEventProjection.js'
+import { recordedTurnDuration, requestTimingSummary } from './modelRequestTiming.js'
 import {
   buildCurrentComposition,
   buildTimelinePoints,
   buildTimingBreakdown,
   buildTokenBreakdown,
-  callDurationMs,
+  executionIntervals,
   classifyToolKind,
-  estimateMessageBuckets,
   extractShellProgram,
   isSkillTool,
   isSubagentTool,
@@ -18,10 +18,7 @@ import {
 
 function recordedDuration(meta) {
   if (meta.streaming || meta.paused || meta.interrupted || meta.serverRecoveryBlocked) return null
-  const started = normalizeOptionalUsageNumber(meta.turnStartedAt)
-  const completed = normalizeOptionalUsageNumber(meta.turnCompletedAt)
-  if (started !== null && completed !== null) return started > 0 && completed >= started ? completed - started : null
-  return normalizeOptionalUsageNumber(meta.latency)
+  return recordedTurnDuration(meta)
 }
 
 function reportedUsage(meta) {
@@ -52,15 +49,16 @@ function requestContext(meta, turnIndex) {
   const parsed = modelContextUsageSchema.safeParse(meta.modelContextUsage)
   if (!parsed.success) return null
   const { inputTokens, inputEstimatedTokens, contextWindow, modelName } = parsed.data
-  if (inputTokens === null && inputEstimatedTokens === null) return null
-  return { turnIndex, modelName, inputTokens, inputEstimatedTokens, contextWindow, wireCounts: requestWireCounts(meta, parsed.data) }
+  const wireCounts = requestWireCounts(meta, parsed.data)
+  if (inputTokens === null && inputEstimatedTokens === null && !wireCounts) return null
+  return { turnIndex, modelName, inputTokens, inputEstimatedTokens, contextWindow, wireCounts }
 }
 
 function latestRequestContext(messages, turnCount) {
   let turnIndex = turnCount
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i]
-    if (msg?.role !== 'assistant') continue
+    if (msg?.role !== 'assistant' || msg.meta?.type === 'context_summary') continue
     const context = requestContext(msg.meta, turnIndex)
     if (context) return context
     turnIndex -= 1
@@ -68,19 +66,20 @@ function latestRequestContext(messages, turnCount) {
   return null
 }
 
-function summarizeTools(calls, toolMap, ioCounts, commandMap, counters) {
+const isApprovalDeniedCode = (code) => normalizePublicFailureCode(code) === 'APPROVAL_DENIED'
+
+function summarizeTools(calls, toolMap, ioCounts, commandMap, counters, approvalDenied) {
   let toolCount = 0
   let errorCount = 0
-  let toolDurationMs = 0
-  let toolTokens = 0
   for (const call of Array.isArray(calls) ? calls : []) {
     if (typeof call?.name !== 'string' || !call.name.trim()) continue
     const name = call.name.trim()
-    const isError = call.status === 'error' || call.result?.ok === false
+    // A terminal user denial can project the blocked tool as a generic error.
+    // Keep counting any other tool errors from the same turn.
+    const blockedByDenial = approvalDenied && isApprovalDeniedCode(call.errorCode ?? call.result?.code)
+    const isError = !blockedByDenial && (call.status === 'error' || call.result?.ok === false)
     toolCount += 1
     if (isError) errorCount += 1
-    toolDurationMs += callDurationMs(call)
-    toolTokens += estimateTextTokens(call?.args ?? call?.arguments ?? '') + estimateTextTokens(call?.result ?? call?.error ?? '')
     const entry = toolMap.get(name) ?? { name, count: 0, errors: 0 }
     entry.count += 1
     if (isError) entry.errors += 1
@@ -100,7 +99,7 @@ function summarizeTools(calls, toolMap, ioCounts, commandMap, counters) {
     if (isSkillTool(name)) counters.skillLoads += 1
     if (isSubagentTool(name)) counters.subagentCalls += 1
   }
-  return { toolCount, errorCount, toolDurationMs, toolTokens }
+  return { toolCount, errorCount }
 }
 
 function addRecordedMetric(stats, totalKey, coverageKey, value) {
@@ -124,46 +123,65 @@ function addTurnMetrics(stats, turn, cacheDenomRef) {
   stats.failedToolCalls += turn.errorCount
 }
 
-function turnRecord(msg, index, prompt, userTokens, compactedBefore, toolMap, ioCounts, commandMap, counters) {
+// Stream reducers replace the changed message. Cache only immutable per-message
+// text projections; rebased, edited, and newly completed messages get new keys.
+const timingTextCache = new WeakMap()
+
+function timingTextMetrics(msg, meta, durationMs) {
+  const cached = timingTextCache.get(msg)
+  if (cached) return cached
+  const content = msg.content
+  const answerText = typeof content === 'string' ? content.trim() : ''
+  const hasAnswer = Boolean(answerText) && meta.failed !== true && meta.cancelled !== true && meta.type !== 'context_summary'
+  let answerTokens = 0
+  let reasoningTokens = 0
+  if (durationMs > 0) {
+    const reasoningText = typeof meta.reasoning === 'string'
+      ? meta.reasoning
+      : Array.isArray(meta.reasoningTrace)
+        ? meta.reasoningTrace.map((entry) => entry?.text || '').join('\n')
+        : ''
+    // Text estimates only weight the timing visualization, never token usage.
+    answerTokens = estimateTextTokens(answerText)
+    reasoningTokens = estimateTextTokens(reasoningText)
+  }
+  const metrics = { hasAnswer, answerTokens, reasoningTokens }
+  timingTextCache.set(msg, metrics)
+  return metrics
+}
+
+function turnRecord(msg, index, prompt, compactedBefore, toolMap, ioCounts, commandMap, counters) {
   const meta = msg.meta ?? {}
   const timing = requestTimingSummary(meta.modelTiming)
-  const answerText = typeof msg.content === 'string' ? msg.content.trim() : ''
-  const reasoningText = typeof meta.reasoning === 'string'
-    ? meta.reasoning
-    : Array.isArray(meta.reasoningTrace)
-      ? meta.reasoningTrace.map((entry) => entry?.text || '').join('\n')
-      : ''
-  const ctxParsed = meta.modelContextUsage ? modelContextUsageSchema.safeParse(meta.modelContextUsage) : null
-  const contextInputTokens = ctxParsed?.success
-    ? (ctxParsed.data.inputTokens ?? ctxParsed.data.inputEstimatedTokens)
-    : null
-  const toolSummary = summarizeTools(meta.toolCalls, toolMap, ioCounts, commandMap, counters)
-  const hasAnswer = Boolean(answerText) && meta.failed !== true && meta.cancelled !== true && meta.type !== 'context_summary'
+  const durationMs = recordedDuration(meta)
+  const text = timingTextMetrics(msg, meta, durationMs)
+  const approvalDenied = meta.serverFailure?.incompleteReason === 'approval_denied'
+    || isApprovalDeniedCode(meta.serverFailure?.code)
+  const toolSummary = summarizeTools(meta.toolCalls, toolMap, ioCounts, commandMap, counters, approvalDenied)
   const iterations = Number.isInteger(meta.serverIterations) && meta.serverIterations > 0
     ? meta.serverIterations
-    : Math.max(1, toolSummary.toolCount + (hasAnswer ? 1 : 0))
+    : Math.max(1, toolSummary.toolCount + (text.hasAnswer ? 1 : 0))
   return {
     index,
     id: msg.id || `turn-${index}`,
+    agentId: meta.agentId,
     prompt,
     modelName: typeof meta.modelName === 'string' ? meta.modelName : '',
-    durationMs: recordedDuration(meta),
+    durationMs,
     firstReplyMs: timing.firstPublicMs,
     firstProgressMs: timing.firstProgressMs,
     ...reportedUsage(meta),
     ...toolSummary,
-    contextInputTokens,
-    userTokens,
-    answerTokens: estimateTextTokens(answerText),
-    reasoningTokens: estimateTextTokens(reasoningText),
-    hasAnswer,
+    ...executionIntervals(meta),
+    ...text,
     steps: iterations,
     compactedBefore,
     failed: meta.failed === true,
+    approvalDenied,
   }
 }
 
-export function computeSessionStats(messages = [], options = {}) {
+export function computeSessionStats(messages = [], activeAgentId) {
   const list = Array.isArray(messages) ? messages : []
   const stats = {
     totalInputTokens: null, totalOutputTokens: null, totalCacheHitTokens: null,
@@ -178,7 +196,6 @@ export function computeSessionStats(messages = [], options = {}) {
   const cacheDenomRef = { promptTokens: 0 }
   const turns = []
   let prompt = ''
-  let lastUserTokens = 0
   let pendingCompaction = false
   let totalCostUsd = null
 
@@ -187,7 +204,6 @@ export function computeSessionStats(messages = [], options = {}) {
       ioCounts.user += 1
       const rawContent = typeof msg.content === 'string' ? msg.content : ''
       prompt = rawContent.slice(0, 320).replace(/\s+/g, ' ').trim().slice(0, 80)
-      lastUserTokens = estimateTextTokens(rawContent)
       const attachments = Array.isArray(msg.attachments) ? msg.attachments : (Array.isArray(msg.meta?.attachments) ? msg.meta.attachments : [])
       if (attachments.length > 0) contextEvents.injects += 1
       for (const att of attachments) {
@@ -199,6 +215,7 @@ export function computeSessionStats(messages = [], options = {}) {
     if (msg.meta?.type === 'context_summary') {
       contextEvents.compactions += 1
       pendingCompaction = true
+      continue
     } else if (msg.meta?.compactionArchiveId || Number(msg.meta?.compressedCount) > 0) {
       contextEvents.compactions += 1
     }
@@ -206,7 +223,7 @@ export function computeSessionStats(messages = [], options = {}) {
     if (Number(msg.meta?.prunedCount) > 0) contextEvents.prunes += Number(msg.meta.prunedCount)
     if (typeof msg.meta?.skillId === 'string' && msg.meta.skillId.trim()) counters.skillLoads += 1
 
-    const turn = turnRecord(msg, turns.length + 1, prompt, lastUserTokens, pendingCompaction, toolMap, ioCounts, commandMap, counters)
+    const turn = turnRecord(msg, turns.length + 1, prompt, pendingCompaction, toolMap, ioCounts, commandMap, counters)
     pendingCompaction = false
     turns.push(turn)
     addTurnMetrics(stats, turn, cacheDenomRef)
@@ -215,19 +232,25 @@ export function computeSessionStats(messages = [], options = {}) {
 
   const { totalFirstReplyMs, ...summary } = stats
   const latestContext = latestRequestContext(list, turns.length)
-  const buckets = estimateMessageBuckets(list, options.contextUsage || null)
-  const totalTokens = summary.totalInputTokens !== null || summary.totalOutputTokens !== null
-    ? (summary.totalInputTokens ?? 0) + (summary.totalOutputTokens ?? 0)
-    : null
+  const tokenBreakdown = buildTokenBreakdown(summary)
+  const totalTokens = tokenBreakdown.length ? tokenBreakdown.reduce((sum, item) => sum + item.value, 0) : null
   const cacheHitPercent = summary.totalCacheHitTokens !== null && cacheDenomRef.promptTokens > 0
     ? Math.round((summary.totalCacheHitTokens / cacheDenomRef.promptTokens) * 10000) / 100
     : null
   const timingBreakdown = buildTimingBreakdown(turns)
-  const tps = summary.totalOutputTokens !== null && summary.totalOutputTokens > 0 && timingBreakdown.genMs > 0
-    ? Math.round((summary.totalOutputTokens / (timingBreakdown.genMs / 1000)) * 10) / 10
+  const tps = timingBreakdown.timedTokens > 0 && timingBreakdown.timedGenerationMs > 0
+    ? Math.round(timingBreakdown.timedTokens * 10000 / timingBreakdown.timedGenerationMs) / 10
     : null
   const stepCount = turns.reduce((sum, turn) => sum + turn.steps, 0)
   const answerCount = turns.filter((turn) => turn.hasAnswer).length
+  // null denotes the default agent. Older turns without an identity cannot
+  // be attributed to whichever agent happens to be selected today.
+  const agentId = activeAgentId === undefined ? turns.at(-1)?.agentId : activeAgentId
+  let currentAgentTokens = null
+  for (const turn of turns) {
+    if (agentId === undefined || turn.agentId !== agentId || turn.usageSource !== 'turn') continue
+    currentAgentTokens = (currentAgentTokens ?? 0) + turn.inputTokens + (turn.outputTokens ?? 0)
+  }
   const topCommands = [...commandMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
 
   return {
@@ -239,27 +262,20 @@ export function computeSessionStats(messages = [], options = {}) {
     contextEvents,
     ioCounts: { ...ioCounts, total: ioCounts.user + ioCounts.read + ioCounts.write + ioCounts.search + ioCounts.image },
     commandExecutions: { runs: counters.commandRuns, top: topCommands },
-    subagentSummary: { count: counters.subagentCalls, totalCostUsd },
+    subagentSummary: { count: counters.subagentCalls },
+    currentAgentTokens,
     totalTokens,
+    totalCostUsd,
     cacheHitPercent,
     tps,
     latestContext,
     averageFirstReplyMs: stats.coverage.firstReply ? totalFirstReplyMs / stats.coverage.firstReply : null,
     tools: [...toolMap.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     turns,
-    tokenBreakdown: buildTokenBreakdown({
-      totalInputTokens: summary.totalInputTokens,
-      totalOutputTokens: summary.totalOutputTokens,
-      buckets,
-    }),
+    tokenBreakdown,
     timingBreakdown,
-    currentComposition: buildCurrentComposition({
-      latestContext,
-      buckets,
-      contextUsage: options.contextUsage || null,
-      activeModel: options.activeModel || '',
-    }),
-    timelinePoints: buildTimelinePoints(turns, buckets),
+    currentComposition: buildCurrentComposition(latestContext),
+    timelinePoints: buildTimelinePoints(turns),
   }
 }
 

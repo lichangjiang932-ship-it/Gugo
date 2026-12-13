@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Activity, useState } from 'react'
 import AppLayout from '../../components/AppLayout.jsx'
 import DirectoryApprovalModal from '../../components/DirectoryApprovalModal.jsx'
 import ToolApprovalCard from '../../components/ToolApprovalCard.jsx'
@@ -22,7 +22,6 @@ export default function ChatSplitView({
   activeSessionId,
   recoveryOwnerScope,
   onSideEffectResolved,
-  onModelRequestResumed,
   approvalMode,
   attachments,
   contextSystemPrompt,
@@ -40,7 +39,7 @@ export default function ChatSplitView({
   isGenerating,
   messages, messageRouteHash, modelReadiness,
   modelOptions,
-  onAbort, onPause,
+  onPause,
   onApprovalModeChange,
   onClearWorkspace, onAuthorizeDirectoryRequest,
   onRejectDirectoryRequest,
@@ -119,6 +118,11 @@ export default function ChatSplitView({
   const setViewTab = (nextTab) => setViewTabState({ sessionKey: sessionTabKey, tab: nextTab })
   const toggleContextPanel = () => setShowContextPanel((current) => !current)
   const hasWorkspace = Boolean(selectedWorkspacePath || activeSession?.workspacePath)
+  const approvalCompleted = approvalNotice?.turnId && approvalNotice.state === 'resolved'
+    && ['approved', 'edited'].includes(approvalNotice.outcome)
+    && messages.some(({ meta }) => meta?.serverTurnId === approvalNotice.turnId && meta.turnCompletedAt
+      && !meta.streaming && !meta.failed && !meta.cancelled && !meta.interrupted && !meta.paused)
+  const visibleApprovalNotice = approvalCompleted ? null : approvalNotice
   const todos = Array.isArray(sessionTodos) ? sessionTodos : (activeSession?.todos || [])
   useTurnCompletionAlert({ isGenerating, sessionTitle: activeSession?.title || '' })
 
@@ -135,16 +139,15 @@ export default function ChatSplitView({
           workbenchOpen={workbenchOpen}
         />
         <ChatPrimaryView
-          activeSession={activeSession} activeSessionId={activeSessionId} contextUsage={contextUsage}
+          activeSession={activeSession} activeSessionId={activeSessionId}
           forkingMessageId={forkingMessageId}
           isGenerating={isGenerating} messageRouteHash={messageRouteHash} messages={messages}
           modelReadinessKind={modelReadiness?.kind || ''} onAnswerClarification={onAnswerClarification}
           onAuthorizeDirectoryRequest={onAuthorizeDirectoryRequest} onExpandCompaction={onExpandCompaction}
-          onForkMessage={onForkMessage} onManageModels={onManageModels} onModelRequestResumed={onModelRequestResumed}
+          onForkMessage={onForkMessage} onManageModels={onManageModels}
           onOpenArtifact={onOpenArtifact} onOpenInPreview={onOpenInPreview} onConfigureModel={onOpenModelPicker}
           onRejectDirectoryRequest={onRejectDirectoryRequest} onRetryModelFailure={onRetryModelFailure}
           onSideEffectResolved={onSideEffectResolved} recoveryOwnerScope={recoveryOwnerScope}
-          selectedModel={selectedModel}
           selectedWorkspacePath={selectedWorkspacePath} onPromptSelect={setInput} t={t}
           viewTab={viewTab} workbenchMessage={workbenchMessage}
         />
@@ -177,9 +180,9 @@ export default function ChatSplitView({
             error={directoryApproval.error} onAuthorize={onAuthorizeDirectory} onReject={onDirectoryReject}
           />
         )}
-        {(state.permRequest || toolApproval.open || approvalNotice) && (
+        {(state.permRequest || toolApproval.open || visibleApprovalNotice) && (
           <div className="chat-notice-dock mx-auto flex w-full min-w-0 max-w-[780px] flex-col gap-2 px-4 pb-2 sm:px-6" data-testid="chat-approval-dock">
-            <ApprovalDecisionNotice notice={approvalNotice} onDismiss={onDismissApprovalNotice} />
+            <ApprovalDecisionNotice notice={visibleApprovalNotice} onDismiss={onDismissApprovalNotice} />
             <PermissionRequestCard request={state.permRequest} onAllow={onPermAllow} onDeny={onPermDeny} onNavigate={onNavigatePermissions} t={t} />
             <ToolApprovalCard open={toolApproval.open} request={toolApproval.request} busy={toolApproval.busy} onDecide={onToolApproval} />
           </div>
@@ -194,48 +197,50 @@ export default function ChatSplitView({
           resumeAvailable={resumeAvailable}
           t={t}
         />
-        <ChatComposer
-          input={input}
-          setInput={setInput}
-          onSend={onSend}
-          attachments={attachments}
-          setAttachments={setAttachments}
-          contextPanelOpen={showContextPanel}
-          contextUsage={contextUsage}
-          modelPickerOpen={showModelPicker}
-          modelOptions={modelOptions}
-          modelReadiness={modelReadiness}
-          selectedModel={selectedModel}
-          selectedModelProviderId={selectedModelProviderId}
-          isGenerating={isGenerating}
-          directoryApprovalOpen={!!directoryApproval?.open}
-          toolApprovalOpen={!!toolApproval?.open}
-          onAbort={onAbort} onPause={onPause}
-          onFileChange={onFileChange}
-          onToggleContext={toggleContextPanel}
-          onOpenModelPicker={onOpenModelPicker}
-          onCloseModelPicker={onCloseModelPicker}
-          onModelChange={onModelChange}
-          onModelRetry={onModelRetry}
-          onManageModels={onManageModels}
-          onOpenAttachment={onOpenArtifact}
-          approvalMode={approvalMode}
-          onApprovalModeChange={onApprovalModeChange}
-          handleKeyDown={onKeyDown}
-          skillIds={runtimeSkillIds}
-          slashCommands={slashCommands}
-          onSlashCommandSelect={onSlashCommandSelect}
-          onClearWorkspace={onClearWorkspace}
-          onSelectWorkspace={onSelectWorkspace}
-          recentWorkspaces={recentWorkspaces}
-          selectedWorkspacePath={selectedWorkspacePath}
-          showWorkspacePicker={messages.length === 0}
-          workspaceBusy={workspaceBusy}
-          workspaceError={workspaceError}
-          sessions={state?.sessions || []}
-          activeSessionId={activeSessionId}
-          messages={messages}
-        />
+        <Activity mode={viewTab === 'chat' ? 'visible' : 'hidden'}>
+          <ChatComposer
+            input={input}
+            setInput={setInput}
+            onSend={onSend}
+            attachments={attachments}
+            setAttachments={setAttachments}
+            contextPanelOpen={showContextPanel}
+            contextUsage={contextUsage}
+            modelPickerOpen={showModelPicker}
+            modelOptions={modelOptions}
+            modelReadiness={modelReadiness}
+            selectedModel={selectedModel}
+            selectedModelProviderId={selectedModelProviderId}
+            isGenerating={isGenerating}
+            directoryApprovalOpen={!!directoryApproval?.open}
+            toolApprovalOpen={!!toolApproval?.open}
+            onPause={onPause}
+            onFileChange={onFileChange}
+            onToggleContext={toggleContextPanel}
+            onOpenModelPicker={onOpenModelPicker}
+            onCloseModelPicker={onCloseModelPicker}
+            onModelChange={onModelChange}
+            onModelRetry={onModelRetry}
+            onManageModels={onManageModels}
+            onOpenAttachment={onOpenArtifact}
+            approvalMode={approvalMode}
+            onApprovalModeChange={onApprovalModeChange}
+            handleKeyDown={onKeyDown}
+            skillIds={runtimeSkillIds}
+            slashCommands={slashCommands}
+            onSlashCommandSelect={onSlashCommandSelect}
+            onClearWorkspace={onClearWorkspace}
+            onSelectWorkspace={onSelectWorkspace}
+            recentWorkspaces={recentWorkspaces}
+            selectedWorkspacePath={selectedWorkspacePath}
+            showWorkspacePicker={messages.length === 0}
+            workspaceBusy={workspaceBusy}
+            workspaceError={workspaceError}
+            sessions={state?.sessions || []}
+            activeSessionId={activeSessionId}
+            messages={messages}
+          />
+        </Activity>
 
         {/* The task list floats at the top-right of the conversation, inside this
             column rather than over the whole window: the region opens and closes

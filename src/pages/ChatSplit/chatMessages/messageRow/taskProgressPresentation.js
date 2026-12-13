@@ -1,4 +1,10 @@
-const PROGRESS_FIELDS = ['phase', 'completed', 'total', 'iteration', 'filesChanged', 'additions', 'deletions']
+const PROGRESS_FIELDS = ['phase', 'completed', 'total', 'iteration', 'filesChanged', 'additions', 'deletions', 'openSteps', 'pendingChecks', 'nextAction']
+
+export const TOOL_PHASE_LABEL_KEYS = Object.freeze({
+  tools_scheduled: 'chatMessages.progressPhaseToolsScheduled',
+  tool_completed: 'chatMessages.progressPhaseToolCompleted',
+  batch_completed: 'chatMessages.progressPhaseBatchCompleted',
+})
 
 /**
  * Structured turn-progress projection (P2-9). Values come exclusively from

@@ -196,7 +196,7 @@ export function highlightChangedWords(oldText, newText) {
 
 /** Everything the panel needs for one file, from its diff text. */
 export function buildFileDiff(diffText = '') {
-  const hunks = parseHunks(String(diffText || '').split('\n'))
+  const hunks = parseHunks(String(diffText || '').replace(/\r?\n$/u, '').split(/\r?\n/u))
   const rows = toSideBySide(hunks)
   return { hunks: hunks.length, rows, ...countDiffRows(rows) }
 }

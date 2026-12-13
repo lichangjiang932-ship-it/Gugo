@@ -13,7 +13,6 @@ import {
   getVisibleModelErrorMessage,
   getVisibleTurnClarification,
   isPermanentFailedRetryRejectionFailure,
-  isPreExecutionFailure,
 } from '../../../../lib/chatFlowGuards.js'
 import { ArtifactReferenceLinks } from '../ArtifactCards.jsx'
 import ActivityStream from '../ActivityStream.jsx'
@@ -27,10 +26,7 @@ import {
   RuntimeRecoveryCard,
 } from './FailureCards.jsx'
 import { failurePresentation } from './failurePresentation.js'
-import { incompleteCardExplainsStop } from './incompleteTaskPresentation.js'
-import { assistantTimelinePresentation, stableTimelineSegments } from './timelinePresentation.js'
-import { assistantPublicTimeline } from '../../../../lib/assistantPublicTimeline.js'
-import { parseAgentReportSections } from '../../../../../shared/agentReportSections.js'
+import { incompleteCardExplainsStop, savedIncompleteSummary } from './incompleteTaskPresentation.js'
 import { buildAgentRounds, toAgentRoundList } from '../../../../lib/agentRounds.js'
 import AgentRoundList from './AgentRoundList.jsx'
 
@@ -41,6 +37,7 @@ export default function AssistantAnswer({
   canPresentDeliverables,
   completionSummary = '',
   deliveryArtifacts,
+  execution,
   hideCancelledFallback = false,
   isCurrentStreamingMessage,
   isMessageComplete,
@@ -71,12 +68,7 @@ export default function AssistantAnswer({
     onOpenArtifact?.(payload)
     return true
   }
-  const hasStructuredOutcome = msg.meta?.failed === true
-    || msg.meta?.interrupted === true
-    || msg.meta?.cancelled === true
-    || msg.meta?.paused === true
-    || (msg.meta?.serverRecoveryBlocked === true
-      && msg.meta?.serverConnectionState === 'blocked')
+  const { hasStructuredOutcome, presentation, sections, hasExecution, preExecutionFailure } = execution
   const recoveryBlocked = msg.meta?.serverRecoveryBlocked === true
     && msg.meta?.serverConnectionState === 'blocked'
   const genericRecoveryBlocked = recoveryBlocked
@@ -84,27 +76,8 @@ export default function AssistantAnswer({
   const hasStructuredFailure = hasStructuredOutcome
     && msg.meta?.serverFailure
     && typeof msg.meta.serverFailure === 'object'
-  const authoredContent = hasStructuredOutcome && typeof msg.meta?.serverPartialText === 'string'
-    ? msg.meta.serverPartialText
-    : msg.content
-  const publicView = assistantPublicTimeline(msg, authoredContent)
-  const timeline = stableTimelineSegments(publicView.content, publicView.toolCalls)
-  const presentation = assistantTimelinePresentation(timeline)
-  // The model writes plain-text ReAct sections; the front end owns grouping and
-  // markup. A message without markers (older turns, other flows) keeps the
-  // previous rendering exactly: the report falls back to the whole answer.
-  // Mid-turn the narrative can still sit inside `execution` — the model wrote it
-  // before its next tool call — where parsing only the answer misses the markers
-  // and falls back to a plain-markdown layout that is replaced wholesale once the
-  // turn ends. Parse the trailing text as well, but only when it actually carries
-  // a trajectory, so nothing is rendered twice and a message without markers keeps
-  // its previous rendering exactly.
-  const trailingText = [...timeline].reverse()
-    .find((segment) => segment.kind === 'text' && String(segment.text || '').trim())
-  const trailingSections = presentation.answer ? null : parseAgentReportSections(String(trailingText?.text || ''))
-  const sections = trailingSections?.trajectory.length > 0
-    ? trailingSections
-    : parseAgentReportSections(presentation.answer)
+  const hasIncompleteFailure = msg.meta?.failed === true
+    && String(msg.meta?.serverFailure?.code || '').trim().toUpperCase() === 'TURN_INCOMPLETE'
   // A report marker with an empty body is not an answer. Treating it as one
   // folded the steps away *and* left the top level blank, so the message said
   // nothing at all; an empty body counts as "no report" and the steps stand in.
@@ -117,7 +90,6 @@ export default function AssistantAnswer({
   const reportText = hasReport
     ? sections.report
     : (sections.hasMarkers ? '' : presentation.answer)
-  const hasTrajectory = sections.trajectory.length > 0
   const keepStepsOpen = sections.hasMarkers ? !hasReport : presentation.hasPublicNarration
   // The process is presented as the loop it describes — one-line steps, each
   // opening onto its own body — with every real call inside the round that asked
@@ -129,8 +101,10 @@ export default function AssistantAnswer({
     .flatMap((segment) => (Array.isArray(segment.calls) ? segment.calls : []))
   const pairsNarrative = buildAgentRounds({ trajectory: sections.trajectory, toolCalls: recordedCalls })
   const rounds = pairsNarrative ? toAgentRoundList(pairsNarrative.steps, pairsNarrative.leftoverCalls) : null
-  const hasExecution = isCurrentStreamingMessage || presentation.execution.length > 0 || hasTrajectory
-  const preExecutionFailure = isPreExecutionFailure(msg)
+  const legacySummary = !isCurrentStreamingMessage && !recoveryBlocked
+    && !msg.meta?.paused && !msg.meta?.cancelled && !msg.meta?.interrupted
+    && (!msg.meta?.serverFailure || hasIncompleteFailure)
+    ? savedIncompleteSummary(msg.content) : ''
   const { modelSetupFailure, runtimeRestartRequired } = failurePresentation(msg)
   const failedRetryRejection = hasStructuredFailure
     && isPermanentFailedRetryRejectionFailure(msg)
@@ -157,6 +131,14 @@ export default function AssistantAnswer({
         && String(msg.meta.serverFailure?.incompleteReason || '').trim().toLowerCase() !== 'model_request_outcome_unknown'
         ? getVisibleModelErrorMessage(msg, t)
         : '')
+  const incompleteSummary = completionSummary || legacySummary
+    || (isMessageComplete && hasIncompleteFailure && !hideCancelledFallback
+      ? (reportText ? savedIncompleteSummary(reportText) || t('chatMessages.replyPartiallyCompleted') : visibleAnswer)
+      : '')
+  const hasPartialAnswer = reportText && typeof msg.meta?.serverPartialText === 'string' && msg.meta.serverPartialText.trim()
+  const showAnswer = visibleAnswer && (hasPartialAnswer || (!runtimeRestartRequired && !modelSetupFailure))
+    && (!incompleteSummary || ((hasPartialAnswer || (hasIncompleteFailure && reportText))
+      && !savedIncompleteSummary(visibleAnswer) && visibleAnswer !== incompleteSummary))
   // A completed turn that would otherwise render nothing at all — no answer text
   // and nothing folded away either. Saying so beats a message box that looks
   // like it lost the reply. When there *are* steps, they are shown instead and
@@ -202,13 +184,7 @@ export default function AssistantAnswer({
             {isCurrentStreamingMessage && <TaskProgressTable progress={msg.meta?.progress} />}
           </ExecutionDisclosure>
         )}
-        {runtimeRestartRequired ? (
-          <RuntimeRecoveryCard msg={msg} t={t} />
-        ) : modelSetupFailure ? (
-          <ModelSetupFailureCard msg={msg} onManageModels={onManageModels} t={t} />
-        ) : completionSummary ? (
-          <p className="chat-assistant-answer text-sm text-danger" data-testid="incomplete-task-notice" role="alert">{completionSummary}</p>
-        ) : visibleAnswer ? (
+        {showAnswer && (
           <div className="chat-assistant-answer">
             <MarkdownRenderer
               artifactReferences={inlineFileReferences}
@@ -218,10 +194,21 @@ export default function AssistantAnswer({
               {visibleAnswer}
             </MarkdownRenderer>
           </div>
-        ) : emptyAnswerNotice && (
-          <p className="chat-assistant-answer chat-answer-empty" data-testid="assistant-empty-answer">
-            {emptyAnswerNotice}
-          </p>
+        )}
+        {runtimeRestartRequired ? (
+          <RuntimeRecoveryCard msg={msg} t={t} />
+        ) : modelSetupFailure ? (
+          <ModelSetupFailureCard msg={msg} onManageModels={onManageModels} t={t} />
+        ) : (
+          <>
+            {incompleteSummary ? (
+              <p className="chat-assistant-answer chat-answer-incomplete text-sm text-danger" data-testid="incomplete-task-notice" role="alert">{incompleteSummary}</p>
+            ) : emptyAnswerNotice && (
+              <p className="chat-assistant-answer chat-answer-empty" data-testid="assistant-empty-answer">
+                {emptyAnswerNotice}
+              </p>
+            )}
+          </>
         )}
       </div>
       {hasChoices(msg.content) && isMessageComplete && (
@@ -238,7 +225,7 @@ export default function AssistantAnswer({
           msg={msg}
           preview={artifactPreview}
           onOpen={onOpenArtifact}
-          referenceContent={runtimeRestartRequired || modelSetupFailure ? '' : completionSummary || visibleAnswer}
+          referenceContent={runtimeRestartRequired || modelSetupFailure ? '' : (showAnswer ? visibleAnswer : incompleteSummary)}
           retainedLocalFileReferences={retainedLocalFileReferences}
           verifiedLocalFileReferences={verifiedLocalFileReferences}
         />

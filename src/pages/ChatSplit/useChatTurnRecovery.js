@@ -143,24 +143,6 @@ export default function useChatTurnRecovery({
     })
     return descriptor ? requestManualRecoveryResume(descriptor) : false
   }, [abortCtrlRef, ownerScope, requestManualRecoveryResume, resumingTurnIdsRef, stateRef])
-  const handleModelRequestResumed = useCallback((input) => {
-    const targetSessionId = String(input?.sessionId || '').trim()
-    const targetTurnId = String(input?.turnId || '').trim()
-    if (!targetSessionId || !targetTurnId) return false
-    if (streamResumeOwnerScope(stateRef.current) !== ownerScope) return false
-    if (stateRef.current.activeSessionId !== targetSessionId) return false
-    if (Boolean(abortCtrlRef.current) || hasTurnRun(targetSessionId)
-      || resumingTurnIdsRef.current.has(`${targetSessionId}\u0000${targetTurnId}`)) return false
-    setResumeStates((current) => updateStreamResumeStates(current, targetSessionId, null))
-    setFailedTurnRetry({
-      sessionId: targetSessionId,
-      turnId: targetTurnId,
-      code: String(input?.code || 'MODEL_REQUEST_OUTCOME_UNKNOWN'),
-      manualRetryable: true,
-      retryRecovery: true,
-    })
-    return true
-  }, [abortCtrlRef, ownerScope, resumingTurnIdsRef, setFailedTurnRetry, setResumeStates, stateRef])
   const onFailedTurnRetryConsumed = useCallback((consumed) => {
     if (streamResumeOwnerScope(stateRef.current) !== ownerScope) return
     setFailedTurnRetry((current) => (
@@ -208,20 +190,20 @@ export default function useChatTurnRecovery({
     ))
   }, [activeSessionId, dismissalRevision, failedTurnRetry, messages, readDismissedKeys, resumingTurnIdsRef, setResumeStates])
 
-  const handleAbort = useCallback(() => {
-    if (activeSessionId) {
-      dismissSessionResume(activeSessionId)
-    }
-    if (!cancelTurnRun(activeSessionId)) abortCtrlRef.current?.abort()
-  }, [abortCtrlRef, activeSessionId, dismissSessionResume])
   // Pause must reach the server so the turn is persisted as resumable.
-  // Never call cancelTurnRun here: aborting the local run controller sends
-  // POST /cancel and turns a resumable pause into a terminal cancellation.
+  // Never call cancelTurnRun while a server turn exists: aborting the local run
+  // controller sends POST /cancel and turns a resumable pause into a terminal
+  // cancellation. Only fall back to local abort if the turn has not reached the
+  // server yet.
   const handlePause = useCallback(() => {
     const run = getTurnRun(activeSessionId)
     if (run?.turnId) {
       approvals.dismissPendingApprovalForOwner?.({ sessionId: activeSessionId, turnId: run.turnId })
       pauseServerTurn({ sessionId: activeSessionId, turnId: run.turnId }).catch((error) => {
+        if (error?.code === 'TURN_NOT_FOUND') {
+          if (!cancelTurnRun(activeSessionId)) abortCtrlRef.current?.abort()
+          return
+        }
         if (error?.message) setWorkbenchMessage?.(error.message)
       })
       return
@@ -237,13 +219,29 @@ export default function useChatTurnRecovery({
     const response = typeof options === 'string'
       ? options.trim()
       : String(options?.response || '').trim()
+    if (response && activeSessionId) {
+      const pausedSequence = Number.isInteger(pausedTurn.pausedSequence) ? pausedTurn.pausedSequence : 0
+      const resumeKey = `resume:${pausedSequence}`
+      dispatch({
+        type: 'INSERT_STEERING_MESSAGE',
+        payload: {
+          id: `${pausedTurn.turnId}:resume:${pausedSequence}:user`,
+          sessionId: activeSessionId,
+          turnId: pausedTurn.turnId,
+          beforeMessageId: pausedTurn.messageId,
+          clientRequestId: resumeKey,
+          content: response,
+          createdAt: Date.now(),
+        },
+      })
+    }
     setFailedTurnRetry({
       sessionId: activeSessionId,
       turnId: pausedTurn.turnId,
       code: USER_PAUSED_TURN_CODE,
       ...(response ? { response } : {}),
     })
-  }, [activeSessionId, pausedTurn, setFailedTurnRetry])
+  }, [activeSessionId, dispatch, pausedTurn, setFailedTurnRetry])
   const handleDismissResume = useCallback(() => {
     if (activeSessionId) dismissSessionResume(activeSessionId)
   }, [activeSessionId, dismissSessionResume])
@@ -259,14 +257,12 @@ export default function useChatTurnRecovery({
   }, [activeSessionId, ownerScope, resumeState, setFailedTurnRetry, setResumeStates, stateRef])
 
   return {
-    handleAbort,
     handlePause,
     continueSameTaskAvailable,
     handleContinueSameTask,
     handleAuthorizeDirectoryRequest,
     handleRejectDirectoryRequest,
     handleSideEffectResolved,
-    handleModelRequestResumed,
     recoveryOwnerScope: ownerScope,
     handleDismissResume,
     handleResume,

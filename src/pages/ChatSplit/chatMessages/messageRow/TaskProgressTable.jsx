@@ -1,11 +1,20 @@
 import { useT } from '../../../../i18n/I18nProvider.jsx'
-import { hasStructuredProgress } from './taskProgressPresentation.js'
+import { hasStructuredProgress, TOOL_PHASE_LABEL_KEYS } from './taskProgressPresentation.js'
 
 const PHASE_LABEL_KEYS = {
-  tool_completed: 'chatMessages.progressPhaseToolCompleted',
-  batch_completed: 'chatMessages.progressPhaseBatchCompleted',
+  ...TOOL_PHASE_LABEL_KEYS,
   verify: 'chatMessages.progressPhaseVerify',
   editing: 'chatMessages.progressPhaseEditing',
+}
+
+const NEXT_ACTION_LABELS = {
+  diagnose_failure: 'chatMessages.progressDiagnoseFailure',
+  change_hypothesis: 'chatMessages.progressChangeHypothesis',
+  rerun_check: 'chatMessages.progressRerunCheck',
+  restore_check_environment: 'chatMessages.progressRestoreCheck',
+  restore_verification_coverage: 'chatMessages.progressRestoreCoverage',
+  replan_blocked_goal: 'chatMessages.progressReplan',
+  change_search_strategy: 'chatMessages.progressChangeSearch',
 }
 
 function finite(value) {
@@ -14,14 +23,22 @@ function finite(value) {
 
 function formatPhaseLabel(phase, t) {
   const normalized = String(phase || '').trim().toLowerCase()
-  const key = PHASE_LABEL_KEYS[normalized]
-  return key ? t(key) : String(phase)
+  return Object.hasOwn(PHASE_LABEL_KEYS, normalized) ? t(PHASE_LABEL_KEYS[normalized]) : String(phase)
 }
 
 function buildRows(progress, t) {
   const rows = []
   if (progress.phase) {
     rows.push({ key: 'phase', value: formatPhaseLabel(progress.phase, t) })
+  }
+  if (Object.hasOwn(NEXT_ACTION_LABELS, progress.nextAction)) {
+    rows.push({ key: 'next', value: t(NEXT_ACTION_LABELS[progress.nextAction]) })
+  }
+  if (finite(progress.openSteps) && progress.openSteps > 0) {
+    rows.push({ key: 'open', value: t('chatMessages.progressRemaining', { count: progress.openSteps }) })
+  }
+  if (finite(progress.pendingChecks) && progress.pendingChecks > 0) {
+    rows.push({ key: 'checks', value: t('chatMessages.progressPendingChecks', { count: progress.pendingChecks }) })
   }
   const hasCompleted = finite(progress.completed)
   const hasTotal = finite(progress.total)

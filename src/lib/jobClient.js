@@ -64,7 +64,9 @@ export function createJob(prompt, {
   autoRetry = false,
   modelName,
   providerId,
+  workspacePath,
 } = {}) {
+  const selectedWorkspace = String(workspacePath || '').trim()
   const selectedModel = String(modelName || '').trim()
   const selectedProvider = String(providerId || '').trim()
   return readJsonResponse(fetchImpl('/api/jobs', {
@@ -76,6 +78,7 @@ export function createJob(prompt, {
       ...(autoRetry === true ? { autoRetry: true } : {}),
       ...(selectedModel ? { modelName: selectedModel } : {}),
       ...(selectedProvider ? { providerId: selectedProvider } : {}),
+      ...(selectedWorkspace ? { workspacePath: selectedWorkspace } : {}),
     }),
   }))
 }

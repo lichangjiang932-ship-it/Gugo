@@ -979,7 +979,7 @@ html[data-animations="false"] *::after {
 @media (hover: none), (pointer: coarse) {
   .chat-composer-action-button,
   .chat-composer-primary-action,
-  .chat-composer [data-testid="composer-stop-action"] {
+  .chat-composer [data-testid="composer-pause-action"] {
     min-width: 44px;
     min-height: 44px;
   }
@@ -2219,6 +2219,10 @@ html[data-animations="false"] .plan-todo-active-dot {
   font-size: var(--type-meta);
   font-variant-numeric: tabular-nums;
   font-weight: 450;
+}
+
+.chat-thinking-elapsed {
+  align-self: center;
 }
 
 .chat-thinking-elapsed::before {
@@ -3890,6 +3894,10 @@ html:has(.pet-window-root) #root {
 /* ── Polished Assistant Output Typography & Editorial Layout ── */
 .chat-assistant-answer {
   color: rgb(var(--color-ink-rgb) / 0.92);
+}
+
+.chat-answer-incomplete {
+  color: var(--color-danger);
 }
 
 .chat-assistant-answer .chat-markdown {

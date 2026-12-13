@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from '../../lib/router.jsx'
 import { useAppContext } from '../../store/AppContext'
 import { writeStoredModelSelection } from '../../lib/modelSelection.js'
@@ -102,9 +102,9 @@ export default function ChatSplit() {
     workbenchOpen,
   })
   const {
-    handleAbort, handlePause, handleAuthorizeDirectoryRequest, handleDismissResume, handleResume,
+    handlePause, handleAuthorizeDirectoryRequest, handleDismissResume, handleResume,
     handleRejectDirectoryRequest,
-    handleSideEffectResolved, handleModelRequestResumed, recoveryOwnerScope,
+    handleSideEffectResolved, recoveryOwnerScope,
     handleTurnResult, handleTurnStart, manualRetryAvailable, resumeAvailable, showPendingDirectoryGuidance, continueSameTaskAvailable, handleContinueSameTask,
   } = useChatTurnRecovery({
     abortCtrlRef, activeSessionId, approvals, dispatch, isGenerating, messages,
@@ -159,6 +159,9 @@ export default function ChatSplit() {
   const steerActiveTurn = useTurnSteering({
     dispatch, inputRef, setInput, setWorkbenchMessage, stateRef, t,
   })
+  const onToolApproval = useMemo(() => createRefusalWithFeedback({
+    resolveToolApproval: approvals.resolveToolApproval, steerActiveTurn,
+  }), [approvals.resolveToolApproval, steerActiveTurn])
   const setModelForActiveSession = (modelName, modelProviderId = '') => {
     const normalized = String(modelName || '').trim()
     if (!normalized) return
@@ -181,8 +184,9 @@ export default function ChatSplit() {
     onModelUnavailable: showModelUnavailable,
     onOpenModelPicker: () => setShowModelPicker(true),
     onSelectModel: setModelForActiveSession,
-    setDesktopPetVisible, setInput, setShowContextUsage,
+    setDesktopPetVisible, setInput, setShowContextUsage, showContextUsage,
     setSlashInlinePanel, setWorkbenchMessage, slashRegistry, stateRef, triggerSendFlow,
+    workspacePath: selectedWorkspacePath,
   })
   const slashQuery = input.match(/^\/([^\s/]*)$/i)?.[1]
   const slashCommands = slashQuery === undefined ? [] : slashRegistry.listCommands({ query: slashQuery })
@@ -227,11 +231,11 @@ export default function ChatSplit() {
       directoryApproval={directory.directoryApproval} input={input} isGenerating={isGenerating} messages={messages} messageRouteHash={location.hash}
       planVisible={planCardVisible} onOpenPlan={onOpenPlan}
       sessionTodos={sessionTodos} onClosePlan={onClosePlan}
-      modelOptions={modelOptions} modelReadiness={modelReadiness} onAbort={handleAbort} onPause={handlePause} onApprovalModeChange={approvals.changeApprovalMode}
+      modelOptions={modelOptions} modelReadiness={modelReadiness} onPause={handlePause} onApprovalModeChange={approvals.changeApprovalMode}
       onClearWorkspace={handleWorkspaceClear} onSelectWorkspace={handleWorkspaceSelect}
       onAuthorizeDirectoryRequest={handleAuthorizeDirectoryRequest} onRejectDirectoryRequest={handleRejectDirectoryRequest}
       onAnswerClarification={handleAnswerClarification} onSideEffectResolved={handleSideEffectResolved}
-      onModelRequestResumed={handleModelRequestResumed} recoveryOwnerScope={recoveryOwnerScope}
+      recoveryOwnerScope={recoveryOwnerScope}
       onAuthorizeDirectory={directory.authorizeDirectory} onCloseDesktopPet={() => setDesktopPetVisible(false)}
       onCloseInlinePanel={() => setSlashInlinePanel(null)} onCloseModelPicker={() => setShowModelPicker(false)}
       onActivatePreviewTab={(tabId) => dispatch({ type: 'ACTIVATE_PREVIEW_TAB', payload: tabId })}
@@ -254,7 +258,7 @@ export default function ChatSplit() {
       onResume={handleResumeOrReplay}
       onSend={handleSend} onSlashCommandSelect={executeSlashEntry}
       onSubmitFeedback={(value) => recordChatFeedback(value, stateRef.current.activeSessionId)}
-      onToolApproval={createRefusalWithFeedback({ resolveToolApproval: approvals.resolveToolApproval, steerActiveTurn })} onVoiceClick={handleVoice} onWorkbenchSend={handleWorkbenchSend}
+      onToolApproval={onToolApproval} onVoiceClick={handleVoice} onWorkbenchSend={handleWorkbenchSend}
       onWorkbenchTabChange={setWorkbenchTab} onWorkbenchToggle={() => setWorkbenchOpen((open) => !open)}
       previewArtifact={state.previewArtifact} previewTabs={state.previewTabs} previewActiveId={state.previewActiveId}
       resumeAvailable={resumeAvailable} continueSameTaskAvailable={continueSameTaskAvailable}

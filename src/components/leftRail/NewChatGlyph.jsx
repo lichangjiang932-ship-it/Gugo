@@ -1,10 +1,6 @@
-import { MessageSquarePlus, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 
-/**
- * Refined new-chat iconography aligned with the sidebar's Lucide stroke system:
- * - `compose` (default): crisp message-bubble-plus for the primary "New chat" entry.
- * - `inline`: minimal plus for compact project/section quick-create actions.
- */
+/** Plain plus for new chat, with a stroke matched to each placement. */
 export default function NewChatGlyph({ className = '', variant = 'compose' }) {
   if (variant === 'inline') {
     return (
@@ -17,9 +13,9 @@ export default function NewChatGlyph({ className = '', variant = 'compose' }) {
     )
   }
   return (
-    <MessageSquarePlus
+    <Plus
       data-new-chat-glyph="compose"
-      strokeWidth={1.7}
+      strokeWidth={1.65}
       className={className}
       aria-hidden="true"
     />

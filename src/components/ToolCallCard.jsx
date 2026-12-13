@@ -365,13 +365,13 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
 
   // A step reports itself with words and colour, not with a glyph: the mark is
   // reserved for the row's own status, and only when it is not a plain success.
-  let statusText = t('chatMessages.toolRunning')
+  const awaitingStart = call.status === 'running' && call.awaitingExecutionStart === true && !Number.isFinite(call.startedAt)
+  let statusText = t(awaitingStart ? 'chatMessages.toolAwaitingStart' : 'chatMessages.toolRunning')
   if (call.status === 'success') statusText = t('chatMessages.toolCompleted')
   else if (call.status === 'error') statusText = t('chatMessages.toolFailed')
   else if (call.status === 'cancelled') statusText = t('chatMessages.toolStopped')
-  // An approval state is about the decision, not about the result: a step
-  // whose tool has a decision outstanding cannot be proven to be executing,
-  // and a refused step never ran.
+  // A refusal is about this call, while an approval elsewhere on the turn
+  // says nothing about whether this step started.
   const approvalStatusKey = approvalToolStatusKey(call)
   if (approvalStatusKey) statusText = t(approvalStatusKey)
   const approvalState = effectiveApprovalState(call)
@@ -407,7 +407,7 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
           <span className="chat-tool-status" data-status={call.status || 'running'}>
             {call.status === 'success' ? <span className="sr-only">{statusText}</span> : <span>{statusText}</span>}
             {call.status === 'running'
-              ? executionUnconfirmed
+              ? executionUnconfirmed || awaitingStart
                 ? null
                 : <LiveElapsed className="chat-tool-elapsed" startedAt={call.startedAt} />
               : approvalReasonKey || !formatCompletedDuration(call.startedAt, call.completedAt)

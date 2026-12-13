@@ -15,7 +15,6 @@ export default function ChatMessages({
   recoveryOwnerScope,
   workspacePath = '',
   onSideEffectResolved,
-  onModelRequestResumed,
   workbenchMessage,
   isGenerating = false,
   onForkMessage,
@@ -97,7 +96,6 @@ export default function ChatMessages({
                 workspacePath={workspacePath}
                 recoveryOwnerScope={recoveryOwnerScope}
                 onSideEffectResolved={onSideEffectResolved}
-                onModelRequestResumed={onModelRequestResumed}
                 rowKey={msg.id ?? hiddenCount + index}
                 turnIndex={hiddenCount + index}
                 generatingMessageId={generatingMessageId != null && msg.id === generatingMessageId ? generatingMessageId : null}

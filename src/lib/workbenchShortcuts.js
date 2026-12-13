@@ -19,6 +19,7 @@ export const WORKBENCH_TOOLS = Object.freeze([
   Object.freeze({ id: 'files', labelKey: 'workbench.workspaceFiles', ctrl: true, alt: true, key: 'f' }),
   Object.freeze({ id: 'browser', labelKey: 'workbench.browser', ctrl: true, alt: false, key: 't' }),
   Object.freeze({ id: 'terminal', labelKey: 'workbench.terminal', ctrl: true, alt: false, key: '\\' }),
+  Object.freeze({ id: 'diff', labelKey: 'diffReview.title', ctrl: true, alt: true, key: 'd' }),
 ])
 
 export const WORKBENCH_TOOL_IDS = Object.freeze(WORKBENCH_TOOLS.map((tool) => tool.id))
@@ -60,14 +61,14 @@ export function shortcutKeyHint(tool) {
 
 /**
  * Which tool, if any, this key event opens. Returns null for anything that is
- * not exactly one of the three combinations, so a stray Ctrl+T with a modifier
+ * not exactly one of the configured combinations, so a stray Ctrl+T with a modifier
  * held is not mistaken for the tool shortcut.
  */
-export function matchWorkbenchShortcut(event) {
+export function matchWorkbenchShortcut(event, { platform } = {}) {
   if (!event || typeof event.key !== 'string') return null
-  if (event.metaKey || event.shiftKey) return null
-  if (!event.ctrlKey) return null
-  const key = event.key.toLowerCase()
+  const mac = isMac(platform)
+  if (event.shiftKey || (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return null
+  const key = mac && event.altKey && /^Key[A-Z]$/u.test(event.code) ? event.code.slice(3).toLowerCase() : event.key.toLowerCase()
   // An absent modifier is read as "not held": a synthetic or partially built
   // event leaves the flag undefined, and `undefined === false` would silently
   // stop every Ctrl-only tool from matching.
