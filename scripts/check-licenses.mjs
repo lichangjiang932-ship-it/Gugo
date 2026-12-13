@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { licenseAllowed } from './licenseExpression.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
 const lockPath = path.join(root, 'package-lock.json')
@@ -26,14 +27,6 @@ const allowedLicenses = new Set([
   'Zlib',
 ])
 
-function normalizeExpression(value) {
-  return String(value || '')
-    .replace(/[()]/g, ' ')
-    .split(/\s+(?:AND|OR)\s+/i)
-    .map((part) => part.trim())
-    .filter(Boolean)
-}
-
 function packageName(packagePath, metadata) {
   if (metadata?.name) return metadata.name
   return packagePath.replace(/^node_modules\//, '').replace(/\/node_modules\//g, ' > ')
@@ -58,12 +51,11 @@ for (const [packagePath, metadata] of productionPackages) {
   }
 
   const expression = manifest.license || metadata.license
-  const licenses = normalizeExpression(expression)
-  if (licenses.length === 0) {
+  if (!String(expression || '').trim()) {
     problems.push(`${name}@${manifest.version || metadata.version}: license metadata is missing`)
     continue
   }
-  const accepted = licenses.some((license) => allowedLicenses.has(license))
+  const accepted = licenseAllowed(expression, allowedLicenses)
   if (!accepted) {
     problems.push(`${name}@${manifest.version || metadata.version}: license is not allowlisted (${expression})`)
   }

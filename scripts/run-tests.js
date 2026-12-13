@@ -24,14 +24,17 @@ const rawArgs = process.argv.slice(2)
 let testArgs
 let offlineEvalMode
 let offlineEvalOptions
+let shard
 try {
-  const parsed = parseOfflineEvalArgs(rawArgs)
+  shard = parseTestShard(rawArgs)
+  const parsed = parseOfflineEvalArgs(shard ? [] : rawArgs)
   testArgs = parsed.remainingArgs
   offlineEvalMode = assertOfflineEvalInvocation(testArgs, parsed.options)
   offlineEvalOptions = resolveOfflineEvalOptions(parsed.options)
 } catch (error) {
-  if (!(error instanceof OfflineEvalUsageError)) throw error
-  console.error(`[run-tests] ${error.message}`)
+  if (!(error instanceof OfflineEvalUsageError || error instanceof TestSelectorUsageError)) throw error
+  const message = error instanceof TestSelectorUsageError ? `${error.code}: ${error.message}` : error.message
+  console.error(`[run-tests] ${message}`)
   process.exit(error.exitCode)
 }
 
@@ -62,7 +65,11 @@ const selectors = testArgs.filter((arg) => !arg.startsWith('-'))
 const nodeArgs = testArgs.filter((arg) => arg.startsWith('-') && arg !== '--run' && arg !== '--coverage')
 let files
 try {
-  files = validateSelectedTestFiles(selectors.length ? selectors.flatMap(resolveSelector) : allTestFiles())
+  const selected = validateSelectedTestFiles(selectors.length ? selectors.flatMap(resolveSelector) : allTestFiles())
+  files = shard ? selectTestShard(selected, shard) : selected
+  if (shard) {
+    console.log(`[run-tests] CI shard ${shard.index}/${shard.total}: ${files.length} of ${selected.length} test files`)
+  }
 } catch (error) {
   const code = error instanceof TestSelectorUsageError ? error.code : 'TEST_SELECTOR_DISCOVERY_FAILED'
   const message = error instanceof TestSelectorUsageError ? error.message : 'Unable to discover the requested test files'
@@ -140,6 +147,30 @@ const coverageArgs = coverageMode
       '--test-coverage-include=shared/**/*.js',
     ]
   : []
+
+function parseTestShard(args) {
+  const arg = args.find((value) => value === '--ci-shard' || value.startsWith('--ci-shard='))
+  if (!arg) return null
+
+  const match = /^--ci-shard=([1-9]\d*)\/([1-9]\d*)$/u.exec(arg)
+  const index = Number(match?.[1])
+  const total = Number(match?.[2])
+  if (args.length !== 1 || !Number.isSafeInteger(index) || !Number.isSafeInteger(total) || index > total) {
+    throw new TestSelectorUsageError('TEST_SHARD_USAGE',
+      'Use --ci-shard=<index>/<total> alone (1 <= index <= total); do not combine it with selectors, offline eval, coverage or Node options')
+  }
+  return { index, total }
+}
+
+function selectTestShard(files, { index, total }) {
+  if (total > files.length) {
+    throw new TestSelectorUsageError('TEST_SHARD_USAGE', `${total} shards would leave empty lanes for ${files.length} test files`)
+  }
+  // Apply node:test's round-robin to the whole validated selection, not each
+  // batch. Normalize separators so both OSes assign the same files to a lane.
+  return files.map((file) => file.replaceAll('\\', '/')).sort()
+    .filter((_, position) => position % total === index - 1)
+}
 
 function walk(dir) {
   const out = []

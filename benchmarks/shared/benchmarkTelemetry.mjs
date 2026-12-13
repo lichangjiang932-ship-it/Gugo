@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto'
+import { isAbsolute } from 'node:path'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../server/utils/toolSchemaMetadata.js'
+import { isCommandExecutionTool } from '../../server/services/loop/heuristics/htmlArtifactInput.js'
 import { officialEvidenceForInstances } from './officialEvidence.mjs'
+import { extractFileExplorationTelemetry } from './fileExplorationTelemetry.mjs'
+import {
+  FINAL_ANSWER_CLAIM_REJECTED_PHASE,
+  FINAL_ANSWER_EVIDENCE_CONTRADICTION,
+  isFinalAnswerAuditCode,
+} from '../../shared/finalAnswerAuditCodes.js'
 
 export const BENCHMARK_SCHEMA_VERSION = 'gugo.public_benchmark_report.v2'
 
@@ -16,10 +25,13 @@ const SCOPE_DISCLAIMER = Object.freeze({
 })
 
 const TERMINAL_EVENT_RE = /^turn\.(?:completed|failed|cancelled|paused|blocked|interrupted)$/u
+const MAX_EVENT_LINES = 100_000
 
 export function parseJsonlEvents(stdout) {
   const events = []
-  for (const line of String(stdout || '').split(/\r?\n/u).slice(0, 100_000)) {
+  const lines = String(stdout || '').split(/\r?\n/u)
+  if (lines.at(-1) === '') lines.pop() // a trailing record delimiter is not another line
+  for (const line of lines.slice(0, MAX_EVENT_LINES)) {
     if (!line.trim()) continue
     try {
       const parsed = JSON.parse(line)
@@ -28,7 +40,7 @@ export function parseJsonlEvents(stdout) {
       // Non-JSON diagnostic lines stay in captured stdout/stderr.
     }
   }
-  return events
+  return { events, lineLimitReached: lines.length > MAX_EVENT_LINES }
 }
 
 export function findTerminalEvent(events = []) {
@@ -58,21 +70,170 @@ function extractFinalAssistantText(events, terminal) {
   return chunks.join('')
 }
 
+const HEARTBEAT_PHASES = new Set(['waiting_first_token', 'streaming', 'idle', 'tool_arguments'])
+const nonNegativeInt = value => Number.isSafeInteger(value) && value >= 0 ? value : null
+
+function observeHeartbeat(windows, { phase, elapsedMs, idleMs }) {
+  if (!HEARTBEAT_PHASES.has(phase) || nonNegativeInt(elapsedMs) === null) return
+  // A tracked call can reset its heartbeat for a compatibility fallback. A
+  // provider retry can also emit another wire preparation without this reset.
+  if (phase === 'waiting_first_token' && elapsedMs === 0 && idleMs === 0) {
+    windows.push({ lastObservedPhase: phase, lastObservedElapsedMs: 0,
+      maxObservedInitialWaitMs: 0, firstObservedProgressMs: null, maxObservedIdleMs: null })
+    return
+  }
+  const window = windows.at(-1)
+  if (!window || elapsedMs < window.lastObservedElapsedMs) return
+  if (phase === 'waiting_first_token') window.maxObservedInitialWaitMs = elapsedMs
+  if (phase === 'streaming' || phase === 'tool_arguments') window.firstObservedProgressMs ??= elapsedMs
+  if (phase === 'idle' && nonNegativeInt(idleMs) !== null && idleMs <= elapsedMs) {
+    window.maxObservedIdleMs = Math.max(window.maxObservedIdleMs ?? 0, idleMs)
+  }
+  window.lastObservedPhase = phase
+  window.lastObservedElapsedMs = elapsedMs
+}
+
+function physicalPreparationKey({ modelRequestId, physicalAttempt }) {
+  return typeof modelRequestId === 'string' && /^[A-Za-z0-9._:-]{1,200}$/u.test(modelRequestId)
+    && nonNegativeInt(physicalAttempt) > 0 ? `${physicalAttempt}:${modelRequestId}` : null
+}
+
+/**
+ * Project ordered CLI phases only. Durations are Gugo-side observations, not
+ * provider latency or TTFT. Heartbeat windows can include buffered reasoning
+ * and cannot be attributed to individual physical attempts. Nothing from the
+ * wire identity, diagnostics, output text, errors or tool arguments is exported.
+ */
+function extractModelRequestTimings(events) {
+  const rows = []
+  const wireOwners = new Map()
+  let active = null
+  for (const event of events) {
+    if (active?.turnId && event?.turnId && active.turnId !== event.turnId) continue
+    if (event?.type === 'turn.started' || event?.type === 'turn.attempt' || TERMINAL_EVENT_RE.test(event?.type || '')) {
+      active = null
+      continue
+    }
+    if (event?.type !== 'model.phase') continue
+    const payload = event.payload || {}
+    const { phase, iteration } = payload
+    if (phase === 'started') {
+      active = null
+      if (nonNegativeInt(iteration) === null) continue
+      const row = { requestOrdinal: rows.length + 1, iteration, outcome: 'unobserved', phaseDurationMs: null,
+        wirePreparationsObserved: 0, heartbeatWindows: [] }
+      rows.push(row)
+      active = { row, turnId: event.turnId, startAt: nonNegativeInt(event.createdAt) }
+      continue
+    }
+    if (!active || active.row.iteration !== iteration) continue
+    const { row, startAt } = active
+    if (phase === 'wire_prepared') {
+      const key = physicalPreparationKey(payload)
+      if (key && !wireOwners.has(key)) {
+        wireOwners.set(key, row.requestOrdinal)
+        row.wirePreparationsObserved += 1
+      }
+    } else if (phase === 'completed' || phase === 'failed') {
+      const key = physicalPreparationKey(payload)
+      const observedOwner = key ? wireOwners.get(key) : undefined
+      if ((observedOwner !== undefined && observedOwner !== row.requestOrdinal)
+        || (key && row.wirePreparationsObserved > 0 && observedOwner === undefined)) continue
+      const endAt = nonNegativeInt(event.createdAt)
+      row.outcome = phase
+      if (startAt !== null && endAt !== null && endAt >= startAt) row.phaseDurationMs = endAt - startAt
+      active = null
+    } else observeHeartbeat(row.heartbeatWindows, payload)
+  }
+  return rows
+}
+
+function completedToolFailed(payload) {
+  return Boolean(payload?.error || payload?.failure) || payload?.ok === false || payload?.result?.ok === false
+}
+
+const absoluteEvidencePath = value => typeof value === 'string' && !value.includes('\0') && isAbsolute(value)
+
+function isFileMutationReceipt({ type, payload } = {}) {
+  const result = payload?.result
+  const name = payload?.name
+  if (type !== 'tool.completed' || completedToolFailed(payload)
+    || result?.ok !== true || result.executed === false || result.changed === false || result.dryRun || result.dry_run) return false
+  if (isCommandExecutionTool(name)) {
+    return Array.isArray(result.verifiedOutputs) && result.verifiedOutputs.some(output => output?.type === 'file'
+      && (output.contentChanged === true || output.status === 'created') && absoluteEvidencePath(output.absolutePath))
+  }
+  if (!BUILTIN_FILE_EDIT_TOOL_NAMES.includes(name)) return false
+  // Unified patches include deletions in the touched paths, so only the
+  // executor's surviving writes can contribute to this timing signal.
+  const unified = name === 'apply_patch' || (name === 'patch_file' && (
+    Array.isArray(result.writtenAbsolutePaths) || Boolean(typeof payload.args?.patch === 'string' && payload.args.patch.trim())
+  ))
+  if (!unified && (typeof result.sha256 !== 'string' || !/^[a-f0-9]{64}$/iu.test(result.sha256))) return false
+  const paths = unified ? result.writtenAbsolutePaths : result.changedAbsolutePaths
+  return Array.isArray(paths) && paths.some(absoluteEvidencePath)
+}
+
+/** Receipt timing is not test evidence and never changes the turn outcome. */
+function extractFileMutationTiming(events, started, terminal) {
+  const baseTime = nonNegativeInt(started?.createdAt)
+  const turnId = started?.turnId
+  if (baseTime === null || typeof turnId !== 'string' || !turnId) return null
+  let first = null, last = null, modelStartsAfterLastReceipt = 0
+  const seen = new Set()
+  let receiptsObserved = 0
+  let inTurn = false
+  for (const event of events) {
+    if (event === started) inTurn = true
+    if (!inTurn || event?.turnId !== turnId) continue
+    if (event === terminal) break
+    if (event.type === 'model.phase' && event.payload?.phase === 'started' && last !== null) modelStartsAfterLastReceipt += 1
+    if (!isFileMutationReceipt(event)) continue
+    const observed = nonNegativeInt(event.createdAt)
+    const sequence = nonNegativeInt(event.sequence)
+    if (observed === null || observed < (last ?? baseTime) || (sequence !== null && seen.has(sequence))) continue
+    if (sequence !== null) seen.add(sequence)
+    receiptsObserved += 1
+    first ??= observed
+    last = observed
+    modelStartsAfterLastReceipt = 0
+  }
+  const end = terminal?.turnId === turnId ? nonNegativeInt(terminal.createdAt) : null
+  return { receiptsObserved, firstReceiptSinceTurnStartMs: first === null ? null : first - baseTime,
+    lastReceiptSinceTurnStartMs: last === null ? null : last - baseTime, modelStartsAfterLastReceipt,
+    terminalAfterLastReceiptMs: last !== null && end !== null && end >= last ? end - last : null }
+}
+
+function extractFinalAnswerAuditCodes(events, terminal, stdoutTruncated) {
+  const terminalCode = terminal?.payload?.error?.code ?? terminal?.payload?.code
+  if (stdoutTruncated || terminal?.type !== 'turn.failed' || !terminal.turnId
+    || terminalCode !== FINAL_ANSWER_EVIDENCE_CONTRADICTION) return null
+  const codes = new Set()
+  for (let index = events.lastIndexOf(terminal) - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event?.turnId !== terminal.turnId) continue
+    if (event.type === 'turn.started' || event.type === 'turn.attempt' || TERMINAL_EVENT_RE.test(event.type || '')
+      || (event.type === 'model.phase' && event.payload?.phase === 'started')) break
+    if (event.type === 'model.phase' && event.payload?.phase === FINAL_ANSWER_CLAIM_REJECTED_PHASE
+      && isFinalAnswerAuditCode(event.payload.error)) codes.add(event.payload.error)
+  }
+  return codes.size ? [...codes].sort() : null
+}
+
 export function extractGugoTurnTelemetry(events = [], {
   durationMs = 0,
   exitCode = null,
   timedOut = false,
+  stdoutTruncated = false,
   terminal = null,
   verifierPassed = null,
 } = {}) {
   const list = Array.isArray(events) ? events : []
-  const resolvedTerminal = terminal || findTerminalEvent(list)
-  const started = list.find((event) => event?.type === 'turn.started')?.payload || {}
+  const resolvedTerminal = stdoutTruncated ? null : terminal || findTerminalEvent(list)
+  const startEvent = list.find((event) => event?.type === 'turn.started')
+  const started = startEvent?.payload || {}
   const toolCalls = list.filter((event) => event?.type === 'tool.call')
-  const toolCompleted = list.filter((event) => event?.type === 'tool.completed')
-  const toolFailures = toolCompleted.filter((event) => (
-    event?.payload?.ok === false || Boolean(event?.payload?.failure)
-  )).length
+  const toolFailures = list.filter((event) => event?.type === 'tool.completed' && completedToolFailed(event.payload)).length
   const wireEvents = list.filter((event) => (
     event?.type === 'model.phase' && event?.payload?.phase === 'wire_prepared'
   ))
@@ -114,6 +275,12 @@ export function extractGugoTurnTelemetry(events = [], {
     modelRequests: list.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'completed').length,
     modelFailures: list.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'failed').length,
     modelFailovers: list.filter((event) => event?.type === 'model.failover').length,
+    modelRequestTimings: extractModelRequestTimings(list),
+    finalAnswerAuditCodes: extractFinalAnswerAuditCodes(list, resolvedTerminal, stdoutTruncated),
+    fileMutationTiming: extractFileMutationTiming(list, startEvent, resolvedTerminal),
+    fileExploration: extractFileExplorationTelemetry(list, startEvent, {
+      isFileMutationReceipt, isTerminalEvent: event => TERMINAL_EVENT_RE.test(event.type || ''), stdoutTruncated,
+    }),
     toolCalls: toolCalls.length,
     toolFailures,
     toolNames,

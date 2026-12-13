@@ -515,12 +515,23 @@ export function parseArgs(argv) {
   return parsed
 }
 
+export function releaseChanges(changelog, version) {
+  const sections = new Map()
+  for (const section of changelog.split(/^##[ \t]+/gmu).slice(1)) {
+    const heading = /^\[([^\]]+)\][^\n]*\n/u.exec(section)
+    if (heading) sections.set(heading[1], section.slice(heading[0].length).trim())
+  }
+  const changes = sections.get(version) || sections.get('Unreleased')
+  if (!changes) throw new Error(`CHANGELOG.md has no release notes for ${version}`)
+  return changes
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
   const policy = readReleasePolicy()
   if (args.tag !== `v${policy.version}`) throw new Error('Publication tag does not match the declared release policy')
   const changelog = await fs.readFile(new URL('../../CHANGELOG.md', import.meta.url), 'utf8')
-  const changes = changelog.match(/^## \[Unreleased\]\r?\n([\s\S]*?)(?=^## \[|$(?![\s\S]))/m)?.[1]?.trim() || ''
+  const changes = releaseChanges(changelog, policy.version)
   const releaseNotes = `${releasePolicyNotes(policy)}\n\n${changes}\n\nBuild commit: ${args.commit}`
   const result = await publishGitHubRelease({
     ...args,

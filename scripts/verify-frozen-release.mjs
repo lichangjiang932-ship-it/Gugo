@@ -277,25 +277,41 @@ export function verifyReceiptDirectory(dirPath, {
   return validateVerificationReceipt(receipt, manifest, { nowMs, maxAgeDays, liveScope })
 }
 
-export function findLatestV2ReceiptDirs(root = process.cwd()) {
+export function inspectEvidenceInventory(root = process.cwd()) {
   const base = path.join(root, 'docs', 'review-evidence')
-  if (!fs.existsSync(base)) return []
-  const matches = []
+  const v2Receipts = []
+  const legacyV1Receipts = []
+  const unreceiptedLegacyDirs = []
+  if (!fs.existsSync(base)) {
+    return { v2Receipts, legacyV1Receipts, unreceiptedLegacyDirs }
+  }
   for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const dir = path.join(base, entry.name)
     const file = path.join(dir, 'verification.json')
-    if (!fs.existsSync(file)) continue
+    if (!fs.existsSync(file)) {
+      unreceiptedLegacyDirs.push({ dir, name: entry.name })
+      continue
+    }
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
       if (parsed?.schemaVersion === RECEIPT_SCHEMA_VERSION) {
-        matches.push({ dir, name: entry.name, generatedAt: String(parsed.generatedAt || '') })
+        v2Receipts.push({ dir, name: entry.name, generatedAt: String(parsed.generatedAt || '') })
+      } else {
+        legacyV1Receipts.push({ dir, name: entry.name, schemaVersion: parsed?.schemaVersion ?? 1 })
       }
     } catch {
-      matches.push({ dir, name: entry.name, generatedAt: '' })
+      v2Receipts.push({ dir, name: entry.name, generatedAt: '' })
     }
   }
-  return matches.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))
+  v2Receipts.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))
+  legacyV1Receipts.sort((a, b) => a.name.localeCompare(b.name))
+  unreceiptedLegacyDirs.sort((a, b) => a.name.localeCompare(b.name))
+  return { v2Receipts, legacyV1Receipts, unreceiptedLegacyDirs }
+}
+
+export function findLatestV2ReceiptDirs(root = process.cwd()) {
+  return inspectEvidenceInventory(root).v2Receipts
 }
 
 function writeReceiptBundle({ outDir, verification, manifest }) {
@@ -496,7 +512,8 @@ function main(argv) {
     return 0
   }
   if (argv.includes('--check-latest')) {
-    const found = findLatestV2ReceiptDirs(root)
+    const inventory = inspectEvidenceInventory(root)
+    const found = inventory.v2Receipts
     if (found.length === 0) {
       console.error('[verify-receipt] FAIL: no schemaVersion=2 verification.json found under docs/review-evidence/')
       return 1
@@ -507,7 +524,10 @@ function main(argv) {
       console.error(`[verify-receipt] FAIL ${latest.name}:\n- ${res.errors.join('\n- ')}`)
       return 1
     }
-    console.log(`[verify-receipt] PASS ${latest.name} (generatedAt=${latest.generatedAt}, strictHead=${strictHead})`)
+    console.log(
+      `[verify-receipt] PASS ${latest.name} (generatedAt=${latest.generatedAt}, strictHead=${strictHead}, `
+      + `inventory: v2=${inventory.v2Receipts.length}, legacyV1=${inventory.legacyV1Receipts.length}, unreceiptedLegacy=${inventory.unreceiptedLegacyDirs.length})`,
+    )
     return 0
   }
   console.error('Usage: node scripts/verify-frozen-release.mjs [--run [--repeat] [--out-dir DIR] | --verify DIR | --check-latest [--strict-head]]')

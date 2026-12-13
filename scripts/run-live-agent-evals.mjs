@@ -5,14 +5,21 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { normalizeOptionalUsageNumber } from '../shared/modelUsage.js'
 import { aggregateLiveEval, liveEvalComparison, renderComparisonTable } from './liveEvalMetrics.mjs'
+import {
+  compareWithBaseline, isLiveEvalRepeat, isSha256, LIVE_EVAL_MAX_REPEAT as MAX_REPEAT,
+  LIVE_EVAL_MAX_TASKS as MAX_TASKS, LIVE_EVAL_MODES as MODES, LIVE_EVAL_REPORT_VERSION,
+  LIVE_EVAL_TASK_ID, summarizeLiveEvalCounts,
+} from './liveEvalEvidence.mjs'
 
-const MAX_TASKS = 100
+export { compareWithBaseline } from './liveEvalEvidence.mjs'
+
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024
+const MAX_EVENT_LINES = 100_000
 const MAX_WORKSPACE_ENTRIES = 100_000
-const MODES = new Set(['normal', 'acceptEdits', 'plan', 'bypass'])
 const VERIFIER_CATEGORIES = new Set(['behavior', 'doc_wording'])
-const MAX_REPEAT = 5
+const WATCHDOG_GRACE_MS = 10_000
 
 function inputError(message) {
   return Object.assign(new Error(message), { code: 'LIVE_EVAL_INPUT_INVALID' })
@@ -30,6 +37,7 @@ const TERMINAL_TYPES = new Set([
 function parseArgs(argv) {
   const result = {
     dataset: '',
+    'current-report': '',
     output: '',
     baseline: '',
     provider: '',
@@ -42,14 +50,14 @@ function parseArgs(argv) {
     const value = String(argv[index])
     if (value === '--keep') { result.keep = true; continue }
     if (value === '--allow-fingerprint-change') { result.allowFingerprintChange = true; continue }
-    if (!['--dataset', '--output', '--baseline', '--repeat', '--provider', '--model'].includes(value)) {
+    if (!['--dataset', '--output', '--baseline', '--current-report', '--repeat', '--provider', '--model'].includes(value)) {
       throw inputError(`Unknown option: ${value}`)
     }
     const next = String(argv[++index] || '').trim()
-    if (!next) throw inputError(`${value} requires a value`)
+    if (!next || next.startsWith('--')) throw inputError(`${value} requires a value`)
     if (value === '--repeat') {
       const parsed = Number(next)
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_REPEAT) {
+      if (!isLiveEvalRepeat(parsed)) {
         throw inputError(`--repeat must be an integer between 1 and ${MAX_REPEAT}`)
       }
       result.repeat = parsed
@@ -57,7 +65,13 @@ function parseArgs(argv) {
     }
     result[value.slice(2)] = next
   }
-  if (!result.dataset) throw inputError('--dataset is required')
+  if (result['current-report']) {
+    if (!result.baseline || ['--dataset', '--provider', '--model', '--repeat', '--keep'].some((arg) => argv.includes(arg))) {
+      throw inputError('--current-report requires --baseline and cannot be used with live run options')
+    }
+  } else if (!result.dataset) {
+    throw inputError('--dataset is required for a live run; use --current-report with --baseline for an offline comparison')
+  }
   return result
 }
 
@@ -96,7 +110,7 @@ function normalizeTask(value, datasetDirectory) {
   const source = path.resolve(datasetDirectory, String(value.workspace || '').trim())
   const mode = String(value.mode || 'bypass').trim()
   const timeoutMs = Number(value.timeoutMs || 20 * 60 * 1000)
-  if (!/^[A-Za-z0-9._-]{1,100}$/u.test(id)) throw inputError(`Invalid task id: ${id || '<empty>'}`)
+  if (!LIVE_EVAL_TASK_ID.test(id)) throw inputError(`Invalid task id: ${id || '<empty>'}`)
   if (!prompt || prompt.length > 200_000) throw inputError(`${id}: prompt is missing or too large`)
   if (!String(value.workspace || '').trim()) throw inputError(`${id}: workspace is required`)
   if (!MODES.has(mode)) throw inputError(`${id}: unsupported mode ${mode}`)
@@ -204,14 +218,16 @@ function runProcess(command, args, { cwd, env, timeoutMs }) {
 
 function jsonlEvents(stdout) {
   const events = []
-  for (const line of String(stdout || '').split(/\r?\n/u).slice(0, 100_000)) {
+  const lines = String(stdout || '').trimEnd().split(/\r?\n/u)
+  const captureComplete = lines.length <= MAX_EVENT_LINES && lines.at(-1) !== '[output truncated]'
+  for (const line of lines.slice(0, MAX_EVENT_LINES)) {
     if (!line.trim()) continue
     try {
       const event = JSON.parse(line)
       if (event && typeof event === 'object' && !Array.isArray(event)) events.push(event)
     } catch { /* diagnostics stay in the captured output */ }
   }
-  return events
+  return { events, captureComplete }
 }
 
 function terminalEvent(events) {
@@ -222,46 +238,60 @@ function terminalEvent(events) {
   return terminal
 }
 
-function evaluationMetrics(events, terminal, verifications) {
+const MEASURED_USAGE_KEYS = ['promptTokens', 'completionTokens', 'cacheHitTokens', 'cacheCreationTokens']
+
+function measuredModelUsage(completed, fullyObserved) {
+  if (!fullyObserved || !completed.length) return null
+  const usage = {}
+  for (const key of MEASURED_USAGE_KEYS) {
+    const samples = completed.map(({ payload }) => normalizeOptionalUsageNumber(payload?.usage?.[key]))
+    if (samples.every((sample) => sample !== null)) usage[key] = samples.reduce((sum, sample) => sum + sample, 0)
+  }
+  return Object.keys(usage).length ? usage : null
+}
+
+function measuredWireChanges(wireEvents, key, fullyObserved) {
+  if (!fullyObserved || !wireEvents.length) return {}
+  // The first request has no preceding request in this attempt to compare.
+  const observed = wireEvents.slice(1).map(({ payload }) => payload?.wireDiagnostics?.[key])
+  if (!observed.every((value) => typeof value === 'boolean')) return {}
+  return { [key === 'prefixChanged' ? 'wirePrefixChanges' : 'wireToolSchemaChanges']: observed.filter(Boolean).length }
+}
+
+function evaluationMetrics(events, terminal, verifications, observedModelRoute) {
   const started = events.find((event) => event?.type === 'turn.started')?.payload || {}
   const toolEvents = events.filter((event) => event?.type === 'tool.call')
   const toolCompletedEvents = events.filter((event) => event?.type === 'tool.completed')
-  const toolFailures = toolCompletedEvents.filter((event) => event?.payload?.ok === false || Boolean(event?.payload?.failure)).length
+  const toolFailures = toolCompletedEvents.filter(({ payload }) => (
+    Boolean(payload?.error || payload?.failure) || payload?.ok === false || payload?.result?.ok === false
+  )).length
   const wireEvents = events.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'wire_prepared')
-  const wirePrefixChanges = wireEvents.filter((event) => event?.payload?.wireDiagnostics?.prefixChanged === true).length
-  const wireToolSchemaChanges = wireEvents.filter((event) => event?.payload?.wireDiagnostics?.toolsChanged === true).length
+  const completedRequests = events.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'completed')
+  const modelFailures = events.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'failed').length
+  const modelFailovers = events.filter((event) => event?.type === 'model.failover').length
+  const fullyObserved = Boolean(observedModelRoute) && modelFailures === 0 && modelFailovers === 0
   const toolNames = [...new Set(toolEvents.map((event) => String(event?.payload?.name || '').trim()).filter(Boolean))].sort()
   const verifierFailed = verifications.some((verification) => verification.passed !== true)
-  const usage = terminal?.payload?.turnModelUsage || terminal?.payload?.usage || null
-  const promptTokens = Number.isFinite(Number(usage?.promptTokens)) ? Number(usage.promptTokens) : null
-  const completionTokens = Number.isFinite(Number(usage?.completionTokens)) ? Number(usage.completionTokens) : null
-  const cacheHitTokens = Number.isFinite(Number(usage?.cacheHitTokens)) ? Number(usage.cacheHitTokens) : null
-  const cacheCreationTokens = Number.isFinite(Number(usage?.cacheCreationTokens)) ? Number(usage.cacheCreationTokens) : null
+  const usage = measuredModelUsage(completedRequests, fullyObserved)
   const firstModelStart = events.find((event) => event?.type === 'model.phase' && event?.payload?.phase === 'started')
-  const firstSignal = events.find((event) => (
-    event?.type === 'assistant.delta'
-    || event?.type === 'reasoning.delta'
-    || event?.type === 'tool.call'
-  ))
-  const firstTokenMs = Number.isFinite(Number(firstModelStart?.createdAt)) && Number.isFinite(Number(firstSignal?.createdAt))
-    ? Math.max(0, Number(firstSignal.createdAt) - Number(firstModelStart.createdAt))
-    : null
+  const firstSignal = events.find((event) => event?.type === 'assistant.delta'
+    || event?.type === 'reasoning.delta' || event?.type === 'tool.call')
+  const startMs = normalizeOptionalUsageNumber(firstModelStart?.createdAt)
+  const signalMs = normalizeOptionalUsageNumber(firstSignal?.createdAt)
+  const firstTokenMs = startMs !== null && signalMs !== null && signalMs >= startMs ? signalMs - startMs : null
   return {
     modelName: started.modelName || started.model || null,
     modelProviderId: started.modelProviderId || null,
     approvalMode: started.approvalMode || null,
-    modelRequests: events.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'completed').length,
-    modelFailures: events.filter((event) => event?.type === 'model.phase' && event?.payload?.phase === 'failed').length,
-    modelFailovers: events.filter((event) => event?.type === 'model.failover').length,
+    modelRequests: completedRequests.length,
+    modelFailures,
+    modelFailovers,
     toolCalls: toolEvents.length,
     toolFailures,
     toolNames,
-    wirePrefixChanges,
-    wireToolSchemaChanges,
-    ...(promptTokens !== null ? { promptTokens } : {}),
-    ...(completionTokens !== null ? { completionTokens } : {}),
-    ...(cacheHitTokens !== null ? { cacheHitTokens } : {}),
-    ...(cacheCreationTokens !== null ? { cacheCreationTokens } : {}),
+    ...measuredWireChanges(wireEvents, 'prefixChanged', fullyObserved),
+    ...measuredWireChanges(wireEvents, 'toolsChanged', fullyObserved),
+    ...usage,
     ...(firstTokenMs !== null ? { firstTokenMs } : {}),
     approvalRequests: events.filter((event) => event?.type === 'approval.required').length,
     turnAttempts: events.filter((event) => event?.type === 'turn.attempt').length,
@@ -270,46 +300,26 @@ function evaluationMetrics(events, terminal, verifications) {
   }
 }
 
-/**
- * Fingerprint the dataset, every verifier and every fixture tree.
- *
- * A pass only means something if it was measured against the same task text,
- * the same verifier and the same starting workspace. Without this, an edited
- * verifier turns a regression into a green run.
- */
+function hashInputRecord(hash, kind, name, bytes = null) {
+  // Length-frame arbitrary file bytes so they cannot masquerade as the next record.
+  hash.update(`${JSON.stringify([kind, name, bytes?.length ?? 0])}\n`)
+  if (bytes) hash.update(bytes)
+}
+
+/** Pin declared dataset bytes, in-dataset script entrypoints and fixture trees. */
 export async function datasetFingerprint(dataset) {
   const hash = createHash('sha256')
   const datasetDirectory = path.dirname(dataset.path)
-  const scriptFiles = []
-  hash.update(await fs.readFile(dataset.path))
-  for (const task of dataset.tasks) {
-    hash.update(`task:${task.id}:${task.mode}:${task.timeoutMs}\0`)
-    if (task.setupScript) scriptFiles.push(task.setupScript)
-    for (const verifier of task.verifiers) {
-      if (verifier.category && verifier.category !== 'behavior') {
-        hash.update(`category:${task.id}:${verifier.category}\0`)
-      }
-      if (verifier.script) {
-        scriptFiles.push(verifier.script)
-        continue
-      }
-      hash.update(`command:${task.id}:${verifier.command}:${verifier.args.join(' ')}\0`)
-      // Verifiers are often declared as `node /path/to/verify.mjs`: hash the
-      // referenced file too, or editing it would not change the fingerprint.
-      for (const arg of verifier.args) {
-        const candidate = path.resolve(arg)
-        if (!isInside(datasetDirectory, candidate)) continue
-        const stat = await fs.lstat(candidate).catch(() => null)
-        if (stat?.isFile() && !stat.isSymbolicLink()) scriptFiles.push(candidate)
-      }
-    }
+  hashInputRecord(hash, 'gugo-live-eval-inputs-v3', '', await fs.readFile(dataset.path))
+  const scripts = new Set(dataset.tasks.flatMap((task) => [task.setupScript, ...task.verifiers.map((item) => item.script)]).filter(Boolean))
+  const realDirectory = await fs.realpath(datasetDirectory)
+  for (const file of [...scripts].sort()) {
+    const realFile = await fs.realpath(file)
+    if (!isInside(realDirectory, realFile)) throw inputError('A declared script resolves outside its dataset directory')
+    hashInputRecord(hash, 'script', path.relative(datasetDirectory, file).split(path.sep).join('/'), await fs.readFile(realFile))
   }
-  for (const file of [...new Set(scriptFiles)].sort()) {
-    hash.update(`script:${file}\0`)
-    hash.update(await fs.readFile(file))
-  }
-  const workspaceRoots = [...new Set(dataset.tasks.map((task) => task.source))].sort()
-  for (const root of workspaceRoots) {
+  for (const root of [...new Set(dataset.tasks.map((task) => task.source))].sort()) {
+    hashInputRecord(hash, 'workspace', path.relative(datasetDirectory, root).split(path.sep).join('/'))
     await hashWorkspaceTree(root, hash)
   }
   return hash.digest('hex')
@@ -327,65 +337,56 @@ async function hashWorkspaceTree(root, hash) {
       if (visited > MAX_WORKSPACE_ENTRIES) throw inputError('Workspace fixture is too large to fingerprint')
       const target = path.join(current, entry.name)
       const relative = path.relative(root, target).split(path.sep).join('/')
-      hash.update(`${relative}:${entry.isDirectory() ? 'd' : 'f'}\0`)
-      if (entry.isDirectory()) pending.push(target)
-      else if (entry.isFile()) hash.update(await fs.readFile(target))
+      if (entry.isDirectory()) {
+        hashInputRecord(hash, 'directory', relative)
+        pending.push(target)
+      } else if (entry.isFile()) {
+        hashInputRecord(hash, 'file', relative, await fs.readFile(target))
+      } else {
+        throw inputError(`Workspace fixture contains a non-file entry: ${target}`)
+      }
     }
   }
 }
 
-/**
- * Compare a run against a previously recorded report.
- *
- * Fingerprint drift makes the comparison meaningless, so it is surfaced as
- * `not_comparable` unless the caller explicitly accepts the change. Regressions
- * and fixes are still listed for information, but the status is what gates the
- * verdict: a stale baseline cannot silently certify a regression as a pass.
- */
-export function compareWithBaseline(current, baseline, { allowFingerprintChange = false } = {}) {
-  const baselineFingerprint = String(baseline?.fingerprint || '')
-  const fingerprintChanged = String(current?.fingerprint || '') !== baselineFingerprint
-  const comparable = !fingerprintChanged || allowFingerprintChange === true
-  const baselineById = new Map(
-    (Array.isArray(baseline?.results) ? baseline.results : []).map((item) => [String(item?.id), item]),
-  )
-  const regressions = []
-  const fixes = []
-  for (const result of Array.isArray(current?.results) ? current.results : []) {
-    const before = baselineById.get(String(result?.id))
-    if (!before) continue
-    if (before.passed === true && result.passed !== true) {
-      regressions.push({ id: result.id, from: 'passed', to: 'failed', terminalType: result.terminalType || null })
-    } else if (before.passed !== true && result.passed === true) {
-      fixes.push({ id: result.id, from: 'failed', to: 'passed' })
-    }
-  }
-  const metricDeltas = {}
-  for (const key of Object.keys(current?.metrics || {})) {
-    const before = Number(baseline?.metrics?.[key] ?? 0)
-    const after = Number(current.metrics[key] ?? 0)
-    if (before !== after) metricDeltas[key] = { before, after, delta: after - before }
-  }
-  const status = !comparable ? 'not_comparable' : regressions.length > 0 ? 'regressed' : 'ok'
-  return {
-    status,
-    comparable,
-    fingerprintChanged,
-    baselineGeneratedAt: baseline?.generatedAt || null,
-    baselinePassed: Number(baseline?.passed ?? 0),
-    regressions,
-    fixes,
-    metricDeltas,
-  }
+const modelAttemptKey = (payload) => typeof payload?.modelRequestId === 'string'
+  && Number.isSafeInteger(payload.physicalAttempt) && payload.physicalAttempt > 0
+  ? `${payload.modelRequestId}:${payload.physicalAttempt}` : null
+
+function observedWireRoute(payload, prepared) {
+  const wire = prepared.get(modelAttemptKey(payload))
+  const providerId = payload.modelSource?.providerId
+  if (typeof providerId !== 'string' || payload.modelSource.version !== 1 || wire?.identityComparable !== true
+    || wire.available !== true || ![wire.endpointFingerprint, wire.modelFingerprint, wire.configFingerprint].every(isSha256)) return null
+  return { providerId, endpointFingerprint: wire.endpointFingerprint, modelFingerprint: wire.modelFingerprint,
+    configFingerprint: wire.configFingerprint }
 }
 
-function runMetrics(runs = []) {
-  return {
-    modelRequests: runs.reduce((sum, run) => sum + Number(run?.metrics?.modelRequests || 0), 0),
-    toolCalls: runs.reduce((sum, run) => sum + Number(run?.metrics?.toolCalls || 0), 0),
-    approvalRequests: runs.reduce((sum, run) => sum + Number(run?.metrics?.approvalRequests || 0), 0),
-    falseCompletions: runs.filter((run) => run?.metrics?.falseCompletion === true).length,
+function inspectObservedRoute(events, terminal, captureComplete) {
+  // Bind completed requests to the sanitized wire identity. The physical-attempt
+  // config hash includes auth material for private recovery and is not copied here.
+  if (!terminal || !captureComplete) return null
+  const prepared = new Map()
+  let observed = null
+  for (const { type, payload } of events) {
+    if (type !== 'model.phase') continue
+    if (payload?.phase === 'wire_prepared') {
+      const key = modelAttemptKey(payload)
+      if (key !== null) prepared.set(key, prepared.has(key) ? null : payload.wireDiagnostics)
+    } else if (payload?.phase === 'completed') {
+      const route = observedWireRoute(payload, prepared)
+      if (!route || (observed && JSON.stringify(route) !== JSON.stringify(observed))) return null
+      prepared.delete(modelAttemptKey(payload))
+      observed = route
+    }
   }
+  return prepared.size === 0 ? observed : null
+}
+
+async function readReport(file) {
+  const report = JSON.parse(await fs.readFile(path.resolve(file), 'utf8'))
+  if (!report || typeof report !== 'object' || Array.isArray(report)) throw inputError('Expected a live eval report object')
+  return report
 }
 
 async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, keep, provider = '', model = '' }) {
@@ -414,10 +415,10 @@ async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, k
   ]
   const execution = await runProcess(processCommand, cliArgs, {
     cwd: workspace,
-    timeoutMs: task.timeoutMs + 10_000,
+    timeoutMs: task.timeoutMs + WATCHDOG_GRACE_MS,
     env: { ...env, APP_DATA_DIR: dataRoot, GUGO_HOME: env.GUGO_HOME || dataRoot, GUGO_LOAD_DOTENV: '0' },
   })
-  const events = jsonlEvents(execution.stdout)
+  const { events, captureComplete } = jsonlEvents(execution.stdout)
   const terminal = terminalEvent(events)
   const verifications = []
   const allowedTerminals = Array.isArray(task.expectedTerminals) && task.expectedTerminals.length > 0
@@ -446,12 +447,14 @@ async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, k
   const docWordingPassed = expectedDocCount > 0
     ? (completedCleanly && docVerifications.length === expectedDocCount && docVerifications.every((item) => item.passed))
     : null
+  const observedModelRoute = inspectObservedRoute(events, terminal, captureComplete)
   return {
-    id: task.id, passed, behaviorPassed, docWordingPassed, durationMs: Date.now() - startedAt,
+    id: task.id, attempt, passed, behaviorPassed, docWordingPassed, durationMs: Date.now() - startedAt,
     terminalType: terminal?.type || null,
+    observedModelRoute,
     execution: { code: execution.code, signal: execution.signal, timedOut: execution.timedOut,
       stdout: execution.stdout, stderr: execution.stderr, error: execution.error },
-    metrics: evaluationMetrics(events, terminal, verifications),
+    metrics: evaluationMetrics(events, terminal, verifications, observedModelRoute),
     verifications,
     ...(keep ? { workspace } : {}),
   }
@@ -489,7 +492,6 @@ export async function runLiveEvaluation({
   provider = '',
   model = '',
   repeat = 1,
-  allowFingerprintChange = false,
   keep = false,
   env = process.env,
   cliPath = fileURLToPath(new URL('../bin/yma-cli.js', import.meta.url)),
@@ -498,7 +500,8 @@ export async function runLiveEvaluation({
   if (String(env.GUGO_LIVE_EVAL || '') !== '1') {
     throw Object.assign(new Error('Set GUGO_LIVE_EVAL=1 to authorize real model evaluation.'), { code: 'LIVE_EVAL_NOT_AUTHORIZED' })
   }
-  const boundedRepeat = Math.min(Math.max(1, Number(repeat) || 1), MAX_REPEAT)
+  if (!isLiveEvalRepeat(repeat)) throw inputError(`repeat must be an integer between 1 and ${MAX_REPEAT}`)
+  const baseline = baselinePath ? await readReport(baselinePath) : null
   const dataset = await loadLiveEvalDataset(datasetPath)
   const fingerprint = await datasetFingerprint(dataset)
   const runRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-live-eval-'))
@@ -507,30 +510,37 @@ export async function runLiveEvaluation({
   try {
     for (const task of dataset.tasks) {
       results.push(await runTaskRepeated(task, {
-        runRoot, repeat: boundedRepeat, cli, processCommand, env, keep, provider, model,
+        runRoot, repeat, cli, processCommand, env, keep, provider, model,
       }))
     }
+    const endFingerprint = await datasetFingerprint(dataset).catch(() => null)
     const report = {
-      version: 2,
+      version: LIVE_EVAL_REPORT_VERSION,
       dataset: dataset.path,
       fingerprint,
-      repeat: boundedRepeat,
+      repeat,
+      protocol: {
+        platform: process.platform, arch: process.arch, nodeVersion: process.version,
+        watchdogGraceMs: WATCHDOG_GRACE_MS,
+        inputsStable: endFingerprint === fingerprint,
+        // Arbitrary argv or an alternate interpreter can consume files the dataset never declared.
+        declaredInputsPinned: processCommand === process.execPath && dataset.tasks.every((task) => task.verifiers.every(
+          (verifier) => verifier.script && verifier.args.slice(1).every((arg) => LIVE_EVAL_TASK_ID.test(arg) && arg !== '.' && arg !== '..'),
+        )),
+        tasks: dataset.tasks.map(({ id, mode, timeoutMs }) => ({ id, mode, timeoutMs })),
+      },
       generatedAt: new Date().toISOString(),
       total: results.length,
       passed: results.filter((item) => item.passed).length,
       failed: results.filter((item) => !item.passed).length,
       // Aggregate over every repetition so a repeated run reports its real cost.
-      metrics: runMetrics(results.flatMap((item) => item.runs)),
+      metrics: summarizeLiveEvalCounts(results.flatMap((item) => item.runs)),
       results,
     }
     // Suite-level rates (success, pass@1, pass@k, false-completion) so a change
     // can be judged by one number instead of inferred from raw counts.
     report.summary = aggregateLiveEval(report)
-    if (baselinePath) {
-      const baseline = JSON.parse(await fs.readFile(path.resolve(baselinePath), 'utf8'))
-      report.baseline = compareWithBaseline(report, baseline, { allowFingerprintChange })
-      report.comparison = liveEvalComparison(report, baseline, report.baseline)
-    }
+    if (baseline) Object.assign(report, compareReports(report, baseline))
     if (outputPath) await fs.writeFile(path.resolve(outputPath), `${JSON.stringify(report, null, 2)}\n`)
     return report
   } finally {
@@ -538,18 +548,27 @@ export async function runLiveEvaluation({
   }
 }
 
+function compareReports(current, baseline) {
+  return { baseline: compareWithBaseline(current, baseline), comparison: liveEvalComparison(current, baseline) }
+}
+
+async function runFromArgs(args) {
+  if (args['current-report']) {
+    const [current, baseline] = await Promise.all([readReport(args['current-report']), readReport(args.baseline)])
+    const report = compareReports(current, baseline)
+    if (args.output) await fs.writeFile(path.resolve(args.output), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' })
+    return report
+  }
+  return runLiveEvaluation({
+    datasetPath: args.dataset, outputPath: args.output, baselinePath: args.baseline,
+    provider: args.provider, model: args.model, repeat: args.repeat, keep: args.keep,
+  })
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  const report = await runLiveEvaluation({
-    datasetPath: args.dataset,
-    outputPath: args.output,
-    baselinePath: args.baseline,
-    provider: args.provider,
-    model: args.model,
-    repeat: args.repeat,
-    allowFingerprintChange: args.allowFingerprintChange,
-    keep: args.keep,
-  })
+  if (args.allowFingerprintChange) process.stderr.write('[live-eval] --allow-fingerprint-change is deprecated and does not override comparability.\n')
+  const report = await runFromArgs(args)
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
   // Human-readable rates go to stderr so stdout stays parseable JSON.
   if (report.comparison) {

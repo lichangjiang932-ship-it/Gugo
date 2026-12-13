@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { gitChildEnvironment } from './gitChildEnvironment.mjs'
 
 const SLOW_OR_META_TESTS = new Set([
   'tests/offlineCapabilityEval.test.js',
@@ -16,14 +17,18 @@ function toPosix(file) {
   return String(file || '').replaceAll('\\', '/').replace(/^(?:\.\/)+/u, '')
 }
 
-function listFastNodeTests(root) {
+function isTestFile(file) {
+  return file.startsWith('tests/') && !file.split('/').includes('..') && /\.test\.jsx?$/u.test(file)
+}
+
+function listFastTests(root) {
   const dir = path.join(root, 'tests')
   if (!fs.existsSync(dir)) return []
   const out = []
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.test.js')) continue
-    const rel = `tests/${entry.name}`
-    if (!SLOW_OR_META_TESTS.has(rel)) out.push(rel)
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true, recursive: true })) {
+    if (!entry.isFile()) continue
+    const rel = toPosix(path.relative(root, path.join(entry.parentPath, entry.name)))
+    if (isTestFile(rel) && !SLOW_OR_META_TESTS.has(rel)) out.push(rel)
   }
   return out.sort()
 }
@@ -55,17 +60,17 @@ export function selectAffectedTests(changedFiles, {
 
   for (const file of normalized) {
     if (file.startsWith('docs/') || file.endsWith('.md')) continue
-    if (file.startsWith('tests/') && file.endsWith('.test.js') && fs.existsSync(path.join(root, file))) {
+    if (isTestFile(file) && fs.existsSync(path.join(root, file))) {
       if (!SLOW_OR_META_TESTS.has(file)) selected.add(file)
       continue
     }
-    if (/^(?:server|src|shared|scripts|desktop|bin)\//u.test(file) && /\.(?:[cm]?js|jsx|css)$/u.test(file)) {
+    if (/^(?:server|src|shared|scripts|desktop|bin|benchmarks)\//u.test(file) && /\.(?:[cm]?js|jsx|css)$/u.test(file)) {
       sourceTargets.push(file)
     }
   }
 
   if (sourceTargets.length > 0 && selected.size < maxTests) {
-    const candidates = listFastNodeTests(root)
+    const candidates = listFastTests(root)
     const tokenGroups = sourceTargets.map((file) => ({
       file,
       tokens: moduleTokens(file),
@@ -75,7 +80,7 @@ export function selectAffectedTests(changedFiles, {
     // Pass 1: direct filename match (e.g. contextCompactionExecution -> contextCompactionIntegrity)
     for (const testFile of candidates) {
       if (selected.size >= maxTests) break
-      const lowerTest = path.posix.basename(testFile, '.test.js').toLowerCase()
+      const lowerTest = path.posix.basename(testFile).replace(/\.test\.jsx?$/u, '').toLowerCase()
       for (const group of tokenGroups) {
         if (group.lowerStem.length >= 5 && (lowerTest.includes(group.lowerStem) || group.lowerStem.includes(lowerTest))) {
           selected.add(testFile)
@@ -109,14 +114,7 @@ function readStagedFiles(root) {
   return out.split(/\r?\n/u).map((line) => line.trim()).filter(Boolean)
 }
 
-function testChildEnvironment(root) {
-  // Hooks run inside an explicit Git context. Fixture repositories must not
-  // inherit the worktree, index, or shared config of the committing checkout.
-  const localKeys = new Set(execFileSync('git', ['rev-parse', '--local-env-vars'], {
-    cwd: root, encoding: 'utf8',
-  }).trim().split(/\s+/u))
-  return Object.fromEntries(Object.entries(process.env).filter(([key]) => !localKeys.has(key.toUpperCase())))
-}
+
 
 function main(argv) {
   const root = process.cwd()
@@ -132,9 +130,11 @@ function main(argv) {
   }
   console.log(`[affected-tests] selected ${selected.length} test file(s): ${selected.join(', ')}`)
   if (!run) return 0
-  const res = spawnSync(process.execPath, ['--import', './scripts/testEnvironment.mjs', '--test', ...selected], {
+  const runner = fs.existsSync(path.join(root, 'scripts/run-tests.js'))
+    ? ['scripts/run-tests.js'] : ['--import', './scripts/testEnvironment.mjs', '--test']
+  const res = spawnSync(process.execPath, [...runner, ...selected], {
     cwd: root,
-    env: testChildEnvironment(root),
+    env: gitChildEnvironment(root),
     stdio: 'inherit',
   })
   return res.status ?? 1

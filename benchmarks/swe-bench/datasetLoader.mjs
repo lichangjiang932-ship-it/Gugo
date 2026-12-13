@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { parseExpressionAt } from 'acorn'
 
 function hashSeed(text) {
   let h = 2166136261 >>> 0
@@ -33,8 +34,12 @@ function deterministicShuffle(items, seedString) {
   return arr
 }
 
+function unwrapSweBenchRow(raw) {
+  return raw && typeof raw === 'object' && raw.row && typeof raw.row === 'object' ? raw.row : raw
+}
+
 export function normalizeSweBenchInstance(raw) {
-  const row = raw && typeof raw === 'object' && raw.row && typeof raw.row === 'object' ? raw.row : raw
+  const row = unwrapSweBenchRow(raw)
   if (!row || typeof row !== 'object') {
     throw new Error('SWE-bench instance must be a JSON object')
   }
@@ -59,38 +64,42 @@ export function normalizeSweBenchInstance(raw) {
   }
 }
 
-export function parseSweBenchDatasetText(text, sourceHint = 'dataset.jsonl') {
+/** Retain upstream fields for the scorer; only the solver should use the narrowed rows. */
+export function parseSweBenchDatasetRows(text, sourceHint = 'dataset.jsonl') {
   const trimmed = String(text || '').trim()
   if (!trimmed) throw new Error(`SWE-bench dataset is empty: ${sourceHint}`)
-  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
-    try {
-      const parsed = JSON.parse(trimmed)
-      const list = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed?.rows)
-          ? parsed.rows
-          : Array.isArray(parsed?.instances)
-            ? parsed.instances
-            : [parsed]
-      return list.map(normalizeSweBenchInstance)
-    } catch {
-      // Fall through to JSONL parsing when the file begins with the first JSONL object.
-    }
+  let parsed
+  try { parsed = JSON.parse(trimmed) } catch { /* try JSONL */ }
+  if (parsed === undefined) {
+    return trimmed.split(/\r?\n/u).filter(line => line.trim()).map(line => unwrapSweBenchRow(JSON.parse(line)))
   }
-  const instances = []
-  for (const line of trimmed.split(/\r?\n/u)) {
-    const item = line.trim()
-    if (!item) continue
-    instances.push(normalizeSweBenchInstance(JSON.parse(item)))
-  }
-  if (instances.length === 0) throw new Error(`No SWE-bench instances found in ${sourceHint}`)
-  return instances
+  const records = Array.isArray(parsed) ? parsed
+    : Array.isArray(parsed?.rows) ? parsed.rows
+      : Array.isArray(parsed?.instances) ? parsed.instances : [parsed]
+  return records.map(unwrapSweBenchRow)
+}
+
+export function parseSweBenchDatasetText(text, sourceHint = 'dataset.jsonl') {
+  return parseSweBenchDatasetRows(text, sourceHint).map(normalizeSweBenchInstance)
+}
+
+export async function loadSweBenchDatasetRows(filePath) {
+  const resolved = path.resolve(filePath)
+  const raw = new TextDecoder('utf-8', { fatal: true }).decode(await fs.readFile(resolved))
+  return parseSweBenchDatasetRows(raw, resolved)
 }
 
 export async function loadSweBenchDataset(filePath) {
-  const resolved = path.resolve(filePath)
-  const raw = await fs.readFile(resolved, 'utf8')
-  return parseSweBenchDatasetText(raw, resolved)
+  return (await loadSweBenchDatasetRows(filePath)).map(normalizeSweBenchInstance)
+}
+
+/** Stable keys and no characters Python's str.splitlines would treat as record boundaries. */
+export function encodeScoringJsonl(rows) {
+  const sortObject = (_key, value) => (value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)
+  const encode = row => JSON.stringify(row, sortObject)
+    .replace(/[\u0085\u2028\u2029]/gu, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`)
+  return `${rows.map(encode).join('\n')}\n`
 }
 
 export function computeSubsetFingerprint(instances = []) {
@@ -191,6 +200,48 @@ export function selectStratifiedSubset(instances, {
     subsetFingerprint: computeSubsetFingerprint(chosen),
     repoDistribution,
   }
+}
+
+function parsePredictionJson(text, where) {
+  let value, expression
+  try {
+    value = JSON.parse(text)
+    expression = parseExpressionAt(text, 0, { ecmaVersion: 'latest' })
+  } catch {
+    throw new Error(`Invalid SWE-bench prediction JSON ${where}`)
+  }
+  // JSON.parse alone silently keeps the last value for duplicate keys. Inspect the
+  // parsed JSON syntax as well, including escaped spellings of the same key.
+  const pending = [expression]
+  while (pending.length) {
+    const node = pending.pop()
+    if (node.type === 'ArrayExpression') {
+      for (const element of node.elements) pending.push(element)
+    } else if (node.type === 'ObjectExpression') {
+      const keys = new Set()
+      for (const property of node.properties) {
+        if (keys.has(property.key.value)) throw new Error(`Duplicate SWE-bench prediction JSON key ${where}`)
+        keys.add(property.key.value)
+        pending.push(property.value)
+      }
+    }
+  }
+  return value
+}
+
+/** Read the prediction formats accepted by the upstream evaluator, without silent key overwrites. */
+export function parseSweBenchPredictions(text, { jsonFile = false } = {}) {
+  if (!jsonFile) {
+    const entries = []
+    for (const [index, line] of text.split(/\r?\n/u).entries()) {
+      if (line.trim()) entries.push([null, parsePredictionJson(line, `at line ${index + 1}`)])
+    }
+    return { inputPredictionFormat: 'jsonl', entries }
+  }
+  const value = parsePredictionJson(text, 'file')
+  if (Array.isArray(value)) return { inputPredictionFormat: 'json_array', entries: value.map(row => [null, row]) }
+  if (value && typeof value === 'object') return { inputPredictionFormat: 'json_map', entries: Object.entries(value) }
+  throw new Error('SWE-bench prediction JSON must be an array or an instance-ID map')
 }
 
 export function validatePredictionRecord(record) {

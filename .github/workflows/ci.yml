@@ -9,7 +9,7 @@ on:
   workflow_call:
     inputs:
       checkout_ref:
-        description: Git ref that every CI job must validate
+        description: Resolved commit SHA that every CI job must validate
         required: false
         type: string
         default: ''
@@ -22,19 +22,63 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  quality-gates:
+    name: static, debt, i18n, and receipt gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.x
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Static runtime contract types
+        run: npm run typecheck
+
+      - name: Function complexity gate
+        run: npm run audit:functions -- --check
+
+      - name: Engineering debt and size ceilings
+        run: npm run debt:check
+
+      - name: Dependency graph and phase ports
+        run: npm run deps:check
+
+      - name: Bilingual i18n key parity
+        run: npm run i18n:keys
+
+      - name: Bilingual i18n runtime checks
+        run: npm run i18n:check
+
+      - name: Frozen verification receipt contract
+        run: npm run verify:receipt:check
+
   test:
-    name: test (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    name: test (${{ matrix.os }}, Node ${{ matrix.node-version }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
         node-version: [22.x]
+        shard: ['1/4', '2/4', '3/4', '4/4']
 
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.checkout_ref || github.ref }}
+          # All shards must discover files from the same commit, not a moving branch.
+          ref: ${{ inputs.checkout_ref || github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -45,20 +89,25 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Non-sharded checks still run once per OS (or Ubuntu-only as before).
       - name: Verify bundled ripgrep
+        if: matrix.shard == '1/4'
         run: node -e "const { execFileSync } = require('node:child_process'); const { rgPath } = require('@vscode/ripgrep'); process.stdout.write(execFileSync(rgPath, ['--version']))"
 
       - name: Lint
+        if: matrix.shard == '1/4'
         run: npm run lint
 
       - name: Static runtime contract types
+        if: matrix.shard == '1/4'
         run: npm run typecheck
 
       - name: Function complexity gate
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.x'
+        if: matrix.shard == '1/4' && matrix.os == 'ubuntu-latest' && matrix.node-version == '22.x'
         run: npm run audit:functions -- --check
 
       - name: Offline agent capability gate
+        if: matrix.shard == '1/4'
         env:
           TEST_CONCURRENCY: 1
         run: npm run eval:offline
@@ -67,13 +116,14 @@ jobs:
         timeout-minutes: 45
         env:
           TEST_CONCURRENCY: ${{ runner.os == 'Windows' && '1' || '4' }}
-        run: npm test
+        run: npm test -- --ci-shard=${{ matrix.shard }}
 
       - name: Checkpoint performance guard
-        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '22.x'
+        if: matrix.shard == '1/4' && matrix.os == 'ubuntu-latest' && matrix.node-version == '22.x'
         run: npm run benchmark:checkpoint
 
       - name: Build
+        if: matrix.shard == '1/4'
         run: npm run build
 
   node-runtime-compatibility:
@@ -87,7 +137,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.checkout_ref || github.ref }}
+          ref: ${{ inputs.checkout_ref || github.sha }}
 
       - name: Setup Node.js
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -122,7 +172,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.checkout_ref || github.ref }}
+          ref: ${{ inputs.checkout_ref || github.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.x
@@ -140,7 +190,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.checkout_ref || github.ref }}
+          ref: ${{ inputs.checkout_ref || github.sha }}
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22.x
@@ -162,7 +212,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           fetch-depth: 0
-          ref: ${{ inputs.checkout_ref || github.ref }}
+          ref: ${{ inputs.checkout_ref || github.sha }}
       - name: Scan repository history with Gitleaks
         if: ${{ inputs.checkout_ref == '' }}
         uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
@@ -213,7 +263,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ inputs.checkout_ref || github.ref }}
+          ref: ${{ inputs.checkout_ref || github.sha }}
       - name: Prepare Compose environment
         run: cp .env.example .env
       - name: Validate Compose configuration

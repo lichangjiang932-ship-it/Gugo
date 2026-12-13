@@ -43,30 +43,39 @@ function initialFailure(harness, ids, execution, report, source) {
 
 const SWE_GROUPS = Object.freeze([
   ['resolved_ids', 'resolved'], ['unresolved_ids', 'unresolved'], ['empty_patch_ids', 'empty_patch'],
-  ['error_ids', 'evaluation_error'], ['incomplete_ids', 'unreported'],
+  ['error_ids', 'evaluation_error'],
 ])
 
-function sweIds(report, field, ids, { optional = false } = {}) {
+function sweIds(report, field, acceptsId, { optional = false } = {}) {
   const entries = report[field] === undefined && optional ? [] : report[field]
   const count = report[field.replace(/_ids$/u, '_instances')]
   if (!Array.isArray(entries) || new Set(entries).size !== entries.length
-      || !entries.every(id => ids.has(id)) || (count !== undefined && count !== entries.length)) {
+      || !entries.every(acceptsId) || (count !== undefined && count !== entries.length)) {
     throw new Error('invalid_instance_ids')
   }
   return entries
 }
 
+function validateSweSubmission(report, ids) {
+  if (report.submitted_instances !== ids.size || !isExactSet(report.submitted_ids, ids)) {
+    throw new Error('selected_instances_mismatch')
+  }
+  // Upstream counts dataset entries without predictions as incomplete, not as selected outcomes.
+  const incomplete = sweIds(report, 'incomplete_ids', id => typeof id === 'string' && id.length > 0 && !ids.has(id))
+  if (report.total_instances !== ids.size + incomplete.length) throw new Error('inconsistent_total_instances')
+}
+
 function sweClassifications(report, ids) {
-  if (report.total_instances !== ids.size || report.submitted_instances !== ids.size
-      || !isExactSet(report.submitted_ids, ids)) throw new Error('selected_instances_mismatch')
+  validateSweSubmission(report, ids)
+  const selected = id => ids.has(id)
   const classifications = new Map()
   for (const [field, outcome] of SWE_GROUPS) {
-    for (const id of sweIds(report, field, ids)) {
+    for (const id of sweIds(report, field, selected)) {
       if (classifications.has(id)) throw new Error('conflicting_verdicts')
       classifications.set(id, outcome)
     }
   }
-  const completed = new Set(sweIds(report, 'completed_ids', ids))
+  const completed = new Set(sweIds(report, 'completed_ids', selected))
   for (const [id, outcome] of classifications) {
     if (['resolved', 'unresolved'].includes(outcome) && !completed.has(id)) throw new Error('inconsistent_completed_ids')
   }
@@ -74,7 +83,7 @@ function sweClassifications(report, ids) {
     if (!['resolved', 'unresolved', 'evaluation_error'].includes(classifications.get(id))) throw new Error('inconsistent_completed_ids')
   }
   for (const [field, outcome] of [['infra_failure_ids', 'infrastructure_error'], ['ambiguous_failure_ids', 'ambiguous_error']]) {
-    for (const id of sweIds(report, field, ids, { optional: true })) {
+    for (const id of sweIds(report, field, selected, { optional: true })) {
       if (!['unresolved', 'evaluation_error'].includes(classifications.get(id))) throw new Error('conflicting_verdicts')
       classifications.set(id, outcome)
     }

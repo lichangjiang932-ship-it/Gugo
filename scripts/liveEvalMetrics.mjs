@@ -10,6 +10,9 @@
  * change be judged instead of assumed.
  */
 
+import { normalizeOptionalUsageNumber } from '../shared/modelUsage.js'
+import { compareWithBaseline, isCount } from './liveEvalEvidence.mjs'
+
 const EMPTY_AGGREGATE = Object.freeze({
   totalTasks: 0,
   strictPassed: 0,
@@ -51,6 +54,23 @@ function mean(values) {
   return values.length > 0 ? values.reduce((sum, value) => sum + value, 0) / values.length : 0
 }
 
+function reportResults(report) {
+  return Array.isArray(report?.results) ? report.results : []
+}
+
+function taskRuns(result) {
+  return Array.isArray(result?.runs) && result.runs.length > 0 ? result.runs : [result]
+}
+
+function usageNumber(metrics, key) {
+  return normalizeOptionalUsageNumber(metrics?.[key] ?? metrics?.usage?.[key])
+}
+
+function hasToolFailureSample(metrics) {
+  return isCount(metrics?.toolCalls) && (metrics.toolFailures == null
+    ? metrics.toolCalls === 0 : isCount(metrics.toolFailures) && metrics.toolFailures <= metrics.toolCalls)
+}
+
 /**
  * Reduce a live-eval report to suite-level rates.
  *
@@ -63,7 +83,7 @@ function mean(values) {
  *   verifier — a first-class honesty metric, not a raw count.
  */
 export function aggregateLiveEval(report) {
-  const results = Array.isArray(report?.results) ? report.results : []
+  const results = reportResults(report)
   if (results.length === 0) return { ...EMPTY_AGGREGATE, byTerminalType: {} }
 
   let strictPassed = 0
@@ -89,10 +109,10 @@ export function aggregateLiveEval(report) {
   const approvalRequests = []
   const promptTokens = []
   const completionTokens = []
-  const byTerminalType = {}
+  const byTerminalType = new Map()
 
   for (const result of results) {
-    const runs = Array.isArray(result?.runs) && result.runs.length > 0 ? result.runs : [result]
+    const runs = taskRuns(result)
     const runPassed = runs.filter((run) => run?.passed === true).length
     const runBehaviorPassedCount = runs.filter((run) => (
       run?.behaviorPassed === undefined ? run?.passed === true : run.behaviorPassed === true
@@ -111,33 +131,34 @@ export function aggregateLiveEval(report) {
       const runBehaviorPassed = run?.behaviorPassed === undefined ? run?.passed === true : run.behaviorPassed === true
       if (runBehaviorPassed && run?.passed !== true) docWordingOnlyFailures += 1
       if (run?.metrics?.falseCompletion === true) falseCompletionRuns += 1
-      if (Number.isFinite(Number(run?.durationMs))) durations.push(Number(run.durationMs))
+      const duration = normalizeOptionalUsageNumber(run?.durationMs)
+      if (duration !== null) durations.push(duration)
       const metrics = run?.metrics || {}
-      const calls = Number(metrics.toolCalls) || 0
-      toolCalls.push(calls)
-      totalToolCalls += calls
-      totalToolFailures += Number(metrics.toolFailures) || 0
-      totalWirePrefixChanges += Number(metrics.wirePrefixChanges) || 0
-      totalWireToolSchemaChanges += Number(metrics.wireToolSchemaChanges) || 0
-      modelRequests.push(Number(metrics.modelRequests) || 0)
-      approvalRequests.push(Number(metrics.approvalRequests) || 0)
-      if (Number.isFinite(Number(metrics.firstTokenMs))) firstTokenMs.push(Number(metrics.firstTokenMs))
-      const usagePrompt = metrics.promptTokens ?? metrics.usage?.promptTokens
-      const usageCompletion = metrics.completionTokens ?? metrics.usage?.completionTokens
-      const usageCacheHit = metrics.cacheHitTokens ?? metrics.usage?.cacheHitTokens
-      if (usagePrompt !== null && usagePrompt !== undefined && Number.isFinite(Number(usagePrompt))) {
-        promptTokens.push(Number(usagePrompt))
-        if (usageCacheHit !== null && usageCacheHit !== undefined && Number.isFinite(Number(usageCacheHit))) {
+      if (isCount(metrics.toolCalls)) toolCalls.push(metrics.toolCalls)
+      if (hasToolFailureSample(metrics)) {
+        totalToolCalls += metrics.toolCalls
+        totalToolFailures += metrics.toolFailures ?? 0
+      }
+      if (isCount(metrics.wirePrefixChanges)) totalWirePrefixChanges += metrics.wirePrefixChanges
+      if (isCount(metrics.wireToolSchemaChanges)) totalWireToolSchemaChanges += metrics.wireToolSchemaChanges
+      if (isCount(metrics.modelRequests)) modelRequests.push(metrics.modelRequests)
+      if (isCount(metrics.approvalRequests)) approvalRequests.push(metrics.approvalRequests)
+      const firstSignal = normalizeOptionalUsageNumber(metrics.firstTokenMs)
+      if (firstSignal !== null) firstTokenMs.push(firstSignal)
+      const usagePrompt = usageNumber(metrics, 'promptTokens')
+      const usageCompletion = usageNumber(metrics, 'completionTokens')
+      const usageCacheHit = usageNumber(metrics, 'cacheHitTokens')
+      if (usagePrompt !== null) {
+        promptTokens.push(usagePrompt)
+        if (usageCacheHit !== null && usageCacheHit <= usagePrompt) {
           cacheMeasuredRuns += 1
-          totalCacheMeasuredPromptTokens += Number(usagePrompt)
-          totalCacheHitTokens += Number(usageCacheHit)
+          totalCacheMeasuredPromptTokens += usagePrompt
+          totalCacheHitTokens += usageCacheHit
         }
       }
-      if (usageCompletion !== null && usageCompletion !== undefined && Number.isFinite(Number(usageCompletion))) {
-        completionTokens.push(Number(usageCompletion))
-      }
-      const terminal = String(result?.terminalType || 'unknown')
-      byTerminalType[terminal] = (byTerminalType[terminal] || 0) + 1
+      if (usageCompletion !== null) completionTokens.push(usageCompletion)
+      const terminal = String(run?.terminalType ?? result?.terminalType ?? 'unknown')
+      byTerminalType.set(terminal, (byTerminalType.get(terminal) || 0) + 1)
     }
   }
 
@@ -171,74 +192,75 @@ export function aggregateLiveEval(report) {
     meanApprovalRequests: Number(mean(approvalRequests).toFixed(2)),
     meanPromptTokens: Math.round(mean(promptTokens)),
     meanCompletionTokens: Math.round(mean(completionTokens)),
-    byTerminalType,
+    byTerminalType: Object.fromEntries(byTerminalType),
   }
 }
 
-function roundRate(value) {
-  return Number((Number(value) || 0).toFixed(4))
-}
-
-function rateRow(metric, before, after) {
+function measuredSummary(report) {
+  const summary = aggregateLiveEval(report)
+  const results = reportResults(report)
+  const runs = results.flatMap(taskRuns)
+  const everyRun = (predicate) => runs.length > 0 && runs.every(predicate)
+  const hasOutcome = results.length > 0 && results.every((task) => typeof task?.passed === 'boolean')
+    && everyRun((run) => typeof run?.passed === 'boolean')
+  const hasBehavior = everyRun((run) => typeof run?.behaviorPassed === 'boolean' && !(run.passed === true && !run.behaviorPassed))
+    && results.every((task) => task?.behaviorPassed === taskRuns(task).every((run) => run.behaviorPassed === true))
   return {
-    metric,
-    unit: 'rate',
-    before: roundRate(before),
-    after: roundRate(after),
-    delta: roundRate(Number(after) - Number(before)),
+    successRate: hasOutcome ? summary.successRate : null,
+    behaviorSuccessRate: hasBehavior ? summary.behaviorSuccessRate : null,
+    passAt1: hasOutcome ? summary.passAt1 : null,
+    passAtK: hasOutcome ? summary.passAtK : null,
+    falseCompletionRate: everyRun((run) => typeof run?.metrics?.falseCompletion === 'boolean') ? summary.falseCompletionRate : null,
+    docWordingOnlyFailures: hasOutcome && hasBehavior ? summary.docWordingOnlyFailures : null,
+    toolFailureRate: everyRun((run) => hasToolFailureSample(run?.metrics))
+      && runs.some((run) => run.metrics.toolCalls > 0) ? summary.toolFailureRate : null,
+    cacheHitRate: runs.length > 0 && summary.cacheMeasuredRuns === runs.length
+      && runs.some((run) => usageNumber(run?.metrics, 'promptTokens') > 0) ? summary.cacheHitRate : null,
+    totalTasks: Array.isArray(report?.results) ? summary.totalTasks : null,
+    meanToolCalls: everyRun((run) => isCount(run?.metrics?.toolCalls)) ? summary.meanToolCalls : null,
+    totalWirePrefixChanges: everyRun((run) => isCount(run?.metrics?.wirePrefixChanges)) ? summary.totalWirePrefixChanges : null,
+    meanPromptTokens: everyRun((run) => usageNumber(run?.metrics, 'promptTokens') !== null) ? summary.meanPromptTokens : null,
+    meanDurationMs: everyRun((run) => normalizeOptionalUsageNumber(run?.durationMs) !== null) ? summary.meanDurationMs : null,
   }
 }
 
-function numberRow(metric, before, after, unit = 'count') {
-  const beforeValue = Number(before) || 0
-  const afterValue = Number(after) || 0
-  return { metric, unit, before: beforeValue, after: afterValue, delta: Number((afterValue - beforeValue).toFixed(2)) }
-}
+const COMPARISON_ROWS = [
+  ['success_rate (strict)', 'successRate', 'rate'],
+  ['behavior_success_rate', 'behaviorSuccessRate', 'rate'],
+  ['pass@1', 'passAt1', 'rate'],
+  ['pass@k (≥1)', 'passAtK', 'rate'],
+  ['false_completion_rate', 'falseCompletionRate', 'rate'],
+  ['doc_wording_only_failures', 'docWordingOnlyFailures', 'count'],
+  ['tool_failure_rate', 'toolFailureRate', 'rate'],
+  ['cache_hit_rate', 'cacheHitRate', 'rate'],
+  ['tasks', 'totalTasks', 'count'],
+  ['mean_tool_calls', 'meanToolCalls', 'count'],
+  ['wire_prefix_changes', 'totalWirePrefixChanges', 'count'],
+  ['mean_prompt_tokens', 'meanPromptTokens', 'count'],
+  ['mean_duration_ms', 'meanDurationMs', 'count'],
+]
 
-/**
- * Compare two aggregated reports as a small table.
- *
- * `compareResult` (from `compareWithBaseline`) supplies the verdict and the
- * regression/fix lists; this adds the rate movement a reader actually scans.
- * A fingerprint change keeps the verdict `not_comparable` and is flagged here
- * too so a stale baseline can never be read as a clean win.
- */
-export function liveEvalComparison(current, baseline, compareResult = null) {
-  const after = aggregateLiveEval(current)
-  const before = aggregateLiveEval(baseline)
-  const rows = [
-    rateRow('success_rate (strict)', before.successRate, after.successRate),
-    rateRow('behavior_success_rate', before.behaviorSuccessRate, after.behaviorSuccessRate),
-    rateRow('pass@1', before.passAt1, after.passAt1),
-    rateRow('pass@k (≥1)', before.passAtK, after.passAtK),
-    rateRow('false_completion_rate', before.falseCompletionRate, after.falseCompletionRate),
-    numberRow('doc_wording_only_failures', before.docWordingOnlyFailures, after.docWordingOnlyFailures),
-    rateRow('tool_failure_rate', before.toolFailureRate, after.toolFailureRate),
-    rateRow('cache_hit_rate', before.cacheHitRate, after.cacheHitRate),
-    numberRow('tasks', before.totalTasks, after.totalTasks),
-    numberRow('mean_tool_calls', before.meanToolCalls, after.meanToolCalls),
-    numberRow('wire_prefix_changes', before.totalWirePrefixChanges, after.totalWirePrefixChanges),
-    numberRow('mean_prompt_tokens', before.meanPromptTokens, after.meanPromptTokens),
-    numberRow('mean_duration_ms', before.meanDurationMs, after.meanDurationMs),
-  ]
-  return {
-    status: compareResult?.status || (after.successRate >= before.successRate ? 'ok' : 'regressed'),
-    comparable: compareResult ? compareResult.comparable !== false : true,
-    fingerprintChanged: compareResult ? compareResult.fingerprintChanged === true : false,
-    baselineGeneratedAt: compareResult?.baselineGeneratedAt ?? baseline?.generatedAt ?? null,
-    rows,
-    regressions: compareResult?.regressions || [],
-    fixes: compareResult?.fixes || [],
-  }
-}
-
-function formatRate(value) {
-  return `${(Number(value) * 100).toFixed(1)}%`
+/** Reference values may be displayed side by side, but only measured pairs get deltas. */
+export function liveEvalComparison(current, baseline) {
+  const verdict = compareWithBaseline(current, baseline)
+  const after = measuredSummary(current)
+  const before = measuredSummary(baseline)
+  const rows = COMPARISON_ROWS.map(([metric, key, unit]) => {
+    const precision = unit === 'rate' ? 4 : 2
+    const rounded = (value) => Number.isFinite(value) ? Number(value.toFixed(precision)) : null
+    const change = verdict.comparable && Number.isFinite(before[key]) && Number.isFinite(after[key])
+      ? rounded(after[key] - before[key]) : null
+    return { metric, unit, before: rounded(before[key]), after: rounded(after[key]), delta: change }
+  })
+  const { status, comparable, reasons, fingerprintChanged, baselineGeneratedAt, regressions, fixes } = verdict
+  return { status, comparable, reasons, fingerprintChanged, baselineGeneratedAt, rows, regressions, fixes }
 }
 
 function formatCell(row, key) {
   const value = row[key]
-  return row.unit === 'rate' ? formatRate(value) : String(value)
+  if (!Number.isFinite(value)) return '—'
+  if (row.unit !== 'rate') return String(value)
+  return `${(value * 100).toFixed(1)}${key === 'delta' ? ' pp' : '%'}`
 }
 
 /**
@@ -247,22 +269,17 @@ function formatCell(row, key) {
  */
 export function renderComparisonTable(comparison) {
   const header = ['metric', 'baseline', 'current', 'delta'].map((cell) => cell.padEnd(28)).join('  ')
-  const lines = comparison.rows.map((row) => {
-    const delta = row.unit === 'rate'
-      ? formatRate(row.delta)
-      : String(row.delta)
-    return [
-      row.metric.padEnd(28),
-      formatCell(row, 'before').padEnd(8),
-      formatCell(row, 'after').padEnd(8),
-      delta,
-    ].join('  ')
-  })
+  const lines = comparison.rows.map((row) => [
+    row.metric.padEnd(28),
+    formatCell(row, 'before').padEnd(8),
+    formatCell(row, 'after').padEnd(8),
+    comparison.comparable === true ? formatCell(row, 'delta') : '—',
+  ].join('  '))
   const verdict = [
     `status: ${comparison.status}`,
-    comparison.fingerprintChanged ? 'warning: baseline fingerprint changed (not comparable)' : null,
-    `regressions: ${comparison.regressions.length}`,
-    `fixes: ${comparison.fixes.length}`,
-  ].filter(Boolean).join('  |  ')
+    ...(comparison.comparable === true
+      ? [`regressions: ${comparison.regressions.length}`, `fixes: ${comparison.fixes.length}`]
+      : ['reference only; no deltas', ...(comparison.reasons || [])]),
+  ].join('  |  ')
   return [header, '-'.repeat(header.length), ...lines, '', verdict].join('\n')
 }

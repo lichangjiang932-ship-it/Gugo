@@ -3,6 +3,9 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isSensitiveEnvKey, sanitizeChildEnv } from '../../server/utils/sensitiveEnv.js'
+import { validTurnToolAllowlist } from '../../shared/turnToolAllowlist.js'
+import { isExistingFileEditScope } from '../../shared/existingFileEditScope.js'
 import {
   extractGugoTurnTelemetry,
   findTerminalEvent,
@@ -10,6 +13,17 @@ import {
 } from './benchmarkTelemetry.mjs'
 
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024
+const PROCESS_WATCHDOG_GRACE_MS = 15_000
+const MAX_CLI_DEADLINE_MS = 2_147_483_647 - PROCESS_WATCHDOG_GRACE_MS
+const OUTSIDE_ATTEMPT_ENV_KEYS = new Set([
+  'APP_DATA_DIR', 'APP_DB_PATH', 'ARTIFACT_DIR', 'APP_CONFIG_PATH', 'CREDENTIAL_KEY_PATH',
+  'GUGO_HOME', 'GUGO_RUNTIME_CWD', 'GUGO_LOAD_DOTENV', 'WORKSPACE_ROOT', 'GUGO_CLI_WORKSPACE_ROOT',
+  'GUGO_TURN_PERSISTENCE_MODULE', 'GUGO_TURN_PERSISTENCE_TRUST_ROOT', 'YMA_TEST_DEFAULT_OUTPUT_DIR',
+  // Do not let an inherited Git hook redirect task tools into a different repository.
+  'GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_QUARANTINE_PATH', 'GIT_SHALLOW_FILE', 'GIT_GRAFT_FILE',
+  'GIT_IMPLICIT_WORK_TREE', 'GIT_NAMESPACE', 'GIT_PREFIX',
+])
 
 export function resolveRepoRoot() {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -28,16 +42,60 @@ export function getGitHeadCommit(repoRoot = resolveRepoRoot()) {
   }
 }
 
-export function resolveDefaultGugoHome(env = process.env) {
-  const configured = String(env.GUGO_HOME || '').trim()
-  if (configured) return configured
-  return path.join(os.homedir(), '.gugo')
+function benchmarkModelKeyNames(env, provider) {
+  // Model credentials are for the trusted CLI, not an arbitrary tool child.
+  // Restore only the legacy single endpoint and the provider(s) named for this run.
+  const ids = provider ? [provider] : String(env.MODEL_PROVIDERS || '').split(',')
+  const keys = new Set(provider ? [] : ['MODEL_API_KEY'])
+  for (const id of ids.map(value => String(value).trim()).filter(Boolean)) {
+    keys.add(`MODEL_PROVIDER_${id.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`)
+  }
+  return keys
 }
 
-function boundedAppend(current, chunk) {
-  const next = current + String(chunk)
-  if (next.length <= MAX_CAPTURE_BYTES) return next
-  return `${next.slice(0, MAX_CAPTURE_BYTES)}\n[output truncated]`
+function createBenchmarkChildEnv({ env, dataDir, workspace, provider, loopPolicy }) {
+  const modelKeyNames = benchmarkModelKeyNames(env, provider)
+  const sourceEnv = Object.create(null)
+  const modelEnv = Object.create(null)
+  let modelHome = ''
+  for (const key of Object.keys(env)) {
+    const upperKey = key.toUpperCase()
+    const name = process.platform === 'win32' ? upperKey : key
+    if (name === 'GUGO_HOME') modelHome = String(env[key] || '').trim()
+    if (OUTSIDE_ATTEMPT_ENV_KEYS.has(upperKey) || (loopPolicy && upperKey === 'GUGO_LOOP_POLICY')) continue
+    if (modelKeyNames.has(name)) modelEnv[name] = env[key]
+    else if (!isSensitiveEnvKey(key)) sourceEnv[key] = env[key]
+  }
+  return {
+    ...sanitizeChildEnv(modelEnv, { sourceEnv, allowExtraKeys: [...modelKeyNames] }),
+    APP_DATA_DIR: dataDir,
+    APP_DB_PATH: path.join(dataDir, 'app.db'),
+    ARTIFACT_DIR: path.join(dataDir, 'artifacts'),
+    GUGO_HOME: modelHome ? path.resolve(modelHome) : path.join(dataDir, 'model-home'),
+    GUGO_LOAD_DOTENV: '0',
+    WORKSPACE_ROOT: workspace,
+    GUGO_CLI_WORKSPACE_ROOT: workspace,
+    ...(loopPolicy ? { GUGO_LOOP_POLICY: loopPolicy } : {}),
+  }
+}
+
+function captureOutput(stream) {
+  const chunks = []
+  let length = 0
+  let truncated = false
+  stream.on('data', (chunk) => {
+    const remaining = MAX_CAPTURE_BYTES - length
+    if (chunk.length > remaining) truncated = true
+    if (remaining > 0) {
+      const accepted = chunk.subarray(0, remaining)
+      chunks.push(accepted)
+      length += accepted.length
+    }
+  })
+  return {
+    get truncated() { return truncated },
+    text: () => Buffer.concat(chunks, length).toString('utf8') + (truncated ? '\n[output truncated]' : ''),
+  }
 }
 
 export function spawnCaptured(command, args, {
@@ -55,28 +113,53 @@ export function spawnCaptured(command, args, {
       windowsHide: true,
       stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
     })
-    let stdout = ''
-    let stderr = ''
+    const stdout = captureOutput(child.stdout)
+    const stderr = captureOutput(child.stderr)
     let timedOut = false
-    child.stdout.on('data', (chunk) => { stdout = boundedAppend(stdout, chunk) })
-    child.stderr.on('data', (chunk) => { stderr = boundedAppend(stderr, chunk) })
+    let error = null
+    let finished = false
+    const finish = (code, signal) => {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      resolve({ code, signal, stdout: stdout.text(), stderr: stderr.text(), timedOut, error,
+        stdoutTruncated: stdout.truncated, stderrTruncated: stderr.truncated })
+    }
     if (input !== null && child.stdin) {
-      child.stdin.write(String(input))
-      child.stdin.end()
+      child.stdin.on('error', (failure) => { error ||= failure.code || 'stdin_error' })
+      child.stdin.end(String(input))
     }
     const timer = setTimeout(() => {
       timedOut = true
       child.kill('SIGTERM')
+      // A child or grandchild may keep a pipe open after the timeout.
+      child.stdout.destroy()
+      child.stderr.destroy()
+      child.stdin?.destroy()
+      finish(null, null)
     }, timeoutMs)
-    child.once('error', (error) => {
-      clearTimeout(timer)
-      resolve({ code: null, signal: null, stdout, stderr, timedOut, error: error.message })
+    child.once('error', (failure) => {
+      error ||= failure.code || 'spawn_error'
     })
-    child.once('exit', (code, signal) => {
-      clearTimeout(timer)
-      resolve({ code, signal, stdout, stderr, timedOut, error: null })
-    })
+    child.once('close', finish)
   })
+}
+
+/** The CLI deadline and the parent process watchdog are different outcomes. */
+export function benchmarkDeadlineSource(execution, events) {
+  if (execution.timedOut === true) return 'benchmark_watchdog'
+  if (execution.code !== 124 || execution.stdoutTruncated || execution.eventsTruncated) return null
+  const last = events.at(-1)
+  return last?.type === 'cli.error' && last?.error?.code === 'CLI_RUN_TIMEOUT' ? 'gugo_cli_deadline' : null
+}
+
+function configuredBenchmarkDeadlines(timeoutMs) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_CLI_DEADLINE_MS) {
+    throw Object.assign(new RangeError(`benchmark timeoutMs must be an integer from 1 to ${MAX_CLI_DEADLINE_MS} milliseconds`), {
+      code: 'BENCHMARK_DEADLINE_INVALID',
+    })
+  }
+  return { cliDeadlineMs: timeoutMs, processWatchdogMs: timeoutMs + PROCESS_WATCHDOG_GRACE_MS }
 }
 
 export async function runGugoHeadlessTask({
@@ -88,64 +171,83 @@ export async function runGugoHeadlessTask({
   model = '',
   timeoutMs = 15 * 60 * 1000,
   loopPolicy = '',
+  allowedTools,
+  hostProjectTests,
+  editExistingPaths,
   env = process.env,
   nodeExecutable = process.execPath,
   repoRoot = resolveRepoRoot(),
   executor = null,
 } = {}) {
   const startedAt = Date.now()
+  const configuredDeadlines = configuredBenchmarkDeadlines(timeoutMs)
+  const hasToolAllowlist = allowedTools !== undefined
+  if (hasToolAllowlist && (!validTurnToolAllowlist(allowedTools) || !allowedTools.length || allowedTools.includes(undefined))) {
+    throw new TypeError('allowedTools must be a non-empty list of valid tool names')
+  }
+  if (hostProjectTests !== undefined && typeof hostProjectTests !== 'boolean') {
+    throw new TypeError('hostProjectTests must be a boolean')
+  }
+  if (editExistingPaths !== undefined && !isExistingFileEditScope(allowedTools, editExistingPaths)) {
+    throw new TypeError('editExistingPaths requires file inspection and edit_file only')
+  }
   if (typeof executor === 'function') {
-    return executor({ prompt, workspace, dataDir, mode, provider, model, timeoutMs, loopPolicy, env })
+    return executor({ prompt, workspace, dataDir, mode, provider, model, timeoutMs, loopPolicy, env,
+      ...(hasToolAllowlist ? { allowedTools } : {}), ...(hostProjectTests ? { hostProjectTests } : {}),
+      ...(editExistingPaths === undefined ? {} : { editExistingPaths }) })
   }
 
-  const cliPath = path.join(repoRoot, 'bin', 'yma-cli.js')
+  const allowlistArg = hasToolAllowlist ? `--allow-tools=${allowedTools.join(',')}` : null
+  const cliPath = path.resolve(repoRoot, 'bin', 'yma-cli.js')
+  const resolvedWorkspace = path.resolve(workspace)
   const ownedDataDir = !dataDir
-  const resolvedDataDir = dataDir || await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-bench-data-'))
+  const resolvedDataDir = dataDir ? path.resolve(dataDir) : await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-bench-data-'))
   await fs.mkdir(resolvedDataDir, { recursive: true })
 
+  // Keep runtime config discovery off the checkout; --cwd still selects task files and instructions.
   const cliArgs = [
     cliPath,
+    '--runtime-dir', resolvedDataDir,
     'run',
-    '--cwd', workspace,
+    '--cwd', resolvedWorkspace,
     '--mode', mode,
     ...(provider ? ['--provider', provider] : []),
     ...(model ? ['--model', model] : []),
-    '--timeout', String(timeoutMs),
+    ...(allowlistArg ? [allowlistArg] : []),
+    ...(editExistingPaths === undefined ? [] : [`--edit-existing-paths=${editExistingPaths.join(',')}`]),
+    ...(hostProjectTests ? ['--host-project-tests'] : []),
+    '--timeout', String(configuredDeadlines.cliDeadlineMs),
     '--output', 'jsonl',
     '--',
     prompt,
   ]
 
-  const childEnv = {
-    ...env,
-    APP_DATA_DIR: resolvedDataDir,
-    GUGO_HOME: resolveDefaultGugoHome(env),
-    GUGO_LOAD_DOTENV: '0',
-    ...(loopPolicy ? { GUGO_LOOP_POLICY: loopPolicy } : {}),
-  }
-
   try {
+    const childEnv = createBenchmarkChildEnv({ env, dataDir: resolvedDataDir, workspace: resolvedWorkspace, provider, loopPolicy })
     const execution = await spawnCaptured(nodeExecutable, cliArgs, {
-      cwd: workspace,
+      cwd: resolvedDataDir,
       env: childEnv,
-      timeoutMs: timeoutMs + 15_000,
+      timeoutMs: configuredDeadlines.processWatchdogMs,
     })
     const durationMs = Date.now() - startedAt
-    const events = parseJsonlEvents(execution.stdout)
-    const terminal = findTerminalEvent(events)
+    const { events, lineLimitReached } = parseJsonlEvents(execution.stdout)
+    const eventsTruncated = execution.stdoutTruncated || lineLimitReached
+    const terminal = eventsTruncated ? null : findTerminalEvent(events)
     const telemetry = extractGugoTurnTelemetry(events, {
       durationMs,
       exitCode: execution.code,
       timedOut: execution.timedOut,
+      stdoutTruncated: eventsTruncated,
       terminal,
     })
     return {
-      completedCleanly: execution.code === 0 && !execution.timedOut && terminal?.type === 'turn.completed',
+      completedCleanly: execution.code === 0 && !execution.timedOut && !eventsTruncated && terminal?.type === 'turn.completed',
       durationMs,
-      execution,
+      execution: { ...execution, eventsTruncated },
       events,
       terminal,
-      telemetry,
+      telemetry: { ...telemetry, configuredDeadlines,
+        deadlineSource: benchmarkDeadlineSource({ ...execution, eventsTruncated }, events) },
     }
   } finally {
     if (ownedDataDir) {
