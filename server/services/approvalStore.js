@@ -14,6 +14,7 @@ const TERMINAL_STATUSES = new Set(['approved', 'denied', 'edited', 'expired', 'c
 const MAX_POLICY_PROVENANCE_BYTES = 4_096
 /** decision → 落库 status */
 const DECISION_STATUS = Object.freeze({ approve: 'approved', deny: 'denied', edit: 'edited' })
+const APPROVAL_DEADLINE_REACHED = 'expires_at IS NOT NULL AND expires_at <= @now'
 
 function newId() {
   return crypto.randomUUID?.() || `approval-${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -59,7 +60,8 @@ function normalizeMetadataSource(source) {
 
 function mapApproval(row) {
   if (!row) return null
-  const decidedArgs = parseJson(row.decided_args_json)
+  const decisionPayload = parseJson(row.decided_args_json)
+  const decidedArgs = row.status === 'edited' ? decisionPayload : null
   return {
     id: row.id,
     userId: row.user_id,
@@ -75,11 +77,12 @@ function mapApproval(row) {
     reason: row.reason || null,
     status: row.status,
     decidedArgs,
+    ...(row.status === 'denied' && decisionPayload?.feedback ? { feedback: decisionPayload.feedback } : {}),
     // 调用方只关心「最终该用哪份参数」,edited 时用改写后的
     effectiveArgs: row.status === 'edited' && decidedArgs ? decidedArgs : parseJson(row.args_json, {}),
     decidedBy: row.decided_by || null,
     decidedAt: row.decided_at || null,
-    expiresAt: row.expires_at || null,
+    expiresAt: row.expires_at ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   }
@@ -153,20 +156,42 @@ export function getApprovalById(id) {
   return mapApproval(getDb().prepare('SELECT * FROM pending_approvals WHERE id = ?').get(id))
 }
 
-export function getLatestJobApproval({ jobId, userId, stepId = null } = {}) {
+// Prefer the approval from the event that actually parked the job. A later
+// unrelated approval must not wake it. A legacy latest request is only a
+// candidate; recovery still requires matching durable execution evidence.
+const PARKED_APPROVAL_JOIN = `
+  FROM jobs job
+  JOIN pending_approvals approval ON approval.id = COALESCE(
+    (SELECT CASE WHEN json_valid(payload_json)
+                 THEN NULLIF(json_extract(payload_json, '$.approvalId'), '') END
+       FROM job_events WHERE job_id = job.id AND type = 'awaiting_approval'
+       ORDER BY created_at DESC, id DESC LIMIT 1),
+    (SELECT id FROM pending_approvals WHERE job_id = job.id AND user_id = job.user_id AND origin = 'job'
+       ORDER BY created_at DESC, rowid DESC LIMIT 1)
+  ) AND approval.job_id = job.id AND approval.user_id = job.user_id AND approval.origin = 'job'
+`
+
+export function getParkedJobApproval({ jobId, userId } = {}) {
   if (!jobId || !userId) return null
-  const row = stepId
-    ? getDb().prepare(`
-        SELECT * FROM pending_approvals
-         WHERE job_id = ? AND user_id = ? AND step_id = ?
-         ORDER BY created_at DESC LIMIT 1
-      `).get(jobId, userId, stepId)
-    : getDb().prepare(`
-        SELECT * FROM pending_approvals
-         WHERE job_id = ? AND user_id = ?
-         ORDER BY created_at DESC LIMIT 1
-      `).get(jobId, userId)
-  return mapApproval(row)
+  return mapApproval(getDb().prepare(`
+    SELECT approval.* ${PARKED_APPROVAL_JOIN}
+     WHERE job.id = ? AND job.user_id = ? AND job.status = 'awaiting_approval' AND job.cancel_requested = 0
+  `).get(jobId, userId))
+}
+
+/** Bounded sweep of parked jobs; settlement still rechecks the owner and lease. */
+export function listParkedJobApprovalCandidates(now = Date.now()) {
+  return getDb().prepare(`
+    SELECT job.id, job.user_id AS userId, job.status ${PARKED_APPROVAL_JOIN}
+     WHERE job.status = 'awaiting_approval' AND job.cancel_requested = 0
+       AND typeof(job.user_id) = 'text' AND LENGTH(TRIM(job.user_id)) > 0
+       AND typeof(job.id) = 'text' AND LENGTH(TRIM(job.id)) > 0
+       AND approval.status IN ('approved', 'edited', 'denied', 'expired', 'cancelled')
+       AND NOT EXISTS (
+         SELECT 1 FROM job_execution_leases WHERE job_id = job.id AND expires_at > ?
+       )
+     ORDER BY job.created_at, job.id LIMIT 100
+  `).all(now)
 }
 
 export function listPendingApprovals({ userId, status = 'pending', limit = 100 } = {}) {
@@ -198,7 +223,7 @@ export function countPendingApprovals({ userId } = {}) {
  *
  * @returns {{ ok: boolean, approval: object|null, alreadyDecided: boolean }}
  */
-export function decideApproval({ userId, id, decision, editedArgs = null, decidedBy = null } = {}) {
+export function decideApproval({ userId, id, decision, editedArgs = null, feedback = null, decidedBy = null } = {}) {
   if (!userId || !id) throw new Error('userId 与 id 必填')
   const status = DECISION_STATUS[decision]
   if (!status) throw new Error(`非法 decision: ${decision}`)
@@ -206,40 +231,59 @@ export function decideApproval({ userId, id, decision, editedArgs = null, decide
     throw new Error('decision=edit 时必须提供 args 对象')
   }
 
-  const now = Date.now()
-  const result = getDb().prepare(`
-    UPDATE pending_approvals
-       SET status = @status,
-           decided_args_json = @decidedArgs,
-           decided_by = @decidedBy,
-           decided_at = @now,
-           updated_at = @now
-     WHERE id = @id AND user_id = @userId AND status = 'pending'
-  `).run({
-    id,
-    userId,
-    status,
-    decidedArgs: status === 'edited' ? stringifyArgs(editedArgs) : null,
-    decidedBy: decidedBy || userId,
-    now,
-  })
-
-  const approval = getPendingApproval({ userId, id })
-  if (result.changes === 0) {
-    // 要么不存在/跨用户(approval 为 null),要么已被别人决策过(幂等,不报错)
-    return { ok: false, approval, alreadyDecided: !!approval && TERMINAL_STATUSES.has(approval.status) }
-  }
-  return { ok: true, approval, alreadyDecided: false }
+  const db = getDb()
+  return db.transaction(() => {
+    // Sample the clock after acquiring the write lock, not while waiting for it.
+    const now = Date.now()
+    const row = db.prepare(`
+      UPDATE pending_approvals
+         SET status = CASE WHEN ${APPROVAL_DEADLINE_REACHED} THEN 'expired' ELSE @status END,
+             decided_args_json = CASE WHEN ${APPROVAL_DEADLINE_REACHED} THEN NULL ELSE @decidedArgs END,
+             decided_by = CASE WHEN ${APPROVAL_DEADLINE_REACHED} THEN NULL ELSE @decidedBy END,
+             decided_at = @now,
+             updated_at = @now
+       WHERE id = @id AND user_id = @userId AND status = 'pending'
+       RETURNING *
+    `).get({
+      id, userId, status, now,
+      // The decision payload is written atomically with the status. Only an
+      // edited decision can ever contribute executable arguments.
+      decidedArgs: status === 'edited' ? stringifyArgs(editedArgs)
+        : status === 'denied' && feedback ? stringifyArgs({ feedback }) : null,
+      decidedBy: decidedBy || userId,
+    })
+    const approval = row ? mapApproval(row) : getPendingApproval({ userId, id })
+    const ok = !!row && approval.status === status
+    return { ok, approval, alreadyDecided: !ok && !!approval && TERMINAL_STATUSES.has(approval.status) }
+  }).immediate()
 }
 
-/** 超时的 pending 置 expired,视同拒绝。返回被置换的条数。 */
-export function expireStaleApprovals({ now = Date.now() } = {}) {
-  const result = getDb().prepare(`
+export function isPendingApprovalDue(approval, now = Date.now()) {
+  return approval?.status === 'pending' && Number.isFinite(approval.expiresAt) && approval.expiresAt <= now
+}
+
+/** Expire only this approval, even when called by a standalone waiter. */
+export function expirePendingApproval({ userId, id, now = Date.now() } = {}) {
+  if (!userId || !id) return 0
+  return getDb().prepare(`
     UPDATE pending_approvals
        SET status = 'expired', decided_at = @now, updated_at = @now
-     WHERE status = 'pending' AND expires_at IS NOT NULL AND expires_at <= @now
-  `).run({ now })
-  return result.changes || 0
+     WHERE id = @id AND user_id = @userId AND status = 'pending' AND ${APPROVAL_DEADLINE_REACHED}
+  `).run({ userId, id, now }).changes || 0
+}
+
+/** Process maintenance expires orphaned requests even when nobody is waiting. */
+export function expireStaleApprovals({ now = Date.now() } = {}) {
+  const db = getDb()
+  const due = db.prepare(`
+    SELECT 1 FROM pending_approvals WHERE status = 'pending' AND ${APPROVAL_DEADLINE_REACHED} LIMIT 1
+  `).get({ now })
+  if (!due) return 0
+  return db.prepare(`
+    UPDATE pending_approvals
+       SET status = 'expired', decided_at = @now, updated_at = @now
+     WHERE status = 'pending' AND ${APPROVAL_DEADLINE_REACHED}
+  `).run({ now }).changes || 0
 }
 
 /** job 被取消/失败时,把它名下还挂着的审批一并作废,避免收件箱里留幽灵条目。 */

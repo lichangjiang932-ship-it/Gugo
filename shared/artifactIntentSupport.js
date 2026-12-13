@@ -190,3 +190,42 @@ export function parseArtifactSkillId(prompt = '') {
   const match = String(prompt || '').trim().match(SKILL_PREFIX)
   return match ? canonicalizeSkillId(match[1]) : null
 }
+
+// A command to place an existing image modifies the intended artifact, not
+// the image itself. Require a command boundary rather than a substring match.
+const ARTIFACT_REVISION_PLACEMENT = /(?:^|[\n。！？!?；;，,])\s*(?:(?:(?:请|帮我|麻烦(?:你)?|直接|继续|再|只)\s*)*(?:(?:把|将)\s*[^。！？!?；;\n]{1,40}?(?:作为|设为|设置为|设成|用作|当作|当)\s*(?:网页|网站|页面|首页|文档|幻灯片|演示)?\s*(?:的)?\s*(?:背景(?:图|图片)?|封面(?:图|图片)?|主视觉)(?:使用)?|(?:用|使用|以)\s*[^。！？!?；;\n]{1,40}?(?:作为|用作|当作|来做|做(?:成)?)\s*(?:网页|网站|页面|首页|文档|幻灯片|演示)?\s*(?:的)?\s*(?:背景(?:图|图片)?|封面(?:图|图片)?|主视觉))|(?:(?:please\s+|(?:can|could|would)\s+you\s+)?(?:use|set|make)\s+(?:(?:this|that|these|those|the|my|your|uploaded|attached|provided|existing|current)\s+){0,4}(?:image|photo|picture|portrait|attachment)\s+(?:(?:as|for)\s+)?(?:(?:the|an?)\s+)?(?:(?:website|webpage|page|document|slide|deck)\s+)?(?:background(?!\s+(?:information|context|material|reference)\b)|cover|hero(?:\s+(?:image|art))?)))/i
+const EXISTING_ASSET_PLACEMENT = /(?:(?:这|那|该|此)(?:一)?(?:张|幅|个)?(?:人物)?(?:图|图片|图像|照片)|(?:上传(?:的)?|附件(?:中|里|的)?|我(?:上传|提供|发)(?:的)?)[^。！？!?；;\n]{0,12}(?:(?:人物)?(?:图|图片|图像|照片|附件)|[^\s。！？!?；;]+\.(?:avif|gif|jpe?g|png|webp))|attachment:\/\/[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}|[^\s。！？!?；;]+\.(?:avif|gif|jpe?g|png|webp)|(?:(?:this|that|these|those|my|your)\s+)(?:(?:attached|uploaded|provided|existing|current)\s+)?(?:image|photo|picture|portrait|attachment)|(?:the\s+)?(?:attached|uploaded|provided|existing|current)\s+(?:image|photo|picture|portrait|attachment))/i
+const EXISTING_ASSET_MUTATION_COMMAND_PREFIX = /^(?:(?:请|帮我|麻烦(?:你)?|直接|继续|再|只)\s*)*(?:(?:把|将|在|向|给|用|使用)\s*|(?:please\s+)?(?:add|insert|put|place|embed|use|set|replace)\b)/i
+const EXISTING_ASSET_MUTATION_ACTION_BEFORE = /(?:加入|添加|插入|放入|放进|放到|置入|嵌入|作为|用作|设为|设置为|设成|替换为|(?:add|insert|put|place|embed|use|set|replace))\s*$/i
+const EXISTING_ASSET_MUTATION_ACTION_AFTER = /^\s*(?:加入|添加|插入|放入|放进|放到|置入|嵌入|作为|用作|设为|设置为|设成|替换为)/i
+
+export function isExistingAssetPlacement(text = '') {
+  const value = String(text || '').trim()
+  const placement = value.match(ARTIFACT_REVISION_PLACEMENT)?.[0] || ''
+  if (placement && EXISTING_ASSET_PLACEMENT.test(placement)) return true
+  const assetPattern = new RegExp(
+    EXISTING_ASSET_PLACEMENT.source,
+    EXISTING_ASSET_PLACEMENT.flags.includes('g')
+      ? EXISTING_ASSET_PLACEMENT.flags
+      : `${EXISTING_ASSET_PLACEMENT.flags}g`,
+  )
+  for (const asset of value.matchAll(assetPattern)) {
+    const before = value.slice(Math.max(0, asset.index - 48), asset.index)
+    const after = value.slice(asset.index + asset[0].length, asset.index + asset[0].length + 48)
+    const clauseStart = Math.max(
+      value.lastIndexOf('\n', asset.index - 1),
+      value.lastIndexOf('。', asset.index - 1),
+      value.lastIndexOf('！', asset.index - 1),
+      value.lastIndexOf('？', asset.index - 1),
+      value.lastIndexOf('；', asset.index - 1),
+      value.lastIndexOf(';', asset.index - 1),
+      value.lastIndexOf('，', asset.index - 1),
+      value.lastIndexOf(',', asset.index - 1),
+    )
+    const commandClause = value.slice(clauseStart + 1).trimStart()
+    if (EXISTING_ASSET_MUTATION_COMMAND_PREFIX.test(commandClause)
+      && (EXISTING_ASSET_MUTATION_ACTION_BEFORE.test(before)
+        || EXISTING_ASSET_MUTATION_ACTION_AFTER.test(after))) return true
+  }
+  return false
+}

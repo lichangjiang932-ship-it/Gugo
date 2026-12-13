@@ -61,52 +61,41 @@ function callSignature(call) {
     .digest('hex')
 }
 
-const SEARCH_OBSERVATION_TOOL_NAMES = new Set([
-  'find_files',
-  'find_symbol',
-  'grep_code',
+const OBSERVATION_ECHO_FIELDS = new Set([
+  'absolutePath', 'createdAt', 'durationMs', 'elapsedMs', 'end', 'endLine', 'filePath', 'file_path',
+  'limit', 'offset', 'path', 'pattern', 'query', 'searched_path', 'start', 'startLine', 'updatedAt',
 ])
 
-function searchObservationQueryKey(args = {}) {
-  const parts = [
-    args.pattern,
-    args.query,
-    args.glob,
-    args.symbol,
-    args.include,
-  ].map((value) => String(value ?? '').trim().toLowerCase()).filter(Boolean)
-  return parts.join('|')
+// Use the selectors the actual search tools execute, not display text. A
+// changed result limit is not a new query; a different symbol or filter is.
+function searchObservationSelectors(name, args) {
+  if (name === 'find_symbol') return [args.name ?? null, args.kind ?? 'all', args.language ?? null, args.include_references === true]
+  if (name === 'find_files') return [args.glob ?? null, args.file_type ?? null, args.case_sensitive === true]
+  if (name === 'grep_code') {
+    return [args.pattern ?? null, args.glob ?? null, args.file_type ?? null, args.case_sensitive === true, args.word === true]
+  }
+  return null
 }
 
-function observationSignature(call, result) {
+function observationScope(name, args, result) {
+  const target = String(result?.absolutePath || result?.searched_path || result?.path || result?.filePath || result?.file_path
+    || args.path || args.filePath || args.file_path || args.file || args.cwd || '<default>')
+  const pathKey = process.platform === 'win32' ? target.replace(/\\/g, '/').toLowerCase() : target
+  return JSON.stringify([name, pathKey, searchObservationSelectors(name, args)])
+}
+
+export function observationSignature(call, result) {
   const name = String(call?.name || '').trim()
   if (!OBSERVATION_TOOL_NAMES.has(name) || result?.ok !== true) return null
   const args = call?.args && typeof call.args === 'object' ? call.args : {}
-  const target = String(
-    result?.path || result?.filePath || result?.file_path || args.path
-    || args.filePath || args.file_path || args.cwd || '<default>',
-  ).trim().replace(/\\/g, '/').toLowerCase()
-  const searchQuery = SEARCH_OBSERVATION_TOOL_NAMES.has(name)
-    ? searchObservationQueryKey(args)
-    : ''
-  const omitEchoFields = new Set([
-    'createdAt', 'durationMs', 'elapsedMs', 'end', 'endLine', 'filePath', 'file_path',
-    'limit', 'offset', 'path', 'pattern', 'query', 'start', 'startLine', 'updatedAt',
-  ])
-  const outcome = (value) => {
-    if (Array.isArray(value)) return value.map(outcome)
-    if (!isPlainObject(value)) return value
-    return Object.fromEntries(Object.keys(value)
-      .filter((key) => !omitEchoFields.has(key))
-      .sort()
-      .map((key) => [key, outcome(value[key])]))
-  }
-  const serialized = safeStringify(outcome(result))
+  // Ignore request echoes at the root only; a path or coordinate inside an
+  // entry belongs to the result and can be the new evidence the search found.
+  const outcome = Object.fromEntries(Object.entries(result).filter(([key]) => !OBSERVATION_ECHO_FIELDS.has(key)))
+  const serialized = safeStringify(stableValue(outcome))
   const bounded = serialized.length <= 131_072
     ? serialized
     : `${serialized.slice(0, 65_536)}:${serialized.slice(-65_536)}`
-  const signatureScope = searchQuery ? `${name}:${target}:${searchQuery}` : `${name}:${target}`
-  return createHash('sha256').update(`${signatureScope}:${bounded}`).digest('hex')
+  return createHash('sha256').update(observationScope(name, args, result)).update('\0').update(bounded).digest('hex')
 }
 
 function restoredCounter(value) {
@@ -160,15 +149,7 @@ function observationTargetKey(call, result) {
     && Number(args.offset) > 0) {
     return null
   }
-  const target = String(
-    result?.path || result?.filePath || result?.file_path || args.path
-    || args.filePath || args.file_path || args.cwd || '<default>',
-  ).trim().replace(/\\/g, '/').toLowerCase()
-  const searchQuery = SEARCH_OBSERVATION_TOOL_NAMES.has(name)
-    ? searchObservationQueryKey(args)
-    : ''
-  const keyScope = searchQuery ? `target:${name}:${target}:${searchQuery}` : `target:${name}:${target}`
-  return createHash('sha256').update(keyScope).digest('hex')
+  return createHash('sha256').update('target\0').update(observationScope(name, args, result)).digest('hex')
 }
 
 function resetToolLoopRepetition(state) {

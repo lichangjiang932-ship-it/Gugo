@@ -73,8 +73,11 @@ function projectPersistedOutcomeDiagnostics(diagnostics, persisted) {
   return projected
 }
 
-export function projectJobForClient(job) {
-  if (!job) return null
+export function projectJobForClient(persistedJob) {
+  if (!persistedJob) return null
+  const { workspaceBinding, ...job } = persistedJob
+  job.projectDirectory = workspaceBinding?.project?.path || null
+  job.defaultOutputDirectory = workspaceBinding?.output?.path || job.projectDirectory
   const persisted = mergePersistedJobOutcomeFields(
     latestPersistedOutcomeFields(job.steps),
     currentStatusEventOutcomeFields(job),

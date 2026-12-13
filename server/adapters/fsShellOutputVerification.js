@@ -143,6 +143,7 @@ function changedOutputRecord(target, after, status) {
   const before = target.before
   return {
     path: target.path,
+    absolutePath: target.fullPath,
     declaredPath: target.declaredPath,
     scope: target.scope,
     status,

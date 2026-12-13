@@ -85,8 +85,14 @@ export async function runWithProviderFailover(configs, operation, { signal } = {
 export async function* streamWithProviderFailover(configs, createStream, {
   onFailover,
   onRetry,
+  singlePhysicalAttempt = false,
   ...options
 } = {}) {
+  if (singlePhysicalAttempt === true) {
+    const [config] = configs
+    if (config) for await (const event of createStream(config)) yield { event, config }
+    return
+  }
   // 观测回调(给 turn 事件流用的降级可视化)抛错绝不打断故障转移/重试本身。
   const observe = (callback) => (payload) => {
     if (typeof callback === 'function') {

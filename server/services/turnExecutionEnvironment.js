@@ -1,3 +1,6 @@
+import { normalizeTurnToolAllowlist, validTurnToolAllowlist } from '../../shared/turnToolAllowlist.js'
+import { normalizeEditExistingPaths } from '../../shared/existingFileEditScope.js'
+import { normalizeHostVerificationHandoff } from '../utils/hostVerificationHandoff.js'
 import { getBuiltinSpec } from './toolRegistry.js'
 import {
   DIRECTORY_GRANT_SCOPES,
@@ -62,10 +65,23 @@ function normalizeToolsConfig(value) {
   }
   const disabled = normalizeStringArray(value?.disabled, 'disabled tool name')
   const disabledSet = new Set(disabled)
+  if (Object.hasOwn(value || {}, 'allowed') && !validTurnToolAllowlist(value.allowed)) {
+    throw projectionError('toolsConfig.allowed must be a bounded list of tool names')
+  }
+  const allowed = normalizeTurnToolAllowlist(value)
+  const editExistingPaths = normalizeEditExistingPaths(value)
+  if (editExistingPaths?.length === 0) throw projectionError('toolsConfig.editExistingPaths requires a bounded edit_file scope')
+  const hostVerificationHandoff = normalizeHostVerificationHandoff(value)
+  if (Object.hasOwn(value || {}, 'hostVerificationHandoff') && !hostVerificationHandoff) {
+    throw projectionError('host verification handoff requires an explicit file-editing tool scope')
+  }
   return {
     enabled: normalizeStringArray(value?.enabled, 'enabled tool name')
-      .filter((name) => !disabledSet.has(name)),
+      .filter((name) => !disabledSet.has(name) && (!allowed || allowed.includes(name))),
     disabled,
+    ...(allowed === null ? {} : { allowed }),
+    ...(editExistingPaths ? { editExistingPaths } : {}),
+    ...(hostVerificationHandoff ? { hostVerificationHandoff } : {}),
   }
 }
 
@@ -319,11 +335,15 @@ function directoryToolNames(accessMode) {
 }
 
 function toolsConfigMatchesDirectoryUpgrade(expected, current, resolution) {
+  if (expected?.editExistingPaths || current?.editExistingPaths) return false
+  if ((expected?.hostVerificationHandoff ?? null) !== (current?.hostVerificationHandoff ?? null)) return false
+  const allowed = expected?.allowed ?? null
+  if (stableJson(allowed) !== stableJson(current?.allowed ?? null)) return false
   if (stableJson(expected?.disabled || []) !== stableJson(current?.disabled || [])) return false
   const enabled = new Set(expected?.enabled || [])
   const disabled = new Set(expected?.disabled || [])
   for (const name of directoryToolNames(resolution.accessMode)) {
-    if (!disabled.has(name)) enabled.add(name)
+    if (!disabled.has(name) && (!allowed || allowed.includes(name))) enabled.add(name)
   }
   return stableJson([...enabled].sort()) === stableJson(current?.enabled || [])
 }

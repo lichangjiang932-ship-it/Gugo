@@ -8,7 +8,7 @@ import {
 } from './gitCommandRunner.js'
 import { authenticateRequest } from '../middleware.js'
 import { readJson, sendJson } from '../utils.js'
-import { resolveAuthorizedLocalPath } from '../services/localFileAccessService.js'
+import { getScopedJobProjectDirectory, resolveAuthorizedLocalPath } from '../services/localFileAccessService.js'
 import { getRuntimeEnv } from '../utils/runtimeEnv.js'
 import { assertWorkspaceCapability } from '../services/workspaceTrustService.js'
 import { assertGitToolPermitted, runAuditedProjectCheckHttp } from './gitWorkbenchPolicy.js'
@@ -29,7 +29,9 @@ export function getRoot({
   write = false,
   capabilities = ['git'],
 } = {}) {
-  const requestedPath = rawCwd == null || rawCwd === '' ? workspaceRoot(env) : rawCwd
+  const requestedPath = rawCwd == null || rawCwd === ''
+    ? getScopedJobProjectDirectory({ userId }) || workspaceRoot(env)
+    : rawCwd
   const resolved = resolveAuthorizedLocalPath({
     userId,
     rawPath: requestedPath,

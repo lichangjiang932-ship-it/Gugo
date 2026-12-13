@@ -1,4 +1,5 @@
 import { activeKey } from './turnEnginePolicy.js'
+import { withExistingFileEditPolicy } from '../core/existingFileEditPolicy.js'
 
 function deferExecutionTick() {
   return new Promise((resolve) => {
@@ -29,18 +30,26 @@ export function createTurnSchedulingRuntime({
     try {
       const lease = await acquireLease(scope)
       if (!lease) return false
+      const releaseLease = async () => {
+        try {
+          await lease.release()
+          leaseReleaseRetries.delete(releaseLease)
+        } catch (error) {
+          leaseReleaseRetries.add(releaseLease)
+          throw error
+        }
+      }
       if (isClosing() || active.has(key)) {
-        await lease.release()
+        await releaseLease()
         return false
       }
       const { controller, executionLease = null } = lease
       try {
         if (executionLease) context.emitter?.bindExecutionLease?.(executionLease)
       } catch (error) {
-        await lease.release()
+        await releaseLease()
         throw error
       }
-      const releaseLease = () => lease.release()
       const entry = {
         controller,
         executionLease,
@@ -49,12 +58,15 @@ export function createTurnSchedulingRuntime({
         emitter: context.emitter,
       }
       active.set(key, entry)
+      const execute = () => runWithProjectDirectory({
+        userId: context.userId,
+        projectDirectory: context.projectDirectory,
+        defaultOutputDirectory: context.defaultOutputDirectory,
+      }, () => executeTurn({ ...context, executionLease }, controller.signal))
       entry.promise = deferExecutionTick()
-        .then(() => runWithProjectDirectory({
-          userId: context.userId,
-          projectDirectory: context.projectDirectory,
-          defaultOutputDirectory: context.defaultOutputDirectory,
-        }, () => executeTurn({ ...context, executionLease }, controller.signal)))
+        .then(() => context.toolsConfig?.editExistingPaths
+          ? withExistingFileEditPolicy(context.editExistingBinding, execute)
+          : execute())
         .finally(async () => {
           let failure = null
           let failed = false
@@ -66,9 +78,7 @@ export function createTurnSchedulingRuntime({
           }
           try {
             await releaseLease()
-            leaseReleaseRetries.delete(releaseLease)
           } catch (error) {
-            leaseReleaseRetries.add(releaseLease)
             failure = error
             failed = true
           } finally {

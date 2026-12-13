@@ -25,7 +25,9 @@ import { assertWorkspaceCapability } from '../services/workspaceTrustService.js'
 export { CODE_SEARCH_TOOL_SPECS } from './codeSearchToolSpecs.js'
 import { EXCLUDED_DIRS, walkFiles, matchesGlob, matchesFileType, buildSearchRegex } from './fileMatching.js'
 import { refineSymbolMatches } from './jsSymbolIndex.js'
+import { traceSymbolImpact } from './symbolImpact.js'
 import { buildSymbolRegex } from './symbolSearchPatterns.js'
+import { DEFAULT_CONTEXT, parseRgJson } from './codeSearchRgJson.js'
 
 export function resolveRipgrepExecutablePath(candidate) {
   const marker = `${path.sep}app.asar${path.sep}`
@@ -37,7 +39,7 @@ const RG_TIMEOUT_MS = 15_000
 const RG_MAX_OUTPUT = 4 * 1024 * 1024 // 4MB 结构化输出上限
 const DEFAULT_MAX_RESULTS = 50
 const HARD_MAX_RESULTS = 500
-const DEFAULT_CONTEXT = 2
+const GREP_MATCHES_PER_FILE = 20
 
 function getWorkspaceRoot() {
   const raw = process.env.WORKSPACE_ROOT?.trim()
@@ -119,7 +121,7 @@ function toRelative(absPath, displayRoot = null) {
 
 /* ─── rg 调用核心 ─── */
 
-function runRg(args, { cwd = getWorkspaceRoot() } = {}) {
+function runRg(args, { cwd = getWorkspaceRoot(), signal } = {}) {
   return new Promise((resolve) => {
     try {
       execFile(
@@ -127,6 +129,7 @@ function runRg(args, { cwd = getWorkspaceRoot() } = {}) {
       args,
       {
         cwd,
+        signal,
         timeout: RG_TIMEOUT_MS,
         maxBuffer: RG_MAX_OUTPUT,
         windowsHide: true,
@@ -176,14 +179,15 @@ function searchFilesFallback({
 }) {
   const re = buildSearchRegex(pattern, { caseSensitive, word })
   const matches = []
+  let truncated = false
   for (const file of walkFiles(target)) {
     const rel = toRelative(file)
     if (!matchesFileType(file, fileType) || !matchesGlob(rel, glob)) continue
     let stat
-    try { stat = fs.statSync(file) } catch { continue }
+    try { stat = fs.statSync(file) } catch { truncated = true; continue }
     if (!stat.isFile() || stat.size > 2 * 1024 * 1024) continue
     let lines
-    try { lines = fs.readFileSync(file, 'utf8').split(/\r?\n/) } catch { continue }
+    try { lines = fs.readFileSync(file, 'utf8').split(/\r?\n/) } catch { truncated = true; continue }
     let countInFile = 0
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i]
@@ -191,7 +195,7 @@ function searchFilesFallback({
       const match = re.exec(line)
       if (!match) continue
       countInFile += 1
-      if (countInFile > 20) break
+      if (countInFile > GREP_MATCHES_PER_FILE) { truncated = true; break }
       const before = []
       for (let j = Math.max(0, i - context); j < i; j += 1) {
         before.push({ line: j + 1, text: lines[j] })
@@ -209,79 +213,10 @@ function searchFilesFallback({
         context_before: before,
         context_after: after,
       })
-      if (matches.length >= maxResults) return matches
+      if (matches.length >= maxResults) return { matches, truncated: true }
     }
   }
-  return matches
-}
-
-/**
- * 解析 rg --json 的输出。
- * 每行一个 JSON,有 type=begin|match|context|end|summary
- * 我们按 file 聚合,合并 context 行到对应 match。
- */
-function parseRgJson(stdout, maxResults) {
-  const lines = stdout.split('\n').filter(Boolean)
-  const matches = []
-  let currentFile = null
-  // 缓存:每个 match 前置 context 是 type=context 在 match 之前到达
-  // 我们用滑动窗口收集 context,在遇到 match 时一并写入
-  let beforeBuf = []
-
-  for (const raw of lines) {
-    let evt
-    try { evt = JSON.parse(raw) } catch { continue }
-    const t = evt.type
-    if (t === 'begin') {
-      currentFile = evt.data?.path?.text || null
-      beforeBuf = []
-    } else if (t === 'context') {
-      beforeBuf.push({
-        line: evt.data?.line_number,
-        text: stripTrailingNewline(evt.data?.lines?.text || ''),
-      })
-      // 只保留最近 DEFAULT_CONTEXT 行
-      if (beforeBuf.length > DEFAULT_CONTEXT * 2) beforeBuf.shift()
-    } else if (t === 'match') {
-      const data = evt.data
-      const lineNumber = data.line_number
-      const lineText = stripTrailingNewline(data.lines?.text || '')
-      const submatches = (data.submatches || []).map((sm) => ({
-        match: sm.match?.text || '',
-        start: sm.start,
-        end: sm.end,
-      }))
-      const before = beforeBuf
-        .filter((c) => c.line < lineNumber)
-        .slice(-DEFAULT_CONTEXT)
-      matches.push({
-        file: currentFile,
-        line: lineNumber,
-        col: (submatches[0]?.start ?? 0) + 1,
-        text: lineText,
-        submatches,
-        context_before: before,
-        context_after: [],
-      })
-      beforeBuf = []
-      if (matches.length >= maxResults) break
-    } else if (t === 'end') {
-      // 收尾,把剩余 context 当作上一个 match 的 after
-      const lastInFile = [...matches].reverse().find((m) => m.file === currentFile)
-      if (lastInFile && beforeBuf.length) {
-        lastInFile.context_after = beforeBuf
-          .filter((c) => c.line > lastInFile.line)
-          .slice(0, DEFAULT_CONTEXT)
-      }
-      currentFile = null
-      beforeBuf = []
-    }
-  }
-  return matches
-}
-
-function stripTrailingNewline(s) {
-  return String(s || '').replace(/\r?\n$/, '')
+  return { matches, truncated }
 }
 
 /* ─── 工具 1:grep_code ─── */
@@ -304,7 +239,7 @@ export async function grepCodeTool({
   const args = [
     '--json',
     `--context=${DEFAULT_CONTEXT}`,
-    '--max-count=20', // 单文件最多 20 处,避免 minified 一个文件吃光配额
+    `--max-count=${GREP_MATCHES_PER_FILE}`, // Limit one file's share of the result budget.
     '--max-filesize=2M',
     '--hidden',
     '--glob=!.git/**',
@@ -331,7 +266,7 @@ export async function grepCodeTool({
   const result = await runRg(args, { cwd: anchor.cwd })
   if (!result.ok) {
     if (isRgUnavailable(result)) {
-      const matches = searchFilesFallback({
+      const { matches, truncated } = searchFilesFallback({
         pattern,
         target,
         maxResults: limit,
@@ -346,7 +281,7 @@ export async function grepCodeTool({
         pattern,
         searched_path: anchor.external ? target : toRelative(target),
         total: matches.length,
-        truncated: matches.length >= limit,
+        truncated,
         matches,
       }
     }
@@ -358,7 +293,7 @@ export async function grepCodeTool({
     pattern,
     searched_path: anchor.external ? target : toRelative(target),
     total: matches.length,
-    truncated: matches.length >= limit,
+    truncated: matches.length >= limit || reachedMatchFileLimit(matches, GREP_MATCHES_PER_FILE),
     matches,
   }
 }
@@ -374,14 +309,65 @@ export async function grepCodeTool({
  * describe (class and object methods). Non-JavaScript files cannot be parsed, so
  * their candidate lines are filtered by the definition pattern exactly as before.
  */
-function confirmSymbolMatches(matches, { name, kind, definitionRegex, baseDir = null }) {
+function filesAtMatchLimit(candidates, maxPerFile) {
+  const perFile = new Map()
+  const capped = new Set()
+  for (const { file } of candidates) {
+    const count = (perFile.get(file) || 0) + 1
+    perFile.set(file, count)
+    if (count >= maxPerFile) capped.add(file)
+  }
+  return capped
+}
+
+function scanFileDefinitions(file, { root, definitionRegex, maxPerFile }) {
+  const fullPath = path.isAbsolute(file) ? file : path.join(root, file)
+  let text
+  try {
+    const stat = fs.statSync(fullPath)
+    if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return { matches: [], truncated: true }
+    text = fs.readFileSync(fullPath, 'utf8')
+  } catch {
+    return { matches: [], truncated: true }
+  }
+  const lines = text.split(/\r?\n/u)
+  const matches = []
+  let truncated = false
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!definitionRegex.test(lines[i])) continue
+    if (matches.length >= maxPerFile) { truncated = true; break }
+    matches.push({
+      file,
+      line: i + 1,
+      col: 1,
+      text: lines[i],
+      submatches: [],
+      context_before: i > 0 ? [{ line: i, text: lines[i - 1] }] : [],
+      context_after: i + 1 < lines.length ? [{ line: i + 2, text: lines[i + 1] }] : [],
+    })
+  }
+  return { matches, truncated }
+}
+
+function confirmSymbolMatches(matches, { name, kind, definitionRegex, baseDir = null, maxPerFile = SYMBOL_MATCHES_PER_FILE }) {
   const root = baseDir || getWorkspaceRoot()
+  const parsedFiles = new Set()
   const fromAst = refineSymbolMatches(matches, {
     name,
     kind,
+    parsedFiles,
     readFile: (file) => fs.readFileSync(path.isAbsolute(file) ? file : path.join(root, file), 'utf8'),
   })
-  return fromAst.filter((match) => match.astKind || definitionRegex.test(match.text || ''))
+  let confirmed = fromAst.filter((match) => match.astKind || definitionRegex.test(match.text || ''))
+  let truncated = false
+  for (const file of filesAtMatchLimit(matches, maxPerFile)) {
+    if (parsedFiles.has(file)) continue
+    const scanned = scanFileDefinitions(file, { root, definitionRegex, maxPerFile })
+    confirmed = [...confirmed.filter((match) => match.file !== file), ...scanned.matches]
+    if (scanned.truncated) truncated = true
+  }
+  confirmed.sort((left, right) => String(left.file).localeCompare(String(right.file)) || left.line - right.line)
+  return { matches: confirmed, truncated }
 }
 
 function mentionRegexSource(name) {
@@ -389,14 +375,28 @@ function mentionRegexSource(name) {
   return `\\b${escaped}\\b`
 }
 
+const SYMBOL_MATCHES_PER_FILE = 5
+
+function reachedMatchFileLimit(candidates, maxPerFile) {
+  const perFile = new Map()
+  for (const { file } of candidates) {
+    const count = (perFile.get(file) || 0) + 1
+    if (count >= maxPerFile) return true
+    perFile.set(file, count)
+  }
+  return false
+}
+
 export async function findSymbolTool({
   name,
   kind = 'all',
+  include_references = false,
   language = null,
   path: rawPath = '.',
   max_results = 20,
   userId = null,
-} = {}) {
+} = {}, { signal } = {}) {
+  signal?.throwIfAborted()
   if (typeof name !== 'string' || !name.trim()) throw badReq('name 必填')
   if (!/^[a-zA-Z_$][\w$]*$/.test(name)) throw badReq('name 必须是合法标识符')
   if (!['all', 'function', 'class', 'const'].includes(kind)) {
@@ -410,7 +410,7 @@ export async function findSymbolTool({
   const args = [
     '--json',
     '--context=1',
-    '--max-count=5',
+    `--max-count=${SYMBOL_MATCHES_PER_FILE}`,
     '--max-filesize=2M',
     '--hidden',
     '--glob=!.git/**',
@@ -428,43 +428,30 @@ export async function findSymbolTool({
   const anchor = resolveSearchAnchor(target)
   args.push('--', mentionRegexSource(name), anchor.rgTarget)
 
-  const result = await runRg(args, { cwd: anchor.cwd })
-  if (!result.ok) {
-    if (isRgUnavailable(result)) {
-      const matches = confirmSymbolMatches(searchFilesFallback({
-        pattern: regex,
-        target,
-        maxResults: limit,
-        context: 1,
-        fileType: language,
-        caseSensitive: true,
-      }), { name, kind, definitionRegex, baseDir: anchor.displayRoot }).slice(0, limit)
-      return {
-        ok: true,
-        name,
-        kind,
-        searched_path: anchor.external ? target : toRelative(target),
-        total: matches.length,
-        truncated: matches.length >= limit,
-        symbols: matches.map((m) => ({
-          file: m.file,
-          line: m.line,
-          definition: m.text.trim(),
-          context_before: m.context_before,
-        })),
-      }
-    }
-    return { ok: false, error: result.error, symbols: [] }
-  }
-  const candidates = parseRgJson(result.stdout, Math.min(limit * 4, 400))
-  const matches = confirmSymbolMatches(candidates, { name, kind, definitionRegex, baseDir: anchor.displayRoot }).slice(0, limit)
+  const result = await runRg(args, { cwd: anchor.cwd, signal })
+  signal?.throwIfAborted()
+  if (!result.ok && !isRgUnavailable(result)) return { ok: false, error: result.error, symbols: [] }
+  const candidateLimit = include_references ? 400 : Math.min(limit * 4, 400)
+  const fallback = result.ok ? null : searchFilesFallback({
+    pattern: mentionRegexSource(name), target, maxResults: candidateLimit, context: 1, fileType: language, caseSensitive: true,
+  })
+  const candidates = fallback?.matches ?? parseRgJson(result.stdout, candidateLimit, 1)
+  const { matches: confirmed, truncated: perFileTruncated } = confirmSymbolMatches(candidates, {
+    name, kind, definitionRegex, baseDir: anchor.displayRoot, maxPerFile: SYMBOL_MATCHES_PER_FILE,
+  })
+  const matches = confirmed.slice(0, limit)
+  const clipped = confirmed.length > limit || fallback?.truncated || candidates.length >= candidateLimit || perFileTruncated
+  const impact = include_references === true ? await traceSymbolImpact({
+    target, anchor, name, definitions: matches, limit, runRg, clipped, signal,
+  }) : null
   return {
     ok: true,
     name,
     kind,
     searched_path: anchor.external ? target : toRelative(target),
     total: matches.length,
-    truncated: matches.length >= limit,
+    truncated: matches.length >= limit || clipped,
+    ...(impact ? { impact } : {}),
     symbols: matches.map((m) => ({
       file: m.file,
       line: m.line,
@@ -581,13 +568,13 @@ export async function findFilesTool({
 
 /* ─── dispatcher + OpenAI specs ─── */
 
-export async function dispatchCodeSearchTool(name, args, { userId = null } = {}) {
+export async function dispatchCodeSearchTool(name, args, { userId = null, signal } = {}) {
   // userId 决定能不能看到用户在「本地文件」里授权的目录。
   // 没有它这三个工具只能看 WORKSPACE_ROOT,授权了也白授权。
   const withUser = { ...(args || {}), userId: (args && args.userId) || userId }
   switch (name) {
     case 'grep_code': return grepCodeTool(withUser)
-    case 'find_symbol': return findSymbolTool(withUser)
+    case 'find_symbol': return findSymbolTool(withUser, { signal })
     case 'list_imports': return listImportsTool(withUser)
     case 'find_files': return findFilesTool(withUser)
     default: throw new Error(`unknown codeSearch tool: ${name}`)

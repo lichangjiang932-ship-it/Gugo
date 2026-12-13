@@ -1,11 +1,14 @@
+import { MODEL_PROVIDER_STOP_REASON_ERROR_CODE } from '../../../shared/modelProviderStopDiagnostic.js'
+import { normalizeCacheReadUsage } from '../../../shared/modelUsage.js'
 import { registerModelProviderAdapter } from '../../adapters/modelProviderRegistry.js'
+import { normalizeCompatibleFinishReason } from '../../adapters/modelProviderResponse.js'
 
 /**
  * The OpenAI Responses wire protocol (`POST /responses`) as a registered
  * adapter, so the rest of the pipeline needs no knowledge of it.
  *
  * The differences from chat-completions are structural, not cosmetic:
- *  - system messages become one `instructions` string;
+ *  - only leading system messages form the stable `instructions` prefix;
  *  - turns become typed `input` items (input_text / input_image /
  *    function_call / function_call_output) instead of role+content blobs;
  *  - tools are flat (`{type:'function', name, description, parameters}`);
@@ -36,14 +39,16 @@ function inputParts(content) {
 /** Pipeline messages (OpenAI-flavoured) → Responses input items. */
 export function toResponsesInput(messages = []) {
   const instructionLines = []
-  for (const message of messages) {
-    if (message?.role !== 'system') continue
-    const text = textOf(message.content)
-    if (text) instructionLines.push(text)
-  }
   const input = []
+  let leading = true
   for (const message of messages) {
-    if (!message || message.role === 'system') continue
+    if (!message) continue
+    if (leading && message.role === 'system') {
+      const text = inputParts(message.content).map(part => part.text).filter(Boolean).join('\n')
+      if (text) instructionLines.push(text)
+      continue
+    }
+    leading = false
     if (message.role === 'tool') {
       input.push({ type: 'function_call_output', call_id: String(message.tool_call_id || ''), output: textOf(message.content) })
       continue
@@ -62,7 +67,8 @@ export function toResponsesInput(messages = []) {
       continue
     }
     const content = inputParts(message.content)
-    if (content.length > 0) input.push({ role: 'user', content })
+    const role = ['system', 'developer'].includes(message.role) ? message.role : 'user'
+    if (content.length > 0) input.push({ role, content })
   }
   return { instructions: instructionLines.join('\n\n'), input }
 }
@@ -109,6 +115,7 @@ function usageFrom(raw) {
   const completion = Number(raw.output_tokens)
   const usage = {}
   if (Number.isFinite(prompt)) usage.promptTokens = Math.floor(prompt)
+  Object.assign(usage, normalizeCacheReadUsage({ promptTokens: usage.promptTokens, cacheHitTokens: raw.input_tokens_details?.cached_tokens }))
   if (Number.isFinite(completion)) usage.completionTokens = Math.floor(completion)
   const total = Number(raw.total_tokens)
   if (Number.isFinite(total)) usage.totalTokens = Math.floor(total)
@@ -116,10 +123,35 @@ function usageFrom(raw) {
   return Object.keys(usage).length > 0 ? usage : null
 }
 
-function finishReasonOf(response = {}) {
-  if (response.status === 'incomplete') return 'length'
-  const hasCalls = (Array.isArray(response.output) ? response.output : []).some((item) => item?.type === 'function_call')
-  return hasCalls ? 'tool_calls' : 'stop'
+function finishReasonOf(response, status = response?.status || 'completed') {
+  const hasCalls = (Array.isArray(response?.output) ? response.output : []).some((item) => item?.type === 'function_call')
+  const incomplete = typeof status === 'string' && status.trim().toLowerCase() === 'incomplete'
+  const detail = response?.incomplete_details?.reason
+  const reason = typeof detail === 'string' ? detail.trim() : ''
+  try {
+    if (!incomplete) return normalizeCompatibleFinishReason(status, hasCalls)
+    if (!reason) return normalizeCompatibleFinishReason('missing_incomplete_reason')
+    // Neither a generic incomplete marker nor a success alias proves a token limit.
+    const finishReason = normalizeCompatibleFinishReason(reason, hasCalls)
+    if (finishReason !== 'length' || !/^(?:length|max_tokens|max_output_tokens)$/iu.test(reason)) {
+      return normalizeCompatibleFinishReason('invalid_incomplete_reason')
+    }
+    return finishReason
+  } catch (error) {
+    if (error?.code === MODEL_PROVIDER_STOP_REASON_ERROR_CODE) error.providerKind = KIND
+    throw error
+  }
+}
+
+function responseToolCall(item, previous) {
+  return {
+    id: String(item.call_id || previous?.id || item.id || ''),
+    type: 'function',
+    function: {
+      name: String(item.name || previous?.function.name || ''),
+      arguments: String(item.arguments ?? previous?.function.arguments ?? ''),
+    },
+  }
 }
 
 export function parseOpenAIResponsesResponse(data = {}) {
@@ -132,13 +164,7 @@ export function parseOpenAIResponsesResponse(data = {}) {
         if (part?.type === 'output_text' || part?.type === 'text') texts.push(String(part.text || ''))
       }
     }
-    if (item?.type === 'function_call') {
-      toolCalls.push({
-        id: String(item.call_id || item.id || ''),
-        type: 'function',
-        function: { name: String(item.name || ''), arguments: String(item.arguments || '') },
-      })
-    }
+    if (item?.type === 'function_call') toolCalls.push(responseToolCall(item))
   }
   return {
     content: texts.join(''),
@@ -149,12 +175,63 @@ export function parseOpenAIResponsesResponse(data = {}) {
 }
 
 export function createOpenAIResponsesStreamState() {
-  return { finishReason: 'stop', toolCalls: new Map(), usage: null, finished: false }
+  return { finishReason: null, toolCalls: new Map(), readyCalls: new Map(), ambiguousTools: false,
+    finalToolCalls: [], usage: null, finished: false }
 }
 
-function lastCall(state) {
-  const values = [...state.toolCalls.values()]
-  return values.length > 0 ? values[values.length - 1] : null
+function unverifiedResponsesStream() {
+  return Object.assign(new Error('模型流未提供可核实的终止事件或完整工具批次。'), {
+    code: 'MODEL_STREAM_TRUNCATED', retryable: false,
+  })
+}
+
+function completeToolCall(item, previous) {
+  if ((item.status != null && item.status !== 'completed')
+    || (Object.hasOwn(item, 'arguments') && typeof item.arguments !== 'string')
+    || (previous?.itemId && item.id && previous.itemId !== item.id)
+    || (previous?.callId && item.call_id && previous.callId !== item.call_id)
+    || (previous?.function.name && item.name && previous.function.name !== item.name)) return null
+  const call = responseToolCall(item, previous)
+  if (!call.id.trim() || !call.function.name.trim()) return null
+  try {
+    const args = JSON.parse(call.function.arguments)
+    return args && typeof args === 'object' && !Array.isArray(args) ? call : null
+  } catch { return null }
+}
+
+function collectToolEvent(data, state) {
+  const { type, item, output_index: index } = data
+  if (item && item.type !== 'function_call') return []
+  const previous = state.toolCalls.get(index)
+  if (type === 'response.output_item.added' && item && Number.isSafeInteger(index) && index >= 0 && !previous) {
+    state.toolCalls.set(index, { ...responseToolCall({ ...item, arguments: '' }), itemId: item.id, callId: item.call_id })
+    return []
+  }
+  if (!previous || state.readyCalls.has(index) || (data.item_id && previous.itemId && data.item_id !== previous.itemId)) {
+    state.ambiguousTools = true
+    return []
+  }
+  if (type === 'response.function_call_arguments.delta') previous.function.arguments += String(data.delta || '')
+  if (type !== 'response.output_item.done' || !item) return []
+  const toolCall = completeToolCall(item, previous)
+  if (!toolCall) {
+    state.ambiguousTools = true
+    return []
+  }
+  state.readyCalls.set(index, toolCall)
+  return [{ type: 'tool_call_ready', toolCall, index }]
+}
+
+function completedToolBatch(output, state) {
+  // Even an empty final output list supersedes every advisory stream preview.
+  const hasSnapshot = Array.isArray(output)
+  if (hasSnapshot ? output.some((item) => typeof item?.type !== 'string' || !item.type)
+    : state.ambiguousTools || state.readyCalls.size !== state.toolCalls.size) throw unverifiedResponsesStream()
+  const calls = hasSnapshot
+    ? output.filter((item) => item?.type === 'function_call').map((item) => completeToolCall(item))
+    : [...state.readyCalls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call)
+  if (calls.some((call) => !call) || new Set(calls.map((call) => call.id)).size !== calls.length) throw unverifiedResponsesStream()
+  return calls
 }
 
 export function consumeOpenAIResponsesStreamPayload(data = {}, state) {
@@ -167,39 +244,25 @@ export function consumeOpenAIResponsesStreamPayload(data = {}, state) {
       if (data.delta) events.push({ type: 'reasoning', delta: String(data.delta) })
       return events
     case 'response.output_item.added':
-      if (data.item?.type === 'function_call') {
-        state.toolCalls.set(data.output_index ?? state.toolCalls.size, {
-          id: String(data.item.call_id || data.item.id || ''),
-          type: 'function',
-          function: { name: String(data.item.name || ''), arguments: '' },
-        })
+    case 'response.output_item.done':
+    case 'response.function_call_arguments.delta':
+      return collectToolEvent(data, state)
+    case 'response.completed':
+    case 'response.incomplete':
+    case 'response.failed':
+    case 'error': {
+      // Failure/incomplete event types are authoritative, even without status.
+      const status = data.type === 'response.completed' ? undefined : data.type.replace(/^response\./u, '')
+      state.finishReason = finishReasonOf(data.response, status)
+      if (state.finishReason === 'stop' || state.finishReason === 'tool_calls') {
+        state.finalToolCalls = completedToolBatch(data.response?.output, state)
+        state.finishReason = state.finalToolCalls.length ? 'tool_calls' : 'stop'
       }
-      return events
-    case 'response.function_call_arguments.delta': {
-      const call = state.toolCalls.get(data.output_index ?? 0) || lastCall(state)
-      if (call) call.function.arguments += String(data.delta || '')
-      return events
-    }
-    case 'response.output_item.done': {
-      if (data.item?.type === 'function_call') {
-        const call = state.toolCalls.get(data.output_index ?? 0) || lastCall(state)
-        if (call) events.push({ type: 'tool_call_ready', toolCall: { ...call, function: { ...call.function } }, index: data.output_index ?? 0 })
-      }
-      return events
-    }
-    case 'response.completed': {
       const usage = usageFrom(data.response?.usage)
       if (usage) {
         state.usage = usage
         events.push({ type: 'usage', usage })
       }
-      state.finishReason = finishReasonOf(data.response || {})
-      events.push(...finishOpenAIResponsesStream(state))
-      return events
-    }
-    case 'response.failed':
-    case 'error': {
-      state.finishReason = 'error'
       events.push(...finishOpenAIResponsesStream(state))
       return events
     }
@@ -208,10 +271,14 @@ export function consumeOpenAIResponsesStreamPayload(data = {}, state) {
   }
 }
 
-export function finishOpenAIResponsesStream(state) {
+export function finishOpenAIResponsesStream(state, { requireFinishReason = false } = {}) {
   if (state.finished) return []
+  if (requireFinishReason && !state.finishReason) throw unverifiedResponsesStream()
   state.finished = true
-  return [{ type: 'finish', finishReason: state.finishReason || 'stop', ...(state.usage ? { usage: state.usage } : {}) }]
+  const terminal = { finishReason: state.finishReason || 'stop', ...(state.usage ? { usage: state.usage } : {}) }
+  return state.finishReason === 'tool_calls'
+    ? [{ type: 'tool_calls', toolCalls: state.finalToolCalls, ...terminal }]
+    : [{ type: 'finish', ...terminal }]
 }
 
 export const openAIResponsesAdapter = Object.freeze({

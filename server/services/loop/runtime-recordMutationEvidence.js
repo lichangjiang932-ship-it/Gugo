@@ -1,7 +1,9 @@
+import path from 'node:path'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../utils/toolSchemaMetadata.js'
 import { extractMutationTargets, isCommandExecutionTool, isMutationExecutionCall, isProbeLikeCall } from '../toolLoopHeuristics.js'
 import { PROBE_SCRIPT_PATH } from './heuristics/constants.js'
 import { probePathsFromCall } from './heuristics/executionRecovery.js'
-import { hasInlinePythonMutation, normalizeMutationTarget } from './heuristics/mutationClassification.js'
+import { hasInlinePythonMutation, normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
 
 /**
  * Whether a probe-named script this turn wrote can change files. A Python script
@@ -44,14 +46,37 @@ function reportedChangedPaths(result) {
   return Array.isArray(result?.changedPaths) && result.changedPaths.length > 0
 }
 
+const absoluteRepairPath = value => typeof value === 'string' && !value.includes('\0') && path.isAbsolute(value)
+
+function concreteRepairPaths(call, result) {
+  if (result?.ok !== true || result.executed === false || result.changed === false || result.dryRun || result.dry_run) return []
+  if (isCommandExecutionTool(call)) {
+    return (Array.isArray(result.verifiedOutputs) ? result.verifiedOutputs : [])
+      .filter(output => output?.type === 'file' && (output.contentChanged === true || output.status === 'created'))
+      .map(output => output.absolutePath).filter(absoluteRepairPath)
+  }
+  if (!BUILTIN_FILE_EDIT_TOOL_NAMES.includes(call?.name)) return []
+  // Unified patches report the surviving output files separately from touched
+  // paths, including deletions. Legacy touched-only patch receipts are not proof.
+  const unified = call.name === 'apply_patch' || (call.name === 'patch_file' && typeof call.args?.patch === 'string' && call.args.patch.trim())
+  const paths = unified ? result.writtenAbsolutePaths : result.changedAbsolutePaths
+  return Array.isArray(paths) ? paths.filter(absoluteRepairPath) : []
+}
+
 /** Keep the host's required-output receipt and ordinary progress decision together. */
 export function recordMutationEvidence(s, outcome, call, succeeded, execution) {
 
   const { semanticControlCall, productiveExecution } = execution
   rememberAuthoredProbeScripts(s, call, succeeded)
+  const remaining = s.executionEvidenceRetries > 0 ? s.requestedMutationContract.missing().length : 0
   const requested = !semanticControlCall && succeeded
     && isMutationExecutionCall(call, outcome.artifactId, s.executionScope)
-    && s.requestedMutationContract.record([...extractMutationTargets(call, outcome.result)])
+    && s.requestedMutationContract.record(s.requestedMutationContract.requiresConcreteMutationEvidence
+      ? concreteRepairPaths(call, outcome.result)
+      : [...extractMutationTargets(call, outcome.result)])
+  // Count consecutive stalled completions, not the number of distinct files in
+  // the task. Editing an already satisfied target cannot replenish this credit.
+  if (requested && remaining > s.requestedMutationContract.missing().length) s.executionEvidenceRetries = 0
   const probeWithEffect = !semanticControlCall && succeeded && s.executionConvergenceEnabled
     && !productiveExecution && isCommandExecutionTool(call)
     && isMutationExecutionCall(call, outcome.artifactId, s.executionScope)
@@ -69,6 +94,12 @@ export function recordMutationEvidence(s, outcome, call, succeeded, execution) {
 
 const MAX_EXTERNAL_APP_LAUNCHES = 16
 const CONTENT_BINDING_SHA256 = /^[a-f0-9]{64}$/u
+export const PATCH_DIGEST_UNAVAILABLE = 'patch_digest_unavailable'
+
+function bindingKey(target) {
+  const normalized = normalizeMutationTarget(target)
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+}
 
 export function normalizeExternalAppLaunches(entries) {
   return (Array.isArray(entries) ? entries : []).filter((entry) => typeof entry?.label === 'string'
@@ -118,31 +149,64 @@ export function hasUnverifiedExternalAppLaunch(s) {
   return s.externalAppLaunchOverflow === true || normalizeExternalAppLaunches(s.externalAppLaunches).some((entry) => !entry.verified)
 }
 
+/** Null denotes a legacy result; an empty modern receipt proves no surviving writes. */
+export function observedPatchFileDigests(result) {
+  if (!Array.isArray(result?.writtenFileDigests)) return null
+  if (result.ok !== true || result.executed === false || result.dryRun || result.dry_run) return []
+  return result.writtenFileDigests.filter(item => absoluteRepairPath(item?.path)
+    && typeof item.sha256 === 'string' && CONTENT_BINDING_SHA256.test(item.sha256))
+}
+
+export function observedPatchPaths(result) {
+  const counts = result?.patchPathCounts
+  if (!counts || result.executed === false || result.dryRun || result.dry_run || result.ok !== true) return null
+  const writes = observedPatchFileDigests(result) || []
+  const removed = Array.isArray(result.removedAbsolutePaths) ? result.removedAbsolutePaths.filter(absoluteRepairPath) : []
+  return { writes, removed, complete: writes.length === counts.written && removed.length === counts.removed }
+}
+
 /** Track expected written SHA-256 digests so read-backs verify actual written bytes. */
 export function createMutationContentBinding(restored = {}) {
   const expected = new Map(Object.entries(restored && typeof restored === 'object' ? restored : {})
-    .map(([target, digest]) => [normalizeMutationTarget(target), String(digest || '')])
-    .filter(([target, digest]) => target && CONTENT_BINDING_SHA256.test(digest)))
+    .map(([target, digest]) => [bindingKey(target), String(digest || '')])
+    .filter(([target, digest]) => target && (CONTENT_BINDING_SHA256.test(digest) || digest === PATCH_DIGEST_UNAVAILABLE)))
 
   return Object.freeze({
-    observe(targets, result) {
+    observe(targets, result, scope) {
+      const patchOutputs = observedPatchFileDigests(result)
       const digest = String(result?.sha256 || '')
       const single = [...targets].length === 1
-      for (const target of targets) {
-        if (single && CONTENT_BINDING_SHA256.test(digest)) expected.set(target, digest)
-        else expected.delete(target)
+      for (const rawTarget of targets) {
+        const target = bindingKey(rawTarget)
+        if (!target) continue
+        const aliases = [...expected.keys()].filter(candidate => targetsMatch(candidate, target, scope))
+        if (patchOutputs) {
+          // A touched path can be a deletion or a no-op; don't replace its
+          // expectation unless the executor actually wrote that file.
+          const matches = patchOutputs.filter(entry => targetsMatch(entry.path, target, scope))
+          if (matches.length === 1) {
+            for (const alias of [...aliases, target]) expected.set(alias, matches[0].sha256)
+          }
+        } else if (single && CONTENT_BINDING_SHA256.test(digest)) {
+          for (const alias of [...aliases, target]) expected.set(alias, digest)
+        } else {
+          for (const alias of [...aliases, target]) expected.delete(alias)
+        }
       }
     },
     readMatches(target, result) {
-      const want = expected.get(normalizeMutationTarget(target))
+      const want = expected.get(bindingKey(target))
       if (!want) return true
-      return String(result?.sha256 || '') === want
+      return want !== PATCH_DIGEST_UNAVAILABLE && String(result?.sha256 || '') === want
     },
     expectedDigest(target) {
-      return expected.get(normalizeMutationTarget(target)) || null
+      return expected.get(bindingKey(target)) || null
+    },
+    markUnavailable(target) {
+      expected.set(bindingKey(target), PATCH_DIGEST_UNAVAILABLE)
     },
     forget(target) {
-      expected.delete(normalizeMutationTarget(target))
+      expected.delete(bindingKey(target))
     },
     serialize() {
       return Object.fromEntries(expected)

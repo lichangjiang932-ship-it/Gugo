@@ -64,7 +64,10 @@ export const FS_SHELL_TOOL_SPECS = [
           old_string: { type: 'string', description: 'Exact target text including whitespace.' },
           new_string: { type: 'string', description: 'Replacement text.' },
           replace_all: { type: 'boolean', default: false, description: 'Replace all matches (default false).' },
-          expected_sha256: { type: 'string', description: 'Optional 64-hex sha256 lock from read_file.' },
+          expected_sha256: {
+            type: 'string',
+            description: 'Optional. Copy the full 64-hex sha256 unchanged or use the exact version_ref from the latest read. Do not reuse a version_ref after editing that file: reread it or use the new full sha256 from the edit result.',
+          },
         },
         required: ['path', 'old_string', 'new_string'],
       },

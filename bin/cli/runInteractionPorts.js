@@ -24,27 +24,29 @@ import { createRunRecoveryPrompts } from './runRecoveryPrompts.js'
  */
 export function createApprovalPrompt(input, diagnostics, signal = null) {
   return async (event) => {
-    if (signal?.aborted) return { decision: 'deny' }
+    if (signal?.aborted) return { decision: 'unanswered' }
     const tool = event?.payload?.toolName || 'unknown'
     const args = JSON.stringify(event?.payload?.args || {})
     const rl = createInterface({ input, output: diagnostics })
     try {
       const answer = await new Promise((done) => {
         let settled = false
-        const finish = (value = '') => {
+        const finish = (value = null) => {
           if (settled) return
           settled = true
           signal?.removeEventListener('abort', abort)
           done(value)
         }
         const abort = () => {
-          finish('')
+          finish()
           rl.close()
         }
         signal?.addEventListener('abort', abort, { once: true })
-        rl.once('close', () => finish(''))
-        rl.question(`[approval] tool=${tool} args=${args} [y/N] `, finish)
+        rl.once('close', () => finish())
+        if (signal?.aborted) abort()
+        else rl.question(`[approval] tool=${tool} args=${args} [y/N] `, finish)
       })
+      if (answer === null) return { decision: 'unanswered' }
       return { decision: /^y(?:es)?$/i.test(String(answer).trim()) ? 'approve' : 'deny' }
     } finally {
       rl.close()

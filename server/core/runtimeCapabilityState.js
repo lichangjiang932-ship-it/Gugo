@@ -3,6 +3,7 @@ import {
   failClosedPolicyDecision,
   validatePolicyAdapter,
 } from './policyAdapter.js'
+import { existingFileEditPolicyActive } from './existingFileEditPolicy.js'
 
 let currentSnapshot = null
 let activePolicyBinding = null
@@ -94,6 +95,9 @@ export function acquireRuntimePolicy() {
       if (!binding) return failClosedPolicyDecision('RUNTIME_POLICY_BINDING_MISSING')
       if (!binding.active || binding !== activePolicyBinding) {
         return failClosedPolicyDecision('RUNTIME_POLICY_BINDING_STALE')
+      }
+      if (existingFileEditPolicyActive() && (binding.provenance.owner !== 'builtin' || binding.provenance.id !== 'builtin.harness-policy')) {
+        return failClosedPolicyDecision('RUNTIME_POLICY_UNAVAILABLE_IN_EXISTING_EDIT_SCOPE')
       }
       return classifyWithPolicyAdapter(binding.adapter, request, options)
     },

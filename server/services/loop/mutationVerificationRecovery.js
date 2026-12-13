@@ -98,7 +98,7 @@ function remainingCallBudget(s) {
 
 function targetEpoch(s, target) {
   let epoch = 0
-  for (const [candidate, value] of s.taskVerificationRepair?.mutationTargets || []) {
+  for (const [candidate, value] of s.taskWork?.mutationEpochs() || []) {
     if (candidate === PROJECT_SCOPE_TARGET || targetsMatch(candidate, target)) epoch = Math.max(epoch, value)
   }
   return epoch
@@ -164,7 +164,10 @@ function recoveryPlan(s, state, limit) {
     if (!target) continue
     if (target === PROJECT_SCOPE_TARGET) {
       const cwd = s.verificationProjectDirectory || s.executionScope?.projectDirectory || s.outputDirectoryContext?.projectDirectory
-      if (typeof cwd === 'string' && path.isAbsolute(cwd) && unknownCommandsBelongToProject(s, cwd)) add('git_status', target, { cwd })
+      if (typeof cwd === 'string' && path.isAbsolute(cwd) && unknownCommandsBelongToProject(s, cwd)) {
+        if (s.workspaceFsBaseline && !s.workspaceGitBaseline) add('list_directory', target, { path: cwd, limit: 500 })
+        else add('git_status', target, { cwd })
+      }
     } else add('read_file', target, { path: target })
     if (proposed.size >= ceiling) return [...proposed.values()]
   }
@@ -182,19 +185,32 @@ function recoveryPlan(s, state, limit) {
   return [...proposed.values()]
 }
 
+function inspectionPlan(s, state, mode) {
+  if (s.job?.origin !== 'chat' || s.approvalMode === 'plan' || s.explicitReadOnlyConstraint || s.explicitToolFree
+    || !s.mutationExecutionRequested || !s.mutationExecutionObserved || s.iteration?.hostAnswerOnly
+    || s.iter + 2 >= s.maxIters || s.appliedSteeringIds?.size) return []
+  const args = mode === 'missing_target'
+    ? s.taskWork?.missingTarget(s.requestedMutationContract.missing()) : s.taskWork?.inspection()
+  if (!args || !canUseTool(s, 'read_file', args)) return []
+  const fingerprint = requestFingerprint(s, 'read_file', args, args.path)
+  if (state.blockedFingerprints.includes(fingerprint) || state.attempts.some(entry => entry.fingerprint === fingerprint)) return []
+  return [{ name: 'read_file', args, fingerprint }]
+}
+
 /** Schedule host-owned reads through the ordinary checkpoint/permission/tool pipeline. */
 export async function scheduleMutationVerificationRecovery(s, {
-  content = '', steeringLeaseId = null, atBoundary = false,
+  content = '', steeringLeaseId = null, atBoundary = false, mode = 'readback', guidance = null,
 } = {}) {
   if (s.signal?.aborted) throw s.signal.reason || Object.assign(new Error('Turn cancelled'), { name: 'AbortError' })
   const state = s.mutationVerificationRecovery
-  if (!state || state.invalid || !pendingCount(s) || s.checkpointCalls?.length
-    || s.hasPendingTaskVerificationRepair?.() || s.taskVerificationRepairExhausted?.()
+  if (!state || state.invalid || s.checkpointCalls?.length
+    || s.taskWork?.exhausted() || Boolean(s.hasPendingTaskVerificationRepair?.()) !== (mode === 'diagnostic')
+    || (mode === 'readback' && !pendingCount(s))
     || s.restoredModelInvocation || s.modelInvocation?.status === 'in_flight'
     || s.compactionCheckpoint?.modelInvocation?.status === 'in_flight') return false
   const limit = Math.min(MAX_BATCH_CALLS, MAX_AUTOMATIC_VERIFICATION_CALLS - state.totalCalls, remainingCallBudget(s))
   if (!Number.isSafeInteger(limit) || limit < 1) return false
-  const plan = recoveryPlan(s, state, limit)
+  const plan = mode === 'readback' ? recoveryPlan(s, state, limit) : inspectionPlan(s, state, mode)
   if (!plan.length) return false
   const calls = plan.map(({ name, args, fingerprint }) => {
     state.totalCalls += 1
@@ -223,7 +239,8 @@ export async function scheduleMutationVerificationRecovery(s, {
   s.finalText = ''
   s.finalCheckpointPersisted = false
   if (content) s.convo.push(modelAssistantHistoryMessage(content, s.iteration?.modelResult))
-  s.convo.push({ role: 'system', content: '[POST-MUTATION VERIFICATION REQUIRED] [HOST POST-MUTATION READBACK] The host is checking the exact pending paths with authorized read-only tools. These are verification requests, not proof of success. Read failures, incomplete directory listings and format-validation failures remain pending; do not rerun generation scripts merely to verify an existing file. Pending readback request data: ' + JSON.stringify(plan.map(({ name, args }) => ({ name, args }))) })
+  const instruction = mode === 'diagnostic' ? s.taskWork.repairPrompt() : guidance
+  s.convo.push({ role: 'system', content: instruction || '[POST-MUTATION VERIFICATION REQUIRED] [HOST POST-MUTATION READBACK] The host is checking the exact pending paths with authorized read-only tools. These are verification requests, not proof of success. Read failures, incomplete directory listings and format-validation failures remain pending; do not rerun generation scripts merely to verify an existing file. Pending readback request data: ' + JSON.stringify(plan.map(({ name, args }) => ({ name, args }))) })
   s.convo.push(buildAssistantToolCallsMessage(s.checkpointCalls, ''))
   s.d.observeToolCalls(s.progressState, s.checkpointCalls)
   // The planned calls and consumed recovery allowance are one durable fence.
@@ -257,6 +274,12 @@ export function recordMutationVerificationRecoveryOutcome(s, call, result) {
         state.blockedFingerprints.push(fingerprint)
       }
     }
+  }
+  if (call?.name === 'git_status' && result?.ok === false && !hostFence
+    && HASH.test(call?.verificationRecoveryKey || '')
+    && !state.blockedFingerprints.includes(call.verificationRecoveryKey)
+    && state.blockedFingerprints.length < MAX_AUTOMATIC_VERIFICATION_CALLS) {
+    state.blockedFingerprints.push(call.verificationRecoveryKey)
   }
   if (!HASH.test(call?.verificationRecoveryKey || '')
     || !state.attempts.some((entry) => entry.fingerprint === call.verificationRecoveryKey)) return

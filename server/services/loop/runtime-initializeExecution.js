@@ -15,7 +15,6 @@ import { observeToolCalls, recordToolProgress, restoreToolProgress, serializeToo
 import { FAILURE_RECOVERY_THRESHOLD, buildJobToolIdempotencyKey, isSuccessfulToolResult, progressChangesFor, restoreFailureRecovery, serializeExecutionConvergence, serializeFailureRecovery, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE } from '../toolLoopHeuristics.js'
 import { resolveIterationWindow } from './guards.js'
 import { createSteeringController } from './steering.js'
-import { serializeTaskVerificationRepair } from './taskVerificationRepair.js'
 
 function initializeExecutionState(s) {
   const { MAX_ITERS } = s.d
@@ -181,7 +180,10 @@ function restoreExecutionProgress(s) {
   s.pendingRepeatCallReminder = null
   s.emitToolProgress = async (phase, iteration = s.iter + 1) => {
     if (typeof s.onProgress !== 'function') return
-    await s.onProgress(toolProgressPayload(s.progressState, { iteration, phase }))
+    await s.onProgress({
+      ...toolProgressPayload(s.progressState, { iteration, phase }),
+      ...s.taskWork.progressFields(),
+    })
   }
   s.emitTurnStopping = async (result, phase = 'turn-stopping') => {
     await observeLoopEvent({
@@ -291,6 +293,8 @@ function checkpointDeliverableFinalAnswerIteration(s, final) {
 function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequence = null } = {}) {
   assertRuntimeStage(s, 'checkpoint-state')
   const deliverableFinalAnswerIteration = checkpointDeliverableFinalAnswerIteration(s, final)
+  const budget = s.budget.snapshot?.() || null
+  const priorUsage = s.restoredState?.budget?.priorUsage
   return {
     ...(Number.isSafeInteger(checkpointWriteSequence) && checkpointWriteSequence > 0
       ? { checkpointWriteSequence }
@@ -302,7 +306,7 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
     appliedSteeringIds: [...s.appliedSteeringIds],
     iterations: s.iter,
     iterationWindowStart: s.iterationWindowStart,
-    budget: s.budget.snapshot?.() || null,
+    budget: budget && priorUsage ? { ...budget, priorUsage } : budget,
     recovery: s.recovery,
     progress: serializeToolProgress(s.progressState),
     failureRecovery: serializeFailureRecovery(s.failureRecovery),
@@ -370,7 +374,8 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       mutationVerificationRecovery: structuredClone(s.mutationVerificationRecovery),
       ...(s.workspaceGitBaseline ? { workspaceGitBaseline: s.workspaceGitBaseline } : {}),
       ...(s.workspaceFsBaseline ? { workspaceFsBaseline: s.workspaceFsBaseline } : {}),
-      taskVerificationRepair: serializeTaskVerificationRepair(s.taskVerificationRepair),
+      ...s.taskWork.snapshot(),
+      ...(s.openTodosReminded ? { openTodosReminded: true } : {}),
       localHtmlDeliveryTargets: [...s.localHtmlDeliveryTargets],
       localHtmlDeliveryRetries: s.localHtmlDeliveryRetries,
       pdfLayoutVerificationObserved: s.pdfLayoutVerificationObserved,
@@ -381,6 +386,7 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       finalAnswerToolEvidence: s.finalAnswerToolEvidence,
       finalAnswerClaimAuditRetries: Math.max(0, Math.floor(Number(s.finalAnswerClaimAuditRetries) || 0)),
       reasoningRunawayRetries: Math.max(0, Math.floor(Number(s.reasoningRunawayRetries) || 0)),
+      ...(s.executionShortStepContinuation ? { executionShortStepContinuation: s.executionShortStepContinuation } : {}),
       ...(s.externalAppLaunches?.length ? { externalAppLaunches: s.externalAppLaunches } : {}),
       ...(s.externalAppLaunchOverflow ? { externalAppLaunchOverflow: true } : {}),
       ...(s.finalAnswerEvidenceReview

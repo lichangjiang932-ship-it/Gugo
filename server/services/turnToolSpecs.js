@@ -1,3 +1,4 @@
+import { TOOL_OUTSIDE_ALLOWLIST, turnToolAllowed } from '../../shared/turnToolAllowlist.js'
 import { CONNECTOR_TOOL_NAMES } from './connectorTools.js'
 import { projectToolSpecs } from '../core/hostVerificationPolicy.js'
 import { listEnabledIntegrationToolNames } from './integrationsStore.js'
@@ -9,19 +10,22 @@ import {
 } from './toolRegistry.js'
 import { getUserToolPermissions } from '../db.js'
 import { isToolVisibleInPermissionMode } from '../utils/approvalPolicy.js'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../utils/toolSchemaMetadata.js'
 import { hasConfiguredLspProvider } from './lspRuntime.js'
 import { isRunCodeExecutionEnabled } from './localFileAccessService.js'
 import {
   CODEX_MODELS_TOOL_NAME,
 } from './codexAppServerTool.js'
 import { isCodexAppServerModelCatalogAvailable } from './codexAppServerRuntime.js'
-import { normalizeDirectoryAuthorizationResolutions } from './turnResolutionRuntime.js'
 import { discoverTurnToolResources, SKILL_RESOURCE_TOOL_NAME } from './turnToolResourceDiscovery.js'
+import { normalizeNames, normalizeServerToolsConfig } from './turnToolsConfig.js'
 
-function normalizeNames(values, limit = 256) {
-  return [...new Set((Array.isArray(values) ? values : []).map(String).map((name) => name.trim()).filter(Boolean))]
-    .slice(0, limit)
-}
+export {
+  applyDirectoryAuthorizationToolsConfig,
+  applyServerToolsConfig,
+  normalizeServerToolsConfig,
+  restoreDirectoryAuthorizationToolSpecs,
+} from './turnToolsConfig.js'
 
 function canonicalizeJson(value) {
   if (Array.isArray(value)) return value.map(canonicalizeJson)
@@ -37,7 +41,7 @@ function canonicalizeToolSpec(spec) {
 }
 
 const LOCAL_TASK_TOOL_NAMES = new Set([
-  'list_directory', 'read_file', 'read_artifact_source', 'write_file', 'edit_file', 'multi_edit', 'apply_patch', 'patch_file',
+  'list_directory', 'read_file', 'read_artifact_source', ...BUILTIN_FILE_EDIT_TOOL_NAMES,
   'bash_exec', 'run_command', 'bash_background', 'process_list', 'process_kill',
   'grep_code', 'find_symbol', 'list_imports', 'lsp', 'run_code', 'run_project_check', 'run_test', 'docker_exec',
   'git_status', 'git_diff', 'git_log', 'git_blame', 'git_write', 'git_commit', 'git_push', 'git_rollback',
@@ -109,7 +113,7 @@ const FILE_READ_TOOLS = new Set([
   'archive_list', 'file_hash_manifest', 'inspect_visual_artifact',
 ])
 const FILE_WRITE_TOOLS = new Set([
-  'write_file', 'edit_file', 'multi_edit', 'apply_patch', 'patch_file',
+  ...BUILTIN_FILE_EDIT_TOOL_NAMES,
   'file_download', 'image_transform', 'pdf_transform', 'archive_create',
   'archive_extract', 'batch_rename', 'rewind_files',
 ])
@@ -389,84 +393,6 @@ function intentToolVisible(name, policy, spec) {
   return true
 }
 
-export function normalizeServerToolsConfig(value) {
-  const disabled = normalizeNames(value?.disabled)
-  const disabledSet = new Set(disabled)
-  const enabled = normalizeNames(value?.enabled).filter((name) => !disabledSet.has(name))
-  return { enabled, disabled }
-}
-
-export function applyDirectoryAuthorizationToolsConfig(toolsConfig, resolution) {
-  const normalized = normalizeServerToolsConfig(toolsConfig)
-  const resolutions = normalizeDirectoryAuthorizationResolutions(resolution)
-  const accessModes = resolutions.map((entry) => (
-    String(entry.access_mode || entry.accessMode || '').trim()
-  ))
-  const accessMode = accessModes.includes('read_write')
-    ? 'read_write'
-    : accessModes.includes('read_only') ? 'read_only' : ''
-  if (!accessMode) return normalized
-
-  const required = [
-    'list_directory',
-    'read_file',
-    ...(accessMode === 'read_write'
-      ? ['write_file', 'edit_file', 'apply_patch', 'patch_file', 'bash_exec', 'run_command']
-      : []),
-  ]
-  const enabled = new Set(normalized.enabled)
-  const disabled = new Set(normalized.disabled)
-  for (const name of required) {
-    // Directory authorization grants a path boundary; it must not silently
-    // override the independent per-tool execution switch. Keep disabled
-    // tools discoverable, but let the runtime gate reject their calls.
-    if (!disabled.has(name)) enabled.add(name)
-  }
-  return {
-    enabled: [...enabled].sort(),
-    disabled: [...disabled].sort(),
-  }
-}
-
-export function restoreDirectoryAuthorizationToolSpecs(baseSpecs, resolution, fallbackSpecs = []) {
-  const current = Array.isArray(baseSpecs) ? baseSpecs : []
-  const resolutions = normalizeDirectoryAuthorizationResolutions(resolution)
-  const accessModes = resolutions.map((entry) => (
-    String(entry.access_mode || entry.accessMode || '').trim()
-  ))
-  const accessMode = accessModes.includes('read_write')
-    ? 'read_write'
-    : accessModes.includes('read_only') ? 'read_only' : ''
-  if (!accessMode) return current
-
-  const requiredNames = new Set([
-    'list_directory',
-    'read_file',
-    ...(accessMode === 'read_write'
-      ? ['write_file', 'edit_file', 'apply_patch', 'patch_file', 'bash_exec', 'run_command']
-      : []),
-  ])
-  const restored = new Map()
-  for (const spec of current) {
-    const name = String(spec?.function?.name || '')
-    if (name) restored.set(name, spec)
-  }
-  for (const spec of Array.isArray(fallbackSpecs) ? fallbackSpecs : []) {
-    const name = String(spec?.function?.name || '')
-    if (requiredNames.has(name) && !restored.has(name)) restored.set(name, spec)
-  }
-  return [...restored.values()]
-}
-
-export function applyServerToolsConfig(specs, toolsConfig) {
-  const current = (Array.isArray(specs) ? specs : []).filter((spec) => (
-    Boolean(String(spec?.function?.name || '').trim())
-  ))
-  const { disabled } = normalizeServerToolsConfig(toolsConfig)
-  const disabledNames = new Set(disabled)
-  return current.filter((spec) => !disabledNames.has(toolName(spec)))
-}
-
 export function projectToolSpecsForPermissionMode(specs, permissionMode = 'normal') {
   return (Array.isArray(specs) ? specs : []).filter((spec) => (
     !(permissionMode === 'plan' && getDynamicToolSpecRegistrationId(spec))
@@ -482,7 +408,9 @@ export function projectToolSpecsForRuntimePolicy(specs, {
   userToolPermissions = undefined,
   onExcluded = null,
 } = {}) {
-  const disabledByTurn = new Set(normalizeServerToolsConfig(toolsConfig).disabled)
+  const { disabled, allowed } = normalizeServerToolsConfig(toolsConfig)
+  const disabledByTurn = new Set(disabled)
+  const allowedByTurn = allowed ? new Set(allowed) : null
   const overrides = userToolOverrides(userId, userToolPermissions)
   const capabilities = workspaceToolCapabilities(fileAccessStatus)
   return projectToolSpecs((Array.isArray(specs) ? specs : []).filter((spec) => {
@@ -491,6 +419,7 @@ export function projectToolSpecsForRuntimePolicy(specs, {
     let reason = null
     let stage = 'availability'
     if (!name) reason = 'invalid_schema'
+    else if (!turnToolAllowed(name, allowedByTurn)) reason = TOOL_OUTSIDE_ALLOWLIST
     else if (name === 'lsp' && !hasConfiguredLspProvider()) reason = 'lsp_not_configured'
     else if (name === CODEX_MODELS_TOOL_NAME && !isCodexAppServerModelCatalogAvailable()) {
       reason = 'codex_app_server_unavailable'
@@ -533,8 +462,10 @@ export async function resolveTurnToolSpecs({
   onDeferredSpecs = null,
 } = {}) {
   const policy = resolveTurnToolPolicy({ prompt, messages, skillIds })
-  const { mcpSpecs, browserSpecs, runtimeSpecs, skillResourceSpec, discoveryIssues } =
-    await discoverTurnToolResources({ userId, skillIds })
+  const restricted = Object.hasOwn(toolsConfig || {}, 'editExistingPaths')
+  const { mcpSpecs, browserSpecs, runtimeSpecs, skillResourceSpec, discoveryIssues } = restricted
+    ? { mcpSpecs: [], browserSpecs: [], runtimeSpecs: [], skillResourceSpec: null, discoveryIssues: [] }
+    : await discoverTurnToolResources({ userId, skillIds })
   const merged = new Map()
   const deliveryControlSpec = getBuiltinSpec('set_deliverables')
   for (const spec of [...baseSpecs, deliveryControlSpec, skillResourceSpec, ...mcpSpecs, ...browserSpecs, ...runtimeSpecs]) {

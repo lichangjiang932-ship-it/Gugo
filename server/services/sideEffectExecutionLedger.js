@@ -26,7 +26,6 @@ export {
 export const DURABLE_SIDE_EFFECT_TOOL_NAMES = new Set([
   'write_file',
   'edit_file',
-  'multi_edit',
   'apply_patch',
   'patch_file',
   'bash_exec',

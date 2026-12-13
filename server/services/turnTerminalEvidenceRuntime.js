@@ -138,6 +138,7 @@ function projectEvidence(runtime, options = {}) {
     latestModelUsage: state.latestModelUsage,
     requestDiagnostics: state.requestDiagnostics,
     turnModelUsage: state.turnModelUsage,
+    agentId: state.promptContext?.effectiveAgentId || state.agentId || null,
     latestEstimatedPromptTokens: state.latestEstimatedPromptTokens,
     effectiveTurnStartedAt: state.effectiveTurnStartedAt,
   })

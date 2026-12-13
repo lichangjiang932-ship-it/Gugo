@@ -23,11 +23,12 @@ export const CODE_SEARCH_TOOL_SPECS = Object.freeze([
     type: 'function',
     function: {
       name: 'find_symbol',
-      description: 'Locate symbol definitions (function/class/const) in JS/TS/Python/Go/Rust/Java.',
+      description: 'Locate definitions. For JS/TS changes, set include_references to trace bound callers, imports, re-exports and affected tests in a directory.',
       parameters: {
         type: 'object',
         properties: {
           name: { type: 'string', description: 'Identifier name.' },
+          include_references: { type: 'boolean', default: false, description: 'Trace JS/TS/JSX/TSX references within path. Check impact.truncated for partial results.' },
           kind: { type: 'string', enum: ['all', 'function', 'class', 'const'], default: 'all' },
           language: { type: 'string', description: 'rg file type.' },
           path: { type: 'string', description: 'Subpath (default workspace root).' },

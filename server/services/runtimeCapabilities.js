@@ -1,4 +1,5 @@
 import { effectiveShellIsolation } from '../utils/bashGuard.js'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../utils/toolSchemaMetadata.js'
 
 export const RUNTIME_CAPABILITIES_MARKER = '[RUNTIME CAPABILITIES]'
 
@@ -48,7 +49,7 @@ export function buildRuntimeCapabilityBlock({
     '- Files: inspect authorized workspace/local files with list_directory and read_file.')
   add(lines, names.has('read_file'),
     '- Office inspection: read_file extracts DOCX/PPTX/XLSX text and returns formatValidated for local files up to 5 MB. Read the exact final .pptx path to check its text and structure; PDF tools do not inspect PPTX. This is read-only, not visual layout verification.')
-  add(lines, hasAny(names, ['write_file', 'edit_file', 'apply_patch', 'patch_file', 'multi_edit']),
+  add(lines, hasAny(names, BUILTIN_FILE_EDIT_TOOL_NAMES),
     isPlanMode
       ? '- File changes: unavailable while plan mode is active. Ask to switch modes before execution.'
       : '- File changes: create or edit authorized local files, then verify the result by reading or checking it.')
@@ -93,7 +94,7 @@ export function buildRuntimeCapabilityBlock({
   add(lines, names.has('load_skill'),
     '- Skills: the system catalog contains metadata only. When one listed Skill clearly fits the task and is not already loaded, call load_skill with its exact ID. Continue only after the host injects the validated instructions as a separate system block.')
   add(lines, names.has('search_tools'),
-    '- Deferred tools: when the visible schemas cannot perform a browser, connected-app, MCP, plugin, or specialized action, call search_tools with a concrete capability query or `select:<tool_name>`. The host may add already-authorized matching schemas for the next response; activation never approves their execution.')
+    '- Deferred tools: use search_tools for a missing capability. A capability query lists candidates and loads at most the top schema. Use `select:<tool_name>` (comma-separated exact names for multiple tools) to load other listed candidates. Loading never approves execution.')
   const deferredNames = [...toolNames(deferredToolSpecs)].filter((name) => !names.has(name)).sort()
   if (names.has('search_tools') && deferredNames.length > 0) {
     const shown = deferredNames.slice(0, 48)

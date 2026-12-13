@@ -134,6 +134,14 @@ export function claimTurnExecutionLease({
       userId,
       'A turn cannot start while local session data is being deleted',
     )
+    // A competing governed deletion may already have committed and removed its journal.
+    const session = db.prepare(`
+      SELECT 1 FROM sessions
+      WHERE user_id = ? AND token = ? AND (id IS NOT NULL OR title IS NOT NULL)
+    `).get(userId, sessionId)
+    if (!session) {
+      throw Object.assign(new Error('session not found'), { code: 'SESSION_NOT_FOUND', statusCode: 404 })
+    }
     const latest = db.prepare(`
       SELECT type, payload_json FROM turn_events
       WHERE user_id = ? AND session_id = ? AND turn_id = ?
@@ -323,13 +331,17 @@ export function isTurnExecutionLeaseActive(scope = {}, now = Date.now()) {
   return !!lease && lease.expiresAt > now
 }
 
-export function hasActiveTurnExecutionLeaseForSession({ userId, sessionId } = {}, now = Date.now()) {
-  if (!userId || !sessionId) return false
-  return !!getDb().prepare(`
+export function hasActiveTurnExecutionLeaseForSessionInDb(db, { userId, sessionId }, now = Date.now()) {
+  return !!db.prepare(`
     SELECT 1 FROM turn_execution_leases
     WHERE user_id = ? AND session_id = ? AND expires_at > ?
     LIMIT 1
   `).get(userId, sessionId, now)
+}
+
+export function hasActiveTurnExecutionLeaseForSession({ userId, sessionId } = {}, now = Date.now()) {
+  if (!userId || !sessionId) return false
+  return hasActiveTurnExecutionLeaseForSessionInDb(getDb(), { userId, sessionId }, now)
 }
 
 /**

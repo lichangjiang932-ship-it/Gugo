@@ -3,6 +3,7 @@ import path from 'node:path'
 import { isToolPermittedForUser } from '../db.js'
 import {
   findAuthorizedDirectoryGrant,
+  getScopedJobProjectDirectory,
   isLocalCodeExecutionEnabled,
   resolveAuthorizedLocalPath,
 } from '../services/localFileAccessService.js'
@@ -75,7 +76,9 @@ export function resolveForFileTool(rawPath, { userId = null, write = false, allo
 }
 
 export function resolveForShellCwd(rawPath, { userId = null } = {}) {
-  const requestedPath = rawPath == null || rawPath === '' ? getWorkspaceRoot() : rawPath
+  const requestedPath = rawPath == null || rawPath === ''
+    ? getScopedJobProjectDirectory({ userId }) || getWorkspaceRoot()
+    : rawPath
   const resolved = resolveAuthorizedLocalPath({
     userId,
     rawPath: requestedPath,
@@ -113,7 +116,7 @@ export function resolveForShellCwd(rawPath, { userId = null } = {}) {
 
 export function resolveShellCwdForCommand(rawCwd, { command, userId }) {
   const cwdWasOmitted = rawCwd == null || rawCwd === ''
-  if (cwdWasOmitted && userId) {
+  if (cwdWasOmitted && userId && !getScopedJobProjectDirectory({ userId })) {
     const absolutePaths = extractAbsoluteShellPaths(command)
     if (absolutePaths.length > 0) {
       const grants = absolutePaths.map((rawPath) => findAuthorizedDirectoryGrant({

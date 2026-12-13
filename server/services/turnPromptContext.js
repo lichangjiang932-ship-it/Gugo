@@ -16,6 +16,7 @@ import { resolveMemoryEmbeddingSpace } from './memoryEmbeddingService.js'
 import { fingerprintPromptBlocks } from './promptPrefixFingerprint.js'
 import { logWarn } from '../utils/logger.js'
 import { renderRuntimePromptBlocks } from '../plugins/pluginRegistry.js'
+import { existingFileEditPolicyActive } from '../core/existingFileEditPolicy.js'
 import { readWorkspaceInstructions } from './workspaceInstructions.js'
 import { buildProjectSnapshotBlock } from './projectSnapshotPrompt.js'
 import { assertPromptContextActive, prepareBackgroundMemoryQuery, promptMemoryDiagnostics } from './backgroundMemoryQuery.js'
@@ -257,7 +258,7 @@ export function prepareTurnPromptContext({
     signal,
     tokenCap: Number.isFinite(tokenCap) ? tokenCap : 800,
   }), warn)
-  const runtimePrompts = safeStep(
+  const runtimePrompts = existingFileEditPolicyActive() ? { blocks: [], errors: [] } : safeStep(
     'runtime plugin prompt context failed',
     { blocks: [], errors: [] },
     () => renderPluginPrompts({

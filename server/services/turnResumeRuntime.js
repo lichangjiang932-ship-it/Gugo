@@ -21,6 +21,8 @@ import {
 } from './turnStartRuntime.js'
 import { createTurnResolutionRuntime, isUserPausedEvent, TurnEngineError } from './turnResolutionRuntime.js'
 import { createTurnResumeDirectoryGrantGuard } from './turnResumeDirectoryGrant.js'
+import { recoverTurnDirectory } from './turnExistingEditBinding.js'
+
 function rejectResumeApprovalModeOverride(value) {
   if (value === null || value === undefined) return
   throw new TurnEngineError(
@@ -468,6 +470,7 @@ async function scheduleTurnResume(runtime, input, resumeState) {
     : null
   const running = active.get(key)
   let directoryGrantVerified = false
+  let recoveredDirectory
   if (pause.pending) {
     if (!normalizedResolution) {
       return {
@@ -476,6 +479,7 @@ async function scheduleTurnResume(runtime, input, resumeState) {
       }
     }
     validateResolutionForPause(normalizedResolution, pause.paused)
+    if (started.payload.toolsConfig?.editExistingPaths) recoveredDirectory = await recoverTurnDirectory(deps, userId, started.payload)
     if (normalizedResolution.type === 'directory_authorization') {
       assertCurrentDirectoryGrant(userId, normalizedResolution)
       directoryGrantVerified = true
@@ -488,6 +492,16 @@ async function scheduleTurnResume(runtime, input, resumeState) {
         pausedSequence: pause.paused.sequence,
       })
     } finally { await emitter.close() }
+    const steeredPauseResponse = normalizedResolution.type === 'user_paused_resume'
+      ? String(normalizedResolution.response || '').trim() : ''
+    if (steeredPauseResponse) {
+      const now = deps.now()
+      const createdAt = Math.max(0, Math.min((Number(pause.paused.createdAt) || now) - 1, now))
+      await deps.writeMessage?.({ id: `${scope.turnId}:resume:${pause.paused.sequence}:user`, userId, sessionId: scope.sessionId, role: 'user',
+        content: steeredPauseResponse, createdAt, updatedAt: now,
+        modelContext: { version: 1, turnId: scope.turnId, modelContent: steeredPauseResponse, liveSteering: true, steeringClientRequestId: `resume:${pause.paused.sequence}` } })
+      await deps.runtimeCore?.approval?.release?.(scope)
+    }
     resumeContext = { resolution: normalizedResolution, pausedSequence: pause.paused.sequence }
     last = resumedEvent
     if (running?.promise) await running.promise
@@ -501,16 +515,8 @@ async function scheduleTurnResume(runtime, input, resumeState) {
   if (!directoryGrantVerified && resumeContext?.resolution?.type === 'directory_authorization') {
     assertCurrentDirectoryGrant(userId, resumeContext.resolution)
   }
+  if (!recoveredDirectory) recoveredDirectory = await recoverTurnDirectory(deps, userId, started.payload)
   const emitter = createEmitter({ ...scope, sequence: last.sequence + 1 })
-  const workspacePath = String(started.payload.workspacePath || '').trim() || null
-  const projectDirectory = String(started.payload.projectDirectory || '').trim() || null
-  const recoveredDirectory = workspacePath
-    ? await deps.resolveProjectDirectory({ userId, workspacePath })
-    : {
-        workspacePath: null,
-        projectDirectory,
-        defaultOutputDirectory: projectDirectory,
-      }
   const scheduled = await schedule({
     ...scope,
     turnStartedAt: started.createdAt,
@@ -529,6 +535,7 @@ async function scheduleTurnResume(runtime, input, resumeState) {
       skillDefinitions: started.payload.skillDefinitions,
     }),
     toolsConfig: normalizeServerToolsConfig(started.payload.toolsConfig),
+    editExistingBinding: recoveredDirectory?.editExistingBinding,
     intentMode: normalizeTurnIntentMode(started.payload.intentMode),
     approvalMode: normalizeTurnApprovalModeOverride(started.payload.approvalMode),
     projectDirectory: recoveredDirectory?.projectDirectory || null,

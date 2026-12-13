@@ -1,4 +1,5 @@
 import { lostJobExecutionLease } from './jobRuntimeLifecycle.js'
+import { assertJobWorkspaceBinding, JobWorkspaceError, withJobWorkspaceBinding } from './jobWorkspaceBinding.js'
 
 const HANDLED = Object.freeze({ handled: true, modelBinding: null })
 
@@ -276,12 +277,40 @@ async function startQueuedJob(runtime, context, dependencies) {
   return false
 }
 
+export function blockJobOnWorkspace(runtime, context, dependencies, error) {
+  const { job, nextStep, commitOwned } = context
+  const { updateJob, updateJobStep, cancelJobWake, persistJobOutcomeDiagnostics, appendJobEvent, notifyJobTerminal } = dependencies
+  const reason = error.message
+  const nextAction = error.code === 'JOB_WORKSPACE_BINDING_MISSING' ? 'recreate_job' : 'retry_job'
+  if (commitOwned(() => {
+    const finishedAt = Date.now()
+    if (nextStep) updateJobStep(nextStep.id, { status: 'failed', error: reason, finishedAt })
+    updateJob(job.id, { status: 'failed', error: reason, finishedAt })
+    cancelJobWake({ jobId: job.id, userId: job.userId })
+    const diagnostics = persistJobOutcomeDiagnostics(job.id, {
+      userId: job.userId, stepId: nextStep?.id, reason, nextAction,
+    })
+    runtime.emit(appendJobEvent({
+      jobId: job.id, stepId: nextStep?.id, type: 'failed', code: 'JOB_FAILED',
+      payload: { ...diagnostics, code: error.code, retryable: false },
+    }))
+  })) notifyJobTerminal({ ...job, error: reason }, { status: 'failed', body: reason })
+  return true
+}
+
 export async function prepareClaimedJobTick(runtime, context, dependencies) {
   if (recoverAbandonedSteps(runtime, context, dependencies)) return HANDLED
   if (cancelRequestedJob(runtime, context, dependencies)) return HANDLED
-  if (await pauseForPlanApproval(runtime, context, dependencies)) return HANDLED
-  const resolved = resolveTickModelBinding(runtime, context, dependencies)
-  if (resolved.handled) return resolved
-  if (await startQueuedJob(runtime, context, dependencies)) return HANDLED
-  return resolved
+  try {
+    assertJobWorkspaceBinding(context.job)
+    if (await pauseForPlanApproval(runtime, context, dependencies)) return HANDLED
+    const resolved = resolveTickModelBinding(runtime, context, dependencies)
+    if (resolved.handled) return resolved
+    if (await withJobWorkspaceBinding(context.job, () => startQueuedJob(runtime, context, dependencies))) return HANDLED
+    return resolved
+  } catch (error) {
+    if (!(error instanceof JobWorkspaceError)) throw error
+    blockJobOnWorkspace(runtime, context, dependencies, error)
+    return HANDLED
+  }
 }

@@ -305,18 +305,21 @@ export function enqueueJobSteeringTransition({ jobId, userId, content, now = Dat
 export function resumeJobAfterApprovalTransition({
   jobId,
   userId,
-  stepId = null,
+  stepId,
+  approval,
   leaseOwnerId,
   now = Date.now(),
 } = {}) {
-  if (!jobId || !userId || !leaseOwnerId) {
+  if (!jobId || !userId || !stepId || !leaseOwnerId || approval?.jobId !== jobId
+    || approval.userId !== userId || approval.stepId !== stepId
+    || !['approved', 'edited'].includes(approval.status)) {
     return { found: false, owned: false, changed: false, status: null, event: null }
   }
   const db = getDb()
   return db.transaction(() => {
-    const current = db.prepare('SELECT status FROM jobs WHERE id = ? AND user_id = ?').get(jobId, userId)
+    const current = db.prepare('SELECT status, cancel_requested FROM jobs WHERE id = ? AND user_id = ?').get(jobId, userId)
     if (!current) return { found: false, owned: false, changed: false, status: null, event: null }
-    if (current.status !== 'awaiting_approval') {
+    if (current.status !== 'awaiting_approval' || current.cancel_requested) {
       return { found: true, owned: false, changed: false, status: current.status, event: null }
     }
     const owned = !!db.prepare(`
@@ -325,49 +328,19 @@ export function resumeJobAfterApprovalTransition({
     `).get(jobId, leaseOwnerId, now)
     if (!owned) return { found: true, owned: false, changed: false, status: current.status, event: null }
 
-    const resumedDiagnostics = {}
-    if (stepId) {
-      const step = db.prepare('SELECT status, output_json FROM job_steps WHERE id = ? AND job_id = ?').get(stepId, jobId)
-      if (!step) {
-        return { found: true, owned: true, changed: false, status: current.status, event: null }
-      }
-      if (step.status === 'running') {
-        Object.assign(
-          resumedDiagnostics,
-          mergePersistedJobOutcomeFields(resumedDiagnostics, parseJson(step.output_json)),
-        )
-        const resumedOutput = clearResumedJobOutcomeDiagnostics(parseJson(step.output_json))
-        db.prepare(`
-          UPDATE job_steps
-             SET status = 'queued', output_json = ?, error = NULL, started_at = NULL,
-                 finished_at = NULL, updated_at = ?
-           WHERE id = ? AND job_id = ? AND status = 'running'
-        `).run(resumedOutput == null ? null : JSON.stringify(resumedOutput), now, stepId, jobId)
-      }
-    } else {
-      const runningSteps = db.prepare(`
-        SELECT id, output_json FROM job_steps WHERE job_id = ? AND status = 'running'
-      `).all(jobId)
-      const requeueStep = db.prepare(`
-        UPDATE job_steps
-           SET status = 'queued', output_json = ?, error = NULL, started_at = NULL,
-               finished_at = NULL, updated_at = ?
-         WHERE id = ? AND job_id = ? AND status = 'running'
-      `)
-      for (const step of runningSteps) {
-        Object.assign(
-          resumedDiagnostics,
-          mergePersistedJobOutcomeFields(resumedDiagnostics, parseJson(step.output_json)),
-        )
-        const resumedOutput = clearResumedJobOutcomeDiagnostics(parseJson(step.output_json))
-        requeueStep.run(
-          resumedOutput == null ? null : JSON.stringify(resumedOutput),
-          now,
-          step.id,
-          jobId,
-        )
-      }
+    const step = db.prepare('SELECT status, output_json FROM job_steps WHERE id = ? AND job_id = ?').get(stepId, jobId)
+    if (!step || !['running', 'queued', 'pending'].includes(step.status)) {
+      return { found: true, owned: true, changed: false, status: current.status, event: null }
     }
+    const output = parseJson(step.output_json)
+    const resumedDiagnostics = mergePersistedJobOutcomeFields({}, output)
+    const resumedOutput = clearResumedJobOutcomeDiagnostics(output)
+    db.prepare(`
+      UPDATE job_steps
+         SET status = 'queued', output_json = ?, error = NULL, started_at = NULL,
+             finished_at = NULL, updated_at = ?
+       WHERE id = ? AND job_id = ?
+    `).run(resumedOutput == null ? null : JSON.stringify(resumedOutput), now, stepId, jobId)
 
     const changed = db.prepare(`
       UPDATE jobs
@@ -382,6 +355,8 @@ export function resumeJobAfterApprovalTransition({
       code: 'JOB_APPROVAL_RECOVERED',
       payload: {
         ...resumedDiagnostics,
+        approvalId: approval.id,
+        decision: approval.status,
         reason: 'tool_approval_resolved',
         nextAction: 'resume_execution',
       },

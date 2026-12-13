@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
 import { resolveArtifactDeliveryTargets as resolveSharedArtifactDeliveryTargets } from '../../../shared/artifactIntent.js'
 import { PRESENTATION_PROMPT_POLICY, PRESENTATION_VISUAL_POLICY } from '../../../shared/presentationPromptPolicy.js'
+import { WEBPAGE_PROMPT_POLICY, WEBPAGE_VISUAL_POLICY } from '../../../shared/webpagePromptPolicy.js'
 import { hasEffectiveReadOnlyBoundary } from '../chatToolSelection.js'
 
 export const PRESENTATION_RUNTIME_PROMPT_MARKER = '[PRESENTATION AUTHORING CONTRACT]'
 export const PRESENTATION_RUNTIME_PROMPT = [PRESENTATION_RUNTIME_PROMPT_MARKER, PRESENTATION_PROMPT_POLICY, PRESENTATION_VISUAL_POLICY].join('\n\n')
+export const WEBPAGE_RUNTIME_PROMPT = [WEBPAGE_PROMPT_POLICY, WEBPAGE_VISUAL_POLICY].join('\n\n')
 
 const LEGACY_HOST_POLICY_HASHES = new Set([
   'e407b37a30228afe96c3fc2ec4c05c710f00640709fac0f122b00ec833523295',
@@ -54,6 +56,47 @@ export function synchronizePresentationPromptContext(s) {
     }
   }
   s.convo = replacePresentationPromptContext(s.convo, { enabled })
+}
+
+function isOwnedWebpagePrompt(message) {
+  return message?.role === 'system' && typeof message.content === 'string'
+    && message.content === WEBPAGE_RUNTIME_PROMPT
+}
+
+export function replaceWebpagePromptContext(messages = [], { enabled = false } = {}) {
+  const source = Array.isArray(messages) ? messages : []
+  const ownedIndexes = []
+  const policyAlreadyLoaded = source.some((message, index) => {
+    if (isOwnedWebpagePrompt(message)) { ownedIndexes.push(index); return false }
+    return message?.role === 'system' && typeof message.content === 'string'
+      && message.content.includes(WEBPAGE_PROMPT_POLICY)
+      && message.content.includes(WEBPAGE_VISUAL_POLICY)
+  })
+  if (!enabled || policyAlreadyLoaded) {
+    return source.some(isOwnedWebpagePrompt) ? source.filter((message) => !isOwnedWebpagePrompt(message)) : source
+  }
+  if (ownedIndexes.length === 1) return source
+  if (ownedIndexes.length > 0) {
+    return source.flatMap((message, index) => (!isOwnedWebpagePrompt(message)
+      ? [message]
+      : index === ownedIndexes[0] ? [{ ...message, content: WEBPAGE_RUNTIME_PROMPT }] : []))
+  }
+  const firstNonSystem = source.findIndex((message) => message?.role !== 'system')
+  const index = firstNonSystem < 0 ? source.length : firstNonSystem
+  return [...source.slice(0, index), { role: 'system', content: WEBPAGE_RUNTIME_PROMPT }, ...source.slice(index)]
+}
+
+export function synchronizeWebpagePromptContext(s) {
+  const currentText = s.activeArtifactContractText || s.artifactAuthorizationText
+  let enabled = false
+  if (s.job?.origin === 'chat' && s.intentMode !== 'answer' && !hasEffectiveReadOnlyBoundary(currentText, s.previousUserPrompt)) {
+    enabled = s.expectedArtifactTools.has('create_html_app') || s.authorizedArtifactTools.has('create_html_app')
+    if (!enabled && s.mutationExecutionRequested) {
+      const delivery = resolveSharedArtifactDeliveryTargets(currentText, s.artifactIntentOptions)
+      enabled = delivery.workspaceArtifactTypes.includes('html')
+    }
+  }
+  s.convo = replaceWebpagePromptContext(s.convo, { enabled })
 }
 import { messageTextContent } from './runtimeState.js'
 import { allowedArtifactTools, isFileArtifactTool, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets } from '../artifactIntent.js'
@@ -197,6 +240,7 @@ export function installArtifactSteeringContract(s) {
       ...s.outputDirectoryContext,
     })
     synchronizePresentationPromptContext(s)
+    synchronizeWebpagePromptContext(s)
     const removed = [...previousAuthorizedTools]
       .filter((name) => !s.authorizedArtifactTools.has(name))
     const added = [...s.expectedArtifactTools]

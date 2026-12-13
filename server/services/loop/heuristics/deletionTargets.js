@@ -405,12 +405,6 @@ export function extractMutationTargets(call, result) {
   // authoritative: do not turn unchanged/missing declarations into mutations.
   if (targets.size > 0 || hasAuthoritativeChangedPaths || hasStructuredPatchChanges) return targets
   if (['write_file', 'edit_file'].includes(call?.name)) add(call?.args?.path)
-  if (call?.name === 'multi_edit') {
-    add(call?.args?.path)
-    for (const edit of Array.isArray(call?.args?.edits) ? call.args.edits : []) {
-      add(edit?.path || edit?.file_path || edit?.filePath)
-    }
-  }
   if (call?.name === 'apply_patch') {
     const patch = String(call?.args?.patch || '')
     for (const match of patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File:\s*(.+)$/gm)) add(match[1])

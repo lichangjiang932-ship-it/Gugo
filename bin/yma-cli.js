@@ -37,17 +37,20 @@ import {
   sessionShowArgs,
 } from './cli/serverCommands.js'
 import { collectAttachmentRequests } from './cli/cliAttachments.js'
+import { TURN_TOOL_ALLOWLIST_LIMIT, validTurnToolAllowlist } from '../shared/turnToolAllowlist.js'
+import { EDIT_EXISTING_PATHS_LIMIT, isExistingFileEditScope, validEditExistingPaths } from '../shared/existingFileEditScope.js'
+import { isHostVerificationToolScope } from '../server/utils/hostVerificationHandoff.js'
 
 export { CliError, CliUsageError }
 export { resolveServerUrl } from './cli/serverCommands.js'
 
 const RUN_VALUE_FLAGS = new Set([
   'model', 'provider', 'mode', 'cwd', 'session-id', 'resume', 'timeout', 'output',
-  'file', 'image',
+  'file', 'image', 'allow-tools', 'edit-existing-paths',
 ])
 /** Value flags that may be repeated; every other one is single-use. */
 const RUN_REPEATABLE_VALUE_FLAGS = new Set(['file', 'image'])
-const RUN_BOOLEAN_FLAGS = new Set(['progress'])
+const RUN_BOOLEAN_FLAGS = new Map([['progress', 'progress'], ['host-project-tests', 'hostProjectTests']])
 const RUN_MODES = new Set(['normal', 'acceptEdits', 'plan', 'bypass'])
 const MAX_STDIN_PROMPT_BYTES = 1024 * 1024
 const MAX_TIMER_TIMEOUT_MS = 2_147_483_647
@@ -56,7 +59,27 @@ const packageMetadata = JSON.parse(readFileSync(new URL('../package.json', impor
 
 export const CLI_VERSION = String(packageMetadata.version || '0.0.0')
 
-export function parseRunArgs(argv = []) {
+function parseAllowedTools(value) {
+  const names = value.split(',', TURN_TOOL_ALLOWLIST_LIMIT + 1)
+  if (!validTurnToolAllowlist(names)) {
+    throw new CliUsageError(
+      'CLI_ALLOW_TOOLS_INVALID',
+      `--allow-tools requires 1–${TURN_TOOL_ALLOWLIST_LIMIT} comma-separated tool names matching [A-Za-z0-9_-]{1,128}`,
+    )
+  }
+  return [...new Set(names)]
+}
+
+function parseEditExistingPaths(value) {
+  const paths = value.split(',', EDIT_EXISTING_PATHS_LIMIT + 1)
+  if (!validEditExistingPaths(paths)) {
+    throw new CliUsageError('CLI_EDIT_PATHS_INVALID',
+      `--edit-existing-paths requires 1–${EDIT_EXISTING_PATHS_LIMIT} portable workspace-relative paths separated by commas`)
+  }
+  return [...new Set(paths)].sort()
+}
+
+export function parseRunArgs(argv = [], { command = 'run' } = {}) {
   const options = {
     prompt: '',
     model: null,
@@ -85,6 +108,15 @@ export function parseRunArgs(argv = []) {
     if (!positionalOnly && raw.startsWith('--')) {
       const equalAt = raw.indexOf('=')
       const key = raw.slice(2, equalAt >= 0 ? equalAt : undefined)
+      if (key === 'allow-tools' && command === 'chat') {
+        throw new CliUsageError('CLI_CHAT_ALLOW_TOOLS_UNSUPPORTED', '--allow-tools is only supported by gugo run')
+      }
+      if (key === 'edit-existing-paths' && command !== 'run') {
+        throw new CliUsageError('CLI_CHAT_EDIT_PATHS_UNSUPPORTED', '--edit-existing-paths is only supported by gugo run')
+      }
+      if (key === 'host-project-tests' && command !== 'run') {
+        throw new CliUsageError('CLI_CHAT_HOST_PROJECT_TESTS_UNSUPPORTED', '--host-project-tests is only supported by gugo run')
+      }
       if (!RUN_VALUE_FLAGS.has(key) && !RUN_BOOLEAN_FLAGS.has(key)) throw new CliUsageError('CLI_OPTION_UNKNOWN', `unknown run option: --${key}`)
       if (specifiedValueFlags.has(key) && !RUN_REPEATABLE_VALUE_FLAGS.has(key)) {
         throw new CliUsageError('CLI_OPTION_DUPLICATE', `--${key} may only be specified once`)
@@ -92,14 +124,17 @@ export function parseRunArgs(argv = []) {
       specifiedValueFlags.add(key)
       if (RUN_BOOLEAN_FLAGS.has(key)) {
         if (equalAt >= 0) throw new CliUsageError('CLI_OPTION_VALUE_REQUIRED', `--${key} does not take a value`)
-        options[key] = true
+        options[RUN_BOOLEAN_FLAGS.get(key)] = true
         continue
       }
       const value = equalAt >= 0 ? raw.slice(equalAt + 1) : argv[++i]
       const normalizedValue = value === undefined ? '' : String(value).trim()
-      if (!normalizedValue || String(value).startsWith('--')) {
+      const explicitAllowToolsValue = key === 'allow-tools' && equalAt >= 0
+      if (!normalizedValue || (!explicitAllowToolsValue && String(value).startsWith('--'))) {
         throw new CliUsageError('CLI_OPTION_VALUE_REQUIRED', `--${key} requires a value`)
       }
+      if (key === 'allow-tools') options.allowedTools = parseAllowedTools(normalizedValue)
+      if (key === 'edit-existing-paths') options.editExistingPaths = parseEditExistingPaths(normalizedValue)
       if (key === 'model') options.model = normalizedValue
       if (key === 'provider') options.modelProviderId = normalizedValue
       if (key === 'mode') {
@@ -147,6 +182,26 @@ export function parseRunArgs(argv = []) {
       'CLI_RESUME_MODEL_CONFLICT',
       '--model cannot be combined with --resume; the persisted model is restored',
     )
+  }
+  if (options.resumeTurnId && options.editExistingPaths !== undefined) {
+    throw new CliUsageError('CLI_RESUME_EDIT_PATHS_CONFLICT', '--edit-existing-paths cannot be combined with --resume; the saved file scope is restored')
+  }
+  if (options.editExistingPaths !== undefined && (!options.cwdExplicit || !isExistingFileEditScope(options.allowedTools, options.editExistingPaths))) {
+    throw new CliUsageError('CLI_EDIT_PATH_SCOPE_INVALID',
+      '--edit-existing-paths requires --cwd and --allow-tools restricted to file inspection and edit_file')
+  }
+  if (options.resumeTurnId && options.hostProjectTests) {
+    throw new CliUsageError('CLI_RESUME_HOST_PROJECT_TESTS_CONFLICT', '--host-project-tests cannot be combined with --resume')
+  }
+  if (options.resumeTurnId && options.allowedTools !== undefined) {
+    throw new CliUsageError(
+      'CLI_RESUME_ALLOW_TOOLS_CONFLICT',
+      '--allow-tools cannot be combined with --resume; the persisted turn tool allowlist is restored',
+    )
+  }
+  if (options.hostProjectTests && !isHostVerificationToolScope(options.allowedTools)) {
+    throw new CliUsageError('CLI_HOST_PROJECT_TESTS_SCOPE_INVALID',
+      '--host-project-tests requires --allow-tools restricted to the file phase, including read_file and a file editor')
   }
   if (options.resumeTurnId && !options.modeExplicit) options.mode = null
   return options
@@ -453,7 +508,7 @@ export async function main(argv = process.argv.slice(2)) {
     return 0
   }
   if (cmd === 'chat' || cmd === 'i') {
-    const options = parseRunArgs(argv.slice(1))
+    const options = parseRunArgs(argv.slice(1), { command: 'chat' })
     return await cmdChat(options, { runtimeCwd: runtime.cwd, env: launcherEnv })
   }
   if (cmd === 'run') {

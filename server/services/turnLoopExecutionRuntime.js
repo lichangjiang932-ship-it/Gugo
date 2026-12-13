@@ -250,7 +250,7 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
       if (Number.isInteger(event?.sequence)) state.lastStreamEventSequence = event.sequence
     },
     onProgress: async ({
-      completed, total, iteration, filesChanged, additions, deletions, phase,
+      completed, total, iteration, filesChanged, additions, deletions, phase, nextAction, openSteps, pendingChecks,
     } = {}) => emitter('turn.progress', {
       ...(completed !== undefined ? { completed } : {}),
       ...(total !== undefined ? { total } : {}),
@@ -259,6 +259,9 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
       ...(additions !== undefined ? { additions } : {}),
       ...(deletions !== undefined ? { deletions } : {}),
       ...(phase !== undefined ? { phase } : {}),
+      ...(nextAction !== undefined ? { nextAction } : {}),
+      ...(openSteps !== undefined ? { openSteps } : {}),
+      ...(pendingChecks !== undefined ? { pendingChecks } : {}),
     }),
     onToolCall: async (call) => {
       const textOffset = state.streamedAssistantText.length

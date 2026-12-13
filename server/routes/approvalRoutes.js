@@ -177,6 +177,7 @@ export async function handleApprovalRequest(req, res) {
         id,
         decision,
         editedArgs: decision === 'edit' ? body?.args : null,
+        feedback: decision === 'deny' ? body?.feedback : null,
         remember: body?.remember === true,
         decidedBy: userId,
       })

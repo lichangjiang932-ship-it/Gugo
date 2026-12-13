@@ -1,6 +1,7 @@
 import { inspectToolLoopModelResponse } from '../../core/toolLoopModelResponse.js'
 import { assertContextRecoveryActive } from '../contextCompactionState.js'
 import { modelAssistantHistoryMessage } from './runtimeState.js'
+import { clearScopedReadReferences } from './scopedEditVersionReference.js'
 
 export const MAX_OUTPUT_CONTINUATIONS = 2
 const MAX_CONTINUED_TEXT_CHARS = 128_000
@@ -174,6 +175,7 @@ export function createSteeringController({
     incomplete = false,
     reason = null,
     assistantMessage = null,
+    deferForSteering = true,
   } = {}) => {
     if (!completionGate) return { closed: true, prepared: false }
     try {
@@ -183,6 +185,9 @@ export function createSteeringController({
         await acknowledgeDurable(leaseId)
       }
       const closed = await completionGateAllowsFinish({ text, incomplete, reason })
+      // A safety stop may save a terminal checkpoint with steering still queued.
+      // Preserve the lease check above, but do not start a fresh model request.
+      if (!closed && !deferForSteering) return { closed: true, prepared: Boolean(leaseId) }
       if (!closed) {
         if (!leaseId) {
           if (text && appendCandidate) appendCandidate(text, assistantMessage)
@@ -207,9 +212,47 @@ export function createSteeringController({
   })
 }
 
+export function applySteeringDirectiveContracts(s, content = '') {
+  const steeringText = String(content || '').trim()
+  if (!steeringText) return
+  if (requestedArtifactOutputDirective(steeringText).hasDirective) {
+    s.activeArtifactOutputPrompt = steeringText
+  }
+  s.refreshArtifactContractFromSteering(steeringText)
+  s.requestedMutationContract.steer(steeringText)
+  if (hasMutationExecutionIntent(steeringText)) {
+    s.mutationSteeringPending = true
+    s.verifiedRecoveredMutationObserved = false
+    s.recoveredMutationVerificationPending = false
+  } else if (CANCEL_MUTATION_STEERING.test(steeringText)) {
+    s.mutationExecutionRequested = false
+    s.mutationSteeringPending = false
+  }
+}
+
+export function applyResumeSteering(s, content = '') {
+  const steeringText = String(content || '').trim()
+  if (!steeringText) return
+  clearScopedReadReferences()
+  s.taskWork?.steer()
+  discardContinuedAnswer(s)
+  s.repeatCallGuard.reset()
+  s.loopGuard.resetRepetition?.()
+  s.pendingRepeatCallReminder = null
+  if (!s.hasRuntimeMarker(LIVE_STEERING_GUARD_MARKER)) {
+    s.convo.push({
+      role: 'system',
+      content: `${LIVE_STEERING_GUARD_MARKER} The user sent a new message. Read the latest user message carefully and decide the next step; newer user direction takes precedence.`,
+    })
+  }
+  applySteeringDirectiveContracts(s, steeringText)
+}
+
 export function installSteeringMessageRuntime(s) {
   s.appendSteeringMessages = (messages = []) => {
     if (!messages.length) return 0
+    clearScopedReadReferences()
+    s.taskWork?.steer()
     discardContinuedAnswer(s)
     s.repeatCallGuard.reset()
     s.loopGuard.resetRepetition?.()
@@ -217,27 +260,14 @@ export function installSteeringMessageRuntime(s) {
     if (!s.hasRuntimeMarker(LIVE_STEERING_GUARD_MARKER)) {
       s.convo.push({
         role: 'system',
-        content: `${LIVE_STEERING_GUARD_MARKER} The user sent steering updates while this task was running. Apply them now; newer user direction takes precedence.`,
+        content: `${LIVE_STEERING_GUARD_MARKER} The user sent a new message while this task was running. Read the latest user message carefully and decide the next step; newer user direction takes precedence.`,
       })
     }
     for (const steering of messages) {
       const id = String(steering?.id || '').trim()
       if (id) s.appliedSteeringIds.add(id)
       s.convo.push({ role: 'user', content: steering.content })
-      if (requestedArtifactOutputDirective(steering.content).hasDirective) {
-        s.activeArtifactOutputPrompt = String(steering.content || '').trim()
-      }
-      s.refreshArtifactContractFromSteering(steering.content)
-      s.requestedMutationContract.steer(steering.content)
-      const steeringText = String(steering?.content || '')
-      if (hasMutationExecutionIntent(steeringText)) {
-        s.mutationSteeringPending = true
-        s.verifiedRecoveredMutationObserved = false
-        s.recoveredMutationVerificationPending = false
-      } else if (CANCEL_MUTATION_STEERING.test(steeringText)) {
-        s.mutationExecutionRequested = false
-        s.mutationSteeringPending = false
-      }
+      applySteeringDirectiveContracts(s, steering?.content)
     }
     return messages.length
   }

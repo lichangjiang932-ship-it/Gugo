@@ -25,7 +25,7 @@ const REQUIRED_TABLE_COLUMNS = Object.freeze({
     'parent_session_id',
     'workspace_path',
   ],
-  jobs: ['id', 'user_id', 'status', 'created_at', 'updated_at', 'model_provider_id', 'model_config_revision', 'auto_retry_enabled', 'auto_retry_max_attempts', 'auto_retry_attempts', 'auto_retry_base_delay_ms'],
+  jobs: ['id', 'user_id', 'status', 'created_at', 'updated_at', 'model_provider_id', 'model_config_revision', 'auto_retry_enabled', 'auto_retry_max_attempts', 'auto_retry_attempts', 'auto_retry_base_delay_ms', 'workspace_binding_json'],
   job_steps: ['id', 'job_id', 'status', 'sort_order'],
   job_events: ['id', 'job_id', 'type', 'code', 'params_json', 'created_at'],
   job_artifacts: ['id', 'job_id', 'user_id', 'type', 'url', 'created_at'],

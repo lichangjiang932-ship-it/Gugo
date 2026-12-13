@@ -231,6 +231,8 @@ export function normalizeMutationTarget(rawTarget, { platform = process.platform
   if (isNullMutationTarget(target, platform)) return ''
   target = target.replace(/\\/g, '/').replace(/\/+/g, '/')
   while (target.startsWith('./')) target = target.slice(2)
+  target = target.replace(/\/(?:\.\/)+/g, '/')
+  if (target.endsWith('/.')) target = target.slice(0, -2) || '/'
   if (target.length > 1) target = target.replace(/\/$/, '')
   return target
 }
@@ -361,7 +363,7 @@ function absoluteProjectMutationCovered(target, verificationScope) {
 export function clearWorkspaceScopedMutationTargets(
   pendingTargets,
   rawCwd = '.',
-  { projectDirectory = '', projectDirectories = [] } = {},
+  { projectDirectory = '', projectDirectories = [], preserveWorkspaceSentinel = false } = {},
 ) {
   const verificationScope = projectVerificationScope(rawCwd, {
     projectDirectory,
@@ -372,7 +374,7 @@ export function clearWorkspaceScopedMutationTargets(
   let cleared = false
   for (const pending of [...pendingTargets]) {
     if (pending === PROJECT_SCOPE_TARGET) {
-      if (verificationCwd === '.'
+      if (!preserveWorkspaceSentinel && verificationCwd === '.'
         && comparablePath(verificationScope.root) === comparablePath(verificationScope.primaryRoot)) {
         pendingTargets.delete(pending)
         cleared = true

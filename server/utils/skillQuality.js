@@ -10,7 +10,7 @@ const UNIVERSAL_CONTRACT = `## Runtime delivery contract
 - For artifact-producing tasks, link final deliverables by their real paths when the client supports file links and summarize verification. For answer-only tasks, return the requested answer without inventing a file deliverable.`
 
 const CATEGORY_CONTRACTS = Object.freeze({
-  web: 'When producing or changing a web deliverable, open the rendered result in a real browser when possible; verify target widths, overflow, keyboard focus, interactions, console errors, loading states, and readable contrast before delivery.',
+  web: 'When producing or changing a web deliverable, visually inspect the rendered result with inspect_visual_artifact (or a real browser when already available) without starting ad-hoc loopback servers for outbound browser tools or installing external renderers; verify target widths, overflow, visual geometry and alignment, keyboard focus, interactions, console errors, loading states, and readable contrast before delivery.',
   slides: 'When producing or changing slides, render the deck and inspect every slide for clipping, overlap, legibility, visual rhythm, editable text, correct count, and successful export before delivery.',
   document: 'When producing or changing a document artifact, render or reopen the exported file; verify headings, pagination, tables, links, fonts, margins, and that no requested content was lost.',
   spreadsheet: 'When producing or changing a spreadsheet, reopen the workbook; verify formulas, data types, ranges, totals, filters, charts, frozen panes, and representative values without replacing formulas with guessed numbers.',

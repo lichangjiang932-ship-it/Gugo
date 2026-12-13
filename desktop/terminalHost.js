@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { release as osRelease } from 'node:os'
 
+import { sanitizeChildEnv } from '../server/utils/sensitiveEnv.js'
 import { isTrustedNavigation } from './security.js'
 
 /**
@@ -62,6 +63,16 @@ function clampDimension(value, min, max, fallback) {
 
 function defaultSpawnPty(file, args, options) {
   return loadPtyPackage().spawn(file, args, options)
+}
+
+function buildPtyEnv(env, platform) {
+  const childEnv = sanitizeChildEnv({}, { sourceEnv: env, platform })
+  // Model provider config belongs to the app; custom headers may hold credentials
+  // even when the variable name does not match the shared sensitive-key rules.
+  for (const key of Object.keys(childEnv)) {
+    if (/^(?:MODEL_PROVIDER_|MODEL_(?:PROVIDERS|BASE_URL|HEADERS|NAMES?)$)/i.test(key)) delete childEnv[key]
+  }
+  return platform === 'win32' ? childEnv : { TERM: 'xterm-256color', ...childEnv }
 }
 
 /**
@@ -202,7 +213,7 @@ export function createDesktopTerminalHost({
         cols,
         rows,
         cwd: sessionCwd,
-        env: platform === 'win32' ? env : { TERM: 'xterm-256color', ...env },
+        env: buildPtyEnv(env, platform),
         // ConPTY or winpty is left to node-pty: it already picks whichever the OS
         // supports, and pinning one would break the other.
       })

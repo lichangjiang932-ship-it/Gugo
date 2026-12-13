@@ -1,3 +1,15 @@
+async function abortAndDrainTurn(entry, { createShutdownAbortError, eventWriters, leaseReleaseRetries }) {
+  const shutdownReason = entry.controller.signal.aborted ? null : createShutdownAbortError()
+  if (shutdownReason) entry.controller.abort(shutdownReason)
+  try {
+    // The scheduled promise includes writer close and lease release.
+    await entry.promise
+  } catch (error) {
+    const cleanupPending = eventWriters.has(entry.emitter?.writer) || leaseReleaseRetries.has(entry.releaseLease)
+    if (!shutdownReason || error !== shutdownReason || cleanupPending) throw error
+  }
+}
+
 export function createTurnEngineShutdownRuntime({
   active,
   eventWriters,
@@ -22,15 +34,9 @@ export function createTurnEngineShutdownRuntime({
       const retryWriters = new Set(writerRetries)
       const retryLeaseReleases = new Set(leaseReleaseRetries)
       const writers = new Set([...retryWriters, ...eventWriters])
-      const activeEntries = [...active.values()]
-      for (const entry of activeEntries) {
-        if (!entry.controller.signal.aborted) {
-          entry.controller.abort(createShutdownAbortError())
-        }
-      }
-      const activeOutcomes = await Promise.allSettled(
-        activeEntries.map((entry) => entry.promise).filter(Boolean),
-      )
+      const activeOutcomes = await Promise.allSettled([...active.values()].map((entry) => (
+        abortAndDrainTurn(entry, { createShutdownAbortError, eventWriters, leaseReleaseRetries })
+      )))
       const pendingLeaseReleases = [...retryLeaseReleases]
       const leaseReleaseOutcomes = await Promise.allSettled(
         pendingLeaseReleases.map((release) => Promise.resolve().then(release)),

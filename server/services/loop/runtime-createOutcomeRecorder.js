@@ -2,13 +2,13 @@ import { assertRuntimeStage } from './runtimeContract.js'
 import { withProviderExecutionArguments } from '../../adapters/providerReplayState.js'
 import { recordMutationVerificationRecoveryOutcome } from './mutationVerificationRecovery.js'
 import { recordPdfLayoutMutation, recordVerificationObservations } from './runtime-initializeTerminalCompletion.js'
-import { recordMutationEvidence } from './runtime-recordMutationEvidence.js'
+import { observedPatchPaths, recordMutationEvidence } from './runtime-recordMutationEvidence.js'
 import { recordExternalAppEvidence } from './runtime-recordMutationEvidence.js'
 import { artifactPreviewIdentity } from '../artifactPreviewIdentity.js'
 import { trackPolicyBlockedArtifactRejection } from './artifactIntent.js'
 import { resolveArtifactToolForSkillId } from '../../../shared/artifactIntent.js'
 import { toolStopBoundary } from './runtimeToolStop.js'
-import { activateSearchedTools } from './runtimeToolStop.js'
+import { activateSearchedTools } from './toolDiscovery.js'
 import { targetIsWithinDirectory } from './heuristics/mutationClassification.js'
 import { extractPatchDeletionTargets } from './heuristics/deletionTargets.js'
 import { buildToolResultMessageBundle, isSubstantiveToolCall, normalizeToolResult } from '../../utils/toolCallHarness.js'
@@ -81,6 +81,7 @@ function activateRequestedSkill(s, outcome, executedCall) {
     s.authorizedArtifactTools.add(skillArtifactTool)
     s.stepArtifactTools.add(skillArtifactTool)
     mountFromFallback(skillArtifactTool)
+    if (skillArtifactTool === 'create_html_app') mountFromFallback('inspect_visual_artifact')
   }
   outcome.result = {
     ok: true,
@@ -104,6 +105,8 @@ const WRITE_FILE_STANDALONE_DELIVERABLE_EXTS = new Set([
 function writeFileEligibleForLocalArtifactPublication(s, executedCall, outcome) {
   if (executedCall?.name !== 'write_file' || s.requiresPersistedArtifact) return true
   const rawPath = String(outcome.result?.path || executedCall?.args?.path || '').trim()
+  const baseName = rawPath ? rawPath.replaceAll('\\', '/').split('/').at(-1) || '' : ''
+  if (baseName.startsWith('_') && !isRequiredRequestedTarget(s, rawPath)) return false
   const ext = rawPath ? rawPath.slice(rawPath.lastIndexOf('.')).toLowerCase() : ''
   return WRITE_FILE_STANDALONE_DELIVERABLE_EXTS.has(ext)
 }
@@ -298,8 +301,15 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
     }
   }
   if (mutationSucceeded && isLocalMutationCall(executedCall, s.executionScope)) {
+    const hadProjectScope = s.pendingMutationTargets.has(PROJECT_SCOPE_TARGET)
     if (s.requiresPdfLayoutVerification) s.pdfLayoutVerificationObserved = false
-    const currentTargets = extractMutationTargets(executedCall, outcome.result)
+    const patch = PATCH_WRITE_TOOL_NAMES.has(executedCall?.name) ? observedPatchPaths(outcome.result) : null
+    const currentTargets = patch ? new Set(patch.writes.map(output => normalizeMutationTarget(output.path)))
+      : extractMutationTargets(executedCall, outcome.result)
+    if (patch && !patch.complete) {
+      currentTargets.add(PROJECT_SCOPE_TARGET)
+      s.mutationContentBinding.markUnavailable(PROJECT_SCOPE_TARGET)
+    }
     recordPdfLayoutMutation(s, currentTargets)
     // Look at the app the edit was meant to change. The observation lands on this
     // call's own result (screenshot included) and is awaited at the batch
@@ -308,15 +318,16 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
       result: outcome.result,
       onMessage: (content) => s.iteration.deferredPostBatchMessages.push({ role: 'system', content }),
     })
-    const repair = s.observeTaskVerificationMutation(currentTargets)
+    const repair = s.taskWork.mutation(currentTargets)
     if (repair.changed) {
       s.iteration.deferredPostBatchMessages.push({
-        role: 'system', content: s.taskVerificationRepairPrompt(),
+        role: 'system', content: s.taskWork.repairPrompt(),
       })
     }
     const commandText = executedCall?.args?.command || executedCall?.args?.cmd
     const commandIsDeletion = looksLikeDeletionCommand(commandText)
-    const patchDeletions = extractPatchDeletionTargets(executedCall, outcome.result)
+    const patchDeletions = patch ? new Set(patch.removed.map(normalizeMutationTarget))
+      : extractPatchDeletionTargets(executedCall, outcome.result)
     const deletions = commandIsDeletion
       ? staticDeletionTargets(executedCall, outcome.result)
       : null
@@ -325,7 +336,7 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
       applyStaticDeletionTargets(s, deletions)
     } else if (currentTargets.size > 0 || patchDeletions.size === 0) {
       if (commandIsDeletion) s.unattributedDeletionObserved = true
-      s.mutationContentBinding.observe([...currentTargets].filter((target) => target !== PROJECT_SCOPE_TARGET), outcome.result)
+      s.mutationContentBinding.observe([...currentTargets].filter((target) => target !== PROJECT_SCOPE_TARGET), outcome.result, s.executionScope)
       for (const target of currentTargets) {
         s.pendingMutationTargets.add(target)
         if (s.isLocalHtmlTarget(target)) s.localHtmlDeliveryTargets.add(target)
@@ -368,7 +379,7 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
       }
     }
     s.localHtmlDeliveryValidationPending = s.localHtmlDeliveryTargets.size > 0
-    s.mutationVerificationRetries = 0
+    if (!hadProjectScope) s.mutationVerificationRetries = 0
   } else if (succeeded && s.hasPendingMutationVerification() && isVerificationCall(executedCall, s.executionScope)) {
     const clearedMutation = clearVerifiedMutationTargets(
       s.pendingMutationTargets,
@@ -380,6 +391,7 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
         projectDirectories: s.verificationProjectDirectories,
         contentBinding: s.mutationContentBinding,
         workspaceGitBaseline: s.workspaceGitBaseline || null,
+        workspaceFsBaseline: s.workspaceFsBaseline || null,
       },
     )
     const clearedDeletion = clearVerifiedDeletionTargets(
@@ -388,7 +400,7 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
     ) || clearAbsentDeletedMutationTargets(s, executedCall, outcome.result)
     if (clearedMutation || clearedDeletion) {
       s.loopGuard.markProgress?.()
-      s.mutationVerificationRetries = 0
+      if (!s.pendingMutationTargets.has(PROJECT_SCOPE_TARGET)) s.mutationVerificationRetries = 0
       if (s.recoveredMutationVerificationPending && !s.hasPendingMutationVerification()) {
         s.verifiedRecoveredMutationObserved = true
         s.recoveredMutationVerificationPending = false
@@ -561,6 +573,7 @@ async function recordOutcome(s, outcome, { persist = true } = {}) {
   }
   recordMutationExecution(s, outcome, executedCall, succeeded, execution)
   recordVerificationObservations(s, outcome, executedCall, succeeded)
+  s.taskWork.observe(executedCall, outcome.result)
   recordArtifactOutcome(s, outcome, succeeded)
   recordMutationVerificationRecoveryOutcome(s, executedCall, outcome.result)
   appendToolOutcomeMessages(s, outcome, executedCall, succeeded)

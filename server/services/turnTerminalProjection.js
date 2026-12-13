@@ -1,7 +1,7 @@
 import {
   TURN_EVENT_PERSISTENCE_FAILURE_CODE,
 } from './turnEventEmitter.js'
-import { normalizePublicFailureCode, normalizePublicModelRequestDiagnostics } from '../../shared/turnEventProjection.js'
+import { normalizePublicFailureCode, normalizePublicModelRequestDiagnostics, toolApprovalFollowUp } from '../../shared/turnEventProjection.js'
 import { modelProviderStopDiagnostic } from '../../shared/modelProviderStopDiagnostic.js'
 import { isContextLengthError } from '../adapters/modelProxyErrors.js'
 
@@ -237,6 +237,12 @@ export function normalizeTurnFailure(error, {
   }
   const rawNextAction = String(error?.nextAction || '').trim().toLowerCase().slice(0, 80)
   if (/^[a-z][a-z0-9_]{0,79}$/u.test(rawNextAction)) failure.nextAction = rawNextAction
+  // A settled reasoning stop can allow manual recovery, but a stop that
+  // explicitly rules it out must not inherit the generic retry suggestion.
+  if (normalizedCode === 'REASONING_RUNAWAY' && failure.retryable === false && failure.manualRetryable === false
+    && (!failure.nextAction || failure.nextAction === 'retry_turn')) {
+    failure.nextAction = 'adjust_task_or_model'
+  }
   const incompleteReason = error?.incompleteReason
     ? normalizeIncompleteReason(error.incompleteReason)
     : normalizedCode === 'MODEL_NOT_LOADED' ? 'model_not_loaded' : ''
@@ -282,5 +288,6 @@ export function normalizeTurnFailure(error, {
       ...(Number.isInteger(failedAt) && failedAt >= 0 ? { failedAt } : {}),
     }
   }
-  return failure
+  const approvalFollowUp = toolApprovalFollowUp(normalizedCode)
+  return approvalFollowUp ? { ...failure, ...approvalFollowUp, retryable: false } : failure
 }

@@ -21,7 +21,7 @@ const TURN_INTENT_MODE_SET = new Set(TURN_INTENT_MODES)
 // A narrow file-directed imperative, not a general "harden/repair" keyword.
 // Questions, negations, quoted examples and targets without a file suffix do
 // not turn into work orders. Normal read-only and approval gates still apply.
-const DIRECT_FILE_MAINTENANCE_ORDER = /^(?:please\s+)?(?:harden|repair)\s+(`[^`\r\n]+`|"[^"\r\n]+"|'[^'\r\n]+'|[^\s"'`]+)(?=\s|$)/iu
+const DIRECT_FILE_MAINTENANCE_ORDER = /^(?:please\s+)?(?:harden|repair)\s+(`[^`\r\n]+`|"[^"\r\n]+"|'[^'\r\n]+'|[^\s"'`]+)(?=\s|[.!?,;，。！？；]|$)/iu
 // Match the whole affirmative request, not a repair phrase inside a question,
 // quote, or prohibition. Only guided chat consumers opt into this rule.
 const COLLOQUIAL_PROJECT_REPAIR_ORDER = /^(?:(?:请(?:你|帮我)?|帮我|麻烦你|你来)\s*)?修\s*一下\s*(?:这个|当前|本)?\s*(?:项目|仓库|代码库|工作区)\s*[。.!！]?$/u
@@ -138,11 +138,11 @@ function hasDirectInspectionExecutionIntent(text) {
   return INSPECTION_TARGET_REFERENCE.test(prompt) || FILE_TARGET_REFERENCE.test(prompt)
 }
 
-function hasDirectFileMaintenanceOrder(text) {
+export function directFileMaintenanceTarget(text) {
   const order = DIRECT_FILE_MAINTENANCE_ORDER.exec(String(text || '').trim())
-  if (!order) return false
+  if (!order) return null
   const target = order[1].replace(/^[`"']|[`"']$/g, '').replace(/[.!?,;]+$/u, '')
-  return hasFileTargetReference(target)
+  return hasFileTargetReference(target) ? target : null
 }
 
 function hasFollowUpExecutionOrder(text) {
@@ -188,7 +188,7 @@ export function shouldRequireExecution({ intentMode = 'auto', text = '', loopPol
   // Evaluate the original complete clause: stripping a prohibition first
   // must not turn a mixed/read-only request into an affirmative repair.
   if (hasKnownLanguageFileRepairIntent(prompt, hasFileTargetReference)) return true
-  if (hasDirectFileMaintenanceOrder(prompt) || isGuidedProjectRepairOrder(prompt, loopPolicyMode)) return true
+  if (directFileMaintenanceTarget(prompt) || isGuidedProjectRepairOrder(prompt, loopPolicyMode)) return true
   // Mutation verbs inside an explicit prohibition are constraints, not work
   // orders. Strip only the negated clause so mixed prompts remain executable:
   // "do not edit A; create B" still retains the affirmative second clause.
@@ -236,7 +236,7 @@ export function shouldRequireExecution({ intentMode = 'auto', text = '', loopPol
 export function hasMutationExecutionIntent(text = '', { loopPolicyMode } = {}) {
   if (isToolFreeResponseRequest(text)) return false
   if (hasKnownLanguageFileRepairIntent(text, hasFileTargetReference)) return true
-  if (hasDirectFileMaintenanceOrder(text) || isGuidedProjectRepairOrder(text, loopPolicyMode)) return true
+  if (directFileMaintenanceTarget(text) || isGuidedProjectRepairOrder(text, loopPolicyMode)) return true
   // A verification-only follow-up often says "do not regenerate/write". The
   // mutation words inside that prohibition are constraints, not a fresh write
   // order. Clause boundaries keep mixed requests safe: "do not edit A; create

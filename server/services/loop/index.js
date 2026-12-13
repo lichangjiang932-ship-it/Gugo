@@ -1,4 +1,5 @@
 import { withLogContext } from '../../utils/logger.js'
+import { currentExistingFileEditBinding, existingFileEditPolicyActive } from '../../core/existingFileEditPolicy.js'
 import {
   configureSubagentLoopRunner,
   runSubagentBatch,
@@ -97,24 +98,32 @@ function guardModelBoundary(context) {
 }
 
 export async function runToolsLoop(options = {}) {
-  const context = guardModelBoundary(createLoopContext(options))
+  const inputContext = createLoopContext(options)
+  const restricted = existingFileEditPolicyActive() || Boolean(inputContext.tools.config?.editExistingPaths)
+  if (restricted && !currentExistingFileEditBinding()) {
+    throw Object.assign(new Error('The restricted edit turn has no verified host file binding.'), { code: 'TURN_EDIT_SCOPE_UNAVAILABLE', retryable: false, unsafeToReplay: true })
+  }
+  const context = guardModelBoundary(restricted ? inputContext.withOverrides({
+    loopEvents: createLoopEvents(), executeTool: undefined,
+  }) : inputContext)
   const loopLease = acquireToolLoopAdapterForRun()
   let disposeRuntimePlugins = () => {}
   let disposeHookBridge = () => {}
   try {
     const builtinAdapter = isBuiltinToolLoopAdapter(loopLease.adapter)
-    if (builtinAdapter) {
-      disposeRuntimePlugins = bindRuntimePluginsToLoop(context.events)
-      disposeHookBridge = installToolHookBridge({
-        loopEvents: context.events,
-        dispatchHooks,
-        enabled: context.tools.enableHooks !== false,
-        job: context.input.job,
-        step: context.input.step,
-        approvalOrigin: context.approvals.origin === undefined ? 'job' : context.approvals.origin,
-        approvalSessionId: context.approvals.sessionId || null,
-      })
+    if (restricted && !builtinAdapter) {
+      throw Object.assign(new Error('The restricted edit turn requires the built-in loop adapter.'), { code: 'TURN_EDIT_SCOPE_ADAPTER_UNSUPPORTED', retryable: false, unsafeToReplay: true })
     }
+    if (!restricted) disposeRuntimePlugins = bindRuntimePluginsToLoop(context.events)
+    disposeHookBridge = installToolHookBridge({
+      loopEvents: context.events,
+      dispatchHooks,
+      enabled: context.tools.enableHooks !== false,
+      job: context.input.job,
+      step: context.input.step,
+      approvalOrigin: context.approvals.origin === undefined ? 'job' : context.approvals.origin,
+      approvalSessionId: context.approvals.sessionId || null,
+    })
     const harnessRuntime = builtinAdapter
       ? Object.freeze({ harness: undefined, lifecycle: null, terminal: null })
       : await prepareHarnessRuntime(context, loopLease)

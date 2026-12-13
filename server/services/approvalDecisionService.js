@@ -12,6 +12,8 @@ import {
   cancelPendingApproval,
   decideApproval,
   getPendingApproval,
+  expirePendingApproval,
+  isPendingApprovalDue,
 } from './approvalStore.js'
 import {
   applyApprovedPermissionModeChange,
@@ -79,8 +81,13 @@ function invalidatePermissionApproval({ userId, id, error }) {
   return { error, approvalId: id, shouldRelease: true }
 }
 
-function makeDecisionTransaction({ userId, id, decision, editedArgs, remember, decidedBy }) {
-  const approval = getPendingApproval({ userId, id })
+function makeDecisionTransaction({ userId, id, decision, editedArgs, feedback, remember, decidedBy }) {
+  let approval = getPendingApproval({ userId, id })
+  const now = Date.now()
+  if (isPendingApprovalDue(approval, now)) {
+    expirePendingApproval({ userId, id, now })
+    approval = getPendingApproval({ userId, id })
+  }
   if (!approval) {
     return {
       error: decisionError('审批不存在', {
@@ -158,6 +165,7 @@ function makeDecisionTransaction({ userId, id, decision, editedArgs, remember, d
     id,
     decision,
     editedArgs: decision === 'edit' ? editedArgs : null,
+    feedback,
     decidedBy: decidedBy || userId,
   })
   if (!decided.ok) {
@@ -219,6 +227,7 @@ export function decideApprovalRequest({
   id,
   decision,
   editedArgs = null,
+  feedback = null,
   remember = false,
   decidedBy = null,
 } = {}) {
@@ -244,6 +253,7 @@ export function decideApprovalRequest({
       id,
       decision,
       editedArgs,
+      feedback: decision === 'deny' && typeof feedback === 'string' ? feedback.trim().slice(0, 4000) : null,
       remember: remember === true,
       decidedBy,
     })).immediate()
@@ -264,6 +274,7 @@ export function decideApprovalRequest({
     try {
       getJobRuntime().resumeAfterApproval(result.approval.jobId, {
         userId,
+        approvalId: result.approval.id,
         stepId: result.approval.stepId,
       })
     } catch (error) {

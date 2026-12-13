@@ -64,7 +64,7 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     type: 'function',
     function: {
       name: 'search_tools',
-      description: 'Search and activate authorized deferred tools (browser, MCP, connectors, plugins, specialized ops).',
+      description: 'Find authorized deferred tools. A capability query lists candidates and loads at most the top schema. Use query "select:<exact_tool_name>" (comma-separated names allowed) to load specific schemas, not to authorize execution.',
       parameters: {
         type: 'object',
         properties: {
@@ -162,7 +162,7 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
           old_string: { type: 'string' },
           new_string: { type: 'string' },
           replace_all: { type: 'boolean' },
-          expected_sha256: { type: 'string', description: 'Optional optimistic-lock sha256 from prior read_file; fails with FS_STALE_VERSION on mismatch.' },
+          expected_sha256: { type: 'string', description: 'Optional 64-hex sha256 from the latest read_file. If that scoped read returns version_ref, its exact value may be used here instead; both check the same full digest.' },
         },
         required: ['path', 'old_string', 'new_string'],
       },
@@ -441,11 +441,12 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
     function: {
       name: 'find_symbol',
       description:
-        '定位符号定义位置(function/class/const),支持 JS/TS/Python/Go/Rust/Java.只返回声明行,不返回调用.适合"这个函数定义在哪".',
+        '定位符号定义位置，支持 JS/TS/Python/Go/Rust/Java。修改 JS/TS 接口前可设 include_references=true，追踪引用、调用方、转导出和关联测试。',
       parameters: {
         type: 'object',
         properties: {
           name: { type: 'string', description: '符号名(合法标识符)' },
+          include_references: { type: 'boolean', default: false, description: '在 path 内分析 JS/TS/JSX/TSX 引用，impact.truncated 表示结果不完整。' },
           kind: { type: 'string', enum: ['all', 'function', 'class', 'const'] },
           language: { type: 'string', description: 'rg 类型别名' },
           path: { type: 'string' },

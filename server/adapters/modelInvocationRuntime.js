@@ -11,7 +11,7 @@ import {
   modelHttpResponseError,
   stripEmbeddedReasoning,
 } from './modelProviderResponse.js'
-import { isParsedContextOverflow } from './modelContextOverflow.js'
+import { isContextOverflowWithoutGeneration, isParsedContextOverflow } from './modelContextOverflow.js'
 import { createEmptyModelResponseError } from './sseLifecycle.js'
 import { createTextToolCallDeltaFilter, extractTextToolCalls } from '../utils/textToolCalls.js'
 import { calculateModelCostUsd, recordUsage } from './modelUsage.js'
@@ -51,11 +51,19 @@ function withOutputTokenLimit(config, requestedLimit) {
   return { ...config, maxTokens: configured > 0 ? Math.min(configured, requested) : requested }
 }
 
-function parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal }) {
+function parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal, requestHops }) {
   try { return parseModelProviderResponse(data, profile, { providerRequest }) }
   catch (error) {
     if (!isParsedContextOverflow(error)) throw error
-    throw modelRequestOutcomeUnknown(error, { modelRequestId, phase: 'response', responseReceived: true,
+    const followedSubmission = requestHops > 1 && String(providerRequest.init?.method || '').toUpperCase() === 'POST'
+    // A confirmed overflow at a follow-up endpoint is not a rejection of the
+    // original model submission. Keep usage without making replay eligible.
+    const evidence = followedSubmission && isContextOverflowWithoutGeneration(error)
+      ? Object.assign(new Error('Model redirect follow-up did not establish the initial request outcome.', { cause: error }), {
+          code: 'MODEL_REDIRECT_CONTEXT_OUTCOME_UNPROVEN', retryable: false, ...(error.usage ? { usage: error.usage } : {}),
+        })
+      : error
+    throw modelRequestOutcomeUnknown(evidence, { modelRequestId, phase: 'response', responseReceived: true,
       externalAborted: signal?.aborted === true })
   }
 }
@@ -146,7 +154,7 @@ export async function callBackgroundModel({
       // running,不发事件、不发通知,只能重启进程。
       let response
       let text
-      let requestStarted = false
+      let requestHops = 0
       let responseReceived = false
       try {
         ({ response, consumed: text } = await fetchWithTimeout(fetchImpl, url, init, {
@@ -156,7 +164,7 @@ export async function callBackgroundModel({
           config: candidate,
           onRequestStart: () => {
             throwIfModelRequestAbortedBeforeSend(signal)
-            requestStarted = true
+            requestHops += 1
           },
           onResponse: () => { responseReceived = true },
           consumeResponse: (received) => received.text(),
@@ -167,7 +175,7 @@ export async function callBackgroundModel({
           phase: responseReceived ? 'response' : 'request',
           responseReceived,
           externalAborted: signal?.aborted === true,
-          requestStarted,
+          requestStarted: requestHops > 0,
         })
       }
       let data
@@ -185,7 +193,7 @@ export async function callBackgroundModel({
           externalAborted: signal?.aborted === true,
         })
       }
-      const parsed = parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal })
+      const parsed = parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal, requestHops })
       recordUsage(candidate.modelName, parsed.usage, { ownerId: usageOwnerId })
       if (!parsed.content) throw createEmptyModelResponseError(parsed.finishReason)
       return parsed.content
@@ -283,7 +291,7 @@ export async function callBackgroundModelWithTools({
       throwIfModelRequestAbortedBeforeSend(signal)
       let response
       let text
-      let requestStarted = false
+      let requestHops = 0
       let responseReceived = false
       try {
         ({ response, consumed: text } = await fetchWithTimeout(fetchImpl, url, init, {
@@ -293,7 +301,7 @@ export async function callBackgroundModelWithTools({
           config: candidate,
           onRequestStart: () => {
             throwIfModelRequestAbortedBeforeSend(signal)
-            requestStarted = true
+            requestHops += 1
           },
           onResponse: () => { responseReceived = true },
           consumeResponse: (received) => received.text(),
@@ -304,7 +312,7 @@ export async function callBackgroundModelWithTools({
           phase: responseReceived ? 'response' : 'request',
           responseReceived,
           externalAborted: signal?.aborted === true,
-          requestStarted,
+          requestStarted: requestHops > 0,
         })
       }
       let data
@@ -322,7 +330,7 @@ export async function callBackgroundModelWithTools({
           externalAborted: signal?.aborted === true,
         })
       }
-      const parsed = parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal })
+      const parsed = parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal, requestHops })
       const compatibilityCall = parsed.nativeContent || parsed.toolCalls?.length ? null : extractTextToolCalls(parsed.content)
       const usage = parsed.usage
       const costUsd = calculateModelCostUsd({
@@ -354,9 +362,11 @@ export async function callBackgroundModelWithTools({
   }, { signal })
 }
 
-/** Publish advisory activity without dispatching an unfinished tool batch. */
-async function publishStreamingToolActivity(event, config, { onToolCallReady, onToolCallProgress }) {
-  if (event?.type === 'tool_call_progress' && typeof onToolCallProgress === 'function') {
+/** Publish advisory activity without releasing staged text or dispatching a tool. */
+async function publishStreamingActivity(event, config, { onBufferedReasoningProgress, onToolCallReady, onToolCallProgress }) {
+  if (event?.type === 'reasoning_progress' && typeof onBufferedReasoningProgress === 'function') {
+    await onBufferedReasoningProgress({ modelName: config.modelName })
+  } else if (event?.type === 'tool_call_progress' && typeof onToolCallProgress === 'function') {
     await onToolCallProgress(normalizeModelPhaseProgress(event))
   } else if (event?.type === 'tool_call_ready' && typeof onToolCallReady === 'function') {
     // Activity is advisory. Execution waits for the complete canonical batch.
@@ -402,6 +412,8 @@ export async function callStreamingModelWithTools({
   maxTokens,
   tools,
   toolChoice,
+  reasoningStepMaxChars,
+  singlePhysicalAttempt = false,
   modelName,
   modelProviderId = '',
   userId,
@@ -411,6 +423,7 @@ export async function callStreamingModelWithTools({
   signal,
   onTextDelta,
   onReasoningDelta,
+  onBufferedReasoningProgress,
   onToolCallReady,
   onToolCallProgress,
   onFailover,
@@ -434,6 +447,7 @@ export async function callStreamingModelWithTools({
       env: runtimeEnv,
     }).map((candidate) => withOutputTokenLimit(candidate, maxTokens)),
     requiresVision: hasVisionContent(messages),
+    singlePhysicalAttempt,
     supportsVision: (candidate) => profileForConfig(candidate, runtimeEnv).supportsVision,
     userId, env: runtimeEnv, fetchImpl, modelName: selectedModel,
     onAssistError: (error) => logWarn('vision.assist.tool_loop', error, { userId, modelName: selectedModel }),
@@ -442,7 +456,6 @@ export async function callStreamingModelWithTools({
   let nativeContent = isNativeProviderKind(profileForConfig(activeConfig || config, runtimeEnv).kind)
   let content = ''
   let reasoningText = ''
-  let reasoningChars = 0
   let toolCalls = []
   let usage = null
   let finishReason = null
@@ -461,6 +474,8 @@ export async function callStreamingModelWithTools({
         fetchImpl,
         tools,
         toolChoice,
+        reasoningStepMaxChars,
+        singlePhysicalAttempt,
         externalSignal: signal,
         env: runtimeEnv,
         modelRequestId,
@@ -468,7 +483,7 @@ export async function callStreamingModelWithTools({
         onFirstByte: () => { if (firstByteAt === null) firstByteAt = Date.now() },
         onProviderAttempt: trackProviderAttempt,
       }),
-      { signal, onFailover, onRetry },
+      { signal, onFailover, onRetry, singlePhysicalAttempt },
     )) {
       if (activeConfig !== streamed.config) {
         activeConfig = streamed.config
@@ -489,14 +504,11 @@ export async function callStreamingModelWithTools({
       } else if (event?.type === 'reasoning' && event.delta) {
         const delta = String(event.delta)
         reasoningText += delta
-        reasoningChars += delta.length
-        if (typeof onReasoningDelta === 'function') {
-          await onReasoningDelta(delta, { modelName: activeConfig.modelName })
-        }
+        if (typeof onReasoningDelta === 'function') await onReasoningDelta(delta, { modelName: activeConfig.modelName })
       } else if (event?.type === 'tool_calls') {
         toolCalls = canonicalStreamToolCalls(event.toolCalls)
-      } else if (event?.type === 'tool_call_progress' || event?.type === 'tool_call_ready') {
-        await publishStreamingToolActivity(event, activeConfig, { onToolCallReady, onToolCallProgress })
+      } else if (['reasoning_progress', 'tool_call_progress', 'tool_call_ready'].includes(event?.type)) {
+        await publishStreamingActivity(event, activeConfig, { onBufferedReasoningProgress, onToolCallReady, onToolCallProgress })
       }
     }
   } catch (error) {
@@ -534,7 +546,7 @@ export async function callStreamingModelWithTools({
     providerId: resolvedConfig.providerId,
     ...(costUsd !== null ? { costUsd } : {}),
     streamed: true,
-    reasoningChars,
+    reasoningChars: reasoningText.length,
     ...streamingTimingMetrics({ startedAt, firstByteAt, usage }),
     // Retained chain-of-thought for the current turn. This is delivered to the
     // client for inline display; outbound replay is governed by

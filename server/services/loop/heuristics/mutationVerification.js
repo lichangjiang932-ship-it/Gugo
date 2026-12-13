@@ -17,7 +17,7 @@ import {
   targetIsWithinDirectory,
   targetsMatch,
 } from './mutationClassification.js'
-import { isUnchangedFromWorkspaceGitBaseline } from '../workspaceFsBaseline.js'
+import { diffWorkspaceFsBaseline, isUnchangedFromWorkspaceGitBaseline } from '../workspaceFsBaseline.js'
 
 export function readResultCanVerifyMutation(result, call = null) {
   if (result?.truncated === true || Number(result?.offset ?? call?.args?.offset ?? 0) > 0) return false
@@ -319,6 +319,27 @@ export function clearArtifactValidatedMutationTargets(pendingTargets, receipts, 
   return clearExplicitTargetsMatchingEvidence(pendingTargets, evidence)
 }
 
+function resolveWorkspaceSentinelFromNonGitListing(
+  pendingTargets,
+  call,
+  result,
+  projectDirectory,
+  { workspaceFsBaseline = null } = {},
+) {
+  if (!pendingTargets.has(PROJECT_SCOPE_TARGET) || result?.ok !== true || result?.truncated === true) return false
+  if (!workspaceFsBaseline || !projectDirectory) return false
+  const listedPath = String(result?.path || call?.args?.path || '').trim()
+  if (!listedPath || (!targetsMatch(listedPath, projectDirectory) && !targetsMatch(path.resolve(projectDirectory, listedPath), projectDirectory))) return false
+  const diff = diffWorkspaceFsBaseline(projectDirectory, workspaceFsBaseline)
+  if (!diff.ok || diff.changed.length > 64) return false
+  pendingTargets.delete(PROJECT_SCOPE_TARGET)
+  for (const relative of diff.changed) {
+    const target = normalizeMutationTarget(path.join(projectDirectory, relative))
+    if (target) pendingTargets.add(target)
+  }
+  return true
+}
+
 export function clearVerifiedMutationTargets(
   pendingTargets,
   call,
@@ -328,6 +349,7 @@ export function clearVerifiedMutationTargets(
     projectDirectories = [],
     contentBinding = null,
     workspaceGitBaseline = null,
+    workspaceFsBaseline = null,
   } = {},
 ) {
   if (!pendingTargets.size) return false
@@ -336,15 +358,23 @@ export function clearVerifiedMutationTargets(
     if (result?.ok === true) {
       addVerificationTarget(evidence, result?.path || call?.args?.path)
     }
-    return clearExplicitTargetsMatchingEvidence(
+    const clearedExplicit = clearExplicitTargetsMatchingEvidence(
       pendingTargets,
       evidence,
     )
+    const canResolveSentinel = !workspaceGitBaseline
+      && Boolean(workspaceFsBaseline)
+      && (!contentBinding || contentBinding.readMatches(PROJECT_SCOPE_TARGET, {}))
+    const clearedSentinel = canResolveSentinel
+      && resolveWorkspaceSentinelFromNonGitListing(pendingTargets, call, result, projectDirectory, { workspaceFsBaseline })
+    return clearedExplicit || clearedSentinel
   }
   if (call?.name === 'git_diff') {
     return clearGitDiffTargets(pendingTargets, call, result, projectDirectory)
   }
   if (call?.name === 'git_status') {
+    // Status can identify files, but cannot supply a missing committed digest.
+    if (contentBinding && !contentBinding.readMatches(PROJECT_SCOPE_TARGET, {})) return false
     return resolveWorkspaceSentinelFromStatus(pendingTargets, result, projectDirectory, {
       workspaceGitBaseline,
     })
@@ -362,7 +392,9 @@ export function clearVerifiedMutationTargets(
         clearWorkspaceScopedMutationTargets(
           pendingTargets,
           scope.cwd,
-          { projectDirectory, projectDirectories },
+          { projectDirectory, projectDirectories,
+            preserveWorkspaceSentinel: Boolean(contentBinding && !contentBinding.readMatches(PROJECT_SCOPE_TARGET, {})),
+          },
         ) || acc
       ), false)
     for (const scope of scopes) {
@@ -402,12 +434,24 @@ export function clearVerifiedMutationTargets(
   if (call?.name === 'read_file') {
     if (!readResultCanVerifyMutation(result, call)) return false
     const evidence = new Set()
-    addVerificationTarget(evidence, result?.path)
-    addVerificationTarget(evidence, call?.args?.path)
-    // A read-back verifies the write it checks only when it finds the bytes that
-    // write reported; a file left truncated, empty or replaced stays open.
-    if (contentBinding && [...evidence].some((target) => !contentBinding.readMatches(target, result))) return false
-    return clearExplicitTargetsMatchingEvidence(pendingTargets, evidence, { projectDirectory })
+    if (typeof result.absolutePath === 'string' && path.isAbsolute(result.absolutePath)) {
+      addVerificationTarget(evidence, result.absolutePath)
+    } else {
+      addVerificationTarget(evidence, result?.path)
+      addVerificationTarget(evidence, call?.args?.path)
+    }
+    // Compare using the pending target's own digest, not a spelling from the
+    // read call that might not exist as a key in the write receipt.
+    const scope = { projectDirectory }
+    let cleared = false
+    for (const pending of [...pendingTargets]) {
+      if (pending === PROJECT_SCOPE_TARGET || ![...evidence].some(value => targetsMatch(pending, value, scope))) continue
+      if (contentBinding && (!contentBinding.readMatches(pending, result)
+        || [...evidence].some(value => !contentBinding.readMatches(value, result)))) continue
+      pendingTargets.delete(pending)
+      cleared = true
+    }
+    return cleared
   }
   const evidence = new Set()
   addVerificationTarget(evidence, result?.path)

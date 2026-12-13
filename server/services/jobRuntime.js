@@ -4,7 +4,7 @@ import {
 } from './jobRuntimeDefaultPolicyCapabilities.js'
 import { createDefaultJobRuntimeEventHub } from './jobRuntimeDefaultEventHub.js'
 import { createJobRuntimeLoopHost } from './jobRuntimeLoopHost.js'
-import { recoverRuntimeJobs } from './jobRuntimeRecovery.js'
+import { recoverOneParkedJobApproval, recoverParkedJobApprovals, recoverRuntimeJobs } from './jobRuntimeRecovery.js'
 import {
   approveRuntimePlan,
   createRuntimeJob,
@@ -12,7 +12,6 @@ import {
   getRuntimeJob,
   listRuntimeJobs,
   requestRuntimeJobCancel,
-  resumeRuntimeAfterApproval,
   resumeRuntimeDirectoryAuthorization,
   steerRuntimeJob,
 } from './jobRuntimeCommands.js'
@@ -54,6 +53,7 @@ export class JobRuntime {
       runtime: this,
       tickMs,
       maxConcurrency,
+      sweepApprovals: () => this.recoverParkedApprovals(),
     })
     this.eventHub = createDefaultJobRuntimeEventHub()
     this.recover()
@@ -96,11 +96,20 @@ export class JobRuntime {
   }
 
   recover() {
-    return recoverRuntimeJobs({
+    return recoverRuntimeJobs(this.#recoveryAccess())
+  }
+
+  #recoveryAccess() {
+    return {
       lease: this.runtimeCore.lease,
+      hasActiveJob: (jobId) => this.activeJobIds.has(jobId) || this.activeControllers.has(jobId),
       cacheJobOwner: (jobId, userId) => this.cacheJobOwner(jobId, userId),
       emit: (event) => this.emit(event),
-    })
+    }
+  }
+
+  recoverParkedApprovals() {
+    return recoverParkedJobApprovals(this.#recoveryAccess())
   }
 
   start() {
@@ -143,8 +152,10 @@ export class JobRuntime {
     return requestRuntimeJobCancel(this, jobId, options)
   }
 
-  resumeAfterApproval(jobId, options = {}) {
-    return resumeRuntimeAfterApproval(this, jobId, options)
+  resumeAfterApproval(jobId, { userId, stepId, approvalId } = {}) {
+    if (!jobId || !userId) return null
+    recoverOneParkedJobApproval({ jobId, userId, stepId, approvalId }, this.#recoveryAccess())
+    return this.getJob(jobId, { userId })
   }
 
   retryJob(jobId, options = {}) {

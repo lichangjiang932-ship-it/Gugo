@@ -1,6 +1,7 @@
 import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
 import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
+import { repairAction } from './taskWorkPolicy.js'
 
 export const TASK_VERIFICATION_REPAIR_MARKER = '[TASK VERIFICATION REPAIR REQUIRED]'
 
@@ -135,13 +136,32 @@ export function taskVerificationRepairDetails(state) {
   }
 }
 
+function repairInstruction(entry, limit) {
+  const scope = `${entry.kind}@${entry.cwd} via ${entry.commandScope || entry.tool || 'project check'}`
+  if (entry.reason !== FAILURE_PENDING_REASON) {
+    return `${scope} has no verification result for mutation epoch ${entry.requiredEpoch}; rerun a check that covers this scope.`
+  }
+  const prefix = `${scope} remains pending after verification failure ${entry.failures}/${limit} [${entry.code}].`
+  const action = repairAction(entry)
+  if (action === 'rerun_check') return `${prefix} The implementation changed since this failure. Rerun this scope to test the change before making another speculative edit.`
+  const location = entry.locations?.[0]
+  const focus = location ? ` First diagnostic location (data): ${JSON.stringify({ path: location.path.slice(0, 300), line: location.line })}.` : ''
+  const guidance = action === 'change_hypothesis'
+    ? `The same symptom recurred ${entry.sameFailureCount} times. Test a different hypothesis: compare the caller and assertion with the changed implementation. Avoid repeating the unchanged command until you have new evidence.`
+    : 'Read the preceding tool-role result for diagnostics, correct the implementation, and rerun a check that covers this scope.'
+  return `${prefix} ${guidance}${focus}`
+}
+
 export function buildTaskVerificationRepairPrompt(state) {
   const pending = pendingEntries(state)
   const indeterminate = indeterminateEntries(state)
   const overflowed = verificationOverflowed(state)
   if (pending.length === 0 && indeterminate.length === 0 && !overflowed) return ''
-  const failed = pending.filter((entry) => entry.reason === FAILURE_PENDING_REASON)
-  const rerunOnly = pending.filter((entry) => entry.reason !== FAILURE_PENDING_REASON)
+  const failed = pending.filter(entry => repairAction(entry) !== 'rerun_check')
+  const rerunOnly = pending.filter(entry => repairAction(entry) === 'rerun_check')
+  const focus = [...failed, ...rerunOnly].slice(0, 5)
+  const uncertain = indeterminate.slice(0, 3)
+  const omitted = pending.length + indeterminate.length - focus.length - uncertain.length
   return [
     TASK_VERIFICATION_REPAIR_MARKER,
     pending.length === 0 && indeterminate.length > 0
@@ -165,16 +185,28 @@ export function buildTaskVerificationRepairPrompt(state) {
       ? 'Verification scope capacity was exceeded. The overflow sentinel is fail-closed until successful checks cover every overflowed scope; unrelated checks cannot clear it.'
       : '',
     'A file read, directory listing, or diff cannot clear a failed test/lint/build result. Do not claim completion while any pending check remains.',
-    ...pending.map((entry) => {
-      const scope = `${entry.kind}@${entry.cwd} via ${entry.commandScope || entry.tool || 'project check'}`
-      return entry.reason === FAILURE_PENDING_REASON
-        ? `${scope} remains pending after verification failure ${entry.failures}/${MAX_TASK_VERIFICATION_FAILURES} [${entry.code}]. Read the preceding tool-role result for diagnostics, correct the implementation, and rerun a check that covers this scope.`
-        : `${scope} has no verification result for mutation epoch ${entry.requiredEpoch}; rerun a check that covers this scope.`
-    }),
-    ...indeterminate.map((entry) => (
+    ...focus.map(entry => repairInstruction(entry, effectiveTaskVerificationMaxFailures(state))),
+    ...uncertain.map((entry) => (
       `${entry.kind}@${entry.cwd} via ${entry.commandScope || entry.tool || 'project check'} is inconclusive [${entry.code}]. Rerun a check that covers this scope after restoring the missing execution requirement; consult the structured verification details for diagnostics.`
     )),
+    omitted ? `${omitted} additional scopes remain. Clearing the listed scopes will reveal the next ones.` : '',
   ].filter(Boolean).join('\n')
+}
+
+/** Replace transient host advice at a settled batch boundary. The structured
+ * scope map remains authoritative even if a checkpoint lost deferred messages. */
+export function reconcileRepairAdvice(messages, work) {
+  if (!work) return
+  const current = work.pending() ? work.repairPrompt() : ''
+  let found = false
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]
+    if (message?.role !== 'system' || typeof message.content !== 'string'
+      || !message.content.startsWith(TASK_VERIFICATION_REPAIR_MARKER)) continue
+    if (!found && current && message.content === current) found = true
+    else messages.splice(index, 1)
+  }
+  if (current && !found) messages.push({ role: 'system', content: current })
 }
 
 export function taskVerificationRepairBlockerText(state, { locale = 'en' } = {}) {

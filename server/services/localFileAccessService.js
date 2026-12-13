@@ -55,7 +55,7 @@ const turnProjectDirectoryContext = new AsyncLocalStorage()
 /** Read only the current Turn's scope; never infer one from saved grants. */
 export function getScopedTurnProjectDirectory({ userId } = {}) {
   if (typeof userId !== 'string' || !userId.trim()) return null
-  const scoped = turnProjectDirectoryContext.getStore()
+  const scoped = projectDirectoryScope(userId)
   return scoped?.userId === userId ? scoped.projectDirectory || null : null
 }
 
@@ -67,24 +67,39 @@ export function getScopedAuthorizedWorktreeRoot({ userId } = {}) {
   return scoped.authorizedWorktreeRoot
 }
 
-export function getProjectDirectory({ userId } = {}) {
+function latestTrustedDirectoryGrant(userId) {
+  return [...getGrantRows(userId)]
+    .sort((left, right) => (
+      (Number(right.updated_at) || 0) - (Number(left.updated_at) || 0)
+      || (Number(right.created_at) || 0) - (Number(left.created_at) || 0)
+    ))
+    .find((row) => (
+      row.resource_type === 'directory'
+      && row.access_mode === 'read_write'
+      && fs.existsSync(row.root_path)
+      && getWorkspaceTrustStatus({ userId, rootPath: row.root_path }).trusted
+    ))
+}
+
+function projectDirectoryScope(userId) {
   const scoped = turnProjectDirectoryContext.getStore()
-  if (scoped?.projectDirectory && (!userId || scoped.userId === userId)) {
-    return scoped.projectDirectory
-  }
+  if (!scoped || (scoped.userId !== userId && (userId || scoped.validateJobDirectory))) return null
+  scoped.validateJobDirectory?.()
+  return scoped
+}
+
+/** A background job's exact cwd takes priority over ordinary Shell inference. */
+export function getScopedJobProjectDirectory({ userId } = {}) {
+  const scoped = projectDirectoryScope(userId)
+  return scoped?.validateJobDirectory ? scoped.projectDirectory : null
+}
+
+export function getProjectDirectory({ userId } = {}) {
+  const scoped = projectDirectoryScope(userId)
+  if (scoped?.projectDirectory) return scoped.projectDirectory
   if (userId) {
     try {
-      const grant = [...getGrantRows(userId)]
-        .sort((left, right) => (
-          (Number(right.updated_at) || 0) - (Number(left.updated_at) || 0)
-          || (Number(right.created_at) || 0) - (Number(left.created_at) || 0)
-        ))
-        .find((row) => (
-        row.resource_type === 'directory'
-        && row.access_mode === 'read_write'
-        && fs.existsSync(row.root_path)
-        && getWorkspaceTrustStatus({ userId, rootPath: row.root_path }).trusted
-        ))
+      const grant = latestTrustedDirectoryGrant(userId)
       if (grant) return grant.root_path
     } catch {
       // Fall back to the deployment workspace below.
@@ -105,10 +120,8 @@ function isolatedTestOutputDirectory() {
 }
 
 export function getDefaultOutputDirectory({ userId } = {}) {
-  const scoped = turnProjectDirectoryContext.getStore()
-  if (scoped?.defaultOutputDirectory && (!userId || scoped.userId === userId)) {
-    return scoped.defaultOutputDirectory
-  }
+  const scoped = projectDirectoryScope(userId)
+  if (scoped?.defaultOutputDirectory) return scoped.defaultOutputDirectory
   return configuredOutputDirectory(userId)
     || isolatedTestOutputDirectory()
     || getProjectDirectory({ userId })
@@ -302,12 +315,15 @@ export function withTurnProjectDirectory({
   projectDirectory,
   defaultOutputDirectory = projectDirectory,
   authorizedWorktreeRoot = null,
+  validateJobDirectory = null,
 } = {}, operation) {
   if (typeof operation !== 'function') throw new TypeError('operation is required')
   const normalizedProjectDirectory = String(projectDirectory || '').trim()
   if (!normalizedProjectDirectory) return operation()
   const normalizedWorktree = String(authorizedWorktreeRoot || '').trim()
+  const parentScope = turnProjectDirectoryContext.getStore()
   return turnProjectDirectoryContext.run(Object.freeze({
+    validateJobDirectory: validateJobDirectory || (parentScope && parentScope.userId === userId ? parentScope.validateJobDirectory : null),
     userId: userId || null,
     projectDirectory: path.normalize(normalizedProjectDirectory),
     defaultOutputDirectory: path.normalize(
@@ -318,7 +334,7 @@ export function withTurnProjectDirectory({
 }
 
 /** Only the exact process-trusted CLI root can supply temporary authority. */
-function cliExplicitWorkspaceRoot() {
+export function cliExplicitWorkspaceRoot() {
   const configured = String(process.env.GUGO_CLI_WORKSPACE_ROOT || '').trim()
   if (!configured || process.env.WORKSPACE_FS_ENABLED !== '1' || !sharedWorkspaceTrusted()) return ''
   try {
@@ -407,6 +423,28 @@ export function resolveTurnProjectDirectory({ userId, workspacePath = '' } = {})
   }
 }
 
+/** Select once at job creation; unlike ordinary chat, do not repair a stale saved default. */
+export function selectJobDirectoryPaths({ userId, workspacePath }) {
+  const selected = stripPairedOuterQuotes(workspacePath)
+  if (selected) {
+    const resolved = resolveTurnProjectDirectory({ userId, workspacePath: selected })
+    return { ...resolved, requiresTrust: true }
+  }
+  const configured = configuredOutputDirectory(userId)
+  const latest = configured ? null : latestTrustedDirectoryGrant(userId)
+  const selectedDefault = configured || latest?.root_path || jobHostDirectory()
+  return {
+    projectDirectory: selectedDefault,
+    defaultOutputDirectory: selectedDefault,
+    requiresTrust: Boolean(latest),
+    allowHostDefault: !configured && !latest,
+  }
+}
+
+export function jobHostDirectory() {
+  return isolatedTestOutputDirectory() || workspaceRoot()
+}
+
 export function resolveDirectoryRequestPath({ userId, rawPath = '' } = {}) {
   const input = stripPairedOuterQuotes(rawPath)
   if (!input) return getDefaultOutputDirectory({ userId })
@@ -460,9 +498,11 @@ export function findAuthorizedDirectoryGrant({
   userId,
   rawPath,
   accessMode = 'read_only',
+  allowBypass = true,
+  preferExact = false,
 } = {}) {
   return findAuthorizedDirectoryGrantWithDependencies(
-    { userId, rawPath, accessMode },
+    { userId, rawPath, accessMode, allowBypass, preferExact },
     { resolveDirectoryRequestPath },
   )
 }
@@ -538,6 +578,6 @@ export function resolveAuthorizedLocalPath({
 }) {
   return resolveAuthorizedLocalPathWithDependencies(
     { userId, rawPath, write, allowMissing, allowWorkspace, allowAllFiles },
-    { getProjectDirectory, getScopedAuthorizedWorktreeRoot },
+    { getProjectDirectory, getScopedAuthorizedWorktreeRoot, getScopedJobProjectDirectory },
   )
 }

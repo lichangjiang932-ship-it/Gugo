@@ -79,11 +79,12 @@ export async function dispatchFsShellTool(name, args, {
   onOutput = null,
   idempotentResume = false,
   sideEffectRecoveryPlan = null,
+  onResolvedReadTarget = null,
 } = {}) {
   const argsWithUser = userId ? { ...args, userId } : args
   switch (name) {
     case 'list_directory': return listDirectoryTool(argsWithUser)
-    case 'read_file': return readFileTool(argsWithUser)
+    case 'read_file': return readFileTool(argsWithUser, { onResolvedReadTarget })
     case 'write_file': return writeFileTool(argsWithUser, { idempotentResume, sideEffectRecoveryPlan })
     case 'edit_file': return editFileTool(argsWithUser)
     case 'bash_exec': return bashExecTool({ ...argsWithUser, signal, onOutput })

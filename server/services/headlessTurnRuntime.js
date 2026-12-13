@@ -7,28 +7,58 @@ import { decideApproval } from './approvalStore.js'
 import { getApprovalMode } from './approvalSettingsStore.js'
 import { releaseApproval } from './approvalGate.js'
 import { turnEventForClient } from './turnEventStore.js'
-import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
+import { HOST_PROJECT_TESTS_MODE, TURN_TOOL_ALLOWLIST_LIMIT, validTurnToolAllowlist } from '../../shared/turnToolAllowlist.js'
+import { canonicalEditExistingPaths, isExistingFileEditScope, validEditExistingPaths } from '../../shared/existingFileEditScope.js'
+import { isHostVerificationToolScope } from '../utils/hostVerificationHandoff.js'
 import { resolveHeadlessApprovalDecision } from './headlessApprovalChannel.js'
 import { createHeadlessTurnInteractions } from './headlessTurnInteractions.js'
 import { startHeadlessWithAttachments } from './headlessAttachmentStart.js'
+import { resultForLastEvent, waitForHeadlessTurn } from './headlessTurnCompletion.js'
+import { HeadlessTurnError } from './headlessTurnError.js'
+
+export { HeadlessTurnError }
 
 const PERMISSION_MODES = new Set(['normal', 'acceptEdits', 'plan', 'bypass'])
-const STOP_EVENT_TYPES = new Set([
-  'turn.completed',
-  'turn.failed',
-  'turn.blocked',
-  'turn.cancelled',
-  'turn.paused',
-  'turn.interrupted',
-])
-const SUCCESS_EVENT_TYPES = new Set(['turn.completed'])
 
-export class HeadlessTurnError extends Error {
-  constructor(code, message, exitCode = 1) {
-    super(message)
-    this.name = 'HeadlessTurnError'
-    this.code = code
-    this.exitCode = exitCode
+function normalizeHeadlessToolsConfig({ allowedTools, hostProjectTests, editExistingPaths, resumeTurnId, workspaceExplicit }) {
+  if (editExistingPaths !== undefined) {
+    if (resumeTurnId) throw new HeadlessTurnError('CLI_RESUME_EDIT_PATHS_CONFLICT', 'editExistingPaths cannot override a resumed turn', 2)
+    if (!validEditExistingPaths(editExistingPaths)) {
+      throw new HeadlessTurnError('CLI_EDIT_PATHS_INVALID', 'editExistingPaths must be a bounded list of portable workspace-relative paths', 2)
+    }
+    if (workspaceExplicit !== true || !isExistingFileEditScope(allowedTools, editExistingPaths)) {
+      throw new HeadlessTurnError('CLI_EDIT_PATH_SCOPE_INVALID', 'editExistingPaths requires an explicit workspace and file inspection/edit_file scope', 2)
+    }
+  }
+  if (hostProjectTests !== undefined && typeof hostProjectTests !== 'boolean') {
+    throw new HeadlessTurnError('CLI_HOST_PROJECT_TESTS_INVALID', 'hostProjectTests must be a boolean', 2)
+  }
+  if (resumeTurnId && hostProjectTests !== undefined) {
+    throw new HeadlessTurnError('CLI_RESUME_HOST_PROJECT_TESTS_CONFLICT', 'hostProjectTests cannot be combined with resume', 2)
+  }
+  if (resumeTurnId && allowedTools !== undefined) {
+    throw new HeadlessTurnError(
+      'CLI_RESUME_ALLOW_TOOLS_CONFLICT',
+      'allowedTools cannot be combined with resume; the persisted turn tool allowlist is restored',
+      2,
+    )
+  }
+  if (allowedTools !== undefined && (!validTurnToolAllowlist(allowedTools) || !allowedTools.length || allowedTools.includes(undefined))) {
+    throw new HeadlessTurnError(
+      'CLI_ALLOW_TOOLS_INVALID',
+      `allowedTools requires 1–${TURN_TOOL_ALLOWLIST_LIMIT} tool names matching [A-Za-z0-9_-]{1,128}`,
+      2,
+    )
+  }
+  if (hostProjectTests && !isHostVerificationToolScope(allowedTools)) {
+    throw new HeadlessTurnError('CLI_HOST_PROJECT_TESTS_SCOPE_INVALID',
+      'hostProjectTests requires allowedTools restricted to the file phase, including read_file and a file editor', 2)
+  }
+  if (allowedTools === undefined) return undefined
+  return {
+    allowed: [...new Set(allowedTools)],
+    ...(editExistingPaths === undefined ? {} : { editExistingPaths: canonicalEditExistingPaths(editExistingPaths) }),
+    ...(hostProjectTests ? { hostVerificationHandoff: HOST_PROJECT_TESTS_MODE } : {}),
   }
 }
 
@@ -145,24 +175,6 @@ async function resolveResumeSessionId({ persistenceAdapter, userId, turnId }) {
   return normalizedSessionId
 }
 
-function completedEventSucceeded(event) {
-  return isSuccessfulTurnCompletedEvent(event)
-}
-
-function resultForLastEvent({ sessionId, turnId, lastEvent }) {
-  const type = lastEvent?.type || null
-  const completed = completedEventSucceeded(lastEvent)
-  return {
-    sessionId,
-    turnId,
-    status: type === 'turn.completed' && !completed
-      ? 'incomplete'
-      : type ? type.slice('turn.'.length) : 'unknown',
-    lastEvent,
-    exitCode: completed && SUCCESS_EVENT_TYPES.has(type) ? 0 : 1,
-  }
-}
-
 /**
  * Run or recover one durable TurnEngine turn without an HTTP server/browser.
  * Dependencies are injectable for CLI contract tests; production defaults are
@@ -228,6 +240,7 @@ function normalizeHeadlessTurnInput(input = {}) {
     ...options,
     normalizedModel,
     normalizedModelProviderId,
+    toolsConfig: normalizeHeadlessToolsConfig(options),
     permissionMode: resumeTurnId ? null : normalizeMode(mode),
   }
 }
@@ -441,71 +454,11 @@ async function startOrRecoverHeadlessTurn(runtime, controller, interactions) {
       intentMode: input.permissionMode === 'plan' ? 'answer' : 'auto',
       approvalMode: input.permissionMode,
       authMode: runtime.authMode,
+      ...(input.toolsConfig === undefined ? {} : { toolsConfig: input.toolsConfig }),
   })
   controller.state.turnReadyForCancellation = true
   if (controller.state.cancellationRequested) controller.requestCancellation()
   return null
-}
-
-async function waitForHeadlessTurn(runtime, controller, recoveryOutcome) {
-  const { scope } = runtime
-  const { state } = controller
-  while (recoveryOutcome
-    && !recoveryOutcome.terminal
-    && !recoveryOutcome.paused
-    && recoveryOutcome.locallyActive === false
-    && !STOP_EVENT_TYPES.has(state.lastEvent?.type)) {
-    await runtime.wait(250)
-    await controller.drainPersistedEvents()
-    controller.throwCancellationError()
-    if (STOP_EVENT_TYPES.has(state.lastEvent?.type)) break
-    recoveryOutcome = await runtime.recoverTurn({ ...scope, authMode: runtime.authMode })
-  }
-  let engineWaitSettled = false
-  let engineWaitError = null
-  const engineWait = Promise.resolve()
-    .then(() => runtime.waitForTurn(scope))
-    .then(
-      () => { engineWaitSettled = true },
-      (error) => {
-        engineWaitError = error
-        engineWaitSettled = true
-      },
-    )
-  while (!engineWaitSettled && !STOP_EVENT_TYPES.has(state.lastEvent?.type)) {
-    await controller.drainPersistedEvents()
-    await Promise.race([engineWait, Promise.all([...state.pendingApprovalTasks])])
-    controller.throwCancellationError()
-    if (engineWaitSettled || STOP_EVENT_TYPES.has(state.lastEvent?.type)) break
-    await Promise.race([engineWait, runtime.wait(250)])
-  }
-  if (!STOP_EVENT_TYPES.has(state.lastEvent?.type)) await engineWait
-  controller.throwCancellationError()
-  await controller.drainPersistedEvents()
-  if (!STOP_EVENT_TYPES.has(state.lastEvent?.type)) {
-    await Promise.race([engineWait, Promise.all([...state.pendingApprovalTasks])])
-  }
-  await controller.drainPersistedEvents()
-  if (!STOP_EVENT_TYPES.has(state.lastEvent?.type)) {
-    // The local execution handle has settled and its writes have been drained.
-    // A stale owner must not invent a durable failure, nor leave the CLI polling
-    // forever. Remote-owner resume waits stay in the recovery loop above.
-    if (engineWaitError) throw engineWaitError
-    throw new HeadlessTurnError(
-      'TURN_TERMINAL_EVENT_MISSING',
-      `turn execution ended without a persisted terminal event: ${scope.turnId}`,
-    )
-  }
-  if (state.cancellationTask) await state.cancellationTask
-  controller.throwCancellationError()
-  return {
-    ...resultForLastEvent({
-      sessionId: scope.sessionId,
-      turnId: scope.turnId,
-      lastEvent: state.lastEvent,
-    }),
-    workspace: runtime.workspace,
-  }
 }
 
 async function executeHeadlessTurn(runtime) {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { bindExistingFileEditScope } from '../adapters/existingFileEditScope.js'
 import { getBoundTurnToolSpecs, runBoundTurnLoop } from './turnLoopBindingRuntime.js'
 import { prepareBoundInlineSkillsForPrompt } from './inlineSkillPromptBindingRuntime.js'
 import { publishTurnActivity } from './turnActivityBus.js'
@@ -169,6 +170,7 @@ export class TurnEngine {
       lastEvent: this.deps.lastEvent,
       resolveModelBinding: (input) => this.#resolveModelBinding(input),
       resolveProjectDirectory: (input) => this.deps.resolveProjectDirectory(input),
+      bindExistingFileEditScope,
       now: this.deps.now,
       writeSession: this.deps.writeSession,
       readMessages: this.deps.readMessages,
@@ -378,19 +380,27 @@ export class TurnEngine {
       : traceIdForTurn
     return withLogContext(
       { userId, sessionId, turnId: resolvedTurnId, traceId: resolveTraceId(resolvedTurnId) },
-      () => this.#startTurnInner({ ...args, turnId: resolvedTurnId }),
+      () => this.#trackStartup(args, () => this.#startTurnInner({ ...args, turnId: resolvedTurnId })),
     )
   }
 
   async #startTurnInner(args = {}) {
-    const startingKey = sessionKey(args.userId, args.sessionId)
+    const { execution, emitter, scope } = await this.startRuntime.initialize(args)
+    const scheduled = await this.scheduleTurn({ ...execution, emitter }).catch(async (error) => {
+      try { await emitter.close() } catch { /* preserve the authoritative scheduling error */ }
+      throw error
+    })
+    const { userId, sessionId, turnId } = scope
+    if (!scheduled) await emitter.close()
+    return this.getTurn({ userId, sessionId, turnId })
+  }
+
+  async #trackStartup(scope, operation) {
+    if (this.closing) throw new TurnEngineError('TURN_ENGINE_SHUTTING_DOWN', 'turn engine is shutting down', 503)
+    const startingKey = sessionKey(scope?.userId, scope?.sessionId)
     this.startingSessions.set(startingKey, (this.startingSessions.get(startingKey) || 0) + 1)
     try {
-      const initialized = await this.startRuntime.initialize(args)
-      const scheduled = await this.scheduleTurn({ ...initialized.execution, emitter: initialized.emitter })
-      const { userId, sessionId, turnId } = initialized.scope
-      if (!scheduled) await initialized.emitter.close()
-      return await this.getTurn({ userId, sessionId, turnId })
+      return await operation()
     } finally {
       const remainingStarts = (this.startingSessions.get(startingKey) || 1) - 1
       if (remainingStarts > 0) this.startingSessions.set(startingKey, remainingStarts)
@@ -403,7 +413,10 @@ export class TurnEngine {
   }
 
   async resumeTurn(scope) {
-    if (this.closing) throw new TurnEngineError('TURN_ENGINE_SHUTTING_DOWN', 'turn engine is shutting down', 503)
+    return this.#trackStartup(scope, () => this.#resumeTurn(scope))
+  }
+
+  async #resumeTurn(scope) {
     rejectResumeApprovalModeOverride(scope?.approvalMode)
     if (scope?.retryFailed === true) return this.#retryFailedTurn(scope)
     const recovery = await this.deps.readRecoveryState(scope)
@@ -442,6 +455,10 @@ export class TurnEngine {
    * unchanged; this explicit outcome is only used by durable recovery workers.
    */
   async recoverTurn(scope = {}) {
+    return this.#trackStartup(scope, () => this.#recoverTurn(scope))
+  }
+
+  async #recoverTurn(scope) {
     // KERNEL_BOUNDARY transition debt: resume orchestration lives in its own
     // narrow-port runtime; the engine only binds host callbacks.
     this.resumeRuntime ||= createTurnResumeRuntime({
@@ -492,6 +509,7 @@ export class TurnEngine {
       now: this.deps.now,
       appendEvent: this.deps.appendEvent,
       verifyEventCommit: this.deps.verifyEventCommit,
+      readStartEvent: (scope) => this.deps.lastEvent({ ...scope, type: 'turn.started' }),
       createEventWriteBehind: this.deps.createEventWriteBehind,
       recordEventWriteFailure: this.deps.recordEventWriteFailure,
       recordEmergencyFailure: this.deps.recordEmergencyFailure,

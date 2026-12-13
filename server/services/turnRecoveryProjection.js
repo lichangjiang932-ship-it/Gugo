@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
-import { failureAllowsFailedRetry } from './turnFailedRetryPolicy.js'
+import { failureAllowsFailedRetry, isReasoningRunawayFailure } from './turnFailedRetryPolicy.js'
 import { TurnEngineError } from './turnResolutionRuntime.js'
 import {
   normalizeArtifactIds,
@@ -137,7 +137,8 @@ export function failedRetryAttemptPayload(events, failureEvent, checkpoint) {
       ? previousAttemptNumber + 1
       : 2,
     reason: 'failed_retry',
-    ...(failureEvent.payload?.error?.manualRetryable === true ? { manualRetry: true } : {}),
+    ...(failureEvent.payload?.error?.manualRetryable === true || isReasoningRunawayFailure(failureEvent.payload)
+      ? { manualRetry: true } : {}),
     resetStreaming: true,
     checkpointSequence: Number.isInteger(checkpoint?.eventSequence)
       ? checkpoint.eventSequence

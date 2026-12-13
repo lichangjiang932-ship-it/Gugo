@@ -14,6 +14,17 @@ const PUBLIC_FAILURE_CODE_FALLBACKS = Object.freeze({
   'turn.cancelled': 'TURN_CANCELLED',
 })
 
+const TOOL_APPROVAL_FOLLOW_UP = Object.freeze({
+  incompleteReason: 'approval_required',
+  missingRequirements: Object.freeze(['tool_approval']),
+  nextAction: 'obtain_tool_approval',
+})
+
+/** An unapproved operation needs a human decision, never an automatic retry. */
+export function toolApprovalFollowUp(code) {
+  return normalizedCodeCandidate(code) === 'APPROVAL_REQUIRED' ? TOOL_APPROVAL_FOLLOW_UP : null
+}
+
 function normalizedCodeCandidate(value) {
   try {
     const candidate = String(value ?? '').trim().toUpperCase()
@@ -253,6 +264,7 @@ function projectInvalidCompletedEvent(event) {
           : 'turn_incomplete'),
   )
   const code = normalizePublicFailureCode(payload.code || error.code, 'TURN_INCOMPLETE')
+  const approvalFollowUp = toolApprovalFollowUp(code)
   const retryable = explicitBoolean(payload.retryable, error.retryable)
     ?? incompleteReason !== 'task_verification_repair_exhausted'
   const missingRequirements = normalizedMissingRequirements(
@@ -273,6 +285,7 @@ function projectInvalidCompletedEvent(event) {
       incompleteReason,
       missingRequirements,
       nextAction,
+      ...approvalFollowUp,
       ...(failedVerification ? { taskVerification: failedVerification } : {}),
       ...completionPoliciesField(payload, error),
       error: {
@@ -281,6 +294,7 @@ function projectInvalidCompletedEvent(event) {
         incompleteReason,
         missingRequirements,
         nextAction,
+        ...(approvalFollowUp ? { ...approvalFollowUp, retryable: false } : {}),
         ...(failedVerification ? { taskVerification: failedVerification } : {}),
         ...completionPoliciesField(payload, error),
       },
@@ -299,16 +313,19 @@ function projectTerminalFailureEvent(event) {
     ? payload.error
     : null
   const projectedCode = normalizePublicFailureCode(payload.code ?? nestedError?.code, fallback)
+  const errorCode = normalizePublicFailureCode(nestedError?.code, projectedCode)
+  const approvalFollowUp = event.type === 'turn.failed' || event.type === 'turn.blocked'
+    ? toolApprovalFollowUp(errorCode) : null
   const projectedPayload = stablePublicFailureRecord({
     ...payload,
     code: projectedCode,
-    ...(nestedError ? {
-      error: {
-        ...nestedError,
-        code: normalizePublicFailureCode(nestedError.code, projectedCode),
-      },
+    ...approvalFollowUp,
+    ...(approvalFollowUp && event.type === 'turn.blocked' ? { retryable: false } : {}),
+    ...(nestedError || approvalFollowUp ? {
+      error: { ...nestedError, code: errorCode, ...(approvalFollowUp ? { ...approvalFollowUp, retryable: false } : {}) },
     } : {}),
   })
+  if (approvalFollowUp && event.type === 'turn.failed') delete projectedPayload.retryable
   return { ...event, payload: projectedPayload }
 }
 
@@ -323,6 +340,11 @@ function projectPausedEvent(event) {
  * and runtime plugins must all consume this same projection.
  */
 export function projectTurnEventForClient(event) {
+  if (event?.type === 'turn.started' && Object.hasOwn(event.payload || {}, 'editExistingBinding')) {
+    const payload = { ...event.payload }
+    delete payload.editExistingBinding
+    return { ...event, payload }
+  }
   if (event?.type === 'turn.completed' && !isSuccessfulTurnCompletedEvent(event)) {
     return projectInvalidCompletedEvent(event)
   }

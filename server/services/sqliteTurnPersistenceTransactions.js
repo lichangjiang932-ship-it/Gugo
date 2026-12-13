@@ -13,11 +13,13 @@ import {
   publishCommittedTurnEvents,
 } from './turnEventStore.js'
 import {
+  canRetryReasoningRunawayCheckpoint,
   failureAllowsFailedRetry,
   failureSupportsFailedRetry,
+  isReasoningRunawayFailure,
   MAX_FAILED_TURN_RETRIES,
-  resetManualRetryVerificationBudget,
 } from './turnFailedRetryPolicy.js'
+import { failedRetryCheckpointState } from './turnFailedRetryCheckpoint.js'
 import { isPermanentFailedRetryRejectionCode } from './turnFailedRetryRejection.js'
 import {
   failedRetryAttemptPayload,
@@ -25,6 +27,7 @@ import {
 } from './turnRecoveryProjection.js'
 import { assertLiveTurnExecutionLease } from './turnExecutionLeaseStore.js'
 import { persistTurnSessionWorkspace } from './turnSessionWorkspaceBinding.js'
+import { assertUserDataMutationAllowed } from './userDataClearGuard.js'
 
 const TURN_BOUNDARY_TYPES = new Set([
   'turn.completed',
@@ -61,37 +64,6 @@ function storedTurnEvent(row) {
     type: row.type,
     payload: parseJsonRecord(row.payload_json) || {},
     createdAt: row.created_at,
-  }
-}
-
-function resetRetryBudget(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value || null
-  return {
-    ...value,
-    used: 0,
-    elapsed: 0,
-    modelMs: 0,
-    modelCalls: 0,
-    modelTokens: 0,
-    costUsd: 0,
-    costEvidenceComplete: true,
-  }
-}
-
-function failedRetryCheckpointState(state, attemptPayload) {
-  const retryState = attemptPayload?.manualRetry === true
-    ? resetManualRetryVerificationBudget(state)
-    : state
-  const iterations = Math.max(0, Number(retryState?.iterations) || 0)
-  return {
-    ...retryState,
-    final: null,
-    iterationWindowStart: iterations,
-    retryAssistantText: String(attemptPayload?.assistantText || ''),
-    retryReasoningText: String(attemptPayload?.reasoningText || ''),
-    ...(state?.budget && typeof state.budget === 'object' && !Array.isArray(state.budget)
-      ? { budget: resetRetryBudget(state.budget) }
-      : {}),
   }
 }
 
@@ -284,6 +256,7 @@ function commitTurnStartTransaction(runtime, {
   let committed
   const db = runtime.openDatabase()
   db.transaction(() => {
+    assertUserDataMutationAllowed(db, userId, 'A turn cannot start while local session data is being deleted')
     let currentSession = runtime.readSession({ userId, sessionId })
     if (!currentSession && session) {
       if (session.userId !== userId || session.id !== sessionId) {
@@ -295,7 +268,9 @@ function commitTurnStartTransaction(runtime, {
       currentSession = runtime.writeSession(session)
       createdSession = true
     }
-    if (!currentSession) throw new Error('session not found')
+    if (!currentSession) {
+      throw Object.assign(new Error('session not found'), { code: 'SESSION_NOT_FOUND', statusCode: 404 })
+    }
     committed = runtime.appendEventsInTransaction([{ userId, event, checkpointState: null }], db)
     const inserted = committed.insertedEvents.length > 0
     if (inserted) {
@@ -322,7 +297,7 @@ function commitTurnStartTransaction(runtime, {
       }
       runtime.bindAttachments(binding)
     }
-  })()
+  }).immediate()
   runtime.publishEvents(committed.insertedEvents)
   if (createdSession) {
     runtime.notifySession({ userId, sessionId, title: session?.title || 'Untitled' })
@@ -430,8 +405,11 @@ function commitTurnFailedRetryTransaction(runtime, { userId, event, message } = 
       committed = { stored: [storedTurnEvent(existingRetry)], insertedEvents: [] }
       return
     }
-    const failure = parseJsonRecord(latest.payload_json)
-    if (!failureAllowsFailedRetry(failure, event.payload)) {
+    const failure = failureEvent.payload
+    if (!failureAllowsFailedRetry(failure, event.payload)
+      || (isReasoningRunawayFailure(failure) && !canRetryReasoningRunawayCheckpoint({
+        state: checkpointState, eventSequence: checkpoint.event_sequence,
+      }, failureEvent.sequence))) {
       throw persistenceError(
         'TURN_FAILED_RETRY_NOT_ALLOWED',
         'the failed Turn does not authorize this retry mode',
@@ -453,7 +431,7 @@ function commitTurnFailedRetryTransaction(runtime, { userId, event, message } = 
       SET state_json = ?, updated_at = ?
       WHERE user_id = ? AND session_id = ? AND turn_id = ? AND event_sequence = ?`).run(
       JSON.stringify({
-        ...failedRetryCheckpointState(checkpointState, event.payload),
+        ...failedRetryCheckpointState(checkpointState, event.payload, failure),
         checkpointVersion: 1,
       }),
       event.createdAt,

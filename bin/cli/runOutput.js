@@ -1,3 +1,4 @@
+import { projectTurnEventForClient, toolApprovalFollowUp } from '../../shared/turnEventProjection.js'
 import { createSerializedWriter, handled } from './runOutputStream.js'
 import {
   completedEventSucceeded,
@@ -20,7 +21,11 @@ export { formatProgressEvent, formatRunError, normalizeRunOutputFormat } from '.
 export function formatRunEvent(event, { format = 'jsonl', interactive = true } = {}) {
   const resolvedFormat = normalizeRunOutputFormat(format)
   if (resolvedFormat === 'jsonl') {
-    return Object.freeze({ stdout: `${JSON.stringify(event)}\n`, stderr: null })
+    // Legacy runtimes can return a terminal directly, bypassing normal event
+    // projection. Reapply just the approval boundary, not the turn outcome.
+    const code = event?.payload?.error?.code || event?.payload?.code
+    const projected = toolApprovalFollowUp(code) ? projectTurnEventForClient(event) : event
+    return Object.freeze({ stdout: `${JSON.stringify(projected)}\n`, stderr: null })
   }
   if (completedEventSucceeded(event)) {
     return Object.freeze({ stdout: line(event?.payload?.text), stderr: null })

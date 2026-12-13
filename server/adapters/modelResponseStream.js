@@ -22,11 +22,13 @@ export async function readJsonModelResponseEvents(response, profile, { onFirstBy
   return [...modelProviderResponseEvents(data, profile, { providerRequest })]
 }
 
+const READ_BATCH_END = Symbol('model response read batch end')
+
 /**
  * Decode a model SSE body into complete lines. The final buffered data field is
  * emitted even when a lightweight local server closes without a trailing LF.
  */
-export async function* readModelSseLines(reader, { onFirstByte, onChunk } = {}) {
+export async function* readModelSseLines(reader, { onFirstByte, onChunk, includeReadBatchBoundaries = false } = {}) {
   const decoder = new TextDecoder()
   let buffer = ''
   let sawFirstChunk = false
@@ -51,6 +53,7 @@ export async function* readModelSseLines(reader, { onFirstByte, onChunk } = {}) 
       const lines = buffer.split('\n')
       buffer = lines.pop() || ''
       yield* lines
+      if (includeReadBatchBoundaries) yield { type: READ_BATCH_END, partialLine: Boolean(buffer) }
       if (done) return
     }
   } finally {
@@ -118,7 +121,10 @@ export function createModelStreamDecoder() {
     return [modelStreamFrame(data)]
   }
   return {
+    get hasPartialFrame() { return dataLines !== null },
     push(line) {
+      // The optional usage trailer may read from the same line iterator.
+      if (line?.type === READ_BATCH_END) return []
       const trimmed = String(line ?? '').trim()
       if (!trimmed) return flush()
       if (trimmed.startsWith(':')) return []
@@ -136,9 +142,14 @@ export function createModelStreamDecoder() {
 }
 
 /** Decode a stream of SSE/NDJSON lines into frames, flushing a final event at EOF. */
-export async function* readModelStreamFrames(lines) {
+export async function* readModelStreamFrames(lines, { onReadBatchEnd } = {}) {
   const decoder = createModelStreamDecoder()
-  for await (const line of lines) yield* decoder.push(line)
+  for await (const line of lines) {
+    if (line?.type === READ_BATCH_END) {
+      // Decide before the next reader.read(), after all existing frames.
+      if (onReadBatchEnd) await onReadBatchEnd(line.partialLine || decoder.hasPartialFrame)
+    } else yield* decoder.push(line)
+  }
   yield* decoder.end()
 }
 

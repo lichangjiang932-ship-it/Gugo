@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { localizedTerminalModelText, terminalProtectionCopy } from './incompleteTerminalPresentation.js'
 import { resolveSemanticSummaryPolicy } from '../contextSemanticSummaryPolicy.js'
-import { synchronizePresentationPromptContext } from './runtime-initializeArtifactSteering.js'
+import { synchronizePresentationPromptContext, synchronizeWebpagePromptContext } from './runtime-initializeArtifactSteering.js'
 import { withAssistantCommunicationPolicy } from '../../../shared/assistantCommunicationPolicy.js'
 import { messageTextContent, sourceHandoffViolation } from './runtimeState.js'
 import { completionPolicyAttempts } from './completionPolicy.js'
@@ -92,6 +92,7 @@ function initializeConversationContext(s) {
     ...s.outputDirectoryContext,
   })
   synchronizePresentationPromptContext(s)
+  if (!s.restoredModelInvocation) synchronizeWebpagePromptContext(s)
   // A resumed model/compaction request owns its exact recorded prompt digest.
   // New guidance applies to new turns, never by rewriting an in-flight request.
   if (!isRestoredConversation) s.convo = withAssistantCommunicationPolicy(s.convo)

@@ -312,6 +312,9 @@ export function appendTurnEventsInTransaction(entries = [], db, {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING ON CONFLICT(user_id, session_id, turn_id, sequence) DO NOTHING`)
   const readEvent = db.prepare(`SELECT * FROM turn_events
     WHERE user_id = ? AND session_id = ? AND turn_id = ? AND sequence = ?`)
+  const readRestrictedStart = db.prepare(`SELECT CASE WHEN json_valid(payload_json)
+      THEN json_type(payload_json, '$.toolsConfig.editExistingPaths') = 'array' ELSE 0 END AS restricted
+    FROM turn_events WHERE user_id = ? AND session_id = ? AND turn_id = ? AND sequence = 0`)
   const readCheckpoint = db.prepare(`SELECT event_sequence, state_json FROM turn_checkpoints
     WHERE user_id = ? AND session_id = ? AND turn_id = ?`)
   const readPredecessor = db.prepare(`SELECT 1 FROM turn_events
@@ -324,6 +327,7 @@ export function appendTurnEventsInTransaction(entries = [], db, {
       AND type = 'turn.checkpoint' AND sequence < ?`)
   const stored = []
   const insertedEvents = []
+  const restrictedTurns = new Map()
 
   for (const entry of normalized) {
       const { userId, value, checkpointState, checkpointStateJson, payloadJson } = entry
@@ -425,8 +429,17 @@ export function appendTurnEventsInTransaction(entries = [], db, {
       if (value.type === 'turn.checkpoint') {
         deleteOlderCheckpoints.run(userId, value.sessionId, value.turnId, value.sequence)
       }
-      enqueueAgentEventOutboxInDb(db, { userId, event: mapped })
-      insertedEvents.push({ userId, event: mapped })
+      const key = JSON.stringify([userId, value.sessionId, value.turnId])
+      if (!restrictedTurns.has(key)) {
+        const restricted = value.sequence === 0 ? Array.isArray(value.payload?.toolsConfig?.editExistingPaths)
+          : readRestrictedStart.get(userId, value.sessionId, value.turnId)?.restricted === 1
+        restrictedTurns.set(key, restricted)
+      }
+      const suppressAgentEvent = restrictedTurns.get(key)
+      // Extension observers can execute host code. Keep the durable turn log
+      // and normal client stream, but never queue this turn for extensions.
+      if (!suppressAgentEvent) enqueueAgentEventOutboxInDb(db, { userId, event: mapped })
+      insertedEvents.push({ userId, event: mapped, ...(suppressAgentEvent ? { suppressAgentEvent } : {}) })
     }
 
     return { stored, insertedEvents }
@@ -437,6 +450,7 @@ export function publishCommittedTurnEvents(insertedEvents = []) {
   for (const entry of insertedEvents) {
     const clientEvent = turnEventForClient(entry.event)
     publishTurnEvent(entry.userId, clientEvent)
+    if (entry.suppressAgentEvent) continue
     try {
       // Agent Event consumers observe the exact versioned event sent to modern
       // transports. Delivery is isolated and never changes persistence success.

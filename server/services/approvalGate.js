@@ -14,7 +14,8 @@ import {
   cancelApprovalsForTurn,
   cancelPendingApproval,
   createPendingApproval,
-  expireStaleApprovals,
+  expirePendingApproval,
+  isPendingApprovalDue,
   getApprovalById,
 } from './approvalStore.js'
 import { createNotification, jobApprovalNotificationData } from './notificationsStore.js'
@@ -71,6 +72,15 @@ export function formatDeniedToolResult(gate, locale = 'zh') {
   }
   if (gate?.cancelled) {
     return { ...base, code: 'turn_cancelled', cancelled: true, retryable: false, error: gate.reason }
+  }
+  if (gate?.approvalChannelUnavailable === true) {
+    return {
+      ...base, denied: false, code: 'approval_required', approvalRequired: true,
+      approvalChannelUnavailable: true, executed: false, retryable: false,
+      error: localized(locale,
+        '没有可用的交互审批渠道，这次调用未执行。请在交互终端中重新发起并明确审批；不要自动重试。',
+        'No interactive approval channel was available; this call did not execute. Request it from an interactive terminal for explicit approval; do not retry automatically.'),
+    }
   }
   if (gate?.approvalRequired) {
     return {
@@ -331,6 +341,16 @@ export async function requestApproval({
   })
 }
 
+function readApprovalDecision(approvalId, expectedContext, locale) {
+  const approval = getApprovalById(approvalId)
+  const decision = terminalDecisionForCurrentMode(approval, expectedContext, locale)
+  const now = Date.now()
+  if (decision || !isPendingApprovalDue(approval, now)) return decision
+  // Check authorization first and touch only this row. Most polls stay read-only.
+  expirePendingApproval({ userId: approval.userId, id: approvalId, now })
+  return terminalDecisionForCurrentMode(getApprovalById(approvalId), expectedContext, locale)
+}
+
 /**
  * 等待决策。内存唤醒 + 定时轮询双保险,任一触发都重新读 DB 定状态。
  */
@@ -371,11 +391,9 @@ export function waitForDecision({
 
     const check = () => {
       if (settled) return
-      let approval
+      let decision
       try {
-        // 顺手把超时的置 expired —— 无需额外后台任务
-        expireStaleApprovals()
-        approval = getApprovalById(approvalId)
+        decision = readApprovalDecision(approvalId, expectedApprovalContext, locale)
         consecutiveReadFailures = 0
       } catch (err) {
         consecutiveReadFailures += 1
@@ -394,7 +412,6 @@ export function waitForDecision({
         }
         return
       }
-      const decision = terminalDecisionForCurrentMode(approval, expectedApprovalContext, locale)
       if (decision) settle(decision)
     }
 
@@ -404,6 +421,18 @@ export function waitForDecision({
 
     function onAbort() {
       const abortCode = String(signal?.reason?.code || '').trim().toUpperCase()
+      if (abortCode === 'JOB_EXECUTION_LEASE_LOST') {
+        // The replacement owner needs the original durable request, not a cancellation.
+        settle({
+          proceed: false,
+          reason: localized(locale, '作业失去执行租约，审批未撤销', 'The job lost its execution lease; the approval is still pending.'),
+          approvalId,
+          code: abortCode,
+          systemFailure: true,
+          retryable: false,
+        })
+        return
+      }
       const preservePendingApproval = abortCode === 'TURN_ENGINE_SHUTDOWN'
         || abortCode === 'TURN_LEASE_LOST'
         || abortCode === 'TURN_EXECUTION_LEASE_STALE'
@@ -463,12 +492,7 @@ export function resumePersistedApproval({
       retryable: true,
     })
   }
-  const approval = getApprovalById(approvalId)
-  const decision = terminalDecisionForCurrentMode(
-    approval,
-    expectedApprovalContext,
-    locale,
-  )
+  const decision = readApprovalDecision(approvalId, expectedApprovalContext, locale)
   if (!decision && requireTerminal) {
     return Promise.resolve({
       proceed: false,

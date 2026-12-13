@@ -1,5 +1,7 @@
 // @ts-check
 import { z } from 'zod'
+import { HOST_PROJECT_TESTS_MODE, TURN_TOOL_ALLOWLIST_LIMIT, TURN_TOOL_NAME } from './turnToolAllowlist.js'
+import { isExistingFileEditScope, validEditExistingPaths } from './existingFileEditScope.js'
 import { modelProviderStopDiagnostic } from './modelProviderStopDiagnostic.js'
 import { MODEL_PHASE_PROGRESS_FIELDS } from './modelPhaseProgress.js'
 import { modelContextDiagnosticsSchema } from './modelContextDiagnostics.js'
@@ -150,12 +152,16 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     toolsConfig: z.object({
       enabled: z.array(z.string()).optional(),
       disabled: z.array(z.string()).optional(),
-    }).strict().optional(),
+      allowed: z.array(z.string().regex(TURN_TOOL_NAME)).max(TURN_TOOL_ALLOWLIST_LIMIT).optional(),
+      editExistingPaths: z.array(z.string()).refine(validEditExistingPaths).optional(),
+      hostVerificationHandoff: z.literal(HOST_PROJECT_TESTS_MODE).optional(),
+    }).strict().refine(value => !value.editExistingPaths || isExistingFileEditScope(value.allowed, value.editExistingPaths)).optional(),
     intentMode: z.enum(['auto', 'answer', 'execute']).optional(),
     locale: z.enum(['zh', 'en']).optional(),
     approvalMode: z.enum(['normal', 'acceptEdits', 'plan', 'bypass']).optional(),
     workspacePath: nullableText,
     projectDirectory: nullableText,
+    editExistingBinding: z.string().regex(/^sha256-[a-f0-9]{64}$/u).optional(),
     sessionWorkspaceMode: z.enum(['follow-turn', 'create-only']).optional(),
     userMessageId: z.string().optional(),
     attachments: z.array(managedAttachmentSchema).optional(),
@@ -218,6 +224,10 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     total: z.number().int().nonnegative().optional(),
     iteration: z.number().int().nonnegative().optional(),
     filesChanged: z.number().int().nonnegative().optional(),
+    openSteps: z.number().int().nonnegative().safe().optional(),
+    pendingChecks: z.number().int().nonnegative().safe().optional(),
+    nextAction: z.enum(['diagnose_failure', 'change_hypothesis', 'rerun_check', 'restore_check_environment', 'restore_verification_coverage',
+      'replan_blocked_goal', 'change_search_strategy']).optional(),
     additions: z.number().int().nonnegative().optional(),
     deletions: z.number().int().nonnegative().optional(),
     phase: z.string().min(1).optional(),

@@ -269,6 +269,9 @@ export function buildCodeExecutionEnv(
   { platform = process.platform, runtime = undefined } = {},
 ) {
   const env = { ...(baseEnv || {}) }
+  // A project check is a separate test run. Inheriting the hosting process's
+  // node:test worker flag makes `node --test` silently skip all project tests.
+  delete env.NODE_TEST_CONTEXT
   if (platform === 'win32') {
     if (!env.PYTHONUTF8) env.PYTHONUTF8 = '1'
     if (!env.PYTHONIOENCODING) env.PYTHONIOENCODING = 'utf-8'

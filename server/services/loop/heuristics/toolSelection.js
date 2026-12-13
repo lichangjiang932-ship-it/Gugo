@@ -7,7 +7,7 @@ import { createLocalFileArtifact, createLocalFileArtifactAsync } from '../../art
 import { validateGeneratedArtifactFile } from '../../generatedArtifactFormatValidation.js'
 import { getBuiltinSpec, listBuiltinSpecs } from '../../toolRegistry.js'
 import { resolveInWorkspace } from '../../../adapters/fsShellTools.js'
-import { isArtifactOnlyRequest, selectChatToolSpecs } from '../../chatToolSelection.js'
+import { hasEffectiveReadOnlyBoundary, isArtifactOnlyRequest, selectChatToolSpecs } from '../../chatToolSelection.js'
 import { persistGeneratedArtifact } from './artifactPublishing.js'
 import { getTurnArtifactByIdInTurn } from '../../turnArtifactStore.js'
 import { getArtifactById } from '../../jobStore.js'
@@ -17,6 +17,7 @@ import { hasConfiguredLspProvider } from '../../lspRuntime.js'
 export const SERVER_TOOL_SPECS = [...listBuiltinSpecs(), ...CONNECTOR_TOOL_SPECS].filter(Boolean)
 
 const STRUCTURALLY_VERIFIABLE_LOCAL_EXTENSIONS = new Set(['.docx', '.pptx', '.xlsx', '.pdf', '.png', '.jpg', '.jpeg', '.webp'])
+const CONTINUATION_FOLLOWUP_PROMPT = /^(?:继续|重试|接着|再来|继续完成|继续做|重新生成|continue|resume|retry|go\s+on|keep\s+going|try\s+again)(?:[。！!？?,.，、\s]*(?:吧|呢|啊|一下|刚才的|上面的|上一个|未完成的|please)?)?[。！!？?,.，、\s]*$/iu
 
 export function selectJobToolSpecs({
   prompt = '', userPrompt = prompt, previousUserPrompt = '', priorArtifacts = [], priorArtifactTypes = [],
@@ -29,7 +30,17 @@ export function selectJobToolSpecs({
   const routedSpecs = deliveryControlSpec && !sourceSpecs.some((spec) => spec?.function?.name === 'set_deliverables')
     ? [...sourceSpecs, deliveryControlSpec]
     : sourceSpecs
-  const allowed = allowedArtifactTools(userPrompt, { skillId, priorArtifacts, priorArtifactTypes, hasExplicitManagedArtifactReference })
+  const readOnly = origin === 'chat' && hasEffectiveReadOnlyBoundary(userPrompt, previousUserPrompt)
+  const allowed = allowedArtifactTools(userPrompt, {
+    skillId, priorArtifacts, priorArtifactTypes, hasExplicitManagedArtifactReference, intentMode,
+    readOnly,
+  })
+  if (allowed.size === 0 && !readOnly && previousUserPrompt
+    && CONTINUATION_FOLLOWUP_PROMPT.test(String(userPrompt || '').trim())) {
+    for (const toolName of allowedArtifactTools(previousUserPrompt, { intentMode, readOnly })) {
+      allowed.add(toolName)
+    }
+  }
   const artifactFiltered = routedSpecs.filter((spec) => {
     const name = spec?.function?.name
     if (!name || (name === 'set_deliverables' && origin !== 'chat')) return false

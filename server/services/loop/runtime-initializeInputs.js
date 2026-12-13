@@ -7,6 +7,7 @@ import {
 } from '../sessionToolDisclosureStore.js'
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
 import { requestApproval } from '../approvalGate.js'
+import { applyServerToolsConfig } from '../turnToolSpecs.js'
 import { allowedArtifactTools, findAdjacentDeliveredArtifacts, findContinuableArtifactTargets, findExplicitlyReferencedDeliveredArtifacts, isArtifactRevisionRequest, isExplicitCodeSnippetRequest, isFileArtifactTool, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets, resolveArtifactRevisionMode } from '../artifactIntent.js'
 import { hasEffectiveReadOnlyBoundary } from '../chatToolSelection.js'
 import { DEFAULT_MODEL_PHASE_HEARTBEAT_MS } from '../modelPhaseHeartbeat.js'
@@ -15,6 +16,8 @@ import { MANAGED_ATTACHMENT_MARKER, SERVER_TOOL_SPECS, executeServerTool, normal
 import { createLoopEvents } from './events.js'
 import { createArtifactReplacementGuard } from './guards.js'
 import { STATUS_INQUIRY_PROMPT, latestPriorTurnOutcome } from './runtimeState.js'
+
+const CONTINUATION_FOLLOWUP_PROMPT = /^(?:继续|重试|接着|再来|继续完成|继续做|重新生成|continue|resume|retry|go\s+on|keep\s+going|try\s+again)(?:[。！!？?,.，、\s]*(?:吧|呢|啊|一下|刚才的|上面的|上一个|未完成的|please)?)?[。！!？?,.，、\s]*$/iu
 
 function bindRuntimeInputs(s) {
   const { MAX_ITERS } = s.d
@@ -140,11 +143,14 @@ function resolveSubstantivePreviousUserPrompt(messages, currentUserIndex, status
 
 export async function initializeInputs(s) {
   bindRuntimeInputs(s)
+  const explicitAllowlist = Object.hasOwn(s.toolsConfig || {}, 'allowed')
+  if (explicitAllowlist) s.toolSpecs = applyServerToolsConfig(s.toolSpecs ?? SERVER_TOOL_SPECS, s.toolsConfig)
   s.eligibleFallbackToolSpecs = Array.isArray(s.fallbackToolSpecs)
       ? s.fallbackToolSpecs
       : Array.isArray(s.toolSpecs)
         ? s.toolSpecs
         : SERVER_TOOL_SPECS
+  if (explicitAllowlist) s.eligibleFallbackToolSpecs = applyServerToolsConfig(s.eligibleFallbackToolSpecs, s.toolsConfig)
   s.currentUserMessage = (Array.isArray(s.messages) ? s.messages : [])
       .findLast((message) => message?.role === 'user')
   s.currentUserText = userMessageText(s.currentUserMessage?.content)
@@ -186,7 +192,11 @@ export async function initializeInputs(s) {
       : s.adjacentArtifacts.length > 0
         ? s.adjacentArtifacts
         : s.continuableArtifacts
+  const explicitReadOnlyBoundary = typeof hasEffectiveReadOnlyBoundary === 'function'
+    && hasEffectiveReadOnlyBoundary(s.artifactAuthorizationText, s.previousUserPrompt)
+  const artifactIntentConstraints = { intentMode: s.intentMode, readOnly: explicitReadOnlyBoundary }
   s.artifactDelivery = resolveArtifactDeliveryTargets(s.artifactAuthorizationText, {
+      ...artifactIntentConstraints,
       priorArtifacts: s.discoveredPriorArtifacts,
       priorArtifactTypes: [...new Set(s.discoveredPriorArtifacts.map((artifact) => artifact.type))],
       hasExplicitManagedArtifactReference: s.explicitlyReferencedArtifacts.length > 0,
@@ -216,15 +226,23 @@ export async function initializeInputs(s) {
       && s.exactWorkspaceTargetPaths.length > 0
   s.codeSnippetRequested = isExplicitCodeSnippetRequest(s.artifactAuthorizationText)
   s.artifactIntentOptions = {
+      ...artifactIntentConstraints,
       skillId: s.explicitSkillId || s.skillId,
       priorArtifacts: s.priorArtifacts,
       priorArtifactTypes: s.priorArtifactTypes,
       hasExplicitManagedArtifactReference: s.explicitlyReferencedArtifacts.length > 0,
     }
   s.explicitArtifactTools = allowedArtifactTools(s.artifactAuthorizationText, {
+      ...artifactIntentConstraints,
       skillId: s.explicitSkillId || s.skillId,
     })
   s.authorizedArtifactTools = allowedArtifactTools(s.artifactAuthorizationText, s.artifactIntentOptions)
+  if (!explicitReadOnlyBoundary && s.explicitArtifactTools.size === 0 && s.priorArtifacts.length === 0
+    && s.previousUserPrompt && CONTINUATION_FOLLOWUP_PROMPT.test(s.artifactAuthorizationText.trim())) {
+    for (const toolName of allowedArtifactTools(s.previousUserPrompt, artifactIntentConstraints)) {
+      s.authorizedArtifactTools.add(toolName)
+    }
+  }
   s.inheritsAdjacentArtifact = s.explicitArtifactTools.size === 0
       && s.authorizedArtifactTools.size > 0
   s.revisesAdjacentArtifact = s.priorArtifacts.length > 0
@@ -256,8 +274,6 @@ export async function initializeInputs(s) {
       userId: s.job?.userId || null,
       onDecision: (decision) => { s.chatToolSelectionDecision = decision },
     })
-  const explicitReadOnlyBoundary = typeof hasEffectiveReadOnlyBoundary === 'function'
-    && hasEffectiveReadOnlyBoundary(s.artifactAuthorizationText, s.previousUserPrompt)
   s.selectedToolSpecs = applyDisclosedToolUnion({
     selectedToolSpecs: s.selectedToolSpecs,
     toolCatalog,
@@ -269,6 +285,7 @@ export async function initializeInputs(s) {
       || (s.loopPolicyMode !== 'light' && s.chatToolSelectionDecision?.capabilityMode === 'answer'),
     getToolMetadata: s.d.getToolMetadata,
   })
+  if (explicitAllowlist) s.selectedToolSpecs = applyServerToolsConfig(s.selectedToolSpecs, s.toolsConfig)
   s.restored = typeof s.loadCheckpoint === 'function' ? await s.loadCheckpoint() : null
   return { kind: 'next' }
 }

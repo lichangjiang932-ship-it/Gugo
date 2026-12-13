@@ -32,36 +32,8 @@ export async function finishUnsatisfiedTerminalGate(s, { steeringLeaseId = null 
       steeringLeaseId,
     })
   }
-  if (s.taskVerificationRepairExhausted?.()) {
-    return s.finishIncomplete({
-      text: s.taskVerificationRepairBlockerText(),
-      reason: 'task_verification_repair_exhausted',
-      code: 'TASK_VERIFICATION_REPAIR_EXHAUSTED',
-      missingRequirements: [
-        'verification_failure_repair',
-        'conclusive_project_verification',
-        'explicit_recovery_retry',
-      ],
-      retryable: false,
-      manualRetryable: true,
-      taskVerification: s.taskVerificationRepairDetails?.(),
-      steeringLeaseId,
-    })
-  }
-  if (s.hasPendingTaskVerificationRepair?.()) {
-    return s.finishIncomplete({
-      text: s.taskVerificationRepairBlockerText(),
-      reason: 'task_verification_repair_pending',
-      code: 'TASK_VERIFICATION_REPAIR_PENDING',
-      missingRequirements: [
-        'conclusive_project_verification',
-        'rerun_verification_scope',
-      ],
-      retryable: true,
-      taskVerification: s.taskVerificationRepairDetails?.(),
-      steeringLeaseId,
-    })
-  }
+  const verificationStop = s.taskWork?.verificationStop(steeringLeaseId)
+  if (verificationStop) return s.finishIncomplete(verificationStop)
   if (s.loopPolicyMode === 'light' && !s.hasPendingTaskVerificationRepair?.()) {
     await verifyLightModePendingMutations(s)
   }

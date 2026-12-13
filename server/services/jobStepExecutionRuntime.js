@@ -38,6 +38,7 @@ import {
   runDefaultJobModelWithTools,
 } from './jobModelExecutionRuntime.js'
 import { filterLiveJobDirectoryAuthorizationCheckpoint } from './jobCheckpointAuthorizationRuntime.js'
+import { getScopedJobProjectDirectory } from './localFileAccessService.js'
 
 async function executeFinalizeJobStep({
   job,
@@ -152,11 +153,19 @@ async function executeJobToolStep({
     messages,
     toolSpecs: jobToolSpecs,
     intentMode: ['execute', 'batch_item'].includes(step.kind) ? 'execute' : 'auto',
-    runModel: loopModel.run,
+    runModel: (options) => {
+      getScopedJobProjectDirectory({ userId: job.userId })
+      return loopModel.run(options)
+    },
     reconcileModelRequest: loopModel.reconcile,
     signal,
     onApprovalPending: (approval) => markJobAwaitingApproval(job, step, approval),
-    onApprovalResolved: (decision) => markJobRunningAgain(job, step, decision),
+    onApprovalResolved: (decision) => {
+      if (signal?.aborted) return
+      const resume = () => markJobRunningAgain(job, step, decision)
+      // The callback can run after tool authorization returns to a stale executor.
+      return typeof commitCheckpoint === 'function' ? commitCheckpoint(resume) : resume()
+    },
     claimSteering,
     acknowledgeSteering,
     releaseSteering,
@@ -218,12 +227,15 @@ export function createDefaultExecuteStep({
     modelEnv = null,
   }) {
     const selectedModel = String(job?.modelName || '').trim() || undefined
-    const evaluateCurrentStep = (input) => taskEvaluator({
-      ...input,
-      signal,
-      workerModelName: selectedModel,
-      modelEnv,
-    })
+    const evaluateCurrentStep = (input) => {
+      getScopedJobProjectDirectory({ userId: job.userId })
+      return taskEvaluator({
+        ...input,
+        signal,
+        workerModelName: selectedModel,
+        modelEnv,
+      })
+    }
     if (step.kind === 'plan') {
       const text = buildPlanningBrief(job)
       return {

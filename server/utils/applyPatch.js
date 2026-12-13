@@ -98,10 +98,13 @@ function sameExactPath(left, right) {
   return path.normalize(left) === path.normalize(right)
 }
 
+function resolvedPathKey(value) {
+  const normalized = path.normalize(value)
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+}
+
 function sameResolvedPath(left, right) {
-  const a = path.normalize(left)
-  const b = path.normalize(right)
-  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+  return resolvedPathKey(left) === resolvedPathKey(right)
 }
 
 function revalidatePlanPath(plan, { userId, mustExist = plan.op !== 'add' } = {}) {
@@ -109,7 +112,7 @@ function revalidatePlanPath(plan, { userId, mustExist = plan.op !== 'add' } = {}
   if (!sameResolvedPath(resolved.fullPath, plan.abs)) {
     throw badReq(`path changed after validation: ${plan.rawPath}`, 409)
   }
-  return resolved.fullPath
+  return resolved
 }
 
 /* ─── parser ─── */
@@ -320,8 +323,8 @@ function rollbackPatchUndoStack(undoStack, { userId }) {
   for (const u of undoStack.reverse()) {
     try {
       if (u.op === 'move') {
-        const srcAbs = revalidatePlanPath({ op: 'add', rawPath: u.rawPath, abs: u.abs }, { userId, mustExist: false })
-        const destAbs = revalidatePlanPath({ op: 'update', rawPath: u.destRawPath, abs: u.destAbs }, { userId, mustExist: true })
+        const { fullPath: srcAbs } = revalidatePlanPath({ op: 'add', rawPath: u.rawPath, abs: u.abs }, { userId, mustExist: false })
+        const { fullPath: destAbs } = revalidatePlanPath({ op: 'update', rawPath: u.destRawPath, abs: u.destAbs }, { userId, mustExist: true })
         if (sameResolvedPath(srcAbs, destAbs) && !sameExactPath(srcAbs, destAbs)) {
           const tempAbs = `${srcAbs}.gugo-rollback-${randomUUID().slice(0, 8)}`
           fs.renameSync(destAbs, tempAbs)
@@ -333,18 +336,31 @@ function rollbackPatchUndoStack(undoStack, { userId }) {
         }
         continue
       }
-      const abs = revalidatePlanPath(u, { userId, mustExist: u.op !== 'delete' })
+      const { fullPath: abs } = revalidatePlanPath(u, { userId, mustExist: u.op !== 'delete' })
       if (u.op === 'add') fs.unlinkSync(abs)
       else fs.writeFileSync(abs, u.oldContent, 'utf8')
     } catch { /* best-effort rollback */ }
   }
 }
 
+function recordWrittenPatchDestination(written, plan, change, source, destination) {
+  if (destination || plan.op === 'delete' || (plan.op === 'update' && plan.oldContent === plan.newContent)) {
+    written.delete(resolvedPathKey(source))
+  }
+  const output = destination || (plan.op === 'add' || (plan.op === 'update' && plan.oldContent !== plan.newContent) ? source : null)
+  if (output) written.set(resolvedPathKey(output), { path: output, displayPath: change.movedTo || change.path, sha256: change.sha256 })
+}
+
 function commitPatchPlans(plans, { userId, changedPaths, changes }) {
   const undoStack = []
+  const changedAbsolutePaths = new Set()
+  const written = new Map()
+  const removed = new Map()
   try {
-    for (const p of plans) {
-      const abs = revalidatePlanPath(p, { userId })
+    for (const [index, p] of plans.entries()) {
+      const resolved = revalidatePlanPath(p, { userId })
+      const abs = resolved.fullPath
+      let movedTo
       if (p.op === 'add') {
         fs.mkdirSync(path.dirname(abs), { recursive: true })
         fs.writeFileSync(abs, p.newContent, 'utf8')
@@ -354,7 +370,8 @@ function commitPatchPlans(plans, { userId, changedPaths, changes }) {
         undoStack.push({ op: 'delete', rawPath: p.rawPath, abs, oldContent: p.oldContent })
       } else if (p.op === 'update') {
         if (p.moveDest && !sameExactPath(p.moveDest.abs, abs)) {
-          const destAbs = revalidatePlanPath({ op: 'add', rawPath: p.moveDest.rawPath, abs: p.moveDest.abs }, { userId, mustExist: false })
+          movedTo = revalidatePlanPath({ op: 'add', rawPath: p.moveDest.rawPath, abs: p.moveDest.abs }, { userId, mustExist: false })
+          const destAbs = movedTo.fullPath
           const caseOnlyRename = sameResolvedPath(destAbs, abs) && !sameExactPath(destAbs, abs)
           fs.mkdirSync(path.dirname(destAbs), { recursive: true })
           if (caseOnlyRename) {
@@ -372,6 +389,15 @@ function commitPatchPlans(plans, { userId, changedPaths, changes }) {
           undoStack.push({ op: 'update', rawPath: p.rawPath, abs, oldContent: p.oldContent })
         }
       }
+      if (movedTo || p.op !== 'update' || p.oldContent !== p.newContent) {
+        changedAbsolutePaths.add(resolved.canonicalPath ?? abs)
+      }
+      if (movedTo) changedAbsolutePaths.add(movedTo.canonicalPath ?? movedTo.fullPath)
+      const source = resolved.canonicalPath ?? abs
+      const destination = movedTo ? movedTo.canonicalPath ?? movedTo.fullPath : null
+      if (p.op === 'delete' || (destination && !sameResolvedPath(source, destination))) removed.set(resolvedPathKey(source), source)
+      if (destination || p.op === 'add' || p.op === 'update') removed.delete(resolvedPathKey(destination || source))
+      recordWrittenPatchDestination(written, p, changes[index], source, destination)
     }
     const diagnostics = plans.flatMap((p) => {
       if (p.newContent == null) return []
@@ -379,7 +405,15 @@ function commitPatchPlans(plans, { userId, changedPaths, changes }) {
       return collectPostWriteDiagnostics(p.moveDest?.abs || p.abs, p.newContent)
         .map((entry) => ({ path: targetPath, ...entry }))
     })
-    return { ok: true, dry_run: false, total: plans.length, changedPaths, changes, ...(diagnostics.length ? { diagnostics } : {}) }
+    const writtenFileDigests = [...written.values()]
+    return {
+      ok: true, dry_run: false, total: plans.length, changedPaths, changes,
+      changedAbsolutePaths: [...changedAbsolutePaths],
+      writtenAbsolutePaths: writtenFileDigests.map(output => output.path),
+      writtenFileDigests, removedAbsolutePaths: [...removed.values()],
+      patchPathCounts: { written: written.size, removed: removed.size },
+      ...(diagnostics.length ? { diagnostics } : {}),
+    }
   } catch (err) {
     rollbackPatchUndoStack(undoStack, { userId })
     const wrapped = new Error(`apply_patch 失败,已回滚: ${err.message}`, { cause: err })

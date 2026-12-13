@@ -1,3 +1,6 @@
+import { TOOL_OUTSIDE_ALLOWLIST } from '../../../shared/turnToolAllowlist.js'
+import { existingFileEditPolicyActive } from '../../core/existingFileEditPolicy.js'
+import { usesScopedReadReference } from './scopedEditVersionReference.js'
 import { bindSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
 import { createTruncatedToolCallResult } from '../../core/toolLoopAdapter.js'
 
@@ -154,6 +157,9 @@ function authorizedToolInput({
       read: () => sideEffectExecution.readRecoveryPlan(sideEffectInput),
     }) : null,
     approvalContext, allowedArtifactTools: state.stepArtifactTools,
+    ...(toolName === 'edit_file' && existingFileEditPolicyActive() ? {
+      scopedReadReferenceRequired: usesScopedReadReference(call.args?.expected_sha256),
+    } : {}),
     requiresLocalArtifactDelivery: state.requiresLocalArtifactDelivery, dynamicToolRegistrationId: expectedDynamicRegistrationId,
   }
 }
@@ -238,12 +244,14 @@ export async function finalizeToolCallOutcome({
   if (resumedExecutingSideEffect && !toolExecutionAttempted) {
     result = blockedResumedOutcome(sideEffectExecution, call.checkpointExecutionArgs ?? executionArgs, result)
   }
-  try {
-    await runPostTool({
-      loopEvents: state.activeLoopEvents, call: { ...call, args: executionArgs }, result,
-      context: state.loopEventContext({ phase: 'post-tool', executed: toolExecutionAttempted }),
-    })
-  } catch { /* observer failure must not cause replay */ }
+  if (state.disabledToolValidationError?.(call.name)?.code !== TOOL_OUTSIDE_ALLOWLIST) {
+    try {
+      await runPostTool({
+        loopEvents: state.activeLoopEvents, call: { ...call, args: executionArgs }, result,
+        context: state.loopEventContext({ phase: 'post-tool', executed: toolExecutionAttempted }),
+      })
+    } catch { /* observer failure must not cause replay */ }
+  }
 
   if (toolExecutionAttempted) {
     auditStage('finished', { auditArgs: executionArgs, auditResult: result, status: auditOutcomeStatus(result) })

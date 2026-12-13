@@ -18,6 +18,7 @@ export function insertJobWithAutoRetry(db, {
   sourceType,
   sourceId,
   grantsJson,
+  workspaceBindingJson,
   status,
   progress,
   now,
@@ -25,10 +26,10 @@ export function insertJobWithAutoRetry(db, {
   db.prepare(`
     INSERT INTO jobs (
       id, user_id, title, prompt, model_name, model_provider_id, model_config_revision,
-      source_type, source_id, grants_json, status, progress, created_at, updated_at,
+      source_type, source_id, grants_json, workspace_binding_json, status, progress, created_at, updated_at,
       auto_retry_enabled, auto_retry_max_attempts, auto_retry_attempts, auto_retry_base_delay_ms
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
   `).run(
     id,
     userId,
@@ -40,6 +41,7 @@ export function insertJobWithAutoRetry(db, {
     sourceType,
     sourceId,
     grantsJson,
+    workspaceBindingJson,
     status,
     progress,
     now,

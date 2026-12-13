@@ -138,6 +138,8 @@ export function resolveTarget(rawPath, { allowMissing = false } = {}) {
     } catch {
       throw serviceError('无可锚定的祖先目录', 404, 'PATH_NOT_FOUND')
     }
-    return { fullPath, anchorPath, exists: false }
+    // Keep the requested path for I/O; only the evidence path uses the real ancestor.
+    const canonicalPath = path.join(anchorPath, path.relative(probe, fullPath))
+    return { fullPath, anchorPath, canonicalPath, exists: false }
   }
 }

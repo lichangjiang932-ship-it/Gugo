@@ -101,20 +101,8 @@ function updateArtifactRecovery(s) {
 async function applyIterationCompletionGuards(s) {
   const i = s.iteration
   const { DELIVERABLE_SELECTION_FALLBACK_MARKER } = s.d
-  if (s.taskVerificationRepairExhausted?.()) {
-    const incomplete = await s.finishIncomplete({
-      text: s.taskVerificationRepairBlockerText(),
-      reason: 'task_verification_repair_exhausted',
-      code: 'TASK_VERIFICATION_REPAIR_EXHAUSTED',
-      missingRequirements: [
-        'verification_failure_repair',
-        'conclusive_project_verification',
-        'explicit_recovery_retry',
-      ],
-      retryable: false,
-      manualRetryable: true,
-      taskVerification: s.taskVerificationRepairDetails?.(),
-    })
+  if (s.taskWork?.exhausted()) {
+    const incomplete = await s.finishIncomplete(s.taskWork.verificationStop(i.steeringLeaseId))
     return incomplete.deferredForSteering
       ? { kind: 'continue' }
       : { kind: 'return', value: incomplete }
@@ -227,12 +215,12 @@ async function finishBudgetExceeded(s) {
   return terminal ? { kind: 'return', value: terminal } : { kind: 'continue' }
 }
 
-async function finishClarification(s) {
+export async function finishClarification(s, question = null) {
   const i = s.iteration
-  const clarification = s.protectClarification(i.pausedByClarification)
+  const clarification = s.protectClarification(question ? { question } : i.pausedByClarification)
   const copy = terminalCopy(s.locale)
   const terminal = await s.finishTerminalResult({
-    text: s.finalText || String(
+    text: (!question && s.finalText) || String(
       clarification.question || clarification.message || copy.clarificationFallback,
     ),
     artifactIds: s.artifactIds,

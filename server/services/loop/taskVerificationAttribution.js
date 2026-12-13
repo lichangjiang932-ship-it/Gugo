@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
 import { redactSensitiveText } from '../../utils/toolCallHarness.js'
@@ -36,11 +37,11 @@ const MAX_DIAGNOSTIC_SCAN_CHARS = 20_000
 // A passing line and a failing line for the same file differ only by this
 // marker. Both ends of the log are scanned because a failing check reports at
 // the end while an early configuration error prints at the start.
-const FAILURE_LINE_RE = /(?:^|\s)(?:FAIL|FAILED|FAILURES|ERROR|AssertionError|Traceback)\b/u
+const FAILURE_LINE_RE = /(?:^|\s)(?:FAIL|FAILED|FAILURES|ERROR|AssertionError|Traceback|TypeError|ReferenceError|SyntaxError|expected|actual|not ok)\b/iu
 
 export function diagnosticPaths(result) {
   const text = [result?.stderr, result?.stdout, result?.error]
-    .map((value) => String(value || ''))
+    .map((value) => stripVTControlCharacters(String(value || '')))
     .join('\n')
   const window = [
     text.slice(-MAX_DIAGNOSTIC_SCAN_CHARS),
@@ -53,7 +54,8 @@ export function diagnosticPaths(result) {
     .filter((line) => FAILURE_LINE_RE.test(line))
     .join('\n')
     .match(DIAGNOSTIC_PATH_PATTERN) || []
-  return normalizePathList([...failurePaths, ...(window.match(DIAGNOSTIC_PATH_PATTERN) || [])])
+  const paths = [...failurePaths, ...(window.match(DIAGNOSTIC_PATH_PATTERN) || [])]
+  return normalizePathList(paths.map(value => value.replace(/^\(+/u, '')))
 }
 
 function comparablePath(value) {
@@ -78,6 +80,16 @@ function canonicalPath(value, workspaceRoot = '') {
 function sameOrInside(candidate, container) {
   if (!candidate || !container) return false
   return candidate === container || candidate.startsWith(`${container}/`)
+}
+
+// Dependency information may require a recheck, never broaden the command's
+// success coverage. Only match files explicitly selected by the CLI parser.
+export function withTestDependencies(scope, links, workspaceRoot) {
+  if (!scope.testFiles?.length || !links?.length) return scope
+  const cwd = canonicalPath(scope.cwd, workspaceRoot)
+  const tests = new Set(scope.testFiles.map(file => canonicalPath(file, cwd)))
+  const sources = links.filter(link => tests.has(canonicalPath(link.test, workspaceRoot))).map(link => link.source)
+  return sources.length ? { ...scope, relatedSources: sources } : scope
 }
 
 function pathStem(value) {
@@ -130,9 +142,9 @@ export function relatedMutationTargets(
     .filter((target) => mutationTargetAffectsScope(target, scope, workspaceRoot))
   if (inScope.length === 0) return []
   if (!Array.isArray(paths) || paths.length === 0) return inScope
-  return inScope.filter((target) => paths.some((diagnosticPath) => (
-    diagnosticPathMatchesMutation(diagnosticPath, target, workspaceRoot)
-  )))
+  const dependencies = new Set(scope.relatedSources?.map(file => canonicalPath(file, workspaceRoot)))
+  return inScope.filter(target => dependencies.has(canonicalPath(target, workspaceRoot))
+    || paths.some(diagnosticPath => diagnosticPathMatchesMutation(diagnosticPath, target, workspaceRoot)))
 }
 
 const NON_VERDICT_CODES = new Set([
@@ -202,5 +214,44 @@ export function compactVerificationFailure(
   const candidates = [result?.stderr, result?.stdout, result?.error]
     .map((value) => String(value || '').trim())
     .filter(Boolean)
-  return compactVerificationDiagnostic(candidates[0], fallback)
+  // A warning on stderr must not mask an assertion on stdout. Keep the
+  // first failing block and the final summary when a runner emits a long log.
+  const lines = candidates.flatMap(text => {
+    const sample = text.length > MAX_DIAGNOSTIC_SCAN_CHARS * 2
+      ? `${text.slice(0, MAX_DIAGNOSTIC_SCAN_CHARS)}\n${text.slice(-MAX_DIAGNOSTIC_SCAN_CHARS)}` : text
+    return stripVTControlCharacters(sample).split(/\r?\n/u)
+  })
+  const first = lines.findIndex(line => FAILURE_LINE_RE.test(line) && !/\b0\s+failed\b/iu.test(line))
+  if (first < 0) return compactVerificationDiagnostic(candidates[0], fallback)
+  const start = Math.max(0, first - 1)
+  const block = lines.slice(start, first + 12).join('\n').trim()
+  const tail = lines.slice(first + 12).join('\n').trim()
+  const detail = tail || block.length > 1200 ? `${block.slice(0, 895)}\n…\n${(tail || block).slice(-300)}` : block
+  return compactVerificationDiagnostic(detail, fallback)
+}
+
+export function failureIdentity(message) {
+  // Source offsets, elapsed times and test runner counters can shift after an
+  // edit. Keep expected/actual values so a different failure starts a new run.
+  const lines = String(message || '').split('\n')
+  const diagnosis = lines.filter(line => FAILURE_LINE_RE.test(line) || /^\s*received\s*:/iu.test(line))
+  return diagnosis.map(line => {
+    if (/^\s*(?:expected|actual|received)\s*:/iu.test(line)) return line.trim()
+    return line.replace(/\bnot ok \d+\b/iu, 'not ok')
+      .replace(/:\d+(?::\d+)?\b|\b\d+(?:\.\d+)?\s*(?:ms|s)\b/gu, '').trim()
+  }).join('\n') || String(message || '').slice(0, 320)
+}
+
+export function failureLocations(message, paths) {
+  const locations = []
+  const text = String(message || '').replaceAll('\\', '/')
+  for (const match of text.matchAll(DIAGNOSTIC_PATH_PATTERN)) {
+    const path = normalizeMutationTarget(match[0].replace(/^\(+/u, ''))
+    if (!paths.includes(path)) continue
+    const after = text.slice(match.index + match[0].length, match.index + match[0].length + 36)
+    const line = Number(/^(?::|\(|["'],\s*line\s+)(\d{1,8})\b/u.exec(after)?.[1])
+    if (line > 0 && !locations.some(item => item.path === path && item.line === line)) locations.push({ path, line })
+    if (locations.length >= 4) break
+  }
+  return locations
 }

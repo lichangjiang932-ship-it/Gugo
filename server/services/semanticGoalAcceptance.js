@@ -1,3 +1,7 @@
+import { BUILTIN_ARTIFACT_TOOL_SPECS } from './builtinArtifactToolSpecs.js'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../utils/toolSchemaMetadata.js'
+import { checkFamily, isFailingText, latestCheckEvidence, SHELL_TOOL_NAMES } from './checkEvidence.js'
+
 const MAX_EXPLICIT_REQUIREMENTS = 24
 const MAX_OBJECTIVE_CLAUSES = 10
 const MAX_REQUIREMENT_TEXT = 400
@@ -7,7 +11,6 @@ const DELIVERABLE_RE = /(?:\b(?:report|artifact|document|deck|slides?|workbook|s
 const ERROR_CODE_RE = /\b(?:ERR_[A-Z0-9_]{2,}|E_[A-Z0-9_]{2,}|HTTP\s+[45]\d\d|[A-Z]{2,}_(?:ERROR|FAILED|DENIED|INVALID|REQUIRED|TIMEOUT|MISMATCH))\b/gu
 const PRESERVE_RE = /(?:\b(?:preserve|keep|retain|do\s+not\s+(?:break|modify|change|remove)|don't\s+(?:break|modify)|backward\s+compatib|unchanged)\b|保留|不要(?:破坏|修改|删除)|保持兼容|不得改动)/iu
 const FILE_TARGET_RE = /(?:^|[\s`"'([:（：《])([\p{L}\p{N}_./\\-]+\.(?:md|txt|json|yaml|yml|toml|js|mjs|cjs|ts|tsx|jsx|py|html|htm|pdf|docx|pptx|xlsx|csv|sql|css|sh))(?=$|[\s`"'`),.;:!?，。；：！？》])/giu
-const EVIDENCE_FAIL_RE = /(?:exit(?:Code)?\s*[=:]\s*[1-9]\d*|\b(?:[1-9]\d*\s+failed|tests?\s+failed|build\s+failed|lint\s+failed|assertion(?:error)?\s+failed|status["']?\s*[:=]\s*["']?fail(?:ed)?)\b|测试失败|构建失败|检查失败|验证失败|未通过)/iu
 const EVIDENCE_PASS_RE = /(?:\b(?:pass(?:ed|es|ing)?|succeeded|exit(?:Code)?\s*[=:]\s*0|0\s+failed|fail(?:ed)?\s*[:=]\s*0|all\s+\d+\s+tests?\s+pass|ok\s*:\s*true)\b|全部通过|测试通过|验证通过|构建成功|已通过)/iu
 const VALID_REVIEW_STATUSES = new Set(['satisfied', 'missing', 'contradicted', 'unverifiable'])
 
@@ -143,8 +146,9 @@ function evidenceRecordText(item) {
   ].filter(Boolean).join(' ')
 }
 
-function isFailingText(text) {
-  return EVIDENCE_FAIL_RE.test(text) && !/\b0\s+failed\b|fail(?:ed)?\s*[:=]\s*0\b/iu.test(text)
+function parseEvidenceJson(raw) {
+  if (raw && typeof raw === 'object') return raw
+  try { return JSON.parse(String(raw || '')) } catch { return null }
 }
 
 function extractStructuredPathsFromToolEntry(entry) {
@@ -153,12 +157,8 @@ function extractStructuredPathsFromToolEntry(entry) {
     const str = String(value || '').trim().replaceAll('\\', '/').replace(/^\.\//u, '')
     if (str) out.push(str)
   }
-  const tryParse = (raw) => {
-    if (raw && typeof raw === 'object') return raw
-    try { return JSON.parse(String(raw || '')) } catch { return null }
-  }
-  const args = tryParse(entry?.arguments)
-  const res = tryParse(entry?.result)
+  const args = parseEvidenceJson(entry?.arguments)
+  const res = parseEvidenceJson(entry?.result)
   if (args) {
     add(args.path)
     add(args.output_path)
@@ -178,30 +178,43 @@ function extractStructuredPathsFromToolEntry(entry) {
   return out
 }
 
+function gitOutputPaths(text) {
+  const paths = []
+  let inHunk = false
+  for (const line of text.split(/\r?\n/u)) {
+    if (line.startsWith('diff --git ')) inHunk = false
+    if (line.startsWith('@@')) inHunk = true
+    if (inHunk) continue
+    const header = /^(?:---|\+\+\+)\s+(.+?)(?:\t.*)?$/u.exec(line)
+    const status = /^[ MADRCUT?!]{1,2}\s+(.+)$/u.exec(line)
+    const rename = /^(?:rename|copy) (?:from|to) (.+)$/u.exec(line)
+    if (header) paths.push(header[1].replace(/^"?([ab])\//u, ''))
+    else if (status) paths.push(...status[1].split(' -> '))
+    else if (rename) paths.push(rename[1])
+    else if (/^[\p{L}\p{N}_./\\-]+\.[A-Za-z0-9]{1,8}$/u.test(line.trim())) paths.push(line.trim())
+  }
+  return paths.map(value => value.replace(/^"|"$/gu, '')).filter(value => value && value !== '/dev/null')
+}
+
 function extractGitDiffChangedPaths(toolEvidence = []) {
   const paths = []
   let observed = false
   for (const entry of toolEvidence) {
     if (entry?.succeeded !== true) continue
     const tool = String(entry?.tool || '')
-    const argsStr = String(entry?.arguments || '')
-    const isGitNameOnly = (tool === 'git_diff' || tool === 'git_status')
-      || (['bash_exec', 'run_command'].includes(tool) && /\bgit\s+diff\b.*--name-only\b/iu.test(argsStr))
-    if (!isGitNameOnly) continue
-    observed = true
-    let parsed
-    try { parsed = JSON.parse(String(entry?.result || '')) } catch { parsed = null }
-    if (Array.isArray(parsed?.files)) {
-      for (const f of parsed.files) if (f?.path) paths.push(String(f.path).replaceAll('\\', '/'))
+    const command = parseEvidenceJson(entry.arguments)?.command ?? entry.arguments
+    if (!['git_diff', 'git_status'].includes(tool)
+      && !(SHELL_TOOL_NAMES.has(tool) && /\bgit\s+(?:diff|status)\b/iu.test(command))) continue
+    const parsed = parseEvidenceJson(entry.result)
+    const text = parsed?.stdout ?? parsed?.diff ?? parsed?.porcelain ?? (parsed ? null : entry.result)
+    const files = Array.isArray(parsed?.files) ? parsed.files : []
+    for (const file of files) {
+      if (typeof file === 'string') paths.push(file)
+      if (file?.path) paths.push(file.path)
+      if (file?.originalPath) paths.push(file.originalPath)
     }
-    const text = String(parsed?.stdout || parsed?.diff || entry?.result || '')
-    for (const line of text.split(/\r?\n/u)) {
-      const trimmed = line.trim()
-      if (!trimmed || trimmed.startsWith('diff ') || trimmed.startsWith('---') || trimmed.startsWith('+++') || trimmed.startsWith('@@')) continue
-      if (/^[\p{L}\p{N}_./\\-]+\.[A-Za-z0-9]{1,8}$/u.test(trimmed)) {
-        paths.push(trimmed.replaceAll('\\', '/'))
-      }
-    }
+    if (typeof text === 'string') paths.push(...gitOutputPaths(text))
+    if (parsed?.clean === true || (typeof text === 'string' && !text.trim()) || Array.isArray(parsed?.files)) observed = true
   }
   return { observed, paths }
 }
@@ -225,14 +238,17 @@ function evaluateSingleRequirementCoverage(req, signals) {
     mutatedPaths = [],
     gitDiffObserved = false,
     toolEvidence,
-    latestCheckTool,
-    failedHostChecks,
-    passedHostChecks,
-    failingEvidenceLines,
+    latestChecks,
     passingEvidenceLines,
   } = signals
 
   if (req.kind === 'test_check') {
+    const family = checkFamily(req.text)
+    const matches = value => family === 'check' || checkFamily(value) === family
+    const checks = family === 'check' ? [...latestChecks.values()] : [latestChecks.get(family)]
+    const failedTool = checks.find(entry => entry?.succeeded === false)
+    const failedHostChecks = signals.failedHostChecks.filter(check => matches(check.kind || check.command))
+    const failingEvidenceLines = signals.failingEvidenceLines.filter(line => matches(line) || checkFamily(line) === 'check')
     if (failedHostChecks.length > 0) {
       return Object.freeze({
         id: req.id,
@@ -241,15 +257,15 @@ function evaluateSingleRequirementCoverage(req, signals) {
         reason: `Host verification check failed (${failedHostChecks.map((c) => c.kind || c.status).join(', ')}).`,
       })
     }
-    if (latestCheckTool && latestCheckTool.succeeded === false) {
+    if (failedTool) {
       return Object.freeze({
         id: req.id,
         kind: req.kind,
         status: 'contradicted',
-        reason: `Latest check tool (${latestCheckTool.tool}) failed.`,
+        reason: `Latest check tool (${failedTool.tool}) failed.`,
       })
     }
-    if (failingEvidenceLines.length > 0 && passingEvidenceLines.length === 0) {
+    if (failingEvidenceLines.length > 0 && !checks.some(entry => entry?.succeeded === true)) {
       return Object.freeze({
         id: req.id,
         kind: req.kind,
@@ -257,7 +273,8 @@ function evaluateSingleRequirementCoverage(req, signals) {
         reason: `Evidence reports check failure: ${clean(failingEvidenceLines[0], 180)}`,
       })
     }
-    if (passedHostChecks.length > 0 || (latestCheckTool && latestCheckTool.succeeded === true) || passingEvidenceLines.length > 0) {
+    if (signals.passedHostChecks.some(check => matches(check.kind || check.command))
+      || checks.some(entry => entry?.succeeded === true) || passingEvidenceLines.some(matches)) {
       return Object.freeze({
         id: req.id,
         kind: req.kind,
@@ -385,21 +402,18 @@ export function verifyRequirementEvidenceCoverage(requirements = [], context = {
   const verifiedFiles = (Array.isArray(context.verifiedLocalFiles) ? context.verifiedLocalFiles : [])
     .map((file) => clean(typeof file === 'string' ? file : (file?.path || file?.filename || ''), 300)).filter(Boolean)
   const mutationPaths = toolEvidence
-    .filter((entry) => entry?.succeeded === true && /^(?:write_file|edit_file|patch_file|apply_patch|multi_edit|create_)/u.test(String(entry?.tool || '')))
+    .filter((entry) => entry?.succeeded === true && (BUILTIN_FILE_EDIT_TOOL_NAMES.includes(entry.tool)
+      || (typeof entry.tool === 'string' && entry.tool.startsWith('create_')
+        && Object.hasOwn(BUILTIN_ARTIFACT_TOOL_SPECS, entry.tool))))
     .flatMap(extractStructuredPathsFromToolEntry)
   const gitDiffInfo = extractGitDiffChangedPaths(toolEvidence)
-  const checkToolEntries = toolEvidence.filter((entry) => (
-    ['run_project_check', 'run_test'].includes(String(entry?.tool || ''))
-    || (['bash_exec', 'run_command', 'docker_exec'].includes(String(entry?.tool || ''))
-      && /\b(?:test|check|lint|build|typecheck|tsc|pytest|vitest|jest)\b/iu.test(String(entry?.arguments || '')))
-  ))
   const isPassStatus = (s) => ['pass', 'passed', 'success', 'succeeded', 'complete', 'completed', 'ok'].includes(String(s || '').toLowerCase())
   const signals = {
     deliverablePool: [...artifactIds, ...verifiedFiles, ...mutationPaths],
     mutatedPaths: [...verifiedFiles, ...mutationPaths, ...gitDiffInfo.paths],
     gitDiffObserved: gitDiffInfo.observed,
     toolEvidence,
-    latestCheckTool: checkToolEntries.at(-1) || null,
+    latestChecks: latestCheckEvidence(toolEvidence),
     failedHostChecks: trustedChecks.filter((check) => !isPassStatus(check.status)),
     passedHostChecks: trustedChecks.filter((check) => isPassStatus(check.status)),
     failingEvidenceLines: trustedEvidenceTexts.filter(isFailingText),

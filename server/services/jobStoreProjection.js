@@ -21,6 +21,7 @@ export function mapJob(row) {
     modelName: row.model_name || null,
     modelProviderId: row.model_provider_id || null,
     modelConfigRevision: Number.isInteger(row.model_config_revision) ? row.model_config_revision : null,
+    workspaceBinding: parseJson(row.workspace_binding_json),
     sourceType: row.source_type || null,
     sourceId: row.source_id || null,
     grants: (() => {

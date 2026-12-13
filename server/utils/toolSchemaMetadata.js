@@ -7,6 +7,10 @@ import { getDynamicTool } from './toolSchemaDynamicRegistry.js'
 import { normalizeToolRiskMetadata } from './toolRiskMetadata.js'
 import { isReadOnlySubagentRequest } from './subagentTaskPolicy.js'
 
+// Direct file editors, not all write_local tools (which also include local
+// control tools and other operations with different output contracts).
+export const BUILTIN_FILE_EDIT_TOOL_NAMES = Object.freeze(['write_file', 'edit_file', 'apply_patch', 'patch_file'])
+
 const RISK_LEVEL_BY_CATEGORY = Object.freeze({
   read: 'low',
   write_local: 'medium',
@@ -38,8 +42,7 @@ function buildBuiltinToolMetadata(codexModelsToolName) {
     fetch_url: builtinMetadata('read', true),
     read_file: builtinMetadata('read', true),
     read_skill_resource: builtinMetadata('read', true),
-    write_file: builtinMetadata('write_local', false),
-    edit_file: builtinMetadata('write_local', false),
+    ...Object.fromEntries(BUILTIN_FILE_EDIT_TOOL_NAMES.map((name) => [name, builtinMetadata('write_local', false)])),
     bash_exec: builtinMetadata('exec', false),
     run_code: builtinMetadata('exec', false, {
       interruptBehavior: 'cancel',
@@ -122,7 +125,6 @@ function buildBuiltinToolMetadata(codexModelsToolName) {
     list_imports: builtinMetadata('read', true),
     find_files: builtinMetadata('read', true),
     lsp: builtinMetadata('read', true),
-    apply_patch: builtinMetadata('write_local', false),
     reflect: builtinMetadata('read', false),
     request_clarification: builtinMetadata('read', false),
     read_artifact_source: builtinMetadata('read', true),
@@ -152,7 +154,6 @@ function buildBuiltinToolMetadata(codexModelsToolName) {
     git_push: builtinMetadata('external', false),
     git_rollback: builtinMetadata('external', false),
     run_command: builtinMetadata('exec', false),
-    patch_file: builtinMetadata('write_local', false),
     run_test: builtinMetadata('exec', false),
     docker_exec: builtinMetadata('exec', false),
     file_download: builtinMetadata('write_local', false),
@@ -202,92 +203,6 @@ function buildBuiltinToolMetadata(codexModelsToolName) {
   })
 }
 
-const READ_ONLY_MODE_TOOLS = new Set([
-  'goal_plan_status',
-  'manage_todos',
-  'load_skill',
-  'search_tools',
-  'read_skill_resource',
-  'read_artifact_source',
-  'inspect_visual_artifact',
-  'list_directory',
-  'web_search',
-  'fetch_url',
-  'read_file',
-  'grep_code',
-  'find_symbol',
-  'list_imports',
-  'find_files',
-  'lsp',
-  'git_status',
-  'git_diff',
-  'git_log',
-  'git_blame',
-  'image_info',
-  'media_probe',
-  'pdf_info',
-  'pdf_text',
-  'archive_list',
-  'file_hash_manifest',
-  'process_list',
-  'reflect',
-  'request_clarification',
-  'Agent',
-])
-
-const BUILTIN_CONCURRENCY_SAFE_TOOLS = new Set([
-  'read_skill_resource',
-  'read_artifact_source',
-  'inspect_visual_artifact',
-  'web_search',
-  'fetch_url',
-  'list_directory',
-  'read_file',
-  'grep_code',
-  'find_symbol',
-  'list_imports',
-  'find_files',
-  'lsp',
-  'git_status',
-  'git_diff',
-  'image_info',
-  'media_probe',
-  'pdf_info',
-  'pdf_text',
-  'archive_list',
-  'file_hash_manifest',
-  'process_list',
-  'connected_app_list',
-])
-
-const BUILTIN_WRITE_LOCAL_TOOLS = new Set([
-  'write_file',
-  'edit_file',
-  'patch_file',
-  'apply_patch',
-  'multi_edit',
-  'image_transform',
-  'pdf_transform',
-  'archive_create',
-  'archive_extract',
-  'batch_rename',
-  'file_download',
-  'rewind_files',
-  'set_deliverables',
-])
-
-const BUILTIN_EXEC_TOOLS = new Set([
-  'bash_exec',
-  'run_code',
-  'run_command',
-  'run_project_check',
-  'media_transform',
-  'run_test',
-  'docker_exec',
-  'bash_background',
-  'process_kill',
-])
-
 /** Attach canonical metadata and return stable catalog accessors. */
 export function createToolSchemaMetadataCatalog(
   builtinCatalog,
@@ -295,9 +210,9 @@ export function createToolSchemaMetadataCatalog(
 ) {
   const builtinToolMetadata = buildBuiltinToolMetadata(codexModelsToolName)
   const missingMetadata = Object.keys(builtinCatalog)
-    .filter((name) => !builtinToolMetadata[name])
+    .filter((name) => !Object.hasOwn(builtinToolMetadata, name))
   const unknownMetadata = Object.keys(builtinToolMetadata)
-    .filter((name) => !builtinCatalog[name])
+    .filter((name) => !Object.hasOwn(builtinCatalog, name))
   if (missingMetadata.length || unknownMetadata.length) {
     throw new Error(`Built-in tool metadata mismatch (missing: ${missingMetadata.join(', ') || 'none'}; unknown: ${unknownMetadata.join(', ') || 'none'})`)
   }
@@ -311,7 +226,7 @@ export function createToolSchemaMetadataCatalog(
   }
 
   function getBuiltinSpec(name) {
-    return builtinCatalog[name] || null
+    return Object.hasOwn(builtinCatalog, name) ? builtinCatalog[name] : null
   }
 
   function getToolMetadata(name, { args = {}, userId = null } = {}) {
@@ -326,51 +241,30 @@ export function createToolSchemaMetadataCatalog(
       return normalizeToolRiskMetadata(null, { origin: 'unknown', source: 'fallback' })
     }
 
-    if (builtin.metadata) {
-      if (name === 'Agent' && isReadOnlySubagentRequest(args)) {
-        return normalizeToolRiskMetadata(
-          { ...builtinMetadata('read', true), maxParallel: 4 },
-          { origin: 'builtin', source: 'declared' },
-        )
-      }
-      // bash_exec retains its exact argv classifier. Other command runners
-      // remain exec/high until they have dedicated safety parsers.
-      if (name === 'bash_exec' && isReadOnlyShellCommand(args?.command)) {
-        return normalizeToolRiskMetadata({
-          ...builtin.metadata,
-          riskLevel: 'low',
-          category: 'read',
-          executionMode: 'parallel',
-          requiredApproval: false,
-          requiresApproval: false,
-          isReadOnly: true,
-          isConcurrencySafe: true,
-          isIdempotent: true,
-          interruptBehavior: 'cancel',
-          isDestructive: false,
-        }, { origin: 'builtin', source: 'declared' })
-      }
+    if (name === 'Agent' && isReadOnlySubagentRequest(args)) {
       return normalizeToolRiskMetadata(
-        builtin.metadata,
+        { ...builtinMetadata('read', true), maxParallel: 4 },
         { origin: 'builtin', source: 'declared' },
       )
     }
-
-    const isReadOnly = name === 'bash_exec'
-      ? isReadOnlyShellCommand(args?.command)
-      : READ_ONLY_MODE_TOOLS.has(name)
-    const riskClass = isReadOnly
-      ? 'read'
-      : (BUILTIN_WRITE_LOCAL_TOOLS.has(name) ? 'write_local'
-          : BUILTIN_EXEC_TOOLS.has(name) ? 'exec' : 'external')
-    return normalizeToolRiskMetadata({
-      riskClass,
-      isReadOnly,
-      isConcurrencySafe: (name === 'bash_exec' && isReadOnly)
-        || BUILTIN_CONCURRENCY_SAFE_TOOLS.has(name),
-      interruptBehavior: isReadOnly ? 'cancel' : 'block',
-      isDestructive: !isReadOnly,
-    }, { origin: 'builtin', source: 'fallback' })
+    // bash_exec retains its exact argv classifier. Other command runners
+    // remain exec/high until they have dedicated safety parsers.
+    if (name === 'bash_exec' && isReadOnlyShellCommand(args?.command)) {
+      return normalizeToolRiskMetadata({
+        ...builtin.metadata,
+        riskLevel: 'low',
+        category: 'read',
+        executionMode: 'parallel',
+        requiredApproval: false,
+        requiresApproval: false,
+        isReadOnly: true,
+        isConcurrencySafe: true,
+        isIdempotent: true,
+        interruptBehavior: 'cancel',
+        isDestructive: false,
+      }, { origin: 'builtin', source: 'declared' })
+    }
+    return normalizeToolRiskMetadata(builtin.metadata, { origin: 'builtin', source: 'declared' })
   }
 
   return { getBuiltinSpec, getToolMetadata }

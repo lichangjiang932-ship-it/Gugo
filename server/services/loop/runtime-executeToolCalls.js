@@ -1,3 +1,4 @@
+import { TOOL_OUTSIDE_ALLOWLIST } from '../../../shared/turnToolAllowlist.js'
 import { assertRuntimeStage } from './runtimeContract.js'
 import { captureMutationVerificationIntent } from './mutationVerificationRecovery.js'
 import { localizeForState as localize } from './incompleteTerminalPresentation.js'
@@ -42,10 +43,12 @@ async function prepareToolCallExecution(s, call) {
       ? reason
       : Object.assign(new Error('Turn cancelled'), { name: 'AbortError' })
   }
-  const inputResolutionError = call.parseError || (s.explicitToolFree ? null : preparePptxRepairToolInput(s, call))
+  const policyError = s.disabledToolValidationError(call.name)
+  const outsideAllowlist = policyError?.code === TOOL_OUTSIDE_ALLOWLIST ? policyError : null
+  const inputResolutionError = call.parseError || (s.explicitToolFree || outsideAllowlist ? null : preparePptxRepairToolInput(s, call))
   const automaticVerification = Boolean(call.verificationRecoveryKey)
   const verificationIntentError = captureMutationVerificationIntent(call, s)
-  const preparedCall = inputResolutionError || s.explicitToolFree ? call : await runPreTool({
+  const preparedCall = outsideAllowlist || inputResolutionError || s.explicitToolFree ? call : await runPreTool({
     loopEvents: s.activeLoopEvents,
     call,
     context: s.loopEventContext({ phase: 'pre-tool' }),
@@ -56,8 +59,10 @@ async function prepareToolCallExecution(s, call) {
     state: s, call, toolName: name, args, writeToolAudit: s.d.writeToolAudit,
   })
   audit.auditStage('proposed')
-  audit.auditStage('started')
-  if (typeof s.onToolStarted === 'function') await s.onToolStarted(call)
+  if (!outsideAllowlist) {
+    audit.auditStage('started')
+    if (typeof s.onToolStarted === 'function') await s.onToolStarted(call)
+  }
   const repeatReminder = s.repeatCallGuard.record(name, args)
   if (repeatReminder) {
     s.pendingRepeatCallReminder = repeatReminder
@@ -102,7 +107,7 @@ async function prepareToolCallExecution(s, call) {
     executionArgsUsed: args,
     auditTerminalStage: null,
     toolExecutionAttempted: false,
-    result: inputResolutionError || recovery.result,
+    result: outsideAllowlist ? recovery.result || outsideAllowlist : inputResolutionError || recovery.result,
     outcomeBudgetExceeded: null,
     outcomeNoProgressReason: null,
     clarification: null,
@@ -127,6 +132,7 @@ async function prepareToolCallExecution(s, call) {
       || s.disabledToolValidationError(name)
       || (call.checkpointStatus === 'executing'
         ? s.explicitReadOnlyValidationError(name, checkpointExecutionArgs)
+          || (s.toolsConfig?.editExistingPaths ? s.workspaceTargetValidationError(name, checkpointExecutionArgs) : null)
         : null)
   }
   if (!context.result && call.checkpointStatus === 'executing'

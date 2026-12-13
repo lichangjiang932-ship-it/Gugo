@@ -223,34 +223,29 @@ export function consumePreparedToolsLoopTerminalOutcome(prepared) {
   return result
 }
 
+const TOOL_PHASES = Object.freeze([executeToolCalls, createOutcomeRecorder, completeToolBatch, completeIteration])
+const MODEL_AND_TOOL_PHASES = Object.freeze([runModelRequest, processModelResult, ...TOOL_PHASES])
+
+async function runIteration(s) {
+  s.iteration = {}
+  const prepared = await runPhase(prepareIteration, s)
+  if (prepared.kind !== 'next') return prepared
+  // Preparation can schedule host reads. Resume checkpointed calls directly,
+  // never request a second model proposal for the same batch.
+  const resume = s.checkpointCalls?.length > 0
+  if (resume) s.iteration.toolCalls = s.checkpointCalls
+  for (const phase of resume ? TOOL_PHASES : MODEL_AND_TOOL_PHASES) {
+    const outcome = await runPhase(phase, s)
+    if (outcome.kind !== 'next') return outcome
+  }
+  return { kind: 'continue' }
+}
+
 async function runPreparedToolsLoopWindow(s) {
   for (; s.iter < s.maxIters; s.iter += 1) {
-    s.iteration = {}
-    let outcome = await runPhase(prepareIteration, s)
+    const outcome = await runIteration(s)
     if (outcome.kind === 'return') return outcome.value
-    if (outcome.kind === 'continue') continue
     if (outcome.kind === 'break') break
-
-    if (s.checkpointCalls?.length) {
-      s.iteration.toolCalls = s.checkpointCalls
-    } else {
-      outcome = await runPhase(runModelRequest, s)
-      if (outcome.kind === 'return') return outcome.value
-      if (outcome.kind === 'continue') continue
-      if (outcome.kind === 'break') break
-      outcome = await runPhase(processModelResult, s)
-      if (outcome.kind === 'return') return outcome.value
-      if (outcome.kind === 'continue') continue
-      if (outcome.kind === 'break') break
-    }
-
-    for (const phase of [executeToolCalls, createOutcomeRecorder, completeToolBatch, completeIteration]) {
-      outcome = await runPhase(phase, s)
-      if (outcome.kind === 'return') return outcome.value
-      if (outcome.kind === 'continue') break
-      if (outcome.kind === 'break') return runFinalizePhase(s)
-    }
-    if (outcome?.kind === 'continue') continue
   }
   return runFinalizePhase(s)
 }

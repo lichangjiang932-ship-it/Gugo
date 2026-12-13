@@ -9,6 +9,7 @@ import {
   resolveApprovalMode,
 } from '../utils/approvalPolicy.js'
 import { getEffectiveApprovalSettings as getApprovalSettings } from './approvalSettingsStore.js'
+import { NO_APPROVAL_CHANNEL_DECIDED_BY } from './headlessApprovalChannel.js'
 import { enforceMandatoryPerCallApproval } from './approvalGateAuthorizationSupport.js'
 import { getHook } from './hooksService.js'
 import { validateHookAuthorizationProvenance } from './hookAuthorizationProvenance.js'
@@ -248,8 +249,18 @@ function terminalDecision(approval, locale = 'zh') {
     case 'edited':
       return { proceed: true, args: approval.effectiveArgs, approvalId: approval.id, edited: true }
     case 'denied':
-      // 唯一真正的「用户说不」
-      return { proceed: false, reason: localized(locale, '用户拒绝了这次调用', 'The user rejected this call'), approvalId: approval.id, deniedByUser: true }
+      if (approval.decidedBy === NO_APPROVAL_CHANNEL_DECIDED_BY) {
+        return {
+          proceed: false, approvalId: approval.id, approvalRequired: true, approvalChannelUnavailable: true,
+          reason: localized(locale, '没有可用的交互审批渠道', 'No interactive approval channel was available'),
+        }
+      }
+      return {
+        proceed: false, approvalId: approval.id, deniedByUser: true,
+        reason: approval.feedback
+          ? localized(locale, `用户拒绝了这次调用。反馈：${approval.feedback}`, `The user rejected this call. Feedback: ${approval.feedback}`)
+          : localized(locale, '用户拒绝了这次调用', 'The user rejected this call'),
+      }
     case 'expired':
       return { proceed: false, reason: localized(locale, '审批超时未处理(视同拒绝)', 'The approval timed out without a decision (treated as rejected)'), approvalId: approval.id, expired: true }
     case 'cancelled':

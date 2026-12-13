@@ -11,13 +11,15 @@
 /** Written to `pending_approvals.decided_by` when no channel could ask anyone. */
 export const NO_APPROVAL_CHANNEL_DECIDED_BY = 'system:no-approval-channel'
 
-const NO_APPROVAL_CHANNEL_HELP = 'Run in a terminal to approve, or use --mode acceptEdits '
-  + 'or --mode bypass for unattended runs.'
+const NO_APPROVAL_CHANNEL_HELP = 'Use an interactive terminal to review and approve the specific call.'
+
+function readApprovalAnswer(value) {
+  const decision = typeof value === 'string' ? value : value?.decision
+  return decision === 'approve' || decision === 'deny' ? decision : null
+}
 
 export function normalizeApprovalDecision(value) {
-  const decision = typeof value === 'string' ? value : value?.decision
-  if (decision === 'approve' || decision === 'deny') return decision
-  return 'deny'
+  return readApprovalAnswer(value) || 'deny'
 }
 
 /**
@@ -34,10 +36,10 @@ export async function resolveHeadlessApprovalDecision({
 } = {}) {
   if (interactive && typeof onApproval === 'function') {
     try {
-      return {
-        decision: normalizeApprovalDecision(await onApproval(event)),
-        decidedBy: userId,
-      }
+      const decision = readApprovalAnswer(await onApproval(event))
+      if (decision) return { decision, decidedBy: userId }
+      onDiagnostic(`approval prompt closed without an answer; did not run ${String(event?.payload?.toolName || 'unknown')}. ${NO_APPROVAL_CHANNEL_HELP}`)
+      return { decision: 'deny', decidedBy: NO_APPROVAL_CHANNEL_DECIDED_BY }
     } catch (error) {
       // A prompt that failed is also not a user answer, so the attribution stays
       // with the runtime and the operator is told why the call was denied.

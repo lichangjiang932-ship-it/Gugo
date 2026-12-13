@@ -12,6 +12,27 @@ import {
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '0.0.0.0', '::1', '[::1]'])
 
+function guardModelRedirectFollowup(fetchHop) {
+  let first = true
+  return (...args) => {
+    const followup = !first
+    first = false
+    const result = fetchHop(...args)
+    if (!followup) return result
+    return Promise.resolve(result).then(response => {
+      const status = response?.status
+      if (!Number.isInteger(status) || status < 400 || status > 599) return response
+      // A failure from a later HTTP hop does not establish that the original
+      // model POST was rejected. Do not feed its body to the provider's error
+      // classifier, which can otherwise authorize a retry of the original POST.
+      try { void Promise.resolve(response.body?.cancel?.()).catch(() => {}) } catch { /* best effort */ }
+      throw Object.assign(new Error('Model redirect follow-up failed; initial request outcome is unproven.'), {
+        code: 'MODEL_REDIRECT_OUTCOME_UNPROVEN', retryable: false, followupStatus: status,
+      })
+    })
+  }
+}
+
 /** Whether a configured model endpoint is local to the user's environment. */
 export function isLocalModelEndpoint(baseUrl = '') {
   return isLocalEndpoint(baseUrl)
@@ -38,6 +59,7 @@ export function fetchModelOutbound(url, init = {}, {
   fetchImpl = fetchWithEnvProxy,
   lookup,
   resolveDns,
+  maxRedirects,
   onRequestStart,
 } = {}) {
   const shouldResolveDns = resolveDns ?? (typeof lookup === 'function' || fetchImpl === fetchWithEnvProxy)
@@ -55,10 +77,12 @@ export function fetchModelOutbound(url, init = {}, {
         return requestFetch(...args)
       }
     : requestFetch
+  const followsModelSubmission = typeof onRequestStart === 'function' && String(init?.method || '').toUpperCase() === 'POST'
   return fetchSafeOutbound(url, init, {
-    fetchImpl: outboundFetch,
+    fetchImpl: followsModelSubmission ? guardModelRedirectFollowup(outboundFetch) : outboundFetch,
     allowLocal: isLocalModelEndpoint(config.baseUrl),
     resolveDns: shouldResolveDns,
+    maxRedirects,
     ...(typeof lookup === 'function' ? { lookup } : {}),
   })
 }

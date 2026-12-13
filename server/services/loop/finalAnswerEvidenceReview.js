@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto'
+import { FINAL_ANSWER_AUDIT_CODE } from '../../../shared/finalAnswerAuditCodes.js'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../utils/toolSchemaMetadata.js'
+import { checkEvidenceFamily, checkFamily, latestCheckEvidence, SHELL_TOOL_NAMES } from '../checkEvidence.js'
 import {
   extractObjectiveRequirements,
   verifyRequirementEvidenceCoverage,
@@ -94,8 +97,9 @@ function compactRetainedEvidence(entries = []) {
   const retainedMutations = []
   for (let index = 0; index < head.length; index += 1) {
     const entry = head[index]
-    if (isCheckEvidenceEntry(entry)) {
-      latestCheckByFamily.set(checkEvidenceFamily(entry), { index, entry })
+    const family = checkEvidenceFamily(entry)
+    if (family) {
+      latestCheckByFamily.set(family, { index, entry })
     } else if (MUTATION_TOOL_NAMES.has(entry.tool)) {
       retainedMutations.push({ index, entry })
     }
@@ -231,38 +235,22 @@ export function buildFinalAnswerEvidenceReviewPrompt(snapshot, digest) {
   ].join(' ')
 }
 
-const CHECK_TOOL_NAMES = new Set(['run_project_check', 'run_test'])
-const SHELL_TOOL_NAMES = new Set(['bash_exec', 'run_command', 'docker_exec'])
 const MUTATION_TOOL_NAMES = new Set([
-  'write_file', 'edit_file', 'patch_file', 'apply_patch', 'multi_edit',
+  ...BUILTIN_FILE_EDIT_TOOL_NAMES,
   'create_docx', 'create_pptx', 'create_xlsx', 'create_pdf', 'create_html_app', 'generate_image',
 ])
-const CHECK_COMMAND_RE = /\b(?:(?:npm|pnpm|yarn|bun)\s+(?:(?:(?:-F|--filter|-w|--workspace)\s+\S+\s+|workspace\s+\S+\s+)?(?:run\s+)?)?(?:test|build|check|lint|typecheck)|turbo\s+(?:run\s+)?(?:test|build|check|lint|typecheck)|nx\s+(?:run\s+\S+:|(?:test|build|check|lint|typecheck)|affected)|vite\s+build|node\s+--test|python(?:3)?\s+-m\s+(?:pytest|unittest)|pytest|vitest|jest|mocha|cargo\s+(?:test|build|check|clippy)|go\s+(?:test|build|vet)|mvn\s+test|tsc|eslint)\b/iu
-const TEST_PASS_CLAIM_RE = /(?:\b(?:all\s+(?:\d+\s+)?tests?\s+(?:passed|pass|succeeded)|tests?\s+(?:all\s+)?passed|npm\s+test\s+(?:passed|succeeded|exited?\s+0)|build\s+(?:succeeded|passed))\b|(?:所有|全部|单元)?测试(?:已|均)?(?:全部)?通过(?!率|标准|条件|阈值|指标)|构建(?:已|均)?(?:全部)?通过(?!率|标准|条件|阈值|指标)|项目检查(?:已|均)?(?:全部)?通过(?!率|标准|条件|阈值|指标)|断言(?:已|均)?(?:全部)?通过(?!率|标准|条件|阈值|指标))/iu
+const TEST_PASS_CLAIM_RE = /(?:\b(?:all\s+(?:\d+\s+)?tests?\s+(?:passed|pass|succeeded)|tests?\s+(?:all\s+)?passed|npm\s+test\s+(?:passed|succeeded|exited?\s+0)|build\s+(?:succeeded|passed))\b|(?:所有|全部|单元)?测试(?:已|均)?(?:全部通过|全过|通过)(?!率|标准|条件|阈值|指标)|(?:构建|项目检查|断言)(?:已|均)?(?:全部)?通过(?!率|标准|条件|阈值|指标))/giu
+const TEST_SUITE_RESULT_CLAIM_RE = /\b(?:tests?|(?:test|check) suite)\s*[,;:.\u2013\u2014]\s*(?:it|they|the suite)\s+(?:passed|succeeded)\b/iu
+const HANDOFF_GREEN_TEST_RE = /\b(?:all\s+)?(?:(?:unit|integration|project|smoke|e2e|end-to-end)\s+)?tests?\s+(?:are|is|were|was)\s+(?:all\s+)?green\b/giu
+const HANDOFF_NONCLAIM_PREFIX_RE = /\b(?:(?:if|when|unless|until|whether|assuming|baseline)(?:\s+that)?|(?:cannot|can't|didn't|did\s+not)\s+(?:confirm|verify|say|claim)(?:\s+that)?|before\s+(?:the|these|my)\s+(?:changes|edits)\s*,?)\s*$/iu
+const HANDOFF_BASELINE_SUFFIX_RE = /^(?:\s+|\s*[(（]\s*)before\s+(?:the|these|my)\s+(?:changes|edits)\b/iu
+const BASELINE_BEFORE_CHANGE_RE = /\bbaseline\s+(?:tests?|(?:test|check)\s+suite)(?:\s*[,;:.\u2013\u2014]\s+(?:it|they|the suite))?\s+(?:all\s+)?(?:passed|pass|succeeded)\s+before\s+(?:these|the|my)\s+(?:changes|edits)\b/giu
 const NEGATED_OR_HYPOTHETICAL_LINE_RE = /(?:\b(?:fail(?:ed|s|ing)?|not\s+pass(?:ed)?|didn't\s+run|did\s+not\s+run|have\s+not\s+run|haven't\s+run|you\s+can\s+run|run\s+`?npm|if\s+tests?)\b|未通过|没有通过|未运行|尚未运行|你可以运行|请运行|失败|报错)/iu
 const FILE_MUTATION_CLAIM_ZH_RE = /(?:已|已经|已完成)(?:修改|更新|修复|创建|写入|保存|生成)\s*[`"'《]?([\p{L}\p{N}_./\\-]+\.[A-Za-z0-9]{1,8})[`"'》]?/gu
 const FILE_MUTATION_CLAIM_EN_RE = /\b(?:I(?:'ve|\s+have)?|successfully)\s+(?:updated|modified|edited|repaired|fixed|created|wrote|saved)\s+[`"']?([\p{L}\p{N}_./\\-]+\.[A-Za-z0-9]{1,8})[`"']?/giu
 
 function stripFencedCode(text = '') {
   return String(text || '').replace(/```[\s\S]*?```/gu, ' ')
-}
-
-function isCheckEvidenceEntry(entry) {
-  if (!entry || typeof entry !== 'object') return false
-  if (CHECK_TOOL_NAMES.has(entry.tool)) return true
-  if (SHELL_TOOL_NAMES.has(entry.tool)) {
-    return CHECK_COMMAND_RE.test(String(entry.arguments || ''))
-  }
-  return false
-}
-
-function checkEvidenceFamily(entry) {
-  const argsText = String(entry?.arguments || '').toLowerCase()
-  if (entry?.tool === 'run_test' || /\b(?:test|pytest|vitest|jest|mocha|unittest)\b/u.test(argsText)) return 'test'
-  if (/\b(?:lint|eslint|ruff|clippy)\b/u.test(argsText)) return 'lint'
-  if (/\b(?:typecheck|tsc|mypy|pyright)\b/u.test(argsText)) return 'typecheck'
-  if (/\b(?:build|vite\s+build)\b/u.test(argsText)) return 'build'
-  return String(entry?.tool || 'check')
 }
 
 function extractObservedMutatedPaths(toolEvidence = [], snapshot = null) {
@@ -316,12 +304,23 @@ function extractClaimedMutatedFiles(plainText) {
   return [...files]
 }
 
+function containsHandoffGreenTestClaim(plainText) {
+  for (const match of plainText.matchAll(HANDOFF_GREEN_TEST_RE)) {
+    // A disclaimer about a different test in the same sentence does not
+    // negate this already-affirmative claim. Qualify only its own phrase.
+    const prefix = plainText.slice(Math.max(0, match.index - 128), match.index)
+    const suffix = plainText.slice(match.index + match[0].length, match.index + match[0].length + 128)
+    if (!HANDOFF_NONCLAIM_PREFIX_RE.test(prefix) && !HANDOFF_BASELINE_SUFFIX_RE.test(suffix)) return true
+  }
+  return false
+}
+
 /**
  * Deterministic host-side audit of concrete verifiable claims in the draft
  * final answer against host-recorded tool receipts (runs in both light and
  * guided modes with zero extra tokens when clean).
  */
-export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
+export function auditFinalAnswerClaims(answerText = '', snapshot = null, { recognizeTestGreenClaims = false } = {}) {
   const plainText = stripFencedCode(answerText)
   if (!plainText.trim() || !snapshot || typeof snapshot !== 'object') {
     return { ok: true, violations: [], hardContradiction: false }
@@ -332,22 +331,31 @@ export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
   let hardContradiction = false
 
   const lines = plainText.split(/\r?\n/u)
-  const claimsTestPass = lines.some((line) => TEST_PASS_CLAIM_RE.test(line) && !NEGATED_OR_HYPOTHETICAL_LINE_RE.test(line))
-  if (claimsTestPass) {
-    const checkEntries = toolEvidence.filter(isCheckEvidenceEntry)
-    const latestByFamily = new Map()
-    for (const entry of checkEntries) latestByFamily.set(checkEvidenceFamily(entry), entry)
-    const failingFamily = [...latestByFamily.values()].find((entry) => entry.succeeded === false) || null
+  const claims = new Set()
+  for (const line of lines) {
+    // A statement explicitly limited to the pre-change baseline is not a
+    // claim about the latest checks. Keep any current claim on the same line.
+    const candidate = line.replace(BASELINE_BEFORE_CHANGE_RE, ' ')
+    if (NEGATED_OR_HYPOTHETICAL_LINE_RE.test(candidate)) continue
+    for (const [claim] of candidate.matchAll(TEST_PASS_CLAIM_RE)) claims.add(checkFamily(claim))
+    if (TEST_SUITE_RESULT_CLAIM_RE.test(candidate)) claims.add('test')
+  }
+  if (recognizeTestGreenClaims && containsHandoffGreenTestClaim(plainText)) claims.add('test')
+  const latestByFamily = latestCheckEvidence(toolEvidence)
+  for (const family of claims) {
+    const relevant = family === 'check' ? [...latestByFamily.values()] : [latestByFamily.get(family)]
+    const failingFamily = relevant.find(entry => entry?.succeeded === false)
     if (failingFamily) {
       hardContradiction = true
       violations.push({
-        code: 'contradicted_test_pass_claim',
+        code: FINAL_ANSWER_AUDIT_CODE.contradictedTests,
         detail: `The answer claims tests/checks passed, but the latest ${checkEvidenceFamily(failingFamily)} check (${failingFamily.tool}) failed.`,
       })
-    } else if (execution.mutationExecutionObserved === true && checkEntries.length === 0) {
+    } else if (!relevant.some(entry => entry?.succeeded === true)) {
+      hardContradiction = true
       violations.push({
-        code: 'unverified_test_pass_claim',
-        detail: 'The answer claims tests/checks passed after modifying files, but no test, build, or check tool succeeded in this turn.',
+        code: FINAL_ANSWER_AUDIT_CODE.unverifiedTests,
+        detail: `The answer claims a passing ${family} result, but this turn has no matching successful receipt.`,
       })
     }
   }
@@ -355,7 +363,7 @@ export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
   const claimedFiles = extractClaimedMutatedFiles(plainText)
   if (claimedFiles.length > 0) {
     const nonCheckShellSucceeded = toolEvidence.some((entry) => (
-      SHELL_TOOL_NAMES.has(entry.tool) && entry.succeeded === true && !isCheckEvidenceEntry(entry)
+      SHELL_TOOL_NAMES.has(entry.tool) && entry.succeeded === true && !checkEvidenceFamily(entry)
     ))
     const mutationToolSucceeded = toolEvidence.some((entry) => MUTATION_TOOL_NAMES.has(entry.tool) && entry.succeeded === true)
     const hasArtifacts = Array.isArray(snapshot.deliverables?.artifacts) && snapshot.deliverables.artifacts.length > 0
@@ -366,7 +374,7 @@ export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
     if (!anyMutationSucceeded) {
       hardContradiction = true
       violations.push({
-        code: 'unverified_file_mutation_claim',
+        code: FINAL_ANSWER_AUDIT_CODE.unverifiedFileMutation,
         files: claimedFiles.slice(0, 6),
         detail: `The answer claims file modification (${claimedFiles.slice(0, 4).join(', ')}), but no file-write, artifact, or shell mutation succeeded in this turn.`,
       })
@@ -378,7 +386,7 @@ export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
       if (unmatched.length > 0) {
         hardContradiction = true
         violations.push({
-          code: 'unverified_file_mutation_claim',
+          code: FINAL_ANSWER_AUDIT_CODE.unverifiedFileMutation,
           files: unmatched.slice(0, 6),
           detail: `The answer claims modification of ${unmatched.slice(0, 4).join(', ')}, which was not mutated in observed tool receipts.`,
         })
@@ -399,10 +407,10 @@ export function auditFinalAnswerClaims(answerText = '', snapshot = null) {
         toolEvidence,
       })
       const contradictedChecks = cov.coverage.filter((c) => c.kind === 'test_check' && c.status === 'contradicted')
-      if (contradictedChecks.length > 0 && violations.every((v) => v.code !== 'contradicted_test_pass_claim')) {
+      if (contradictedChecks.length > 0 && violations.every((v) => v.code !== FINAL_ANSWER_AUDIT_CODE.contradictedTests)) {
         hardContradiction = true
         violations.push({
-          code: 'semantic_objective_check_contradiction',
+          code: FINAL_ANSWER_AUDIT_CODE.objectiveCheckContradiction,
           detail: contradictedChecks.map((c) => c.reason).join(' '),
         })
       }

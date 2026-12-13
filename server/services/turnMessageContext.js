@@ -437,6 +437,7 @@ export function buildAssistantModelContext({
   compactionRecovery = null,
   usage = null,
   turnModelUsage = null,
+  agentId,
   requestDiagnostics = null,
   estimatedPromptTokens = null,
   turnStartedAt = null,
@@ -519,6 +520,7 @@ export function buildAssistantModelContext({
     ...publicRequestDiagnostics(requestDiagnostics),
     ...(normalizedUsage ? { usage: normalizedUsage } : {}),
     ...(normalizedTurnModelUsage ? { turnModelUsage: normalizedTurnModelUsage } : {}),
+    ...(agentId === null || typeof agentId === 'string' ? { agentId } : {}),
     ...(normalizedEstimatedPromptTokens !== null
       ? { estimatedPromptTokens: normalizedEstimatedPromptTokens }
       : {}),

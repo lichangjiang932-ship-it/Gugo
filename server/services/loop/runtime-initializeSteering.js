@@ -11,6 +11,7 @@ import {
 import { installArtifactSteeringContract } from './runtime-initializeArtifactSteering.js'
 import { installTerminalCompletion } from './runtime-initializeTerminalCompletion.js'
 import {
+  applyResumeSteering,
   initializeExecutionBudget,
   installConvergenceRuntime,
   installSteeringMessageRuntime,
@@ -30,19 +31,28 @@ import { callModelWithContextRecovery } from '../contextCompactionRuntime.js'
 import { createModelPhaseHeartbeat } from '../modelPhaseHeartbeat.js'
 import { isForcedToolChoiceCompatibilityError } from './runtimeState.js'
 import { runModelStep } from './step.js'
+import { currentExecutionShortStepReservation, projectScopedEditInstruction, SCOPED_VISIBLE_EDIT_CUE } from './executionShortStep.js'
 
 function snapshotActiveCompactionState(s) {
   const pendingMutations = s?.pendingMutationTargets instanceof Set ? [...s.pendingMutationTargets] : []
   const pendingDeletions = s?.pendingDeletionTargets instanceof Set ? [...s.pendingDeletionTargets] : []
-  const repairRequired = s?.hasPendingTaskVerificationRepair?.()
-    ? (typeof s?.taskVerificationRepairBlockerText === 'function'
-        ? String(s.taskVerificationRepairBlockerText() || '').trim()
-        : 'Project verification repair is still pending.')
-    : ''
-  const todoMap = s?.recoverySessionId ? getTodoStatuses(s.recoverySessionId) : new Map()
-  const todos = [...todoMap.entries()].map(([content, status]) => ({ content, status }))
-  if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos.length) return null
-  return { pendingMutations, pendingDeletions, repairRequired, todos }
+  const repairRequired = s.taskWork?.pending() ? s.taskWork.blocker() : ''
+  let todos = s.taskWork?.todos()
+  if (todos == null && s.recoverySessionId) {
+    const statuses = getTodoStatuses(s.recoverySessionId)
+    if (statuses.size) todos = [...statuses].map(([content, status]) => ({ content, status }))
+  }
+  // Old in-flight requests predate this projection. Rebuilding them with an
+  // extra message would change the fingerprint before reconciliation.
+  const legacyRequest = s.restoredModelInvocation && !s.restoredState?.completionGuards?.taskProgress
+  const work = legacyRequest ? null : s.taskWork?.project({
+    missing: s.requestedMutationContract?.missing() || [],
+    unverified: [...pendingMutations, ...pendingDeletions],
+    changed: s.progressState?.changedFiles,
+    count: s.progressState?.completedCallIds.size || 0,
+  })
+  if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos && !work?.toolResults) return null
+  return { pendingMutations, pendingDeletions, repairRequired, todos, work }
 }
 
 export function resolveExecutionBudgetOptions(job, restoredBudget) {
@@ -91,6 +101,11 @@ function applyTimeoutRecoveryHintToRequest(s, request, fingerprint, resolution, 
 
 async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
   context.assertActive()
+  if (context.singlePhysicalAttempt && context.providerInvoked) {
+    throw Object.assign(new Error('The one short-step continuation has already been sent.'), {
+      code: 'REASONING_RUNAWAY', retryable: false,
+    })
+  }
   const requestFingerprint = fingerprintModelRequest(preparedRequest, {
     jobId: s.job?.id,
     stepId: s.step?.id,
@@ -233,9 +248,16 @@ async function executeTrackedInvocation(s, context, preparedRequest) {
       s.budget,
       () => {
         context.assertActive()
+        context.providerInvoked = true
         s.modelInvocation = { ...s.modelInvocation, callBudgetApplied: true }
         return s.runModel({
           ...preparedRequest,
+          ...(context.reasoningStepMaxChars ? { reasoningStepMaxChars: context.reasoningStepMaxChars } : {}),
+          ...(context.singlePhysicalAttempt ? { singlePhysicalAttempt: true } : {}),
+          onBufferedReasoningProgress: context.heartbeat.recordDelta && (async () => {
+            context.assertActive()
+            await context.heartbeat.recordDelta()
+          }),
           onToolCallProgress: async (progress) => {
             context.assertActive()
             await context.heartbeat.recordToolProgress?.(progress)
@@ -370,7 +392,7 @@ async function invokeModelWithCompatibilityFallback(s, context, modelRequest) {
     if (context.requestFenceFailures.has(error)) throw error
     context.assertActive()
     const forcedChoice = modelRequest?.toolChoice
-    if (context.forcedFallbackUsed
+    if (context.singlePhysicalAttempt || context.forcedFallbackUsed
       || !forcedChoice
       || typeof forcedChoice !== 'object'
       || !isForcedToolChoiceCompatibilityError(error)) throw error
@@ -396,6 +418,8 @@ async function callTrackedModel(s, options) {
     onTextDelta,
     onReasoningDelta,
     onToolCallStarted = null,
+    reasoningStepMaxChars = null,
+    singlePhysicalAttempt = false,
     requestSignal = s.signal,
     assertRequestActive = null,
   } = options
@@ -441,6 +465,9 @@ async function callTrackedModel(s, options) {
     requestFenceFailures,
     heartbeat,
     budgetOptions: { allowOverBudget },
+    reasoningStepMaxChars,
+    singlePhysicalAttempt,
+    providerInvoked: false,
     preparedInvocation: null,
     forcedFallbackUsed: false,
     onToolCallStarted: typeof onToolCallStarted === 'function' ? onToolCallStarted : null,
@@ -453,9 +480,15 @@ async function callTrackedModel(s, options) {
       tools,
       callModel: (modelRequest) => {
         assertCompactionRequestSettled(s)
-        return invokeModelWithCompatibilityFallback(s, context, modelRequest)
+        // The continuation may no longer see every pre-compaction tool receipt.
+        // A deterministic, contraction-only projection runs before fingerprinting,
+        // and the same persisted cue mode is used when reconciling this request.
+        const scopedCue = context.singlePhysicalAttempt && currentExecutionShortStepReservation(s)?.editCue === SCOPED_VISIBLE_EDIT_CUE
+        const messages = scopedCue ? projectScopedEditInstruction(modelRequest.messages) : modelRequest.messages
+        return invokeModelWithCompatibilityFallback(s, context, messages === modelRequest.messages ? modelRequest : { ...modelRequest, messages })
       },
       callSummaryModel: async (modelRequest) => {
+        if (singlePhysicalAttempt) throw semanticSummaryError('SUMMARY_BUDGET_EXCEEDED', 'Short-step continuations cannot send a separate model summary request.')
         const assertSummaryActive = () => { assertActive(); assertContextRecoveryActive(modelRequest.signal) }
         assertSummaryActive()
         const cached = cachedCompactionResponse(s, modelRequest)
@@ -518,6 +551,9 @@ export async function initializeSteering(s) {
   installArtifactSteeringContract(s)
   installTerminalCompletion(s)
   installSteeringMessageRuntime(s)
+  if (s.restoredState?.pendingResumeSteering?.content) {
+    applyResumeSteering(s, s.restoredState.pendingResumeSteering.content)
+  }
   initializeExecutionBudget(s, resolveExecutionBudgetOptions)
   s.callTrackedModel = (options) => callTrackedModel(s, options)
   installConvergenceRuntime(s)

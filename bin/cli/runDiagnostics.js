@@ -2,10 +2,11 @@
  * Terminal diagnostics, progress lines and stable error projection for the CLI.
  * Split from runOutput.js so both modules stay focused and under the size gate.
  */
-import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
+import { isSuccessfulTurnCompletedEvent, toolApprovalFollowUp } from '../../shared/turnEventProjection.js'
 import { CliOutputError } from './runOutputStream.js'
 
 const RUN_OUTPUT_FORMATS = new Set(['jsonl', 'text'])
+const APPROVAL_NEXT_STEP = 'Next: review any saved changes, then continue in an interactive terminal to review the specific approval request.'
 const TEXT_TERMINAL_DIAGNOSTICS = Object.freeze({
   'turn.failed': Object.freeze({ label: 'Failed', fallbackCode: 'TURN_FAILED' }),
   'turn.blocked': Object.freeze({ label: 'Blocked', fallbackCode: 'TURN_RECOVERY_BLOCKED' }),
@@ -285,8 +286,9 @@ export function terminalDiagnostic(event, { interactive = true } = {}) {
   // A run without a terminal cannot ask anyone to approve, so the runtime denies
   // every approval-requiring tool. Reporting the shared `approval_denied` advice
   // here would tell a script to retry a decision it can never influence.
+  const approvalFollowUp = toolApprovalFollowUp(code)
   const noApprovalChannel = interactive === false
-    && code.toUpperCase() === 'APPROVAL_DENIED'
+    && (approvalFollowUp || code.toUpperCase() === 'APPROVAL_DENIED')
   const clarification = payload.clarification
   const clarificationMessage = typeof clarification === 'string'
     ? clarification
@@ -351,9 +353,10 @@ export function terminalDiagnostic(event, { interactive = true } = {}) {
   if (verificationIssues.length > 0) details.push(`Verification: ${verificationIssues.join('; ')}`)
   if (policyIssues.length > 0) details.push(`Completion policies: ${policyIssues.join(', ')}`)
   if (noApprovalChannel) {
-    details.push('Approval channel: no interactive terminal was available, so every approval-requiring tool was denied.')
-    details.push('Next: rerun in a terminal to approve, or use --mode acceptEdits or --mode bypass for unattended runs.')
-  } else if (nextAction) details.push(`Next: ${nextAction}`)
+    details.push('Approval channel: no interactive terminal was available to approve the required action.')
+    details.push(APPROVAL_NEXT_STEP)
+  } else if (approvalFollowUp) details.push(APPROVAL_NEXT_STEP)
+  else if (nextAction) details.push(`Next: ${nextAction}`)
   else if (retryable) details.push('Next: retry this turn from its durable checkpoint.')
   else if (manualRetryable) details.push('Next: verify the recorded outcome, then retry explicitly.')
   else if (missingRequirements.length > 0) details.push('Next: satisfy the missing requirements and run again.')
@@ -442,6 +445,7 @@ export function formatRunError(error, { format = 'jsonl' } = {}) {
   const code = String(
     error?.code || serverFailure.code || recoveryFailure.code || recovery.errorCode || 'CLI_RUN_FAILED',
   ).trim() || 'CLI_RUN_FAILED'
+  const approvalFollowUp = toolApprovalFollowUp(code)
   const message = String(
     error?.message || serverFailure.message || recoveryFailure.message
       || recovery.errorMessage || error?.reason || recovery.reason || error || 'run failed',
@@ -451,7 +455,7 @@ export function formatRunError(error, { format = 'jsonl' } = {}) {
     recoveryFailure.message,
     recovery.errorMessage,
   ].map((value) => String(value || '').trim()).find((value) => value && value !== message) || ''
-  const action = String(
+  const action = approvalFollowUp ? '' : String(
     error?.action || serverFailure.action || recoveryFailure.action || recovery.action || '',
   ).trim()
   const reason = String(
@@ -540,7 +544,8 @@ export function formatRunError(error, { format = 'jsonl' } = {}) {
   if (databaseInUse) {
     details.push('Database: another Gugo runtime (the web service or desktop app) is using this runtime directory.')
     details.push('Next: stop that runtime and retry, point --runtime-dir at an isolated directory, or use the running service over HTTP.')
-  } else if (nextAction) details.push(`Next: ${nextAction}`)
+  } else if (approvalFollowUp) details.push(APPROVAL_NEXT_STEP)
+  else if (nextAction) details.push(`Next: ${nextAction}`)
   else if (retryable) details.push('Next: retry this turn from its durable checkpoint.')
   else if (manualRetryable) details.push('Next: verify the recorded outcome, then retry explicitly.')
   else if (missingRequirements.length > 0) details.push('Next: satisfy the missing requirements and run again.')
@@ -567,6 +572,7 @@ export function formatRunError(error, { format = 'jsonl' } = {}) {
       ...(policyIssues.length > 0 ? { completionPolicies: uniqueCompletionPolicyEntries(error, serverFailure, recoveryFailure, recovery) } : {}),
       ...(typeof retryable === 'boolean' ? { retryable } : {}),
       ...(typeof manualRetryable === 'boolean' ? { manualRetryable } : {}),
+      ...(approvalFollowUp ? { ...approvalFollowUp, retryable: false } : {}),
     },
   }
   return Object.freeze({ stdout: `${JSON.stringify(event)}\n`, stderr: diagnostic })

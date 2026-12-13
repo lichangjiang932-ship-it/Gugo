@@ -1,6 +1,8 @@
+import { stableUniqueSpecs, toolName } from './chatToolSpecOrdering.js'
 import { CONNECTOR_TOOL_NAMES } from './connectorTools.js'
 import { getDynamicToolSpecRegistrationId } from './toolRegistry.js'
 import { resolveTurnToolPolicy } from './turnToolSpecs.js'
+import { classifySingleFileHtmlIntent, resolveArtifactDeliveryTargets } from '../../shared/artifactIntent.js'
 import {
   isToolFreeResponseRequest,
   hasMutationExecutionIntent,
@@ -16,6 +18,45 @@ const LOCAL_FILE_MUTATION_DIRECTIVE = /\b(?:write|save|create|edit|modify|update
 const LOCAL_LAYOUT_WRITE_BOUNDARY = /\b(?:do not|don't|never)\s+write\s+(?:below|above|outside|past|beyond|within|inside|in|on)\b[^\r\n.!?]{0,80}\b(?:line|margin|box|area|region|field|space|page|section)\b[^\r\n.!?]*/gi
 const CODE_INTERFACE_PRESERVATION = /(^|[.!?;,，。；\r\n])\s*(?:(?:do not|don't|never)\s+(?:change|modify|rename|alter)\s+(?:the\s+)?(?:(?:(?:exported|public|existing|current)\s+)?(?:function|method|class)\s+(?:names?|signatures?)|(?:(?:public|exported|existing|current)\s+)?API|(?:return|output)\s+(?:shape|type))|(?:不要|不得|禁止)(?:修改|改动|更改|重命名)(?:导出(?:的)?函数名|函数签名|公共接口|公开API|返回(?:值)?(?:结构|类型)))(?=[ \t]*(?:[.!?;,，。；\r\n]|$))/giu
 const CODE_IMMUTABILITY_CONTRACT = /(^|[.!?;,，。；\r\n])\s*(?:(?:do not|don't|never)\s+mutate\s+(?:the\s+|its\s+)?(?:inputs?|arguments?|args|params?|parameters?|arrays?|objects?|records?|lists?|items?|template(?:\s+or\s+values?)?)\b[^.!?;,\r\n]{0,24}|(?:不要|不得|禁止)(?:修改|改动|变更)(?:原|输入)?(?:入参|参数|输入对象|输入数组))(?=[ \t]*(?:[.!?;,，。；\r\n]|$))/giu
+const EN_VALIDATION_ASSET = String.raw`(?:\x60?package\.json\x60?|(?:the\s+)?(?:existing\s+)?(?:unit\s+)?tests?(?:\s+(?:files?|fixtures?|suite))?)`
+// Only these complete comma-separated actions describe file-only execution;
+// an unknown continuation (especially any/source files) keeps the read-only boundary.
+const EN_FILE_ONLY_RESTRICTIONS = String.raw`(?:[ \t]*,[ \t]*(?:(?:and|or)[ \t]+)?(?:add(?:\s+new)?\s+files?|run\s+(?:shell\s+)?commands?))*`
+const ZH_VALIDATION_ASSET = String.raw`(?:\x60?package\.json\x60?|测试文件|测试用例|测试)`
+const VALIDATION_ASSET_PRESERVATION = new RegExp([
+  String.raw`(^|[.!?;。；\r\n])\s*(?:`,
+  String.raw`(?:do not|don't|never)\s+(?:(?:fetch|download)\s+anything\s+or\s+)?(?:change|modify|edit|rewrite)\s+`,
+  EN_VALIDATION_ASSET, String.raw`(?:\s+(?:or|and)\s+`, EN_VALIDATION_ASSET, String.raw`)*`, EN_FILE_ONLY_RESTRICTIONS, '|',
+  String.raw`(?:不要|不得|禁止)\s*(?:修改|编辑|改动|更改)\s*`,
+  ZH_VALIDATION_ASSET, String.raw`(?:\s*(?:或|和|及)\s*`, ZH_VALIDATION_ASSET, String.raw`)*)`,
+  String.raw`(?=[ \t]*(?:[.!?](?=\s|$)|[。！？；;\r\n]|$))`,
+].join(''), 'giu')
+const SOURCE_IMPLEMENTATION_CLAUSE = /^(?:(?:please|also|then|and)\s+)*(?:(?:fix|repair|edit|modify|change|update|rewrite|refactor|implement)\s+|(?:请|然后|并且)?\s*(?:修改|编辑|修复|更新|重构|实现))/iu
+const DIAGNOSE_FIX_CLAUSE = /^(?:(?:please|also|then|and)\s+)*diagnose\s+and\s+fix\s+/iu
+const DIAGNOSE_FIX_SOURCE_ORDER = /^(?:all|the|these)\s+(?:[a-z][\w-]*\s+){0,4}(?:bugs?|defects?)\b[^.!?;]*\b(?:across|throughout)\s+(?:the\s+)?(?:codebase|source\s+code|repository|repo|project)\b/iu
+const DIAGNOSE_FIX_RESPONSE_ONLY = /\b(?:in|within)\s+(?:(?:your|the|this)\s+)?(?:answer|response|reply|chat)\b/iu
+const NO_FILE_EDITS_DIRECTIVE = /(?:^|[.!?;\r\n])\s*(?:[-*+•][ \t]+)?(?:\*{1,2}|_{1,2})?no\s+(?:(?:source\s+)?file|workspace)\s+(?:edits?|changes?|writes?|modifications?)(?:[ \t]*,[ \t]*please)?[ \t]*(?=[.!?;\r\n*_]|$)/iu
+const STANDALONE_VALIDATION_TARGET = new RegExp(String.raw`^[ \t]*(?:(?:[-*+•]|\d+[.)])[ \t]+)?` + EN_VALIDATION_ASSET
+  + String.raw`(?=[ \t,;:.]|$)`, 'imu')
+const VALIDATION_ASSET_IN_CLAUSE = /\bpackage\.json\b|\btests?\b|测试/iu
+const VALIDATION_ONLY_ACTION = /\b(?:and|then)\s+(?:run|verify|check)\s+(?:npm\s+test|(?:the\s+)?(?:unit\s+)?tests?)\b|(?:然后|并且|再)\s*(?:运行|执行|跑)\s*(?:npm\s+test\b|(?:单元)?测试)/giu
+
+function hasSeparateSourceImplementationOrder(text) {
+  const prose = text.replace(/```[\s\S]*?```/gu, ' ')
+  const clauses = prose.replace(/(?<=[.!?;。！？；])(?:\*{1,3}|_{1,3})(?=\s|$)/gu, '')
+    .split(/(?<=[.!?;])(?:\s+|$)|(?<=[。！？；])|\r?\n/u)
+    .map(clause => clause.trim().replace(/^(?:[-*+•]|\d+[.)])[ \t]+/u, '').replace(/^(?:\*{1,3}|_{1,3})(?=\S)/u, ''))
+  const direct = clauses.filter(clause => !/[?？]$/u.test(clause) && SOURCE_IMPLEMENTATION_CLAUSE.test(clause))
+  const diagnostics = clauses.filter(clause => DIAGNOSE_FIX_CLAUSE.test(clause))
+  // The compound form relaxes the scoped contract only for a complete,
+  // affirmative codebase defect order. A quote or detached validation target
+  // makes it ambiguous even when the previous line ended with a period.
+  if (diagnostics.length && (/['"“‘][ \t]*\r?\n/u.test(prose) || STANDALONE_VALIDATION_TARGET.test(prose)
+    || diagnostics.some(clause => !/[.!;。！；]$/u.test(clause) || DIAGNOSE_FIX_RESPONSE_ONLY.test(clause)
+      || !DIAGNOSE_FIX_SOURCE_ORDER.test(clause.replace(DIAGNOSE_FIX_CLAUSE, ''))))) return false
+  const orders = [...direct, ...diagnostics]
+  return orders.length > 0 && orders.every(clause => !VALIDATION_ASSET_IN_CLAUSE.test(clause.replace(VALIDATION_ONLY_ACTION, ' ')))
+}
 const NON_CLAIMING_REPORT_BOUNDARY = /\b(?:do not|don't|never|without)\s+(?:claim(?:ing)?|pretend(?:ing)?|stat(?:e|ing)|report(?:ing)?|say(?:ing)?)\b[^.!?;,\r\n]{0,48}/gi
 const SCOPED_READ_ONLY_VERIFIER = /(?:\b(?:separate|independent)\s+)?\bread[- ]only\b(?=\s+(?:(?:verification|validation|checker|validator|script|tool)\b|[\w.-]*(?:verify|validat|check)[\w.-]*\.(?:py|js|ts|mjs|cjs|sh|ps1)\b))|(?:\u53e6\u5199|\u53e6\u5efa|\u5355\u72ec|\u72ec\u7acb|\u53e6\u5916)?\s*\u53ea\u8bfb(?=\s*(?:(?:\u9a8c\u8bc1|\u6821\u9a8c|\u68c0\u67e5)(?:\u811a\u672c|\u5668|\u7a0b\u5e8f|\u5de5\u5177)?|[\w.-]*(?:verify|validat|check)[\w.-]*\.(?:py|js|ts|mjs|cjs|sh|ps1)\b))/gi
 const GLOBAL_READ_ONLY = /\b(?:do not|don't|never)\b[^\r\n.!?;]{0,48}\b(?:change|modify|edit|write|delete|remove|rename|move|patch|mutate)\b[^\r\n.!?;]{0,32}\b(?:any|all)\s+(?:files?|documents?|artifacts?)\b|\b(?:read[- ]only|no[- ]write)\b[^\r\n.!?;]{0,32}\b(?:entire|whole|all)\s+(?:project|repository|repo|workspace)\b|\b(?:entire|whole)\s+(?:project|repository|repo|workspace)\b[^\r\n.!?;]{0,32}\b(?:read[- ]only|no[- ]write)\b|(?:\u4e0d\u8981|\u4e0d\u5f97|\u7981\u6b62)[^\r\n\u3002\uff1b]{0,32}(?:\u4fee\u6539|\u7f16\u8f91|\u5199\u5165|\u5220\u9664|\u79fb\u52a8|\u91cd\u547d\u540d)[^\r\n\u3002\uff1b]{0,24}(?:\u4efb\u4f55|\u6240\u6709)(?:\u6587\u4ef6|\u6587\u6863|\u4ea7\u7269)|(?:\u6574\u4e2a|\u5168\u90e8)(?:\u9879\u76ee|\u4ed3\u5e93|\u5de5\u4f5c\u533a)[^\r\n\u3002\uff1b]{0,24}(?:\u53ea\u8bfb|\u4ec5\u67e5\u770b|\u4ec5\u5206\u6790|\u4e0d\u8981\u4fee\u6539)/i
@@ -57,6 +98,8 @@ const BASE_DISCOVERY_TOOL_NAMES = new Set(['load_skill', 'search_tools', 'web_se
 const LOCAL_READ_AMBIENT_TOOL_NAMES = new Set([...BASE_DISCOVERY_TOOL_NAMES, 'read_file', 'list_directory', 'grep_code'])
 const LOCAL_READ_CORE_TOOL_NAMES = new Set([...LOCAL_READ_AMBIENT_TOOL_NAMES, 'request_directory', 'git_diff', 'request_clarification'])
 const LOCAL_MUTATION_REQUIRED_TOOL_NAMES = new Set([...LOCAL_READ_CORE_TOOL_NAMES, 'write_file', 'edit_file', 'apply_patch', 'bash_exec', 'run_project_check'])
+const SYMBOL_LOOKUP_INTENT = /\b(?:find_symbol|callers? of|(?:trace|find|list) (?:all )?callers|who calls|call sites?|call graph|find (?:all )?references|(?:usages of|references to)|(?:function|symbol) definition)\b|调用方|调用链|调用关系|调用位置|哪里调用|哪些地方调用|符号定义|函数定义|查找引用|引用位置|哪些测试会受影响/iu
+const SCRIPT_PATH = /(?<![\p{L}\p{N}_@./\\-])[\p{L}\p{N}_@./\\-]+\.[cm]?[jt]sx?\b/giu
 // Stable orthogonal core toolset for frontier models in `light` loop policy mode (constant KV cache prefix).
 export const STABLE_LIGHT_CORE_TOOL_NAMES = Object.freeze(new Set([
   ...LOCAL_READ_CORE_TOOL_NAMES,
@@ -130,10 +173,6 @@ const FILE_REWIND_INTENT = /\b(?:revert|undo|rollback)\b|\brestore\b[^.!?\r\n]{0
 const BROWSER_EXECUTION_INTENT = /\b(?:use|open|launch)\s+(?:the\s+)?browser\b|\b(?:navigate|visit)\s+(?:to\s+)?(?:https?:\/\/|(?:the\s+)?(?:page|site|website)\b)|\b(?:click|press|select)\s+(?:on\s+)?(?:the\s+)?(?:button|link|tab|menu|element)\b|\b(?:take|capture)\s+(?:a\s+)?screenshot\b|\bbrowser\s+automation\b|(?:\u4f7f\u7528|\u7528|\u6253\u5f00|\u542f\u52a8)\s*\u6d4f\u89c8\u5668|(?:\u8bbf\u95ee|\u8fdb\u5165)(?:\u7f51\u9875|\u7f51\u7ad9|\u7f51\u5740|\u9875\u9762)|(?:\u70b9\u51fb|\u6309\u4e0b|\u9009\u62e9)(?:\u6309\u94ae|\u94fe\u63a5|\u6807\u7b7e|\u83dc\u5355|\u5143\u7d20)|(?:\u7f51\u9875|\u9875\u9762)\u622a\u56fe|\u622a\u56fe(?:\u7f51\u9875|\u9875\u9762)/i
 const WEB_LOOKUP_INTENT = /\b(?:search|research)\s+(?:the\s+)?(?:web|internet|online)\b|\blook\s+up\b[^.!?\r\n]{0,48}\bonline\b|\b(?:use|run|do)\s+(?:a\s+)?web\s+search\b|\bweb\s+search\b(?![^.!?\r\n]{0,32}\b(?:page|panel|settings?|configuration|option|feature|button|ui|style)\b)|\b(?:fetch|open|read|inspect|visit)\s+https?:\/\/|(?:\u8054\u7f51\u641c\u7d22|\u7f51\u7edc\u641c\u7d22)(?![^\uff0c\u3002\uff1b\r\n]{0,24}(?:\u9875\u9762|\u9762\u677f|\u8bbe\u7f6e|\u914d\u7f6e|\u9009\u9879|\u529f\u80fd|\u6309\u94ae|\u754c\u9762|\u6837\u5f0f))|(?:\u5728\u7f51\u4e0a|\u5230\u7f51\u4e0a|\u4ece\u7f51\u4e0a|\u5728\u7ebf)(?:\u641c\u7d22|\u67e5\u627e|\u67e5\u8be2|\u68c0\u7d22|\u8c03\u7814)|(?:\u641c\u7d22|\u67e5\u627e|\u67e5\u8be2|\u68c0\u7d22|\u8c03\u7814)(?:\u4e00\u4e0b|\u4e0b)?(?:\u4e92\u8054\u7f51|\u7f51\u7edc|\u7f51\u9875|\u7f51\u4e0a|\u5728\u7ebf)/i
 
-function toolName(spec) {
-  return String(spec?.function?.name || '').trim()
-}
-
 function emitSelectionDecision(onDecision, decision) {
   if (typeof onDecision !== 'function') return
   try {
@@ -160,12 +199,15 @@ function readOnlyBoundaryText(userPrompt) {
   // routing view, and only alongside an independent implementation order.
   // The original prompt still reaches the model; other prohibitions stay.
   const withoutCodeContracts = text.replace(CODE_INTERFACE_PRESERVATION, '$1 ')
-  return hasMutationExecutionIntent(withoutCodeContracts) ? withoutCodeContracts : text
+  const withoutValidationContracts = hasSeparateSourceImplementationOrder(withoutCodeContracts)
+    ? withoutCodeContracts.replace(VALIDATION_ASSET_PRESERVATION, '$1 ') : withoutCodeContracts
+  return hasMutationExecutionIntent(withoutValidationContracts) ? withoutValidationContracts : text
 }
 
 export function isExplicitReadOnlyRequest(userPrompt) {
   const promptWithoutLayoutBoundaries = readOnlyBoundaryText(userPrompt)
   if (READ_ONLY_EXPLANATION_QUESTION.test(promptWithoutLayoutBoundaries.trim())) return false
+  if (NO_FILE_EDITS_DIRECTIVE.test(promptWithoutLayoutBoundaries)) return true
   if (!EXPLICIT_READ_ONLY.test(promptWithoutLayoutBoundaries)) return false
   if (GLOBAL_READ_ONLY.test(promptWithoutLayoutBoundaries)) return true
 
@@ -248,10 +290,7 @@ export function resolveRequiredChatToolNames({
     && !LOCAL_CONTEXT_REFERENCE.test(source)
     && !LOCAL_FILE_TARGET_REFERENCE.test(source)) return null
 
-  // An artifact-only request needs inspection and the generator, never the
-  // writer or the shell: `create_pptx`/`create_docx` write the file themselves.
-  // Handing back the mutating tier here was what put ~12.9 KB of unused schema
-  // on every deck or document turn.
+  // An artifact-only request needs inspection and the generator, never the writer/shell.
   const artifactOnly = isArtifactOnlyRequest(userPrompt)
   const required = new Set(
     artifactOnly
@@ -276,40 +315,6 @@ export function resolveRequiredChatToolNames({
     required.add('fetch_url')
   }
   return required
-}
-
-function canonicalizeSpecValue(value) {
-  if (Array.isArray(value)) return value.map(canonicalizeSpecValue)
-  if (!value || typeof value !== 'object') return value
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort((left, right) => left.localeCompare(right, 'en'))
-      .filter((key) => value[key] !== undefined)
-      .map((key) => [key, canonicalizeSpecValue(value[key])]),
-  )
-}
-
-function canonicalSpecKey(spec) {
-  try {
-    return JSON.stringify(canonicalizeSpecValue(spec))
-  } catch {
-    return String(spec?.function?.description || '')
-  }
-}
-
-function stableUniqueSpecs(specs) {
-  const candidates = (Array.isArray(specs) ? specs : [])
-    .map((spec) => ({ spec, name: toolName(spec), key: canonicalSpecKey(spec) }))
-    .filter((entry) => entry.name)
-    .sort((left, right) => left.name.localeCompare(right.name, 'en')
-      || left.key.localeCompare(right.key, 'en'))
-  const byName = new Map()
-  for (const entry of candidates) {
-    // Duplicate registrations resolve to the lexicographically smallest
-    // canonical schema, so provider-visible tools do not depend on load order.
-    if (!byName.has(entry.name)) byName.set(entry.name, entry.spec)
-  }
-  return [...byName.values()]
 }
 
 function connectorProviderForTool(name) {
@@ -424,7 +429,11 @@ function compactSelectedToolNames({
     }
   }
   if (ARTIFACT_SOURCE_REFERENCE.test(sourceText)) selected.add('read_artifact_source')
-  if (/\.(?:pptx?|docx?|pdf|html?)\b/i.test(sourceText)) selected.add('inspect_visual_artifact')
+  const visualArtifactRequested = stableSpecs.some((spec) => ['create_html_app', 'create_pptx', 'create_docx', 'create_pdf'].includes(toolName(spec)))
+  if (/\.(?:pptx?|docx?|pdf|html?)\b/i.test(sourceText) || visualArtifactRequested
+    || (!explicitReadOnly && localExecution && /\b(?:html|webpage|landing\s*page|svg)\b|(?:网页|单文件\s*html)/iu.test(sourceText))) {
+    selected.add('inspect_visual_artifact')
+  }
   if (WEB_LOOKUP_INTENT.test(sourceText)) {
     selected.add('web_search')
     selected.add('fetch_url')
@@ -445,6 +454,9 @@ function compactSelectedToolNames({
       && connectorProviders.has(connectorProviderForTool(name))
   ))
   const artifactOnlyTurn = isArtifactOnlyRequest(current)
+  const multiFileEdit = localExecution && !artifactOnlyTurn && new Set(sourceText.match(SCRIPT_PATH)).size > 1
+  if (multiFileEdit || SYMBOL_LOOKUP_INTENT.test(sourceText)) selected.add('find_symbol')
+  if (multiFileEdit) selected.add('manage_todos')
   const artifactRequested = stableSpecs.some((spec) => GENERATOR_TOOL_NAMES.has(toolName(spec)))
   const imageToolIntent = IMAGE_TOOL_INTENT.test(sourceText)
   const requestedKinds = artifactOnlyTurn ? resolveTurnToolPolicy({ prompt: sourceText }).artifactKinds : null
@@ -481,9 +493,9 @@ function compactSelectedToolNames({
  * reads the same table the rest of the runtime uses instead of carrying a second
  * copy of the vocabulary. It is a Set, so `size` is the test.
  */
-// Only the office generators write their own file end-to-end. A webpage request
-// is routinely "iterate on this workspace file", which needs the filesystem
-// tools, so the optimization is not applied to it.
+// Keep ordinary webpage edits on the filesystem tier. Only an explicit,
+// standalone single-file HTML creation order may join the office generators
+// on the artifact-only tier.
 const SELF_WRITING_ARTIFACT_KINDS = new Set(['presentation', 'document', 'spreadsheet', 'pdf'])
 const ARTIFACT_ONLY_CODE_EXCLUSION = /(?:修复|重构|调试|排查|实现|开发|搭建|迁移|升级|补充完善|完善|优化)[^\r\n。！？!?；;]{0,14}(?:代码|组件|接口|函数|模块|项目|工程|仓库|前端|后端|页面|路由|逻辑|算法|bug)|(?:项目|开发|接口|架构|技术|设计|api)\s*文档|(?:表格|数据表格|列表)\s*(?:组件|页面|交互|排序|筛选|分页)|\b(?:refactor|debug|component|bugfix|fix\s+(?:the\s+)?(?:bug|issue|error|code|table|doc)|readme|markdown|docs?\s+in\s+repo)\b/iu
 
@@ -491,7 +503,13 @@ export function isArtifactOnlyRequest(text) {
   if (!text) return false
   const kinds = resolveTurnToolPolicy({ prompt: text }).artifactKinds
   if (!(kinds?.size > 0)) return false
-  if ([...kinds].some((kind) => !SELF_WRITING_ARTIFACT_KINDS.has(kind))) return false
+  if ([...kinds].some((kind) => !SELF_WRITING_ARTIFACT_KINDS.has(kind))) {
+    if (!kinds.has('html') || classifySingleFileHtmlIntent(text) !== 'create'
+      || shouldRequireExecution({ text })) return false
+    const delivery = resolveArtifactDeliveryTargets(text)
+    if (delivery.localFileTargets.length || delivery.managedArtifactTypes.length !== 1
+      || delivery.managedArtifactTypes[0] !== 'html') return false
+  }
   // `hasMutationExecutionIntent` is deliberately not used here: it answers "does
   // this request want the agent to do work", which is true for every artifact
   // request. The mixed signal has to be narrower.

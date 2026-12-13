@@ -18,7 +18,7 @@ import { dispatchSkillResourceTool, SKILL_RESOURCE_TOOL_NAME } from '../../../ut
 import { dispatchPdfTool } from '../../../adapters/pdfTools.js'
 import { executeBrowserTool } from '../../browserToolExecutor.js'
 import { executePreviewTool } from '../../previewTools.js'
-import { getProjectDirectory } from '../../localFileAccessService.js'
+import { getProjectDirectory, getScopedJobProjectDirectory } from '../../localFileAccessService.js'
 import { executeSubagentBatch } from '../../subagentBatchBridge.js'
 import { fetchAndExtract } from '../../../adapters/toolProxy.js'
 import { getTurnArtifactById } from '../../turnArtifactStore.js'
@@ -26,7 +26,9 @@ import { isFileArtifactTool } from '../../artifactIntent.js'
 import { killBackgroundProcess, listBackgroundProcesses, startBackgroundProcess } from '../../backgroundProcessStore.js'
 import { normalizeToolError } from '../../../utils/toolCallHarness.js'
 import { assertToolCall } from '../../../core/hostVerificationPolicy.js'
+import { existingFileEditPolicyActive } from '../../../core/existingFileEditPolicy.js'
 import { getBoundRuntimeTool } from '../../../core/runtimeCapabilityState.js'
+import { executeScopedFileTool } from './scopedFileToolAuthorization.js'
 import { getDynamicTool } from '../../../utils/toolSchemaCatalog.js'
 import { publishTurnActivity } from '../../turnActivityBus.js'
 import { readArtifactSourcePage } from '../../artifactSourceStore.js'
@@ -261,11 +263,13 @@ async function executeFileOrMediaTool(context) {
         idempotencyKey,
         idempotentResume,
         sideEffectRecoveryPlan,
+        onResolvedReadTarget: context.onResolvedReadTarget,
         onOutput: (delta) => publishLiveToolOutput(context, delta),
       })
       finalizePreMutationSnapshot({ snapshot, result })
       return result
     } catch (error) {
+      if (error?.boundEditWriteOutcomeUnknown === true) throw error
       return {
         ...normalizeToolError(error, { fallbackCode: 'fs_tool_failed' }),
         ...(error?.path ? { path: error.path } : {}),
@@ -322,7 +326,7 @@ async function executeFileOrMediaTool(context) {
     }
   }
   if (['grep_code', 'find_symbol', 'list_imports', 'find_files'].includes(name)) {
-    try { return await dispatchCodeSearchTool(name, args || {}, { userId: job?.userId || null }) }
+    try { return await dispatchCodeSearchTool(name, args || {}, { userId: job?.userId || null, signal }) }
     catch (error) { return { ok: false, error: error?.message || String(error) } }
   }
   if (name === 'lsp' || name === 'run_code') {
@@ -519,6 +523,8 @@ async function executeAgentOrExternalTool(context, registeredTool) {
 
 export async function executeServerTool(context) {
   try {
+    // Approval may have suspended this call after the job's tick preflight.
+    getScopedJobProjectDirectory({ userId: context.job?.userId })
     assertToolCall(context.name, context.args)
   } catch (error) {
     // A host refusal proves dispatch did not start. Return a known denial so the
@@ -530,6 +536,7 @@ export async function executeServerTool(context) {
   }
   const { name, args, job, step, signal, allowedArtifactTools,
     requiresLocalArtifactDelivery, dynamicToolRegistrationId } = context
+  if (existingFileEditPolicyActive()) return executeScopedFileTool(context, executeFileOrMediaTool, UNHANDLED)
   if (isFileArtifactTool(name) && !allowedArtifactTools?.has(name)) {
     return {
       ok: false, code: 'artifact_tool_not_requested',

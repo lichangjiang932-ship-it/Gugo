@@ -1,4 +1,8 @@
 import { processOutputContinuation } from './steering.js'
+import { FINAL_ANSWER_EVIDENCE_CONTRADICTION } from '../../../shared/finalAnswerAuditCodes.js'
+import { currentExecutionShortStepReservation } from './executionShortStep.js'
+import { finishClarification } from './runtime-completeIteration.js'
+import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { modelAssistantHistoryMessage, sourceHandoffViolation } from './runtimeState.js'
 import { publishContextUsage } from './runtimeContextDiagnostics.js'
 import { restoreCompactionCheckpoint } from './compactionCheckpoint.js'
@@ -9,7 +13,7 @@ import { getTodoStatuses } from '../todoTracker.js'
 import { inspectToolLoopModelResponse } from '../../core/toolLoopAdapter.js'
 import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
 import { observeToolCalls } from '../../utils/toolProgress.js'
-import { ARTIFACT_DELIVERY_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, EXECUTION_EVIDENCE_GUARD_MARKER, MAX_DIRECTORY_RESUME_RETRIES, MAX_EXECUTION_EVIDENCE_RETRIES, MAX_MUTATION_VERIFICATION_RETRIES, MAX_PDF_LAYOUT_VERIFICATION_RETRIES, MAX_SOURCE_HANDOFF_RETRIES, PDF_LAYOUT_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_VERIFICATION_OK, POST_MUTATION_VERIFICATION_GUARD_MARKER, buildJobToolIdempotencyKey, commandExecutionToolLabel, hasCommandExecutionTool, requestedPdfSectionLabel, scopeTextToolCallIds, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_DELIVERABLE_SELECTION_RETRIES } from '../toolLoopHeuristics.js'
+import { ARTIFACT_DELIVERY_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, EXECUTION_EVIDENCE_GUARD_MARKER, MAX_DIRECTORY_RESUME_RETRIES, MAX_EXECUTION_EVIDENCE_RETRIES, MAX_MUTATION_VERIFICATION_RETRIES, MAX_PDF_LAYOUT_VERIFICATION_RETRIES, MAX_SOURCE_HANDOFF_RETRIES, PDF_LAYOUT_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_VERIFICATION_OK, POST_MUTATION_VERIFICATION_GUARD_MARKER, PROJECT_SCOPE_TARGET, buildJobToolIdempotencyKey, commandExecutionToolLabel, hasCommandExecutionTool, requestedPdfSectionLabel, scopeTextToolCallIds, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_DELIVERABLE_SELECTION_RETRIES } from '../toolLoopHeuristics.js'
 
 /**
  * One-shot, advisory completion check: if this turn built or updated a
@@ -18,8 +22,9 @@ import { ARTIFACT_DELIVERY_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, EXECUTIO
  */
 function openTodoReminder(s) {
   if (s.openTodosReminded === true || !s.job?.sessionId) return ''
-  const statuses = getTodoStatuses(s.job.sessionId)
-  if (JSON.stringify([...statuses]) === s.todoBaselineSignature) return ''
+  const tracked = s.taskWork?.todos()
+  const statuses = tracked ? tracked.map(item => [item.content, item.status]) : getTodoStatuses(s.job.sessionId)
+  if (!tracked && JSON.stringify([...statuses]) === s.todoBaselineSignature) return ''
   const open = [...statuses].filter(([, status]) => status === 'pending' || status === 'in_progress')
   if (open.length === 0) return ''
   s.openTodosReminded = true
@@ -126,55 +131,43 @@ async function handleExecutionVerificationCompletion(s) {
       })
     }
     s.executionEvidenceRetries += 1
-    return persistContinuation(s, i.content, i.steeringLeaseId, {
-      systemContent: [
-        EXECUTION_EVIDENCE_GUARD_MARKER,
-        'The previous response did not establish execution evidence for the current modification target, so it was not accepted as completion.',
-        `Required files without matching write evidence: ${s.requestedMutationContract?.missing().join(', ') || '(none)'}.`,
-        'Continue until the requested target has concrete mutation evidence, or an inherited successful mutation has been strictly verified.',
-        'If indispensable information is missing, call request_clarification instead of presenting instructions as a completed result.',
-      ].join(' '),
-    })
+    const missing = s.requestedMutationContract?.missing() || []
+    const guidance = [
+      EXECUTION_EVIDENCE_GUARD_MARKER,
+      'The previous response did not establish execution evidence for the current modification target, so it was not accepted as completion.',
+      `Required files without matching write evidence: ${missing.slice(0, 12).join(', ') || '(none)'}.`,
+      'Continue until the requested target has concrete mutation evidence, or an inherited successful mutation has been strictly verified.',
+      'If indispensable information is missing, call request_clarification instead of presenting instructions as a completed result.',
+    ].join(' ')
+    if (missing.length && await scheduleMutationVerificationRecovery(s, {
+      mode: 'missing_target', guidance, steeringLeaseId: i.steeringLeaseId,
+    })) return { kind: 'continue' }
+    return persistContinuation(s, i.content, i.steeringLeaseId, { systemContent: guidance })
   }
-  if (s.taskVerificationRepairExhausted?.()) {
-    return incompleteResult(s, {
-      text: s.taskVerificationRepairBlockerText(),
-      reason: 'task_verification_repair_exhausted',
-      code: 'TASK_VERIFICATION_REPAIR_EXHAUSTED',
-      missingRequirements: [
-        'verification_failure_repair', 'conclusive_project_verification', 'explicit_recovery_retry',
-      ],
-      retryable: false,
-      manualRetryable: true,
-      taskVerification: s.taskVerificationRepairDetails?.(),
-      steeringLeaseId: i.steeringLeaseId,
-    })
-  }
-  if (s.hasPendingTaskVerificationRepair?.()) {
-    const canRetry = s.mutationVerificationRetries < MAX_MUTATION_VERIFICATION_RETRIES
+  if (s.taskWork?.pending() || s.taskWork?.exhausted()) {
+    const canRetry = !s.taskWork.exhausted() && s.mutationVerificationRetries < MAX_MUTATION_VERIFICATION_RETRIES
       && s.iter + 1 < s.maxIters && s.availableVerificationToolNames.length > 0
-    if (!canRetry) {
-      return incompleteResult(s, {
-        text: s.taskVerificationRepairBlockerText(),
-        reason: 'task_verification_repair_pending',
-        code: 'TASK_VERIFICATION_REPAIR_PENDING',
-        missingRequirements: ['conclusive_project_verification', 'rerun_verification_scope'],
-        retryable: true,
-        taskVerification: s.taskVerificationRepairDetails?.(),
-        steeringLeaseId: i.steeringLeaseId,
-      })
-    }
+    if (!canRetry) return incompleteResult(s, s.taskWork.verificationStop(i.steeringLeaseId))
     s.mutationVerificationRetries += 1
+    if (await scheduleMutationVerificationRecovery(s, { mode: 'diagnostic', steeringLeaseId: i.steeringLeaseId })) {
+      return { kind: 'continue' }
+    }
     return persistContinuation(s, i.content, i.steeringLeaseId, {
-      systemContent: s.taskVerificationRepairPrompt(),
+      systemContent: s.taskWork.repairPrompt(),
     })
   }
   let lightVerification = null
-  if (s.loopPolicyMode === 'light' && !s.hasPendingTaskVerificationRepair?.()) {
-    lightVerification = await verifyLightModePendingMutations(s)
+  const nonGitWorkspacePending = Boolean(
+    s.workspaceFsBaseline && !s.workspaceGitBaseline
+    && (s.pendingMutationTargets?.has(PROJECT_SCOPE_TARGET) || s.pendingDeletionTargets?.has(PROJECT_SCOPE_TARGET)),
+  )
+  if ((s.loopPolicyMode === 'light' || nonGitWorkspacePending) && !s.hasPendingTaskVerificationRepair?.()) {
+    lightVerification = await verifyLightModePendingMutations(s, {
+      allowNonGitProjectScope: nonGitWorkspacePending,
+    })
   }
   if (s.hasPendingMutationVerification()) {
-    const canRetry = s.mutationVerificationRetries < MAX_MUTATION_VERIFICATION_RETRIES
+    const canRetry = !i.hostAnswerOnly && s.mutationVerificationRetries < MAX_MUTATION_VERIFICATION_RETRIES
       && s.iter + 1 < s.maxIters && s.availableVerificationToolNames.length > 0
     if (!canRetry) {
       return incompleteResult(s, {
@@ -194,7 +187,6 @@ async function handleExecutionVerificationCompletion(s) {
         fsBaselineTruncated
           ? 'Automatic non-Git workspace diff was skipped because the directory exceeded the file/depth scan bound; read back each modified file explicitly or pass expected_outputs when running shell edits.'
           : '',
-        s.taskVerificationRepairPrompt?.() || '',
         `Verify the changed state now with one of these available tools: ${s.availableVerificationToolNames.join(', ')}.`,
         'Read back each matching changed file, inspect the project diff, or run the relevant project check before answering. For deleted targets, list the complete parent directory so absence can be verified. Reading an unrelated file does not verify these targets.',
       ].filter(Boolean).join(' '),
@@ -282,23 +274,24 @@ async function handleDeliveryAndFinalAnswer(s) {
     })
   }
   if (s.job?.origin === 'chat' && !s.explicitToolFree && typeof s.finalAnswerEvidenceSnapshot === 'function') {
-    const claimAudit = auditFinalAnswerClaims(i.content, s.finalAnswerEvidenceSnapshot())
+    const claimAudit = auditFinalAnswerClaims(i.content, s.finalAnswerEvidenceSnapshot(), { recognizeTestGreenClaims: i.hostAnswerOnly === true })
     if (!claimAudit.ok) {
       const retries = Number(s.finalAnswerClaimAuditRetries || 0)
-      if (retries < 1 && s.iter + 1 < s.maxIters) {
+      if (!i.hostAnswerOnly && retries < 1 && s.iter + 1 < s.maxIters) {
         s.finalAnswerClaimAuditRetries = retries + 1
         return persistContinuation(s, i.content, i.steeringLeaseId, {
           extendWindow: false,
           systemContent: buildFinalAnswerClaimAuditCorrection(claimAudit, s.locale),
         })
       }
-      if (claimAudit.hardContradiction) {
+      if (claimAudit.hardContradiction || i.hostAnswerOnly) {
         return incompleteResult(s, {
           text: s.locale === 'en'
             ? 'Final answer withheld because it contradicted observed tool execution/check receipts.'
             : '回答断言与本轮真实工具执行/检查回执矛盾，已拒绝作为完成结果输出。',
           reason: 'final_answer_evidence_contradiction',
-          code: 'FINAL_ANSWER_EVIDENCE_CONTRADICTION',
+          code: FINAL_ANSWER_EVIDENCE_CONTRADICTION,
+          finalAnswerAuditCodes: claimAudit.violations.map(violation => violation.code),
           missingRequirements: ['grounded_verification_evidence'],
           steeringLeaseId: i.steeringLeaseId,
         })
@@ -331,7 +324,12 @@ async function handleDeliveryAndFinalAnswer(s) {
     i.responseTextPublished = false
   }
   acceptedContent = s.guardPriorOutcomeStatusText(acceptedContent)
-  if (!i.responseTextPublished && acceptedContent && typeof s.onModelDelta === 'function') {
+  if (i.hostAnswerOnly) {
+    const hostNote = s.locale === 'zh' ? 'Gugo 未运行项目测试，测试交由宿主执行。'
+      : 'Project tests were not run by Gugo; they are left to the host.'
+    if (!acceptedContent.includes(hostNote)) acceptedContent = `${acceptedContent.trim()}\n\n${hostNote}`
+  }
+  if (!i.hostAnswerOnly && !i.responseTextPublished && acceptedContent && typeof s.onModelDelta === 'function') {
     await s.onModelDelta({
       text: acceptedContent, iteration: s.iter, modelName: i.modelResult?.modelName || null,
     })
@@ -367,6 +365,20 @@ async function processCompletionResponse(s) {
   return handleDeliveryAndFinalAnswer(s)
 }
 
+async function finishSpentShortStep(s, truncated) {
+  const reason = truncated ? 'model_output_truncated' : 'execution_evidence_missing'
+  const code = truncated ? 'MODEL_OUTPUT_TRUNCATED' : 'TURN_INCOMPLETE'
+  const terminal = await s.finishTerminalResult({
+    text: formatIncompleteTerminalText(reason, { locale: s.locale }),
+    artifactIds: s.artifactIds, iterations: s.iter + 1, recovery: s.recovery,
+    incomplete: true, reason, code, retryable: false, manualRetryable: false,
+  }, {
+    steeringLeaseId: s.iteration.steeringLeaseId,
+    finalMetadata: { code }, appendTextToConversation: false, deferForSteering: false,
+  })
+  return { kind: 'return', value: terminal }
+}
+
 async function scheduleModelToolCalls(s) {
   const i = s.iteration
 
@@ -386,6 +398,9 @@ async function scheduleModelToolCalls(s) {
       truncated: true, reason: 'incomplete_tool_arguments', finishReason: 'truncated',
     })
     i.modelOutputTruncated = true
+  }
+  if (currentExecutionShortStepReservation(s) && (i.modelOutputTruncated || normalized.length === 0)) {
+    return finishSpentShortStep(s, i.modelOutputTruncated)
   }
   s.checkpointCalls = normalized.map((call) => ({
     ...call,
@@ -436,6 +451,14 @@ async function scheduleModelToolCalls(s) {
 export async function processModelResult(s) {
   const i = s.iteration
   ;({ content: i.content, toolCalls: i.rawToolCalls } = i.modelResult)
+  if (currentExecutionShortStepReservation(s) && !i.rawToolCalls?.length) {
+    const { truncated } = inspectToolLoopModelResponse(i.modelResult)
+    const question = typeof i.content === 'string' ? i.content.trim() : ''
+    if (!truncated && /^[^?？\r\n。！!]{2,500}[?？]$/u.test(question) && !question.includes('```')) {
+      return finishClarification(s, question)
+    }
+    return finishSpentShortStep(s, truncated)
+  }
   s.modelInvocation = null
   s.restoredModelInvocation = null
   s.compactionCheckpoint = restoreCompactionCheckpoint()

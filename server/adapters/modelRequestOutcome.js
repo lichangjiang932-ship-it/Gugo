@@ -1,5 +1,6 @@
 import { isContextLengthError } from './modelProxyErrors.js'
 import { contextOverflowHasGeneration, isContextOverflowWithoutGeneration } from './modelContextOverflow.js'
+import { isUnsentOutboundRequestError } from '../utils/outboundNetworkGuard.js'
 
 export const MODEL_REQUEST_OUTCOME_UNKNOWN_CODE = 'MODEL_REQUEST_OUTCOME_UNKNOWN'
 
@@ -45,73 +46,16 @@ export function throwIfModelRequestAbortedBeforeSend(signal) {
   throw markModelRequestNotSent(error)
 }
 
-export function isDefinitelyNotSentModelRequestError(error) {
+export function isDefinitelyNotSentModelRequestError(error, { requestStarted = null } = {}) {
+  // After invoking fetch, only the outbound guard can prove that a connection
+  // failure happened on the first hop; a prior hop may have accepted the POST.
+  if (requestStarted === true) return isUnsentOutboundRequestError(error)
   if (error?.modelRequestOutcome === 'not_sent') return true
   if (error?.fromUpstream === true || Number.isFinite(Number(error?.status))) return false
   return DEFINITELY_NOT_SENT_CODES.has(transportCode(error))
 }
 
-export function modelRequestOutcomeUnknown(error, {
-  modelRequestId = null,
-  phase = 'request',
-  responseReceived = false,
-  externalAborted = false,
-  requestStarted = null,
-} = {}) {
-  // Untracked probes and compatibility routes have no durable invocation to
-  // reconcile. Preserve their legacy error contract rather than advertising a
-  // recovery target that does not exist.
-  const requestId = String(modelRequestId || '').trim()
-  if (!requestId) return error
-  if (error?.modelRequestOutcome === 'failed') return error
-  if (error?.code === MODEL_REQUEST_OUTCOME_UNKNOWN_CODE || error?.unsafeToReplay === true) return error
-
-  const physicalRequestStarted = requestStarted === true || responseReceived === true
-  const cancellationObserved = externalAborted === true || error?.name === 'AbortError'
-  if (cancellationObserved) {
-    if (!physicalRequestStarted) return markModelRequestNotSent(error)
-  } else if (requestStarted === false && !responseReceived) {
-    return markModelRequestNotSent(error)
-  } else if (!responseReceived && isDefinitelyNotSentModelRequestError(error)) {
-    return markModelRequestNotSent(error)
-  }
-
-  const status = Number(error?.status ?? error?.statusCode)
-  if (!cancellationObserved && isContextOverflowWithoutGeneration(error)) {
-    // This is a known provider failure, not a pre-send failure or generic retry
-    // permission. Only context recovery may attempt a changed, bounded request.
-    error.modelRequestOutcome = 'failed'
-    error.retryable = false
-    return error
-  }
-  const upstreamMessage = String(error?.message || '').slice(0, 2_000)
-  const balanceExhausted = error?.fromUpstream === true && (
-    status === 402
-    || (status === 429 && INSUFFICIENT_BALANCE_PATTERN.test(upstreamMessage))
-  )
-  if (!cancellationObserved && !contextOverflowHasGeneration(error) && balanceExhausted) {
-    error.modelRequestOutcome = 'failed'
-    error.retryable = false
-    return error
-  }
-  const hasRetryAfter = error?.retryAfter != null || error?.retryAfterMs != null
-    || Boolean(error?.headers?.get?.('retry-after') || error?.headers?.get?.('retry-after-ms'))
-  const rateLimitRejected = error?.fromUpstream === true && status === 429 && (
-    [error?.code, error?.type].some((value) => RATE_LIMIT_CODE_PATTERN.test(String(value || '')))
-    || hasRetryAfter
-    || RATE_LIMIT_MESSAGE_PATTERN.test(upstreamMessage)
-  )
-  const definiteClientRejection = Number.isFinite(status) && status >= 400 && status < 500
-    && ![408, 409, 425, 429].includes(status)
-  if (!cancellationObserved && !contextOverflowHasGeneration(error) && (definiteClientRejection || rateLimitRejected)) {
-    // Generic 408/5xx/gateway/SSE failures do not prove the request was rejected.
-    // A structured rate-limit rejection can use the normal bounded backoff.
-    if (rateLimitRejected) error.modelRequestOutcome = 'rejected'
-    if (isContextLengthError(error)) error.retryable = false
-    return error
-  }
-  if (error?.code === 'REASONING_RUNAWAY') return error
-
+function unresolvedModelRequest(error, requestId, phase, status = Number(error?.status ?? error?.statusCode)) {
   const unknown = new Error(OUTCOME_UNKNOWN_MESSAGE, { cause: error })
   unknown.code = MODEL_REQUEST_OUTCOME_UNKNOWN_CODE
   unknown.statusCode = 409
@@ -130,4 +74,77 @@ export function modelRequestOutcomeUnknown(error, {
   if (error?.partialModelResult) unknown.partialModelResult = error.partialModelResult
   if (error?.usage) unknown.usage = error.usage
   return unknown
+}
+
+export function modelRequestOutcomeUnknown(error, {
+  modelRequestId = null,
+  phase = 'request',
+  responseReceived = false,
+  externalAborted = false,
+  requestStarted = null,
+} = {}) {
+  // Untracked probes and compatibility routes have no durable invocation to
+  // reconcile. Preserve their legacy error contract rather than advertising a
+  // recovery target that does not exist.
+  const requestId = String(modelRequestId || '').trim()
+  if (!requestId) return error
+  if (error?.modelRequestOutcome === 'failed' || error?.code === MODEL_REQUEST_OUTCOME_UNKNOWN_CODE) return error
+
+  const physicalRequestStarted = requestStarted === true || responseReceived === true
+  // A local guard can reject a redirect before its next fetch without knowing
+  // a previous hop already took the body. After dispatch, only the outbound
+  // guard's first-hop proof can support a not_sent claim for the invocation.
+  if (physicalRequestStarted && error?.modelRequestOutcome === 'not_sent'
+    && (responseReceived === true || !isUnsentOutboundRequestError(error))) {
+    return unresolvedModelRequest(error, requestId, phase)
+  }
+  if (error?.unsafeToReplay === true) return error
+  const cancellationObserved = externalAborted === true || error?.name === 'AbortError'
+  if (cancellationObserved) {
+    if (!physicalRequestStarted) return markModelRequestNotSent(error)
+  } else if (requestStarted === false && !responseReceived) {
+    return markModelRequestNotSent(error)
+  } else if (!responseReceived && isDefinitelyNotSentModelRequestError(error, { requestStarted })) {
+    return markModelRequestNotSent(error)
+  }
+
+  const status = Number(error?.status ?? error?.statusCode)
+  const runaway = error?.code === 'REASONING_RUNAWAY'
+  const upstreamRunaway = runaway && error?.fromUpstream === true
+  if (!cancellationObserved && isContextOverflowWithoutGeneration(error)) {
+    // This is a known provider failure, not a pre-send failure or generic retry
+    // permission. Only context recovery may attempt a changed, bounded request.
+    error.modelRequestOutcome = 'failed'
+    error.retryable = false
+    return error
+  }
+  const upstreamMessage = String(error?.message || '').slice(0, 2_000)
+  const balanceExhausted = error?.fromUpstream === true && (
+    status === 402
+    || (status === 429 && INSUFFICIENT_BALANCE_PATTERN.test(upstreamMessage))
+  )
+  if (!cancellationObserved && !upstreamRunaway && !contextOverflowHasGeneration(error) && balanceExhausted) {
+    error.modelRequestOutcome = 'failed'
+    error.retryable = false
+    return error
+  }
+  const hasRetryAfter = error?.retryAfter != null || error?.retryAfterMs != null
+    || Boolean(error?.headers?.get?.('retry-after') || error?.headers?.get?.('retry-after-ms'))
+  const rateLimitRejected = error?.fromUpstream === true && status === 429 && (
+    [error?.code, error?.type].some((value) => RATE_LIMIT_CODE_PATTERN.test(String(value || '')))
+    || hasRetryAfter
+    || RATE_LIMIT_MESSAGE_PATTERN.test(upstreamMessage)
+  )
+  const definiteClientRejection = Number.isFinite(status) && status >= 400 && status < 500
+    && ![408, 409, 425, 429].includes(status)
+  if (!cancellationObserved && !upstreamRunaway && !contextOverflowHasGeneration(error) && (definiteClientRejection || rateLimitRejected)) {
+    // Generic 408/5xx/gateway/SSE failures do not prove the request was rejected.
+    // A structured rate-limit rejection can use the normal bounded backoff.
+    if (rateLimitRejected) error.modelRequestOutcome = 'rejected'
+    if (isContextLengthError(error)) error.retryable = false
+    return error
+  }
+  // A provider can reuse the local guard's code without proving what happened.
+  if (runaway && !upstreamRunaway) return error
+  return unresolvedModelRequest(error, requestId, phase, status)
 }

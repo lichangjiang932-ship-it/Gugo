@@ -4,6 +4,7 @@ const COMMAND_EXECUTION_TOOL_NAMES = new Set(['bash_exec', 'run_command'])
 const FILE_MUTATION_TOOL_NAMES = new Set([
   'write_file',
   'edit_file',
+  'multi_edit',
   'patch_file',
   'apply_patch',
   'delete_file',
@@ -73,13 +74,27 @@ function collectCompactionToolResultPaths(result, files, modifiedFiles = null) {
   if (Array.isArray(result.changes)) {
     for (const change of result.changes) {
       addPath(files, change?.path)
+      addPath(files, change?.movedTo)
       if (modifiedFiles) addPath(modifiedFiles, change?.path)
+      if (modifiedFiles) addPath(modifiedFiles, change?.movedTo)
     }
   }
   if (Array.isArray(result.artifacts)) {
     for (const artifact of result.artifacts) {
       addPath(files, artifact?.localPath || artifact?.outputPath || artifact?.path || artifact?.filename)
     }
+  }
+}
+
+function rememberRead(reads, args, result) {
+  const target = String(result.path || args.path || '').trim()
+  if (!target) return
+  const measured = Number.isSafeInteger(result.offset) && Number.isSafeInteger(result.returnedLines)
+  const start = measured ? result.offset + 1 : Number(args.offset)
+  const count = measured ? result.returnedLines : Number(args.limit)
+  if (!reads.has(target)) reads.set(target, new Set())
+  if (Number.isFinite(start) && start > 0) {
+    reads.get(target).add(count > 0 ? `L${start}-L${start + count - 1}` : `from L${start}`)
   }
 }
 
@@ -122,9 +137,18 @@ function normalizeActiveState(activeState) {
   const repairRequired = typeof activeState.repairRequired === 'string'
     ? activeState.repairRequired.trim().slice(0, 400)
     : ''
-  const todos = normalizeTodoItems(activeState.todos)
-  if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos.length) return null
-  return { pendingMutations, pendingDeletions, repairRequired, todos }
+  // An explicit empty list supersedes older manage_todos receipts, including
+  // when a steering message replaced the previous task.
+  const todos = Array.isArray(activeState.todos) ? normalizeTodoItems(activeState.todos) : null
+  const work = activeState.work
+  const progress = work?.toolResults ? {
+    next: work.next, remainingTargets: work.remainingTargets, missing: work.missing?.slice(0, 3),
+    changed: work.changed?.slice(-3), checksPassed: work.checksPassed?.slice(-3), pendingChecks: work.pendingChecks,
+    openItems: work.openItems, tests: work.impact?.tests?.slice(0, 3),
+    dependentTests: work.impact?.dependentTests?.slice(0, 3), impactPartial: work.impact?.partial,
+  } : null
+  if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos && !progress) return null
+  return { pendingMutations, pendingDeletions, repairRequired, todos, progress }
 }
 
 function formatReadEntry(path, rangeLabel) {
@@ -162,33 +186,12 @@ export function extractCompactionState(messages = [], activeState = null) {
         if (['write_file', 'edit_file', 'read_file', 'patch_file', 'delete_file'].includes(name)) {
           addPath(files, args.path)
         }
-        if (FILE_MUTATION_TOOL_NAMES.has(name)) {
-          if (args.path) addPath(modifiedFiles, args.path)
-          if (name === 'apply_patch') {
-            for (const change of Array.isArray(args.changes) ? args.changes : []) {
-              addPath(files, change.path || change.file)
-              addPath(modifiedFiles, change.path || change.file)
-            }
-            if (typeof args.patch === 'string') {
-              for (const match of args.patch.matchAll(/^\*\*\*\s+(?:Update|Add|Delete|Move to)(?:\s+File)?:\s*(.+)$/gmu)) {
-                addPath(files, match[1])
-                addPath(modifiedFiles, match[1])
-              }
-            }
+        // Proposals are useful references but become work only after a receipt.
+        if (name === 'apply_patch') {
+          for (const change of Array.isArray(args.changes) ? args.changes : []) addPath(files, change.path || change.file)
+          if (typeof args.patch === 'string') {
+            for (const match of args.patch.matchAll(/^\*\*\*\s+(?:Update|Add|Delete|Move to)(?:\s+File)?:\s*(.+)$/gmu)) addPath(files, match[1])
           }
-        }
-        if (name === 'read_file' && args.path) {
-          const target = String(args.path).trim()
-          const offset = Number(args.offset)
-          const limit = Number(args.limit)
-          const label = Number.isFinite(offset) && offset > 0
-            ? (Number.isFinite(limit) && limit > 0 ? `L${offset}-L${offset + limit - 1}` : `from L${offset}`)
-            : ''
-          if (!readRangesByPath.has(target)) readRangesByPath.set(target, new Set())
-          if (label) readRangesByPath.get(target).add(label)
-        }
-        if (name === 'manage_todos' && Array.isArray(args.todos)) {
-          latestTodos = normalizeTodoItems(args.todos)
         }
         if (COMMAND_EXECUTION_TOOL_NAMES.has(name)) {
           const command = { command: String(args.command || args.cmd || ''), exitCode: null }
@@ -206,12 +209,15 @@ export function extractCompactionState(messages = [], activeState = null) {
         const command = commandsByToolCallId.get(message.tool_call_id)
         if (command) command.exitCode = exitCode
       }
-      if (name === 'manage_todos' && Array.isArray(result?.todos)) {
-        latestTodos = normalizeTodoItems(result.todos)
-      }
-      collectCompactionToolResultPaths(result, files, FILE_MUTATION_TOOL_NAMES.has(name) ? modifiedFiles : null)
       const failed = result?.ok === false || (Number.isInteger(exitCode) && exitCode !== 0)
-      toolResults.push({ name, ok: !failed, exitCode })
+      const executed = !failed && result?.ok === true && result.executed !== false && !result.denied
+        && !result.dryRun && !result.dry_run && !result.cancelled && !result.interrupted
+      if (executed && name === 'manage_todos') latestTodos = normalizeTodoItems(result.todos || call?.args?.todos || [])
+      if (executed && name === 'read_file') rememberRead(readRangesByPath, call?.args || {}, result)
+      const changed = executed && FILE_MUTATION_TOOL_NAMES.has(name) && result.changed !== false
+        && (!Array.isArray(result.changedAbsolutePaths) || result.changedAbsolutePaths.length > 0)
+      collectCompactionToolResultPaths(result, files, changed ? modifiedFiles : null)
+      toolResults.push({ name, ok: executed ? true : failed ? false : null, exitCode })
       if (failed) {
         const target = String(
           call?.args?.command || call?.args?.cmd || call?.args?.path || result?.command || result?.path || '',
@@ -238,7 +244,7 @@ export function extractCompactionState(messages = [], activeState = null) {
   }
 
   const normalizedActive = normalizeActiveState(activeState)
-  const todos = normalizedActive?.todos?.length ? normalizedActive.todos : latestTodos
+  const todos = normalizedActive?.todos ?? latestTodos
   const readFiles = [...readRangesByPath.entries()].map(([target, ranges]) => (
     formatReadEntry(target, [...ranges].slice(0, 4).join(', '))
   ))
@@ -253,6 +259,7 @@ export function extractCompactionState(messages = [], activeState = null) {
     toolResults,
     failedDiagnostics: failedDiagnostics.slice(-MAX_FAILED_DIAGNOSTICS),
     todos,
+    ...(normalizedActive?.progress ? { progress: normalizedActive.progress } : {}),
     verificationDebt: normalizedActive
       ? {
           pendingMutations: normalizedActive.pendingMutations,
@@ -305,6 +312,7 @@ function renderFilesSection(state, maxItems = 120) {
 
 function renderWorkingStateSection(state) {
   const lines = []
+  if (state.progress) lines.push(`Turn progress at compaction (historical data): ${JSON.stringify(state.progress)}`)
   if (state.pendingToolCalls.length) {
     lines.push(`- ${state.pendingToolCalls.length} tool call(s) were still unresolved at the compaction boundary.`)
   } else {
@@ -369,7 +377,7 @@ export function structuredMechanicalSummary(messages, activeState = null) {
   const progress = state.assistantProgress.slice(-12)
   const commandOutcomeBlocks = [
     lineList(state.commands, (item) => `${item.command || '(empty command)'}${item.exitCode == null ? '' : ` (exit ${item.exitCode})`}`),
-    lineList(state.toolResults.slice(-20), (item) => `${item.name}: ${item.ok ? 'ok' : 'failed'}${item.exitCode == null ? '' : `, exit ${item.exitCode}`}`),
+    lineList(state.toolResults.slice(-20), (item) => `${item.name}: ${item.ok == null ? 'unconfirmed' : item.ok ? 'ok' : 'failed'}${item.exitCode == null ? '' : `, exit ${item.exitCode}`}`),
   ]
   if (state.failedDiagnostics.length) {
     commandOutcomeBlocks.push(

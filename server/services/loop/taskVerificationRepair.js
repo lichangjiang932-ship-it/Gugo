@@ -1,6 +1,6 @@
 import { projectVerificationFields } from '../../utils/processExecutionFailure.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
-import { diagnosticPaths, relatedMutationTargets } from './taskVerificationAttribution.js'
+import { diagnosticPaths, failureIdentity, failureLocations, relatedMutationTargets, withTestDependencies } from './taskVerificationAttribution.js'
 import { compactVerificationFailure, isDeterministicVerificationFailure, isDeterministicVerificationSuccess } from './taskVerificationAttribution.js'
 import {
   buildTaskVerificationRepairPrompt,
@@ -154,20 +154,26 @@ function recordPendingVerificationFailureScopes(state, relatedScopes, {
   message,
   maxFailures,
 }) {
-  for (const { kind, cwd, commandScope, verifierFamily, coverage, scope, scopeLabel, mutationTargets } of relatedScopes) {
+  for (const descriptor of relatedScopes) {
+    const { kind, scope } = descriptor
     const previous = state.pending.get(scope)
     if (!previous && state.pending.size >= MAX_PENDING_TASK_VERIFICATIONS) {
-      markVerificationOverflow(state, { kind, cwd, commandScope, verifierFamily, coverage, scope, scopeLabel })
+      markVerificationOverflow(state, descriptor)
       continue
     }
     const scopeAlreadyCounted = Boolean(normalizedBatchId && previous?.lastFailureBatchId === normalizedBatchId)
+    const repeated = previous?.reason === FAILURE_PENDING_REASON && previous.code === code
+      && failureIdentity(previous.message) === failureIdentity(message)
+    const sameFailureCount = repeated ? previous.sameFailureCount + (scopeAlreadyCounted ? 0 : 1) : 1
     const normalized = normalizeFailure({
-      kind, cwd, commandScope, verifierFamily, coverage, scope, scopeLabel,
+      ...descriptor,
       failures: Number(previous?.failures || 0) + (scopeAlreadyCounted ? 0 : 1),
+      sameFailureCount,
+      failureEpoch: currentEpoch,
+      locations: failureLocations(message, failurePaths),
       reason: FAILURE_PENDING_REASON,
       requiredEpoch: currentEpoch,
       diagnosticPaths: failurePaths,
-      mutationTargets,
       tool,
       code,
       message,
@@ -184,9 +190,10 @@ export function observeTaskVerificationRepair(state, call, result, {
   mutationObserved = false,
   batchId = '',
   workspaceRoot = '',
+  testLinks = [],
 } = {}) {
   const scopes = taskVerificationScopes(call, result)
-    .map((scope) => normalizeScopeDescriptor(scope))
+    .map(scope => normalizeScopeDescriptor(withTestDependencies(scope, testLinks, workspaceRoot)))
     .filter(Boolean)
   if (!(state?.pending instanceof Map)
     || !(state?.candidates instanceof Map)
@@ -240,6 +247,8 @@ export function observeTaskVerificationRepair(state, call, result, {
       code,
       message,
       diagnosticPaths: failurePaths,
+      locations: failureLocations(message, failurePaths),
+      failureEpoch: currentEpoch,
       observedEpoch: currentEpoch,
     })
     if (!candidate) continue

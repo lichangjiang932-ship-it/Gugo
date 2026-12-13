@@ -159,7 +159,7 @@ function contextBefore(source, line) {
  * name that only appears in a string, a comment, or a call site stops being
  * reported as a definition.
  */
-export function refineSymbolMatches(matches = [], { name, kind = 'all', readFile } = {}) {
+export function refineSymbolMatches(matches = [], { name, kind = 'all', readFile, parsedFiles = null } = {}) {
   if (typeof readFile !== 'function') return matches
   const byFile = new Map()
   for (const match of matches) {
@@ -181,6 +181,7 @@ export function refineSymbolMatches(matches = [], { name, kind = 'all', readFile
       refined.push(...fileMatches)
       continue
     }
+    parsedFiles?.add(file)
     for (const declaration of declarations) {
       const line = declaration.line
       if (!line) continue

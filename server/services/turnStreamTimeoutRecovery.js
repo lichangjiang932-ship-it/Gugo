@@ -181,8 +181,8 @@ export function buildStreamTimeoutRecoveryGuidance(failureOrResult) {
   if (code === 'REASONING_RUNAWAY' || reason === 'reasoning_runaway') {
     return [
       MODEL_STREAM_TIMEOUT_RECOVERY_MARKER,
-      'The previous model attempt spent too many tokens in internal reasoning without producing concrete output.',
-      'Skip extended internal monologue and proceed immediately with concise, incremental tool calls to finish the task.',
+      'The previous model response was stopped after unproductive reasoning; no tool call from that response was executed.',
+      'Keep reasoning brief. Use the saved tool results and do not repeat already completed tool calls. Take the next necessary action, or answer directly if the evidence is sufficient.',
     ].join(' ')
   }
   if (code === 'MODEL_OUTPUT_TRUNCATED' || reason === 'model_output_truncated') {
@@ -321,6 +321,8 @@ async function scheduleCheckpointRetry({
 }) {
   const latestCheckpoint = typeof loadCheckpoint === 'function' ? await loadCheckpoint() : null
   const checkpointState = latestCheckpoint?.state || currentRestored
+  if (checkpointState?.completionGuards?.executionShortStepContinuation?.iteration === checkpointState?.iterations
+    && Number.isInteger(checkpointState?.iterations)) return null
   // A retry marker must never authorize a new request over an unsettled fence.
   if (checkpointState?.modelInvocation?.status === 'in_flight'
     || checkpointState?.compactionCheckpoint?.modelInvocation?.status === 'in_flight') return null

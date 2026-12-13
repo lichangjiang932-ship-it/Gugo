@@ -1,9 +1,11 @@
 import { getJobBudget } from '../utils/jobBudget.js'
 import { nextJobCheckpointWriteSequence } from './jobTurnCheckpointStore.js'
+import { assertJobWorkspaceBinding, JobWorkspaceError, withJobWorkspaceBinding } from './jobWorkspaceBinding.js'
+import { blockJobOnWorkspace } from './jobRuntimeTickPreparation.js'
 
 function createCurrentStepExecutor(runtime, freshJob) {
   const { host, dependencies: d, job, nextStep, tickBudget, controller, modelBinding, leaseScope } = runtime
-  return (stepToExecute) => tickBudget.run(() => host.executeStep({
+  return (stepToExecute) => tickBudget.run(() => withJobWorkspaceBinding(job, () => host.executeStep({
     job: d.getJobWithChildren(job.id) || freshJob,
     step: stepToExecute,
     signal: controller.signal,
@@ -30,7 +32,7 @@ function createCurrentStepExecutor(runtime, freshJob) {
       const outcome = host.runtimeCore.lease.runIfOwned(leaseScope, save)
       return outcome?.owned ? outcome.value : null
     },
-  }))
+  })))
 }
 
 async function executeAndRepairStep(runtime) {
@@ -42,6 +44,7 @@ async function executeAndRepairStep(runtime) {
   const executeCurrentStep = createCurrentStepExecutor(runtime, freshJob)
   let result = await executeCurrentStep(nextStep)
   if (d.lostJobExecutionLease(controller.signal) || !leaseIsOwned()) return { leaseLost: true }
+  if (!controller.signal.aborted) assertJobWorkspaceBinding(job)
   const repair = await d.runVerificationRepairLoop({
     initialResult: result,
     nextStep,
@@ -284,6 +287,7 @@ function handleJobStepError(runtime, error) {
     || latestJob?.cancelRequested
     || latestJob?.status === 'cancel_requested'
   if (!cancelled) {
+    if (error instanceof JobWorkspaceError) return blockJobOnWorkspace(host, runtime, d, error)
     d.persistJobStepFailure({
       commitOwned, emit: host.emit.bind(host), error, job, step: nextStep,
     })
@@ -332,8 +336,9 @@ export async function runJobRuntimeStepExecution(input) {
   const runtime = { ...input, host: this }
   const { dependencies: d, job, nextStep } = runtime
   try {
-    const execution = await executeAndRepairStep(runtime)
+    const execution = await withJobWorkspaceBinding(job, () => executeAndRepairStep(runtime))
     if (execution.leaseLost) return true
+    if (!runtime.controller.signal.aborted) assertJobWorkspaceBinding(job)
     const { result, repairAttempt } = execution
     if (result?.paused) return handlePausedStep(runtime, result)
     if (result?.truncated) return handleTruncatedStep(runtime, result)

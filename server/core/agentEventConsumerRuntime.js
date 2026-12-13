@@ -4,6 +4,7 @@ import {
 } from '../../shared/turnEvents.js'
 import { projectTurnEventForClient } from '../../shared/turnEventProjection.js'
 import { createAgentEventConsumerHost } from './agentEventConsumerHost.js'
+import { existingFileEditPolicyActive } from './existingFileEditPolicy.js'
 
 const MAX_LIVE_EVENT_IDENTITIES = 100_000
 const publishedEventIdentities = new Map()
@@ -52,6 +53,7 @@ export function publishAgentEventEnvelope(envelope, { userId } = {}) {
 }
 
 export function publishCommittedAgentEvent({ userId, event } = {}) {
+  if (existingFileEditPolicyActive()) return
   const clientEvent = projectTurnEventForClient(event)
   return publishAgentEventEnvelope(createTurnEventTransportEnvelope(clientEvent), { userId })
 }

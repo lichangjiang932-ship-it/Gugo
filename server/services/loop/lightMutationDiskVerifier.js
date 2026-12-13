@@ -3,11 +3,13 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { resolveForFileTool } from '../../adapters/fsShellSupport.js'
+import { readFileTool } from '../../adapters/fsFileTools.js'
 import { validateGeneratedArtifactFile } from '../generatedArtifactFormatValidation.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import { isVerificationCall, targetsMatch } from './heuristics/mutationClassification.js'
 import { looksLikeDeletionCommand } from './heuristics/deletionTargets.js'
 import { diffWorkspaceFsBaseline, isUnchangedFromWorkspaceGitBaseline } from './workspaceFsBaseline.js'
+import { observedPatchFileDigests, PATCH_DIGEST_UNAVAILABLE } from './runtime-recordMutationEvidence.js'
 
 const DIGEST_MUTATION_TOOLS = new Set(['write_file', 'edit_file', 'patch_file', 'apply_patch'])
 const SHELL_EXECUTION_TOOLS = new Set(['bash_exec', 'run_command', 'docker_exec'])
@@ -115,7 +117,12 @@ export function collectExpectedMutationDigests(messages = [], { userId = null, p
     if (message?.role !== 'tool' || !DIGEST_MUTATION_TOOLS.has(String(message.name || '').trim())) continue
     try {
       const parsed = JSON.parse(String(message.content || '{}'))
-      if (!parsed || parsed.ok === false) continue
+      if (!parsed || parsed.ok === false || parsed.executed === false || parsed.dryRun || parsed.dry_run) continue
+      const patchOutputs = observedPatchFileDigests(parsed)
+      if (patchOutputs) {
+        for (const output of patchOutputs) recordDigest(output.path, output.sha256)
+        continue
+      }
       recordDigest(parsed.path, parsed.sha256)
       for (const change of Array.isArray(parsed.changes) ? parsed.changes : []) {
         if (change && typeof change === 'object') recordDigest(change.movedTo || change.path, change.sha256)
@@ -150,6 +157,23 @@ async function verifyConcreteFileOnDisk(target, { expectedDigests = new Map(), u
     }
   }
   return { verified: true, fullPath, observedSha256, bytes: bytes.byteLength }
+}
+
+/** Advisory only: never clear a pending check or record a passing project test here. */
+export async function inspectBoundedRepairReadback(target, { userId, projectDirectory, contentBinding }) {
+  if (!userId || !projectDirectory || !/\.(?:[cm]?js|tsx?|jsx|py|go|rs)$/iu.test(target)) return false
+  try {
+    const resolved = resolveForFileTool(target, { userId })
+    const actual = resolved.canonicalPath || resolved.fullPath
+    if (!isPathInsideOrEqual(actual, projectDirectory)) return false
+    const digest = contentBinding.expectedDigest(actual) ?? contentBinding.expectedDigest(target)
+    if (!SHA256_RE.test(digest || '')) return false
+    const stat = fs.statSync(actual)
+    if (!stat.isFile() || stat.size > 512 * 1024) return false
+    // Reuse the authorized file adapter, and never copy its source into the cue.
+    const read = await readFileTool({ path: target, userId, limit: 1 })
+    return read.ok === true && read.sha256 === digest && targetsMatch(read.absolutePath, actual, { projectDirectory })
+  } catch { return false }
 }
 
 function isPathInsideOrEqual(candidatePath, rootPath) {
@@ -235,9 +259,9 @@ async function verifyNonGitWorkspaceChanges({ projectDirectory, expectedDigests,
   return { verified: true, reason: 'non_git_fs_baseline_verified', filesChecked, verifiedPaths }
 }
 
-async function verifyProjectScopeMutation({ messages, expectedDigests, userId, projectDirectory, workspaceGitBaseline = null, workspaceFsBaseline = null }) {
+async function verifyProjectScopeMutation({ messages, expectedDigests, userId, projectDirectory, workspaceGitBaseline = null, workspaceFsBaseline = null, requireDiskCheckOnNonGit = false }) {
   const shell = collectShellEvidence(messages, { userId })
-  if (shell.postShellVerificationObserved) return { verified: true, reason: 'post_shell_verification_observed', verifiedPaths: [] }
+  if (!requireDiskCheckOnNonGit && shell.postShellVerificationObserved) return { verified: true, reason: 'post_shell_verification_observed', verifiedPaths: [] }
   if (shell.declaredOutputs.length > 0) {
     const verifiedPaths = []
     for (const outputTarget of shell.declaredOutputs) {
@@ -252,6 +276,9 @@ async function verifyProjectScopeMutation({ messages, expectedDigests, userId, p
   if (gitCheck.reason === 'not_a_git_repo' && workspaceFsBaseline) {
     const fsCheck = await verifyNonGitWorkspaceChanges({ projectDirectory, expectedDigests, userId, workspaceFsBaseline })
     if (fsCheck.verified || fsCheck.reason === 'fs_baseline_truncated' || fsCheck.reason === 'fs_scan_truncated') return fsCheck
+    if (fsCheck.reason === 'no_non_git_workspace_changes_detected' && shell.postShellVerificationObserved) {
+      return { verified: true, reason: 'post_shell_verification_observed', verifiedPaths: [] }
+    }
   }
   return { verified: false, reason: 'unverified_shell_project_scope' }
 }
@@ -259,10 +286,11 @@ async function verifyProjectScopeMutation({ messages, expectedDigests, userId, p
 export async function verifySingleMutationTargetOnDisk(target, {
   expectedDigests = new Map(), messages = [], userId = null, projectDirectory = '',
   projectScopeTarget = PROJECT_SCOPE_TARGET, workspaceGitBaseline = null, workspaceFsBaseline = null,
+  requireDiskCheckOnNonGit = false,
 } = {}) {
   if (!target) return { verified: false, reason: 'empty_target' }
   if (target === projectScopeTarget) {
-    return verifyProjectScopeMutation({ messages, expectedDigests, userId, projectDirectory, workspaceGitBaseline, workspaceFsBaseline })
+    return verifyProjectScopeMutation({ messages, expectedDigests, userId, projectDirectory, workspaceGitBaseline, workspaceFsBaseline, requireDiskCheckOnNonGit })
   }
   return verifyConcreteFileOnDisk(target, { expectedDigests, userId, projectDirectory })
 }
@@ -378,10 +406,15 @@ function isExplicitlyRequiredTarget(s, target) {
   return required.some((candidate) => targetsMatch(target, candidate, { projectDirectory: s.verificationProjectDirectory || '' }))
 }
 
-export async function verifyLightModePendingMutations(s) {
-  if (s.loopPolicyMode !== 'light' || s.hasPendingTaskVerificationRepair?.()) return { verifiedCount: 0, failedTargets: [] }
-  const pendingMutations = [...(s.pendingMutationTargets || [])]
-  const pendingDeletions = [...(s.pendingDeletionTargets || [])]
+export async function verifyLightModePendingMutations(s, { allowNonGitProjectScope = false } = {}) {
+  const scopeOnly = s.loopPolicyMode !== 'light'
+  if ((scopeOnly && !allowNonGitProjectScope) || s.hasPendingTaskVerificationRepair?.()) return { verifiedCount: 0, failedTargets: [] }
+  const pendingMutations = scopeOnly
+    ? [...(s.pendingMutationTargets || [])].filter((target) => target === PROJECT_SCOPE_TARGET)
+    : [...(s.pendingMutationTargets || [])]
+  const pendingDeletions = scopeOnly
+    ? [...(s.pendingDeletionTargets || [])].filter((target) => target === PROJECT_SCOPE_TARGET)
+    : [...(s.pendingDeletionTargets || [])]
   if (pendingMutations.length === 0 && pendingDeletions.length === 0) return { verifiedCount: 0, failedTargets: [] }
 
   const userId = s.job?.userId || null
@@ -389,6 +422,11 @@ export async function verifyLightModePendingMutations(s) {
   const workspaceGitBaseline = s.workspaceGitBaseline || null
   const workspaceFsBaseline = s.workspaceFsBaseline || null
   const expectedDigests = collectExpectedMutationDigests(s.convo, { userId, projectDirectory })
+  // Model-facing tool messages may omit the receipt when long output is
+  // compacted. The host's checkpointed content binding remains authoritative.
+  for (const [target, digest] of Object.entries(s.mutationContentBinding?.serialize?.() || {})) {
+    expectedDigests.set(normalizeKey(target, projectDirectory), digest)
+  }
   const timeline = collectDeletionTimeline(s.convo, { userId, projectDirectory })
   let verifiedCount = 0
   const verifiedPaths = []
@@ -396,8 +434,13 @@ export async function verifyLightModePendingMutations(s) {
   const missingScratchCandidates = []
 
   for (const target of pendingMutations) {
+    if (expectedDigests.get(normalizeKey(target, projectDirectory)) === PATCH_DIGEST_UNAVAILABLE) {
+      failedTargets.push({ target, verified: false, reason: PATCH_DIGEST_UNAVAILABLE })
+      continue
+    }
     const check = await verifySingleMutationTargetOnDisk(target, {
-      expectedDigests, messages: s.convo, userId, projectDirectory, projectScopeTarget: PROJECT_SCOPE_TARGET, workspaceGitBaseline, workspaceFsBaseline,
+      expectedDigests, messages: s.convo, userId, projectDirectory, projectScopeTarget: PROJECT_SCOPE_TARGET,
+      workspaceGitBaseline, workspaceFsBaseline, requireDiskCheckOnNonGit: scopeOnly,
     })
     if (check.verified) {
       s.pendingMutationTargets.delete(target)

@@ -5,9 +5,12 @@ import {
   extractFileTargetReferences,
   filenameEquals,
   intentTypes,
+  isExistingAssetPlacement,
+  isExplicitCodeSnippetRequest,
   parseArtifactSkillId,
   resolveArtifactToolForSkillId,
   SKILL_PREFIX,
+  stripRemoteUrlReferences,
   typeForArtifactTool,
 } from './artifactIntentSupport.js'
 import {
@@ -72,14 +75,6 @@ const STRONG_ARTIFACT_FORMAT = Object.freeze({
 // This is deliberately action-oriented: merely discussing or asking about an
 // older file must not keep artifact generators enabled forever.
 const ARTIFACT_REVISION_ACTION = /(?:继续(?:修改|编辑|完善|优化|调整|润色|改进|补充|更新|迭代)|(?:请|帮我|麻烦)?(?:把|将)?(?:它|这个|这里|刚才的|上一个|上一版|该(?:文件|页面|文档|表格|演示|幻灯片))?[^。！？!?\n]{0,24}(?:修改|编辑|完善|优化|调整|润色|改进|补充|更新|迭代|重做|重制|重写|重来|替换|换成|改成|改(?:一?下|改)?|换(?:一?下|个)?|删(?:一?下|掉)?|删除|添加|加(?:一?下|上)?|补(?:一?下|上)?|缩小|放大)|(?:再|重新|继续|请|帮我|麻烦)?(?:改|换|删|加|补|调|修)(?:一?下|改|个|掉|成|为)?[^。！？!?\n]{0,24}|(?:这里|这版|上一版|刚才的)?[^。！？!?\n]{0,24}(?:不足|不对|不好|不够好|不行|没做好|有问题)(?:[^。！？!?\n]{0,20}(?:改|修|调整|优化|完善)|$)|(?:revise|edit|update|improve|refine|adjust|polish|iterate|redo|redesign|rewrite|change|replace|remove|add|not\s+good\s+enough|try\s+again|continue\s+(?:working|editing|improving))\b)/i
-// Object-first follow-ups often describe the desired placement instead of
-// saying "modify" explicitly: "把这张人物图作为背景" still changes the
-// immediately preceding webpage. Every branch starts at a sentence boundary
-// and accepts only command prefixes so "不要把...", "是否用...", "Why
-// use...", and similar discussion cannot unlock mutation tools from a
-// substring in the middle of the sentence.
-const ARTIFACT_REVISION_PLACEMENT = /(?:^|[\n。！？!?；;，,])\s*(?:(?:(?:请|帮我|麻烦(?:你)?|直接|继续|再|只)\s*)*(?:(?:把|将)\s*[^。！？!?；;\n]{1,40}?(?:作为|设为|设置为|设成|用作|当作|当)\s*(?:网页|网站|页面|首页|文档|幻灯片|演示)?\s*(?:的)?\s*(?:背景(?:图|图片)?|封面(?:图|图片)?|主视觉)(?:使用)?|(?:用|使用|以)\s*[^。！？!?；;\n]{1,40}?(?:作为|用作|当作|来做|做(?:成)?)\s*(?:网页|网站|页面|首页|文档|幻灯片|演示)?\s*(?:的)?\s*(?:背景(?:图|图片)?|封面(?:图|图片)?|主视觉))|(?:(?:please\s+|(?:can|could|would)\s+you\s+)?(?:use|set|make)\s+(?:(?:this|that|these|those|the|my|your|uploaded|attached|provided|existing|current)\s+){0,4}(?:image|photo|picture|portrait|attachment)\s+(?:(?:as|for)\s+)?(?:(?:the|an?)\s+)?(?:(?:website|webpage|page|document|slide|deck)\s+)?(?:background(?!\s+(?:information|context|material|reference)\b)|cover|hero(?:\s+(?:image|art))?)))/i
-const EXISTING_ASSET_PLACEMENT = /(?:(?:这|那|该|此)(?:一)?(?:张|幅|个)?(?:人物)?(?:图|图片|图像|照片)|(?:上传(?:的)?|附件(?:中|里|的)?|我(?:上传|提供|发)(?:的)?)[^。！？!?；;\n]{0,12}(?:(?:人物)?(?:图|图片|图像|照片|附件)|[^\s。！？!?；;]+\.(?:avif|gif|jpe?g|png|webp))|attachment:\/\/[a-zA-Z0-9][a-zA-Z0-9_-]{7,127}|[^\s。！？!?；;]+\.(?:avif|gif|jpe?g|png|webp)|(?:(?:this|that|these|those|my|your)\s+)(?:(?:attached|uploaded|provided|existing|current)\s+)?(?:image|photo|picture|portrait|attachment)|(?:the\s+)?(?:attached|uploaded|provided|existing|current)\s+(?:image|photo|picture|portrait|attachment))/i
 // A complete image set read from a named directory is input material for the
 // requested website/document, even when the user naturally calls it an
 // “image website”. Only an independent “also create a new image” clause may
@@ -87,9 +82,6 @@ const EXISTING_ASSET_PLACEMENT = /(?:(?:这|那|该|此)(?:一)?(?:张|幅|个)?
 const EXISTING_IMAGE_COLLECTION_INPUT = /(?:(?:读取|扫描|遍历|使用|展示|收录|来自|从|read|scan|browse|use|show|include|from|目录|文件夹|folder|directory)[\s\S]{0,96}(?:全部|所有|每(?:一|个|张)|all|every|each)[\s\S]{0,40}(?:jpe?g|png|webp|图片|图像|照片|images?|photos?|pictures?)|(?:全部|所有|每(?:一|个|张)|all|every|each)[\s\S]{0,40}(?:jpe?g|png|webp|图片|图像|照片|images?|photos?|pictures?)[\s\S]{0,96}(?:读取|扫描|遍历|使用|展示|收录|目录|文件夹|read|scan|browse|use|show|include|folder|directory))/i
 const EXISTING_IMAGE_SET_CONTEXT = /(?:(?:已有|现有|本地|上传(?:的)?|附件(?:中|里|的)?|existing|local|uploaded|attached)[^。！？!?；;\n]{0,32}(?:jpe?g|png|webp|图片|图像|照片|images?|photos?|pictures?)|(?:目录|文件夹|路径|盘|地方|位置|folder|directory|path|drive|location)[^。！？!?；;\n]{0,32}(?:有(?:很多|许多|大量|一批)?|包含|存放|放着|contains?|has|with)[^。！？!?；;\n]{0,32}(?:jpe?g|png|webp|图片|图像|照片|images?|photos?|pictures?)|(?:有很多|有许多|有大量|有一批|many|multiple|a\s+collection\s+of)[^。！？!?；;\n]{0,24}(?:jpe?g|png|webp|图片|图像|照片|images?|photos?|pictures?))/i
 const EXISTING_IMAGE_REUSE_CONTEXT = /(?:(?:用|使用|利用|读取|扫描|遍历|展示|显示|收录|包含|引用|导入|调用|use|using|read|scan|browse|show|display|include|reference|import)[^。！？!?；;\n]{0,40}(?:(?:这些|那些|上述|其中|已有|现有|本地|上传(?:的)?|附件(?:中|里|的)?|these|those|existing|local|uploaded|attached)[^。！？!?；;\n]{0,16})?(?:jpe?g|png|webp|图片|图像|照片|images?|photos?|pictures?)|(?:确保|保证|make\s+sure|ensure)[^。！？!?；;\n]{0,64}(?:全部|所有|每(?:一|个|张)|所有内容|all|every|each|everything)[^。！？!?；;\n]{0,32}(?:被?使用|展示|显示|收录|包含|use|used|show|shown|display|include|included))/i
-const EXISTING_ASSET_MUTATION_COMMAND_PREFIX = /^(?:(?:请|帮我|麻烦(?:你)?|直接|继续|再|只)\s*)*(?:(?:把|将|在|向|给|用|使用)\s*|(?:please\s+)?(?:add|insert|put|place|embed|use|set|replace)\b)/i
-const EXISTING_ASSET_MUTATION_ACTION_BEFORE = /(?:加入|添加|插入|放入|放进|放到|置入|嵌入|作为|用作|设为|设置为|设成|替换为|(?:add|insert|put|place|embed|use|set|replace))\s*$/i
-const EXISTING_ASSET_MUTATION_ACTION_AFTER = /^\s*(?:加入|添加|插入|放入|放进|放到|置入|嵌入|作为|用作|设为|设置为|设成|替换为)/i
 const ADDITIONAL_IMAGE_PRODUCTION = /(?:(?:另外|另行|同时|还要|并且|以及|再)\s*(?:请|帮我|麻烦)?\s*(?:生成|创建|制作|画|绘制)|(?:also|additionally|separately)\s+(?:generate|create|make|draw))[^。！？!?\n]{0,32}(?:图|图片|图像|照片|海报|插图|image|photo|picture|poster|illustration)/i
 // “改为摩天轮，图片就全部竖起来” describes a layout/view mode effect, not an
 // image-generation request. The trailing “改为/调成/切到…” mode phrase must
@@ -121,36 +113,6 @@ function hasUnnegatedExplicitImageCreation(prompt = '') {
 }
 const ARTIFACT_REVISION_SHORT_DENIAL = /(?:不要|不用|无需|别|禁止|停止|取消)\s*(?:再)?\s*(?:改|换|删|加|补|调|修)(?:一?下|掉|成|为)?/gi
 
-function isExistingAssetPlacement(text = '') {
-  const value = String(text || '').trim()
-  const placement = value.match(ARTIFACT_REVISION_PLACEMENT)?.[0] || ''
-  if (placement && EXISTING_ASSET_PLACEMENT.test(placement)) return true
-  const assetPattern = new RegExp(
-    EXISTING_ASSET_PLACEMENT.source,
-    EXISTING_ASSET_PLACEMENT.flags.includes('g')
-      ? EXISTING_ASSET_PLACEMENT.flags
-      : `${EXISTING_ASSET_PLACEMENT.flags}g`,
-  )
-  for (const asset of value.matchAll(assetPattern)) {
-    const before = value.slice(Math.max(0, asset.index - 48), asset.index)
-    const after = value.slice(asset.index + asset[0].length, asset.index + asset[0].length + 48)
-    const clauseStart = Math.max(
-      value.lastIndexOf('\n', asset.index - 1),
-      value.lastIndexOf('。', asset.index - 1),
-      value.lastIndexOf('！', asset.index - 1),
-      value.lastIndexOf('？', asset.index - 1),
-      value.lastIndexOf('；', asset.index - 1),
-      value.lastIndexOf(';', asset.index - 1),
-      value.lastIndexOf('，', asset.index - 1),
-      value.lastIndexOf(',', asset.index - 1),
-    )
-    const commandClause = value.slice(clauseStart + 1).trimStart()
-    if (EXISTING_ASSET_MUTATION_COMMAND_PREFIX.test(commandClause)
-      && (EXISTING_ASSET_MUTATION_ACTION_BEFORE.test(before)
-        || EXISTING_ASSET_MUTATION_ACTION_AFTER.test(after))) return true
-  }
-  return false
-}
 const ARTIFACT_REVISION_DENIAL = /(?:不要|不用|无需|别|禁止|停止|取消)[^，,；;：:。！？!?\n]{0,20}(?:修改|编辑|更新|优化|调整|重做|重制|重新(?:做|制作|生成|创建|设计)|再做|生成|导出)|(?:do\s+not|don't|dont|never|stop|cancel)[^,;:.!?\n]{0,24}(?:revise|edit|update|change|generate|export|redo|remake|rebuild|recreate|regenerate|redesign)/i
 const ARTIFACT_REVISION_DISCUSSION = /^(?:(?:我想|我只是想|只是想)?(?:知道|了解|问(?:一下)?)?\s*[,，：:]?\s*(?:为什么|为何|怎么|如何)|请?(?:解释|说明|分析|讨论)|告诉我)[^。！？!?\n]{0,80}|(?:修改|编辑|调整|优化|改|换)[^。！？!?\n]{0,10}(?:是什么|什么意思|含义|原则|方法|逻辑|代码|工具)/i
 const ARTIFACT_REVISION_EXPLANATION_QUESTION = /^\s*(?:我(?:只是)?想(?:知道|了解|问(?:一下)?)|只是想(?:知道|了解))[^。！？!?\n]{0,120}(?:怎么|如何|为什么|为何)[^。！？!?\n]*[?？]\s*$/i
@@ -177,6 +139,39 @@ const LOCAL_PATCH_INTENT = /(?:修复|修改|编辑|更新|覆盖|改写|调整|
 const ARTIFACT_CREATION_BEFORE = /(?:另外|另行|另外再|并另外|随后|之后|后再|再|重新)?\s*(?:新建|创建|生成|制作|导出|另存为|create|generate|make|produce|export|save\s+as)(?:[^。！？!?\n]{0,24})$/i
 const ARTIFACT_CREATION_AFTER = /^[^，,；;。！？!?\n]{0,12}(?:新建|创建|生成|制作|导出|create|generate|make|produce|export)/i
 
+const SINGLE_FILE_HTML_TARGET = /(?<container>(?:在|放[在到])\s*(?:同一|一|1|单)\s*个\s*html\b\s*(?:(?:文件|页面)\s*)?(?:里(?:面)?|内|中)|\b(?:in|into|as)\s+(?:an?|one|(?:a\s+)?(?:single|standalone|self-contained))\s+html\s+file\b)|单(?:一)?文件(?:的)?\s*html\b|(?:一个|一份)\s*html\b\s*文件|\b(?:single[- ]file\s+html|(?:a\s+)?(?:one|single|standalone|self-contained)\s+html\s+file)\b/iu
+const SINGLE_HTML_OUTPUT_PREFIX = /(?:做成|写成|交付为|保存为|导出为|创建|制作|生成|构建|设计|编写|做|写)\s*(?:一个|一份)?\s*$|\b(?:create|make|build|generate|design|write|deliver)\s+(?:an?\s+)?$/iu
+const SINGLE_HTML_ORDER_PREFIX = /^(?:(?:请|帮我|给我|麻烦(?:你)?|直接)\s*|(?:please|help\s+me)\s+){0,4}/iu
+const SINGLE_HTML_CREATION_LEAD = /^(?:(?:(?:用|使用)\s*svg\s*)?(?:画|绘制|制作|创建|生成|设计|构建|编写|做(?:成|一个)|写(?:成|一个))|(?:draw|illustrate|create|make|build|generate|design|write)\b)/iu
+const SINGLE_HTML_DISCUSSION_LEAD = /^(?:我(?:只是)?想(?:知道|了解|问)|(?:只|仅)?(?:解释|说明|告诉我|教我|讲解|分析)|为什么|如何|怎么|怎样|能否|是否|(?:can\s+you\s+)?(?:explain|describe|teach|tell\s+me|show\s+me\s+how)\b|(?:how|why|what)\b)/iu
+const SINGLE_HTML_REPLY_ONLY = /(?:^|[，,。.!！；;\r\n])\s*(?:(?:请|本轮|本次|please\b)\s*)*(?:只读|(?:只|仅)(?:查看|分析|(?:在聊天里)?(?:贴(?:出)?|给(?:出)?|回(?:答|复)|输出|提供)\s*(?:(?:完整|html)\s*)*(?:代码|源码))|(?:read[- ]only|no[- ]write)\b|(?:just|only)\s+(?:paste|show|provide|return|reply\s+with)\b[^.!?;\r\n]{0,24}\b(?:code|source)\b)/iu
+const SINGLE_HTML_WRITE_DENIAL = /(?:不要|别|禁止|不用|无需|不得|不)\s*(?:落盘|(?:写(?:入)?|保存|修改|编辑|改动)\s*(?:(?:任何|本地|html)\s*)*(?:文件|产物|到(?:磁盘|硬盘)|(?=[，,。.!！；;\r\n]|$)))|\b(?:do\s+not|don['’]t|never|without)\s+(?:writ(?:e|ing)|sav(?:e|ing)|modify(?:ing)?|edit(?:ing)?)\s+(?:(?:any|a|the|html)\s+)*(?:files?\b|artifacts?\b|to\s+disk\b)/iu
+
+// An anonymous single-file HTML container is an output only when it belongs
+// to a direct creation order, not to an example or a question about HTML.
+export function classifySingleFileHtmlIntent(prompt = '', { intentMode = 'auto', readOnly = false } = {}) {
+  const text = stripRemoteUrlReferences(artifactInstructionText(prompt)).trim()
+  if (!SINGLE_FILE_HTML_TARGET.test(text)) return null
+  const order = text.replace(SINGLE_HTML_ORDER_PREFIX, '')
+  if (readOnly || String(intentMode).trim().toLowerCase() === 'answer'
+    || SINGLE_HTML_DISCUSSION_LEAD.test(order) || SINGLE_HTML_REPLY_ONLY.test(text)
+    || SINGLE_HTML_WRITE_DENIAL.test(text) || ARTIFACT_FILE_OUTPUT_DENIAL.test(text)
+    || isToolFreeResponseRequest(text)
+    || isExplicitCodeSnippetRequest(text)) return 'response'
+
+  const firstSentence = order.split(/[。！？!?；;\r\n]|\.(?=\s|$)/u, 1)[0]
+  const target = SINGLE_FILE_HTML_TARGET.exec(firstSentence)
+  if (!target) return null
+  const before = firstSentence.slice(Math.max(0, target.index - 48), target.index)
+  if (DIRECT_NEGATION.test(before)) return 'response'
+  if (target.index === 0) {
+    const after = firstSentence.slice(target[0].length).replace(/^[\s，,:：]+/u, '')
+    return SINGLE_HTML_CREATION_LEAD.test(after) ? 'create' : null
+  }
+  return SINGLE_HTML_CREATION_LEAD.test(firstSentence)
+    && (target.groups.container || SINGLE_HTML_OUTPUT_PREFIX.test(before)) ? 'create' : null
+}
+
 /**
  * Resolve local/workspace targets independently from managed artifact formats.
  * One local HTML edit therefore cannot disable an independently requested PDF,
@@ -187,6 +182,8 @@ export function resolveArtifactDeliveryTargets(prompt = '', {
   priorArtifactTypes = [],
   hasExplicitManagedArtifactReference = false,
   skillId = undefined,
+  intentMode = 'auto',
+  readOnly = false,
 } = {}) {
   if (isToolFreeResponseRequest(prompt)) {
     return {
@@ -269,8 +266,10 @@ export function resolveArtifactDeliveryTargets(prompt = '', {
   if (!residualSkill && skillType) {
     residualText = residualText.replace(SKILL_PREFIX, (match) => ' '.repeat(match.length))
   }
+  const singleFileHtmlIntent = classifySingleFileHtmlIntent(residualText, { intentMode, readOnly })
   const residualIntent = detectArtifactIntentRaw(residualText, {
     skillId: residualSkill,
+    singleFileHtmlIntent,
     priorArtifactTypes: localFileTargets.length > 0 ? [] : priorArtifactTypes,
     hasPriorArtifact: localFileTargets.length === 0 && hasPriorArtifactContext,
   })
@@ -280,7 +279,8 @@ export function resolveArtifactDeliveryTargets(prompt = '', {
   // request for a second managed artifact. Preserve only independently stated
   // creation clauses such as “then generate a marketing image”.
   const explicitCreationTypes = Object.keys(ARTIFACT_TERMS)
-    .filter((type) => hasExplicitArtifactCreationRequest(residualText, type))
+    .filter((type) => (type !== 'html' || singleFileHtmlIntent !== 'response')
+      && hasExplicitArtifactCreationRequest(residualText, type))
   if (hasUnnegatedExplicitImageCreation(residualText) && !explicitCreationTypes.includes('image')) {
     explicitCreationTypes.push('image')
   }
@@ -524,6 +524,7 @@ export function hasExplicitArtifactRequest(prompt = '', type) {
 
 function detectArtifactIntentRaw(prompt = '', {
   skillId = undefined,
+  singleFileHtmlIntent = null,
   priorArtifactTypes = [],
   hasPriorArtifact = false,
 } = {}) {
@@ -536,7 +537,8 @@ function detectArtifactIntentRaw(prompt = '', {
   const explicitPptx = hasExplicitArtifactRequest(text, 'pptx')
   const explicitDocx = hasExplicitArtifactRequest(text, 'docx')
   const explicitXlsx = hasExplicitArtifactRequest(text, 'xlsx')
-  const explicitHtml = hasExplicitArtifactRequest(text, 'html')
+  const explicitHtml = singleFileHtmlIntent === null
+    ? hasExplicitArtifactRequest(text, 'html') : singleFileHtmlIntent === 'create'
   const explicitPdf = hasExplicitArtifactRequest(text, 'pdf')
   const explicitNonImageArtifact = explicitPptx || explicitDocx || explicitXlsx || explicitHtml || explicitPdf
   const existingAssetPlacement = isExistingAssetPlacement(text)
@@ -549,11 +551,12 @@ function detectArtifactIntentRaw(prompt = '', {
   // a request to generate a second image artifact. An independent clause such
   // as "also generate a new illustration" remains explicit production.
   const explicitImage = (hasExplicitArtifactRequest(text, 'image') || hasUnnegatedExplicitImageCreation(text))
-    && (!(existingAssetPlacement || existingImageCollectionInput) || additionalImageProduction)
+    && (!(existingAssetPlacement || existingImageCollectionInput || singleFileHtmlIntent === 'create')
+      || additionalImageProduction)
   const allowAdditionalFormat = (type) => Boolean(
     ADDITIONAL_ARTIFACT_CUE.test(text)
       && STRONG_ARTIFACT_FORMAT[type]?.test(text)
-      && hasExplicitArtifactRequest(text, type),
+      && (type === 'html' ? explicitHtml : hasExplicitArtifactRequest(text, type)),
   )
   const pptx = skillTool === 'create_pptx' || (skillTool ? allowAdditionalFormat('pptx') : explicitPptx)
   const explicitAny = Boolean(skillTool || explicitPptx || explicitDocx || explicitXlsx || explicitHtml || explicitPdf || explicitImage)

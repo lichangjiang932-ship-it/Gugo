@@ -3,7 +3,7 @@ import path from 'node:path'
 import { CliError, CliUsageError } from './errors.js'
 import { resolveLocalUserId } from './localIdentity.js'
 import { assertCommandPositionals, commandOptionValue, commandPositiveInteger } from './commandPreflight.js'
-import { normalizeStepAcceptance } from '../../server/services/goalPlanEvidence.js'
+import { normalizeStepAcceptance } from '../../shared/goalStepAcceptance.js'
 
 const SUBCOMMANDS = new Set(['create', 'list', 'show', 'approve', 'rewrite', 'step', 'prune'])
 const STEP_STATUSES = new Set(['pending', 'in_progress', 'done', 'blocked', 'skipped'])

@@ -61,11 +61,6 @@ export function probePathsFromCall(call) {
     if (path) paths.push(path)
   }
   add(call?.args?.path || call?.args?.file_path || call?.args?.filePath)
-  if (call?.name === 'multi_edit') {
-    for (const edit of Array.isArray(call?.args?.edits) ? call.args.edits : []) {
-      add(edit?.path || edit?.file_path || edit?.filePath)
-    }
-  }
   if (call?.name === 'apply_patch') {
     for (const match of String(call?.args?.patch || '').matchAll(/^\*\*\* (?:Add|Update|Delete) File:\s*(.+)$/gm)) {
       add(match[1])

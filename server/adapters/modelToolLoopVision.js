@@ -8,6 +8,7 @@ export async function prepareToolLoopVision({
   messages = [],
   candidates = [],
   requiresVision = false,
+  singlePhysicalAttempt = false,
   supportsVision = () => false,
   userId = null,
   env = process.env,
@@ -17,6 +18,15 @@ export async function prepareToolLoopVision({
 } = {}) {
   const preparedMessages = Array.isArray(messages) ? messages : []
   const preparedCandidates = Array.isArray(candidates) ? candidates : []
+  if (singlePhysicalAttempt === true) {
+    const bound = preparedCandidates.slice(0, 1)
+    const needsLocalFallback = requiresVision && bound[0] && !supportsVision(bound[0])
+    return {
+      candidates: bound,
+      messages: needsLocalFallback
+        ? replaceUnsupportedVisionContent({ messages: preparedMessages, modelName }).messages : preparedMessages,
+    }
+  }
   if (!requiresVision) return { messages: preparedMessages, candidates: preparedCandidates }
 
   const visionCandidates = preparedCandidates.filter(supportsVision)

@@ -84,6 +84,7 @@ export function normalizeScopeDescriptor(value, fallbackKind = '') {
     verifierFamily,
     coverage: normalizeCoverage(value?.coverage),
     targetPaths: normalizeTargetPathList(value?.targetPaths),
+    ...(value?.relatedSources?.length ? { relatedSources: normalizePathList(value.relatedSources) } : {}),
     scopeLabel: boundedIdentityText(value?.scopeLabel || `${kind}@${cwd}`, 300),
     scope: `${kind}\u0000${cwd}\u0000${commandScope}`,
   }
@@ -103,6 +104,10 @@ export function normalizeFailure(value, fallbackKind = '', { maxFailures = MAX_T
   const failureCap = Number.isSafeInteger(Number(maxFailures)) && Number(maxFailures) > 0
     ? Math.min(10, Number(maxFailures))
     : MAX_TASK_VERIFICATION_FAILURES
+  const diagnosticPaths = normalizePathList(value?.diagnosticPaths)
+  const locations = (Array.isArray(value?.locations) ? value.locations : []).slice(0, 4)
+    .filter(site => diagnosticPaths.includes(site?.path) && Number.isSafeInteger(site.line) && site.line > 0 && site.line < 100_000_000)
+    .map(({ path, line }) => ({ path, line }))
   return {
     ...descriptor,
     failures: Math.min(
@@ -111,7 +116,10 @@ export function normalizeFailure(value, fallbackKind = '', { maxFailures = MAX_T
     ),
     reason,
     requiredEpoch: normalizeEpoch(value?.requiredEpoch || value?.mutationEpoch),
-    diagnosticPaths: normalizePathList(value?.diagnosticPaths),
+    diagnosticPaths,
+    locations,
+    failureEpoch: normalizeEpoch(value?.failureEpoch ?? value?.requiredEpoch),
+    sameFailureCount: Math.min(failureCap, normalizeEpoch(value?.sameFailureCount ?? defaultFailures)),
     mutationTargets: normalizePathList(value?.mutationTargets),
     tool: String(value?.tool || '').slice(0, 120),
     code: String(value?.code || 'task_verification_failed').slice(0, 160),

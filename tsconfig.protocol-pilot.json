@@ -10,6 +10,7 @@
     "shared/taskAcceptanceContract.js",
     "shared/projectCheckNames.js",
     "server/services/loop/verificationObservationStage.js",
+    "server/services/loop/taskWorkPolicy.js",
     "server/services/loop/verificationObservationConsumer.js",
     "types/fixtures/verification.valid.ts",
     "shared/turnActivity.js",

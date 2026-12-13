@@ -3,6 +3,8 @@ import { modelRequestSourceSchema } from '../../../shared/modelRequestSource.js'
 import { readSessionToolDisclosures, unionDisclosedToolNames, writeSessionToolDisclosures } from '../sessionToolDisclosureStore.js'
 import { normalizeOptionalUsageNumber } from '../../../shared/modelUsage.js'
 import { emitContextPreparation } from './runtimeContextDiagnostics.js'
+import { hostEditHandoffIssue, refreshRepairReadbackCue } from './hostPatchReadback.js'
+import { HOST_EDIT_HANDOFF_REPLY_INVALID } from '../../../shared/finalAnswerAuditCodes.js'
 import { contextUsageObservation, observeContextTextDeltas } from './runtimeContextDiagnostics.js'
 import { localizedTerminalModelText, budgetExceededCopy, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { modelAssistantHistoryMessage, mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
@@ -14,6 +16,11 @@ import {
 } from './localReadEvidenceGate.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
 import { rethrowUnsettledSummaryFailure } from './steering.js'
+import { hasSettledReasoningRunaway } from '../turnFailedRetryPolicy.js'
+import { isExecutionShortStepStop } from '../../adapters/modelShortStepStop.js'
+import { currentExecutionShortStepReservation, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from './executionShortStep.js'
+
+export { HOST_EDIT_HANDOFF_MARKER, HOST_PATCH_READBACK_MARKER } from './hostPatchReadback.js'
 
 const recordedDisclosuresByRuntime = new WeakMap()
 
@@ -206,6 +213,32 @@ async function applyReadEvidenceGuards(s, i, returnedToolCalls) {
   return null
 }
 
+function prepareExecutionStepRequest(s, context, modelTools) {
+  const offers = (name) => modelTools.some((spec) => toolNameFromSpec(spec) === name)
+  const forcedTool = s.needsDeliverableSelection() && offers('set_deliverables') ? 'set_deliverables'
+    : s.forcedArtifactRequestPending() && offers(s.forcedArtifactToolName) ? s.forcedArtifactToolName : null
+  const reservation = currentExecutionShortStepReservation(s)
+  const plan = forcedTool ? null : selectExecutionShortStep(s, modelTools)
+  const mustReconcile = ['in_flight', 'completed'].includes(s.restoredModelInvocation?.status)
+  if (reservation && reservation.tool !== plan?.tool && !mustReconcile) return null
+
+  context.executionShortStep = plan
+  // The definitively failed first request permits a fresh prompt, possibly
+  // with new steering. In-flight and completed fingerprints must not change.
+  if (shouldRefreshExecutionShortStep(s.restoredModelInvocation, reservation)) {
+    setExecutionShortStepInstruction(s.convo, plan, { continuing: Boolean(reservation) })
+    if (reservation) s.executionShortStepContinuation = {
+      iteration: reservation.iteration, priorInvocationId: reservation.priorInvocationId, tool: reservation.tool,
+      ...(plan?.scopedEditChoices?.length ? { editCue: SCOPED_VISIBLE_EDIT_CUE } : {}),
+    }
+  }
+  return {
+    ...(forcedTool ? { toolChoice: { type: 'function', function: { name: forcedTool } } } : {}),
+    ...(plan ? { reasoningStepMaxChars: plan.chars } : {}),
+    ...(reservation ? { singlePhysicalAttempt: true } : {}),
+  }
+}
+
 async function executeModelRequestRound(s, context) {
   const i = s.iteration
   const { extractTextToolCalls, salvageBareJsonToolCall } = s.d
@@ -257,22 +290,20 @@ async function executeModelRequestRound(s, context) {
     throw s.signal.reason instanceof Error ? s.signal.reason
       : Object.assign(new Error('Turn cancelled'), { name: 'AbortError' })
   }
-  await emitContextPreparation(s, modelTools)
-  const canForceDeliverableSelection = s.needsDeliverableSelection()
-    && modelTools.some((spec) => toolNameFromSpec(spec) === 'set_deliverables')
-  const canForceArtifactTool = s.forcedArtifactRequestPending()
-    && modelTools.some((spec) => toolNameFromSpec(spec) === s.forcedArtifactToolName)
+  const step = prepareExecutionStepRequest(s, context, modelTools)
+  if (!step) return finishReasoningRunaway(s, new Error('The saved short execution step is no longer available.'))
+  const hostAnswerOnly = Boolean(await refreshRepairReadbackCue(s, modelTools))
+  i.hostAnswerOnly = hostAnswerOnly
+  const requestTools = hostAnswerOnly ? [] : modelTools
+  await emitContextPreparation(s, requestTools)
   const request = await s.callTrackedModel({
     messages: s.convo,
-    tools: modelTools,
-    ...(canForceDeliverableSelection
-      ? { toolChoice: { type: 'function', function: { name: 'set_deliverables' } } }
-      : canForceArtifactTool
-        ? { toolChoice: { type: 'function', function: { name: s.forcedArtifactToolName } } }
-        : {}),
+    tools: requestTools,
+    ...step,
+    ...(hostAnswerOnly ? { toolChoice: 'none', singlePhysicalAttempt: true } : {}),
     consumeBudget: (cost) => s.budget.consume(cost),
     onTextDelta: observeContextTextDeltas(s, async (text, metadata = {}) => {
-      if (!text) return
+      if (!text || hostAnswerOnly) return
       // After a tool call has started, later text in the same response is
       // narration too. Source-handoff protection still screens it as a whole,
       // so a turn under that protection streams no further text live.
@@ -294,7 +325,7 @@ async function executeModelRequestRound(s, context) {
       await releaseNarration()
     },
     onReasoningDelta: async (text, metadata = {}) => {
-      if (!text || typeof s.onReasoningDelta !== 'function') return
+      if (hostAnswerOnly || !text || typeof s.onReasoningDelta !== 'function') return
       await s.onReasoningDelta({ text, iteration: s.iter, modelName: metadata.modelName || null })
     },
   })
@@ -307,13 +338,22 @@ async function executeModelRequestRound(s, context) {
     compatibilityToolNameAllowlist(s),
   )
   const returnedToolCalls = Array.isArray(i.modelResult?.toolCalls) ? i.modelResult.toolCalls : []
+  const handoffIssue = hostAnswerOnly ? hostEditHandoffIssue(i.modelResult) : null
+  if (handoffIssue) {
+    const result = await s.finishIncomplete({
+      text: s.locale === 'zh' ? '模型没有提供有效的无工具交接答复，未确认交付完成。' : 'The model did not provide a valid answer-only handoff. Completion was not confirmed.',
+      reason: 'turn_incomplete', code: HOST_EDIT_HANDOFF_REPLY_INVALID, hostHandoffIssue: handoffIssue,
+      retryable: false, steeringLeaseId: i.steeringLeaseId,
+    })
+    return result.deferredForSteering ? { kind: 'continue' } : { kind: 'return', value: result }
+  }
   const readEvidenceResult = await applyReadEvidenceGuards(s, i, returnedToolCalls)
   if (readEvidenceResult) return readEvidenceResult
   if (typeof s.onModelPhase === 'function') {
     await s.onModelPhase({
       phase: 'completed',
       iteration: s.iter,
-      content: returnedToolCalls.length > 0
+      content: hostAnswerOnly || returnedToolCalls.length > 0
         || !context.hasCurrentAnswerReview()
         || (s.requiresSourceHandoffProtection && sourceHandoffViolation(i.modelResult?.content))
         ? ''
@@ -332,7 +372,7 @@ async function executeModelRequestRound(s, context) {
   const protectedTextHasEvidence = s.requiresPersistedArtifact
     ? s.hasRequiredArtifacts()
     : s.hasRequiredExecutionEvidence()
-  if (!streamedText
+  if (!hostAnswerOnly && !streamedText
     && i.modelResult?.content
     && returnedToolCalls.length === 0
     && bufferedTextIsSafe
@@ -385,9 +425,13 @@ async function finishModelBudgetFailure(s, error) {
 
 async function finishReasoningRunaway(s, error) {
   const i = s.iteration
-  if (i.steeringLeaseId && typeof s.releaseSteering === 'function') {
-    await s.releaseSteering(i.steeringLeaseId)
-  }
+  if (i.steeringLeaseId) await s.steeringController.release(i.steeringLeaseId)
+  const manualRetryable = s.job?.origin === 'chat' && s.reasoningRunawayRetries === 0 && hasSettledReasoningRunaway({
+    modelInvocation: s.modelInvocation,
+    compactionCheckpoint: s.compactionCheckpoint,
+    iterations: s.iter,
+    toolCalls: s.checkpointCalls || [],
+  })
   const terminal = await s.finishTerminalResult({
     text: formatIncompleteTerminalText('reasoning_runaway', { locale: s.locale }),
     artifactIds: s.artifactIds,
@@ -395,13 +439,44 @@ async function finishReasoningRunaway(s, error) {
     incomplete: true,
     code: 'REASONING_RUNAWAY',
     reason: error?.message || 'reasoning exceeded the safe limit',
+    retryable: false,
+    manualRetryable,
     recovery: s.recovery,
-  }, { finalMetadata: { code: 'REASONING_RUNAWAY', reasoningRunaway: true } })
+  }, {
+    finalMetadata: { code: 'REASONING_RUNAWAY', reasoningRunaway: true },
+    appendTextToConversation: false,
+    deferForSteering: false,
+  })
   return terminal ? { kind: 'return', value: terminal } : { kind: 'continue' }
+}
+
+async function finishShortStepRequestFailure(s, error) {
+  const budgetExceeded = error?.code === 'MODEL_BUDGET_EXCEEDED'
+  const reason = budgetExceeded ? 'execution_budget_exhausted' : 'turn_incomplete'
+  const code = String(error?.code || '').toUpperCase()
+  const terminal = await s.finishTerminalResult({
+    text: formatIncompleteTerminalText(reason, { locale: s.locale }),
+    artifactIds: s.artifactIds, iterations: s.iter + 1, recovery: s.recovery,
+    incomplete: true, reason, code: /^[A-Z0-9_]{2,96}$/.test(code) ? code : 'MODEL_CALL_INTERRUPTED',
+    budgetExceeded, retryable: false, manualRetryable: false,
+  }, {
+    steeringLeaseId: s.iteration.steeringLeaseId,
+    appendTextToConversation: false, deferForSteering: false,
+  })
+  return { kind: 'return', value: terminal }
 }
 
 async function handleModelRequestFailure(s, error, context) {
   const i = s.iteration
+  if (i.hostAnswerOnly && error?.code === 'MODEL_BUDGET_EXCEEDED') {
+    // The usual budget path recovers partial tool calls or asks for a second
+    // wrap-up. Neither is allowed in an answer-only execution step.
+    if (s.signal?.aborted || error.unsafeToReplay === true) throw s.signal?.reason instanceof Error ? s.signal.reason : error
+    await s.onModelPhase?.({ phase: 'failed', iteration: s.iter, error: 'MODEL_BUDGET_EXCEEDED' })
+    const result = await s.finishIncomplete({ reason: 'execution_budget_exhausted', code: 'MODEL_BUDGET_EXCEEDED',
+      retryable: false, steeringLeaseId: i.steeringLeaseId })
+    return result.deferredForSteering ? { kind: 'continue' } : { kind: 'return', value: result }
+  }
   const { extractTextToolCalls, salvageBareJsonToolCall } = s.d
   const recoverableModelResult = normalizeCompatibilityToolCalls(
     error?.partialModelResult,
@@ -438,8 +513,17 @@ async function handleModelRequestFailure(s, error, context) {
   if (typeof s.onModelPhase === 'function') {
     await s.onModelPhase({ phase: 'failed', iteration: s.iter, error: error?.message || String(error) })
   }
+  const reservation = currentExecutionShortStepReservation(s)
+  if (reservation && !s.signal?.aborted
+    && error?.code !== 'REASONING_RUNAWAY' && error?.code !== 'MODEL_REQUEST_OUTCOME_UNKNOWN'
+    && error?.name !== 'AbortError' && error?.unsafeToReplay !== true) {
+    return finishShortStepRequestFailure(s, error)
+  }
   if (error?.code === 'MODEL_BUDGET_EXCEEDED') return finishModelBudgetFailure(s, error)
-  if (error?.code === 'REASONING_RUNAWAY') return finishReasoningRunaway(s, error)
+  if (error?.code === 'REASONING_RUNAWAY') {
+    if (s.signal?.aborted) throw s.signal.reason || error
+    if (error.unsafeToReplay !== true) return finishReasoningRunaway(s, error)
+  }
   if (i.steeringLeaseId) {
     if (typeof s.releaseSteering === 'function') await s.releaseSteering(i.steeringLeaseId)
     i.steeringLeaseId = null
@@ -451,6 +535,7 @@ async function handleModelRequestFailure(s, error, context) {
     artifactIds: s.artifactIds,
     iterations: s.iter + 1,
     interrupted: true,
+    ...(reservation ? { retryable: false } : {}),
     code: error?.code || 'MODEL_CALL_INTERRUPTED',
     reason: error?.message || String(error),
     recovery: s.recovery,
@@ -463,8 +548,43 @@ async function handleModelRequestFailure(s, error, context) {
   return terminal ? { kind: 'return', value: terminal } : { kind: 'continue' }
 }
 
+async function reserveShortStepContinuation(s, context, error) {
+  if (!context.executionShortStep || !isExecutionShortStepStop(error) || error.unsafeToReplay === true
+    || s.signal?.aborted || s.iteration.steeringLeaseId || s.reasoningRunawayRetries !== 0
+    || typeof s.saveCheckpoint !== 'function'
+    || !hasSettledReasoningRunaway({
+      modelInvocation: s.modelInvocation,
+      compactionCheckpoint: s.compactionCheckpoint,
+      iterations: s.iter,
+      toolCalls: s.checkpointCalls || [],
+    })) return false
+
+  s.reasoningRunawayRetries = 1
+  s.executionShortStepContinuation = {
+    iteration: s.iter,
+    priorInvocationId: s.modelInvocation.id,
+    tool: context.executionShortStep.tool,
+    ...(context.executionShortStep.scopedEditChoices?.length ? { editCue: SCOPED_VISIBLE_EDIT_CUE } : {}),
+  }
+  setExecutionShortStepInstruction(s.convo, context.executionShortStep, { continuing: true })
+  // Persist the spent allowance and the changed prompt before making a new
+  // physical request. Normal model-request leases still fence the actual send.
+  await s.persistTurn({ boundary: 'execution-short-step-reserved' })
+  if (s.signal?.aborted) throw s.signal.reason || error
+  await s.onModelPhase?.({ phase: 'retrying', iteration: s.iter })
+  return true
+}
+
 export async function runModelRequest(s) {
   const context = await prepareModelRequestIteration(s)
+  if (stoppedExecutionShortStepOnRestore(s)) {
+    return finishReasoningRunaway(s, new Error('The previous short execution step ended without an actionable response.'))
+  }
+  try {
+    return await executeModelRequestRound(s, context) || { kind: 'next' }
+  } catch (error) {
+    if (!await reserveShortStepContinuation(s, context, error)) return handleModelRequestFailure(s, error, context)
+  }
   try {
     return await executeModelRequestRound(s, context) || { kind: 'next' }
   } catch (error) {

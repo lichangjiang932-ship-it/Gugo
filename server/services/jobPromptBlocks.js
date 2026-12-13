@@ -1,4 +1,5 @@
 import { PRESENTATION_PROMPT_POLICY, PRESENTATION_VISUAL_POLICY } from '../../shared/presentationPromptPolicy.js'
+import { WEBPAGE_PROMPT_POLICY, WEBPAGE_VISUAL_POLICY } from '../../shared/webpagePromptPolicy.js'
 
 /**
  * 后台 Job 的提示词块（单一来源）。
@@ -61,6 +62,13 @@ export function buildArtifactPrompt(artifactTools, {
       '',
       PRESENTATION_PROMPT_POLICY,
       PRESENTATION_VISUAL_POLICY,
+    )
+  }
+  if (artifactTools.has('create_html_app')) {
+    lines.push(
+      '',
+      WEBPAGE_PROMPT_POLICY,
+      WEBPAGE_VISUAL_POLICY,
     )
   }
   return lines.join('\n')

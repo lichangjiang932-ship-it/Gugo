@@ -127,7 +127,7 @@ async function executeSubagentTool(toolName, args, {
     case 'find_symbol':
     case 'list_imports':
     case 'find_files':
-      return dispatchCodeSearchTool(toolName, args, { userId })
+      return dispatchCodeSearchTool(toolName, args, { userId, signal })
     case 'lsp':
       return dispatchLspTool(args, { userId, signal })
     case 'apply_patch':

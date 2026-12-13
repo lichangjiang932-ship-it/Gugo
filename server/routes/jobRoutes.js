@@ -11,6 +11,7 @@ import {
   resolvePendingJobModelRequest,
 } from '../services/jobModelRequestRecoveryService.js'
 import { isJobModelFailureError } from '../services/jobModelFailure.js'
+import { JobWorkspaceError } from '../services/jobWorkspaceBinding.js'
 
 function unauthorized(res) {
   return sendJson(res, 401, { error: 'Unauthorized' })
@@ -128,6 +129,7 @@ async function handleJobCollection(req, res, runtime, { userId, env }) {
         requirePlanApproval: body.requirePlanApproval === true,
         modelName: typeof body.modelName === 'string' ? body.modelName : '',
         modelProviderId: typeof body.providerId === 'string' ? body.providerId : '',
+        workspacePath: body.workspacePath,
         autoRetry: body.autoRetry === true || body.autoRetry?.enabled === true
           ? body.autoRetry
           : false,
@@ -136,6 +138,7 @@ async function handleJobCollection(req, res, runtime, { userId, env }) {
       return sendJson(res, 201, { job })
     } catch (error) {
       if (isModelReadinessError(error)) return sendModelReadinessError(res, error)
+      if (error instanceof JobWorkspaceError) return sendJobTransitionError(res, error)
       if (isJobModelFailureError(error)) return sendJobModelFailureError(res, error)
       throw error
     }
@@ -341,11 +344,13 @@ async function handleJobResource(req, res, runtime, context) {
         steps: body.steps,
         modelName: typeof body.modelName === 'string' ? body.modelName.trim() || undefined : undefined,
         modelProviderId: typeof body.providerId === 'string' ? body.providerId : '',
+        workspacePath: body.workspacePath,
         env,
       })
       return sendJson(res, 201, { job })
     } catch (error) {
       if (isModelReadinessError(error)) return sendModelReadinessError(res, error)
+      if (error instanceof JobWorkspaceError) return sendJobTransitionError(res, error)
       throw error
     }
   }

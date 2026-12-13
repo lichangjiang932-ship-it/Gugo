@@ -1,8 +1,13 @@
 import path from 'node:path'
+import { observeExistingEditPath } from '../../adapters/existingFileEditScope.js'
+import { currentExistingFileEditBinding, existingEditDenied, existingFileEditPolicyActive } from '../../core/existingFileEditPolicy.js'
+import { existingFileEditToolAllowed } from '../../../shared/existingFileEditScope.js'
+import { TOOL_OUTSIDE_ALLOWLIST, turnToolAllowed } from '../../../shared/turnToolAllowlist.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
 import { getToolMetadata } from '../toolRegistry.js'
 import { normalizeServerToolsConfig } from '../turnToolSpecs.js'
 import {
+  PATCH_WRITE_TOOL_NAMES,
   PROJECT_SCOPE_TARGET,
   extractMutationTargets,
   isCommandExecutionTool,
@@ -106,11 +111,22 @@ export function createArtifactReplacementGuard({
   return Object.freeze({ normalizeCall, validate })
 }
 
+function existingEditPathError(name, args, allowed, projectDirectory) {
+  if (allowed == null || (existingFileEditToolAllowed(name) && name !== 'edit_file')) return null
+  if (name !== 'edit_file') return existingEditDenied()
+  const targetAllowed = existingFileEditPolicyActive()
+    ? currentExistingFileEditBinding()?.lookup(args?.path)
+    : observeExistingEditPath(projectDirectory, allowed, args?.path)
+  return targetAllowed ? null : existingEditDenied()
+}
+
 export function createWorkspaceTargetGuard({
   enabled = false,
   exactTargetPaths = [],
+  editExistingPaths = null,
   getExecutionScope = () => ({}),
 } = {}) {
+  const existing = editExistingPaths == null ? null : Array.isArray(editExistingPaths) ? [...editExistingPaths] : []
   const allowedPaths = Array.isArray(exactTargetPaths) ? [...exactTargetPaths] : []
   const isManagedArtifactStorePath = (candidate) => (
     /(?:^|[\\/])\.artifacts(?:[\\/]|$)/i.test(String(candidate || '').trim())
@@ -120,9 +136,10 @@ export function createWorkspaceTargetGuard({
   ))
 
   function validate(name, args = {}) {
-    if (!enabled) return null
+    const existingError = existing === null ? null : existingEditPathError(name, args, existing, getExecutionScope()?.projectDirectory)
+    if (existingError || !enabled) return existingError
     const call = { name, args }
-    const fileMutationTool = ['write_file', 'edit_file', 'multi_edit', 'apply_patch', 'patch_file'].includes(name)
+    const fileMutationTool = PATCH_WRITE_TOOL_NAMES.has(name)
     const commandMutationTool = isCommandExecutionTool(call) && isLocalMutationCall(call, getExecutionScope())
     if (!fileMutationTool && !commandMutationTool) return null
 
@@ -183,12 +200,21 @@ export function createDisabledToolGuard({ toolsConfig, restoredDisabledToolNames
   const executionToolsConfig = normalizeServerToolsConfig(
     hasCurrentConfig ? toolsConfig : { disabled: restoredDisabledToolNames },
   )
+  const allowedToolNames = executionToolsConfig.allowed ? new Set(executionToolsConfig.allowed) : null
   const disabledToolNames = new Set(
-    executionToolsConfig.disabled.filter((name) => name !== 'set_deliverables'),
+    executionToolsConfig.disabled.filter((name) => allowedToolNames || name !== 'set_deliverables'),
   )
 
   function validate(name) {
     const normalizedName = String(name || '').trim()
+    if (normalizedName && !turnToolAllowed(normalizedName, allowedToolNames)) {
+      return { ok: false, denied: true, policyDenied: true, executed: false, retryable: false,
+        code: TOOL_OUTSIDE_ALLOWLIST, tool: normalizedName,
+        error: normalizedName === 'Agent'
+          ? (isZh ? '限制工具名单的回合不允许委派子代理，未执行。' : 'Delegation is unavailable in allowlisted turns; this call did not execute.')
+          : (isZh ? `工具 ${normalizedName} 不在本轮允许的工具名单内，未执行。`
+            : `The tool ${normalizedName} is outside this turn's allowlist and was not executed.`) }
+    }
     if (!normalizedName || !disabledToolNames.has(normalizedName)) return null
     return {
       ok: false,

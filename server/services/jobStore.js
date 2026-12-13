@@ -17,6 +17,7 @@ import {
   mapJobEventRow as mapEvent,
 } from './jobEventStore.js'
 import { requireRuntimeJobId, requireRuntimeUserId } from './jobRuntimeIdentity.js'
+import { assertJobWorkspaceBinding, createJobWorkspaceBinding } from './jobWorkspaceBinding.js'
 
 export {
   requiresStructuredCompletionEvidence,
@@ -55,6 +56,7 @@ export function createJob({
   modelName = null,
   modelProviderId = null,
   modelConfigRevision = null,
+  workspaceBinding,
   sourceType = null,
   sourceId = null,
   grants = [],
@@ -81,6 +83,8 @@ export function createJob({
   if ((normalizedSourceType === null) !== (normalizedSourceId === null)) {
     throw new Error('sourceType and sourceId must be provided together')
   }
+  const pinnedWorkspace = workspaceBinding ?? createJobWorkspaceBinding({ userId })
+  assertJobWorkspaceBinding({ userId, workspaceBinding: pinnedWorkspace })
   insertJobWithAutoRetry(getDb(), {
     id, userId, title, prompt, status, progress, now,
     modelName: selectedModel,
@@ -89,6 +93,7 @@ export function createJob({
     sourceType: normalizedSourceType,
     sourceId: normalizedSourceId,
     grantsJson: JSON.stringify(normalizedGrants),
+    workspaceBindingJson: JSON.stringify(pinnedWorkspace),
   }, normalizedAutoRetry)
   return getJob(id)
 }

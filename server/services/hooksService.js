@@ -17,6 +17,7 @@
  */
 
 import { execFile } from 'node:child_process'
+import { existingFileEditPolicyActive } from '../core/existingFileEditPolicy.js'
 import path from 'node:path'
 import { getDb } from '../db.js'
 import { randomUUID } from 'node:crypto'
@@ -433,6 +434,15 @@ export async function dispatchHooks(ctx) {
     return matchPattern(h.toolPattern, ctx.tool || '*')
   })
   if (!hooks.length) return { allow: true }
+  if (existingFileEditPolicyActive()) {
+    // Skipping an observer is safe; treating an unevaluated blocking policy
+    // as approval is not. Neither kind executes in a restricted turn.
+    const blocked = ctx.event === 'pre_tool_use' && hooks.some(h => h.blocking
+      && (h.argumentMatcherInvalid || matchesArgumentMatcher(h.argumentMatcher, ctx.args)))
+    return blocked
+      ? { allow: false, code: 'hook_unavailable_in_existing_edit_scope', reason: 'A matching blocking hook cannot run in this restricted turn.' }
+      : { allow: true }
+  }
   const invocationId = String(ctx.hookInvocationId || ctx.requestId || ctx.toolCallId || '').trim()
   if (!invocationId) {
     return {

@@ -451,7 +451,7 @@ export function finishNativeProviderStream(state, options = {}) {
     ? state[CUSTOM_STREAM_ADAPTER]
     : getEffectiveModelProviderAdapter(state?.kind)
   if (customAdapter) {
-    const events = customAdapter.finishStream(state)
+    const events = customAdapter.finishStream(state, options)
     if (!Array.isArray(events)) throw new TypeError('native provider stream adapter must return an event array')
     return events
   }

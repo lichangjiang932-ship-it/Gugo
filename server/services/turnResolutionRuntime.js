@@ -223,6 +223,30 @@ function validateResolutionForPause(resolution, pausedEvent) {
  * normalization. The returned runtime has no storage, model, or event-writer
  * dependencies and can be exercised independently from TurnEngine.
  */
+function supersedeUnstartedCallsForSteering(stateToolCalls, messages) {
+  if (!Array.isArray(stateToolCalls) || stateToolCalls.length === 0) return stateToolCalls
+  const pendingCalls = stateToolCalls.filter((call) => call?.checkpointStatus !== 'completed')
+  if (pendingCalls.length === 0) return stateToolCalls
+  for (const call of pendingCalls) {
+    if (!call?.id) continue
+    if (messages.some((message) => message?.role === 'tool' && message?.tool_call_id === call.id)) continue
+    messages.push({
+      role: 'tool',
+      tool_call_id: call.id,
+      name: String(call.name || ''),
+      content: JSON.stringify({
+        ok: false,
+        code: 'tool_execution_superseded_by_steering',
+        error: 'This unstarted tool call was skipped because the user sent a newer message after pausing.',
+        retryable: false,
+        superseded: true,
+        executed: false,
+      }),
+    })
+  }
+  return []
+}
+
 export function createTurnResolutionRuntime({ normalizePath } = {}) {
   if (typeof normalizePath !== 'function') {
     throw new TypeError('normalizePath is required')
@@ -246,8 +270,8 @@ export function createTurnResolutionRuntime({ normalizePath } = {}) {
     if (resolution.type === 'user_paused_resume') {
       return [
         marker,
-        `The user resumed the paused turn with additional guidance: ${JSON.stringify(resolution.response)}.`,
-        'Incorporate this guidance and continue the original task from the durable checkpoint.',
+        `The user sent a new message after pausing: ${JSON.stringify(resolution.response)}.`,
+        'Read this latest user message carefully and decide the next step — continue with adjustments, change direction, or answer directly. Newer user direction takes precedence over prior plans.',
       ].join(' ')
     }
     return [
@@ -266,8 +290,13 @@ export function createTurnResolutionRuntime({ normalizePath } = {}) {
     const resolutionRole = resumeContext.resolution.type === 'directory_authorization'
       ? 'system'
       : 'user'
+    const isSteeredUserPauseResume = resumeContext.resolution.type === 'user_paused_resume'
+      && Boolean(String(resumeContext.resolution.response || '').trim())
     const shouldAppendMessage = resumeContext.resolution.type !== 'user_paused_resume'
-      || Boolean(String(resumeContext.resolution.response || '').trim())
+      || isSteeredUserPauseResume
+    const toolCalls = isSteeredUserPauseResume
+      ? supersedeUnstartedCallsForSteering(state.toolCalls, messages)
+      : state.toolCalls
     if (shouldAppendMessage && !messages.some((message) => (
       message?.role === resolutionRole && String(message?.content || '').includes(marker)
     ))) {
@@ -276,7 +305,13 @@ export function createTurnResolutionRuntime({ normalizePath } = {}) {
         content: resolutionPrompt(resumeContext.resolution, resumeContext.pausedSequence),
       })
     }
-    const restored = { ...state, messages }
+    const restored = { ...state, messages, ...(toolCalls !== state.toolCalls ? { toolCalls } : {}) }
+    if (isSteeredUserPauseResume) {
+      restored.pendingResumeSteering = {
+        marker,
+        content: String(resumeContext.resolution.response).trim(),
+      }
+    }
     if (resumeContext.resolution.type === 'user_paused_resume'
       && isRecord(restored.modelInvocation)
       && restored.modelInvocation.status === 'in_flight') {

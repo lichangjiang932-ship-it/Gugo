@@ -21,6 +21,9 @@ import {
   resolveForFileTool,
 } from './fsShellSupport.js'
 import { applySingleEditOperation } from './fsEditHelpers.js'
+import { contentLineCount, lineChangeStats } from './fsTextChangeStats.js'
+import { openExistingEditFile, writeExistingEditFile } from './existingFileEditScope.js'
+import { currentExistingFileEditBinding, existingEditDenied, existingFileEditPolicyActive } from '../core/existingFileEditPolicy.js'
 
 const LARGE_FILE_SLICE_MAX_CHARS = 512 * 1024
 
@@ -94,9 +97,20 @@ function readLargeTextFileSlice(full, { offset, limit }) {
   })
 }
 
-export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userId = null }) {
+function scopedCanonicalReadPath(full, onResolvedReadTarget) {
+  if (!onResolvedReadTarget) return null
+  // Match the native spelling used by the physical edit binding. Windows'
+  // ordinary realpath can preserve the caller's spelling in a folded directory.
+  let canonical = null
+  try { canonical = fs.realpathSync.native(full) } catch { /* no verified identity */ }
+  onResolvedReadTarget(canonical)
+  return canonical
+}
+
+export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userId = null }, { onResolvedReadTarget = null } = {}) {
   const resolved = resolveForFileTool(rawPath, { userId })
   const full = resolved.fullPath
+  const scopedCanonical = scopedCanonicalReadPath(full, onResolvedReadTarget)
   const stat = fs.statSync(full)
   if (stat.isDirectory()) throw badReq('路径是目录,不是文件', 400)
   if (resolved.source === 'attachment') {
@@ -214,6 +228,7 @@ export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userI
   return {
     ok: true,
     path: resolved.displayPath,
+    absolutePath: scopedCanonical ?? resolved.canonicalPath ?? full,
     scope: resolved.source,
     size: stat.size,
     // The bytes on disk, so a read-back can be matched to the write it checks.
@@ -274,77 +289,14 @@ export async function listDirectoryTool({ path: rawPath, limit = 200, userId = n
   }
 }
 
-function contentLineCount(value) {
-  const text = String(value || '')
-  if (!text) return 0
-  const lines = text.split(/\r?\n/u).length
-  return lines - (/\r?\n$/u.test(text) ? 1 : 0)
-}
-
-function contentLines(value) {
-  const text = String(value || '')
-  if (!text) return []
-  const lines = text.split(/\r?\n/u)
-  if (/\r?\n$/u.test(text)) lines.pop()
-  return lines
-}
-
-function lineChangeStats(previous, next) {
-  const before = contentLines(previous)
-  const after = contentLines(next)
-  let start = 0
-  while (start < before.length && start < after.length && before[start] === after[start]) start += 1
-  let beforeEnd = before.length
-  let afterEnd = after.length
-  while (beforeEnd > start && afterEnd > start && before[beforeEnd - 1] === after[afterEnd - 1]) {
-    beforeEnd -= 1
-    afterEnd -= 1
-  }
-  const left = before.slice(start, beforeEnd)
-  const right = after.slice(start, afterEnd)
-  const n = left.length
-  const m = right.length
-  if (n === 0 || m === 0) return { additions: m, deletions: n }
-
-  const max = n + m
-  const maxDistance = Math.min(max, 4096)
-  const offset = maxDistance + 1
-  const frontier = new Int32Array((maxDistance * 2) + 3)
-  frontier.fill(-1)
-  frontier[offset + 1] = 0
-  for (let distance = 0; distance <= maxDistance; distance += 1) {
-    for (let diagonal = -distance; diagonal <= distance; diagonal += 2) {
-      const index = offset + diagonal
-      let x
-      if (diagonal === -distance
-        || (diagonal !== distance && frontier[index - 1] < frontier[index + 1])) {
-        x = frontier[index + 1]
-      } else {
-        x = frontier[index - 1] + 1
-      }
-      let y = x - diagonal
-      while (x < n && y < m && left[x] === right[y]) {
-        x += 1
-        y += 1
-      }
-      frontier[index] = x
-      if (x >= n && y >= m) {
-        return {
-          additions: (distance - n + m) / 2,
-          deletions: (distance + n - m) / 2,
-        }
-      }
-    }
-  }
-  return { additions: m, deletions: n }
-}
-
 function assertExpectedFileSha256({ expectedSha256, observedSha256, fileExists, displayPath }) {
-  const normalized = String(expectedSha256 || '').trim().toLowerCase()
-  if (!normalized) return
+  // An omitted lock is optional; a supplied malformed lock must never become an unlocked write.
+  if (expectedSha256 === undefined) return
+  const normalized = typeof expectedSha256 === 'string' ? expectedSha256.trim().toLowerCase() : ''
   if (!/^[0-9a-f]{64}$/u.test(normalized)) {
     const err = badReq('expected_sha256 必须是 64 位十六进制字符串', 400)
     err.code = 'FS_CHECKSUM_INVALID'
+    err.hint = 'Use the exact sha256 from read_file for this path. If unavailable, read the file again before editing. Do not remove the intended version lock.'
     throw err
   }
   if (!fileExists || observedSha256 !== normalized) {
@@ -407,7 +359,7 @@ export async function writeFileTool(
   }
   if (idempotentResume !== true) {
     assertExpectedFileSha256({
-      expectedSha256: expected_sha256 ?? expectedSha256Camel,
+      expectedSha256: expected_sha256 === undefined ? expectedSha256Camel : expected_sha256,
       observedSha256: observedBefore?.type === 'file' ? observedBefore.sha256 : null,
       fileExists: observedBefore?.exists === true && observedBefore?.type === 'file',
       displayPath: resolved.displayPath,
@@ -429,6 +381,7 @@ export async function writeFileTool(
     sha256: expectedSha256,
     changed,
     changedPaths: changed ? [resolved.displayPath] : [],
+    changedAbsolutePaths: changed ? [resolved.canonicalPath ?? full] : [],
     changes,
     ...(diagnostics.length ? { diagnostics } : {}),
   }
@@ -535,16 +488,38 @@ export async function editFileTool({
     if (typeof item.new_string !== 'string') throw badReq('new_string 必填')
     if (item.old_string === item.new_string) throw badReq('old_string 与 new_string 相同,没有改动')
   }
-  const resolved = resolveForFileTool(rawPath, { userId, write: true })
+  const binding = currentExistingFileEditBinding()
+  const target = binding?.lookup(rawPath)
+  if (existingFileEditPolicyActive() && !target) return existingEditDenied()
+  const resolved = resolveForFileTool(target?.full ?? rawPath, { userId, write: true })
+  const opened = target ? openExistingEditFile(binding, rawPath, resolved.fullPath) : null
+  if (target && !opened) return existingEditDenied()
+  let result, failure, closeFailure
+  try {
+    result = finishFileEdit({ resolved, opened, editList, expectedSha256: expected_sha256 === undefined ? expectedSha256Camel : expected_sha256 })
+  } catch (error) { failure = error }
+  if (opened) {
+    try { fs.closeSync(opened.fd) } catch (error) { closeFailure = boundEditWriteError(error, resolved.fullPath) }
+  }
+  if (failure) throw failure
+  if (closeFailure) throw closeFailure
+  return result
+}
+
+function boundEditWriteError(error, full) {
+  return Object.assign(mapWriteError(error, full), { boundEditWriteOutcomeUnknown: true })
+}
+
+function finishFileEdit({ resolved, opened, editList, expectedSha256 }) {
   const full = resolved.fullPath
-  const stat = fs.statSync(full)
+  const stat = opened ? fs.fstatSync(opened.fd) : fs.statSync(full)
   if (stat.size > MAX_FILE_BYTES) {
     throw badReq(`文件过大(${stat.size} 字节,上限 ${MAX_FILE_BYTES})`, 413)
   }
-  const origBytes = fs.readFileSync(full)
+  const origBytes = fs.readFileSync(opened?.fd ?? full)
   const currentSha256 = createHash('sha256').update(origBytes).digest('hex')
   assertExpectedFileSha256({
-    expectedSha256: expected_sha256 ?? expectedSha256Camel,
+    expectedSha256,
     observedSha256: currentSha256,
     fileExists: true,
     displayPath: resolved.displayPath,
@@ -565,12 +540,14 @@ export async function editFileTool({
     replacedCount += applied.replacedCount
     if (applied.matchStrategy !== 'exact') matchStrategy = applied.matchStrategy
   }
-  try {
-    fs.writeFileSync(full, next, 'utf8')
-  } catch (error) {
-    throw mapWriteError(error, full)
-  }
   const nextBytes = Buffer.from(next, 'utf8')
+  if (opened && !opened.stillBound()) return existingEditDenied()
+  try {
+    if (opened) writeExistingEditFile(opened.fd, nextBytes)
+    else fs.writeFileSync(full, next, 'utf8')
+  } catch (error) {
+    throw opened ? boundEditWriteError(error, full) : mapWriteError(error, full)
+  }
   const diagnostics = collectPostWriteDiagnostics(full, next)
   return {
     ok: true,
@@ -581,6 +558,7 @@ export async function editFileTool({
     bytes: nextBytes.byteLength,
     sha256: createHash('sha256').update(nextBytes).digest('hex'),
     deltaBytes: Buffer.byteLength(next, 'utf8') - Buffer.byteLength(orig, 'utf8'),
+    changedAbsolutePaths: origBytes.equals(nextBytes) ? [] : [full],
     changes: [{ path: resolved.displayPath, ...lineChangeStats(orig, next) }],
     ...(diagnostics.length ? { diagnostics } : {}),
   }

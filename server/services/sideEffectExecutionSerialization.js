@@ -9,6 +9,15 @@ export const DEFAULT_MAX_OUTCOME_BYTES = 128 * 1024
 // binary previews, and other presentation-only fields remain digest-only.
 const RECOVERY_OUTCOME_FIELDS = Object.freeze([
   'failure',
+  'executed',
+  'changed',
+  'dryRun',
+  'dry_run',
+  'patchPathCounts',
+  'writtenFileDigests',
+  'writtenAbsolutePaths',
+  'removedAbsolutePaths',
+  'changedAbsolutePaths',
   'artifactId',
   'artifactIds',
   'artifacts',

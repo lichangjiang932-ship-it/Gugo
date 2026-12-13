@@ -13,7 +13,7 @@ import {
   extractUsage,
   modelHttpResponseError,
 } from './modelProviderResponse.js'
-import { markContextOverflowGeneration } from './modelContextOverflow.js'
+import { isContextOverflowWithoutGeneration, markContextOverflowGeneration } from './modelContextOverflow.js'
 import { requestNonStreamingAsEvents } from './modelNonStreaming.js'
 import {
   createCompatibleModelStreamState,
@@ -38,12 +38,16 @@ import { modelToolArgumentsIdleMs } from './modelStreamTiming.js'
 import { createUsageTrailerReader, requestsCompatibleUsageTrailer } from './modelStreamUsageTrailer.js'
 import { mergeCumulativeUsage } from './modelUsage.js'
 import { createReasoningLoopDetector } from './reasoningLoopDetector.js'
+import { createExecutionShortStepStopper, isExecutionShortStepStop } from './modelShortStepStop.js'
+
+const BUFFERED_REASONING_PROGRESS_INTERVAL_MS = 1000
+
+function hasExecutionTools(tools, toolChoice) {
+  return Array.isArray(tools) && tools.length > 0 && String(toolChoice || '').toLowerCase() !== 'none'
+}
 
 function reasoningLimitFor({ env, tools, toolChoice }) {
-  const executionWithTools = Array.isArray(tools)
-    && tools.length > 0
-    && String(toolChoice || '').toLowerCase() !== 'none'
-  const configured = executionWithTools
+  const configured = hasExecutionTools(tools, toolChoice)
     ? (env?.MODEL_EXECUTION_REASONING_MAX_CHARS ?? env?.MODEL_REASONING_MAX_CHARS)
     : env?.MODEL_REASONING_MAX_CHARS
   const raw = Number(configured)
@@ -82,34 +86,83 @@ async function abortRunawayReasoning({ reader, controller, limit, native, error:
   throw error
 }
 
-function createReasoningGuard({ env, tools, toolChoice, reader, controller }) {
+function createReasoningGuard({ env, tools, toolChoice, reader, controller, shortStepStopper, reasoningStepMaxChars }) {
   const charLimit = reasoningLimitFor({ env, tools, toolChoice })
   const loopDetector = String(env?.MODEL_REASONING_LOOP_DETECTION || '').trim() === '0'
     ? null
     : createReasoningLoopDetector()
   let reasoningChars = 0
+  let pendingReasoning = shortStepStopper && (!charLimit || reasoningStepMaxChars < charLimit) ? [] : null
+  let lastBufferedProgressAt = -Infinity
   return {
+    get shortStepActive() { return pendingReasoning !== null },
+    async endReadBatch(partialFrame) {
+      if (pendingReasoning && reasoningChars >= reasoningStepMaxChars) {
+        await shortStepStopper.stop(reader, reasoningStepMaxChars, { partialFrame })
+      }
+    },
     disarm() {
       loopDetector?.disarm()
     },
-    async observe(delta, { native = false } = {}) {
-      if (!delta) return
-      reasoningChars += delta.length
-      const loopHit = loopDetector?.observe(delta)
-      if (loopHit?.detected) {
-        await abortRunawayReasoning({
-          reader, controller, native, error: reasoningLoopError(loopHit, { native }),
-        })
+    async *disarmShortStep() {
+      const pending = pendingReasoning
+      pendingReasoning = null
+      if (pending) yield* pending
+    },
+    async *observe(event, { native = false, commitsStep = false } = {}) {
+      const { delta } = event
+      if (delta) {
+        reasoningChars += delta.length
+        const loopHit = loopDetector?.observe(delta)
+        if (loopHit?.detected) {
+          await abortRunawayReasoning({
+            reader, controller, native, error: reasoningLoopError(loopHit, { native }),
+          })
+        }
+        // While staging, endReadBatch owns the decision. Text or a tool start
+        // later in that batch commits the buffered response. Further reasoning
+        // after disarming still counts against the ordinary hard cap.
+        if (!pendingReasoning && !commitsStep && charLimit > 0 && reasoningChars > charLimit) {
+          await abortRunawayReasoning({ reader, controller, limit: charLimit, native })
+        }
+        if (pendingReasoning) {
+          pendingReasoning.push(event)
+          // Report only real, rate-limited activity without releasing staged text.
+          const timestamp = hasModelContentProgress(delta) ? performance.now() : null
+          if (timestamp !== null && timestamp - lastBufferedProgressAt >= BUFFERED_REASONING_PROGRESS_INTERVAL_MS) {
+            lastBufferedProgressAt = timestamp
+            yield { type: 'reasoning_progress' }
+          } else if (pendingReasoning.length === 1) {
+            // Even a blank first delta must still block transport retry/failover.
+            yield { type: 'reasoning_started' }
+          }
+          return
+        }
       }
-      if (charLimit > 0 && reasoningChars > charLimit) {
-        await abortRunawayReasoning({ reader, controller, limit: charLimit, native })
-      }
+      yield event
     },
   }
 }
 
-function* consumeNativeFrameWithProgress(chunk, state, argumentProgress, recordProgress, announcedToolIndexes) {
-  const events = consumeNativeProviderStreamPayload(chunk, state)
+function hasToolStart(call) {
+  return Boolean(call?.id || call?.name || call?.function?.name || call?.arguments || call?.function?.arguments)
+}
+
+function shortStepStopperForRequest({ profile, providerAdapter, tools, toolChoice, reasoningStepMaxChars }, controller, externalSignal) {
+  // A custom adapter may hide pending arguments until it emits a complete call.
+  return !providerAdapter && profile.supportsTools && hasExecutionTools(tools, toolChoice)
+    && Number.isSafeInteger(reasoningStepMaxChars) && reasoningStepMaxChars > 0
+    ? createExecutionShortStepStopper(controller, externalSignal) : null
+}
+
+function nativeFrameHasShortStepProgress(state, events) {
+  return Boolean(state.finished || state.finishReason)
+    || (state.toolCalls instanceof Map && [...state.toolCalls.values()].some(hasToolStart))
+    || events.some((event) => ['tool_call_ready', 'tool_call_progress', 'tool_calls', 'finish'].includes(event.type)
+      || (event.type === 'text' && Boolean(event.delta)))
+}
+
+function* consumeNativeFrameWithProgress(events, state, argumentProgress, recordProgress, announcedToolIndexes) {
   // Built-in native adapters retain partial arguments in their stream state;
   // waiting for tool_call_ready would hide progress until the JSON is complete.
   if (state.toolCalls instanceof Map) {
@@ -141,6 +194,13 @@ function compatibleFinalEvent(toolCallAcc, finishReason, usage) {
   }
 }
 
+function verifyStreamTerminal({ sawProviderEvent, trackedRequest, sawTerminal }) {
+  if (sawProviderEvent && (!trackedRequest || sawTerminal)) return
+  const error = new Error(sawProviderEvent ? '模型流在返回可核实的终止事件前已结束。' : '模型流在返回任何有效事件前已结束。')
+  error.code = 'MODEL_STREAM_TRUNCATED'
+  throw error
+}
+
 async function* consumeStreamingResponse({
   response,
   profile,
@@ -150,6 +210,9 @@ async function* consumeStreamingResponse({
   env,
   tools,
   toolChoice,
+  shortStepStopper,
+  reasoningStepMaxChars,
+  trackedRequest,
   controller,
   armTimer,
   clearTimer,
@@ -171,7 +234,7 @@ async function* consumeStreamingResponse({
     ? createNativeProviderStreamState(profile.kind, providerAdapter, getProviderReplayContext(providerRequest))
     : null
   const compatibleStreamState = createCompatibleModelStreamState()
-  const reasoningGuard = createReasoningGuard({ env, tools, toolChoice, reader, controller })
+  const reasoningGuard = createReasoningGuard({ env, tools, toolChoice, reader, controller, shortStepStopper, reasoningStepMaxChars })
   let finishReason = null
   let lastUsage = null
   let sawProviderEvent = false
@@ -181,15 +244,15 @@ async function* consumeStreamingResponse({
   const recordProgress = (kind) => armTimer('idle', kind === 'tool_arguments'
     ? modelToolArgumentsIdleMs(profile.timeouts.idleMs) : profile.timeouts.idleMs)
   const usageTrailer = createUsageTrailerReader(reader, controller.signal)
-  const lines = readModelSseLines(reader, { onFirstByte, onChunk: usageTrailer.onChunk })
-  for await (const decoded of readModelStreamFrames(lines)) {
+  const lines = readModelSseLines(reader, { onFirstByte, onChunk: usageTrailer.onChunk, includeReadBatchBoundaries: reasoningGuard.shortStepActive })
+  for await (const decoded of readModelStreamFrames(lines, { onReadBatchEnd: reasoningGuard.endReadBatch })) {
     sawProviderEvent = true
     if (decoded.done) {
-      if (nativeStreamState) {
-        yield* finishNativeProviderStream(nativeStreamState, { requireFinishReason: true })
-        return
-      }
-      yield compatibleFinalEvent(toolCallAcc, finishReason, lastUsage)
+      const finalEvents = nativeStreamState
+        ? finishNativeProviderStream(nativeStreamState, { requireFinishReason: true })
+        : [compatibleFinalEvent(toolCallAcc, finishReason, lastUsage)]
+      yield* reasoningGuard.disarmShortStep()
+      yield* finalEvents
       return
     }
     const chunk = decoded.data
@@ -204,14 +267,19 @@ async function* consumeStreamingResponse({
       throw responseError
     }
     if (nativeStreamState) {
-      const nativeEvents = consumeNativeFrameWithProgress(chunk, nativeStreamState, argumentProgress, recordProgress, announcedToolIndexes)
+      const events = consumeNativeProviderStreamPayload(chunk, nativeStreamState)
+      const commitsStep = reasoningGuard.shortStepActive && nativeFrameHasShortStepProgress(nativeStreamState, events)
+      if (commitsStep) {
+        yield* reasoningGuard.disarmShortStep()
+      }
+      const nativeEvents = consumeNativeFrameWithProgress(events, nativeStreamState, argumentProgress, recordProgress, announcedToolIndexes)
       for (const event of nativeEvents) {
         if ((['text', 'reasoning'].includes(event.type) && String(event.delta || '').length > 0)
           || ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)) generationObserved = true
         if ((event.type === 'text' && String(event.delta || '').length > 0)
           || ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)) reasoningGuard.disarm()
-        if (event.type === 'reasoning' && event.delta) await reasoningGuard.observe(event.delta, { native: true })
-        yield event
+        if (event.type === 'reasoning' && event.delta) yield* reasoningGuard.observe(event, { native: true, commitsStep })
+        else yield event
       }
       if (nativeStreamState.finished) return
       continue
@@ -219,6 +287,10 @@ async function* consumeStreamingResponse({
     const frame = normalizeCompatibleModelStreamPayload(chunk, compatibleStreamState)
     if (frame.text?.length || frame.reasoning?.length || frame.toolCallDeltas.length) generationObserved = true
     if (hasModelContentProgress(frame.text) || hasModelContentProgress(frame.reasoning)) recordProgress()
+    const commitsStep = reasoningGuard.shortStepActive && Boolean(frame.text || frame.toolCallDeltas.some(hasToolStart))
+    if (commitsStep || (reasoningGuard.shortStepActive && frame.terminal)) {
+      yield* reasoningGuard.disarmShortStep()
+    }
     // Gateways may repeat the cumulative usage on many chunks; a usage event
     // is a snapshot of the whole response, emitted only when it grows.
     const chunkUsage = mergeCumulativeUsage(lastUsage, extractUsage(chunk))
@@ -227,10 +299,7 @@ async function* consumeStreamingResponse({
       yield { type: 'usage', usage: chunkUsage }
     }
     if (frame.finishReason) finishReason = frame.finishReason
-    if (frame.reasoning) {
-      await reasoningGuard.observe(frame.reasoning, { native: false })
-      yield { type: 'reasoning', delta: frame.reasoning }
-    }
+    if (frame.reasoning) yield* reasoningGuard.observe({ type: 'reasoning', delta: frame.reasoning }, { commitsStep })
     if (frame.text) {
       reasoningGuard.disarm()
       yield { type: 'text', delta: frame.text }
@@ -269,11 +338,8 @@ async function* consumeStreamingResponse({
       break
     }
   }
-  if (!sawProviderEvent) {
-    const error = new Error('模型流在返回任何有效事件前已结束。')
-    error.code = 'MODEL_STREAM_TRUNCATED'
-    throw error
-  }
+  verifyStreamTerminal({ sawProviderEvent, trackedRequest, sawTerminal })
+  yield* reasoningGuard.disarmShortStep()
   if (nativeStreamState) {
     for (const event of finishNativeProviderStream(nativeStreamState)) {
       yield sawTerminal || !['tool_calls', 'finish'].includes(event?.type)
@@ -294,6 +360,43 @@ async function assertStreamingResponseOk(response) {
   throw modelHttpResponseError(data, response, text)
 }
 
+function bindStreamAbort(externalSignal, controller) {
+  const abort = () => controller.abort()
+  if (externalSignal?.aborted) abort()
+  else externalSignal?.addEventListener('abort', abort, { once: true })
+  return () => externalSignal?.removeEventListener('abort', abort)
+}
+
+function reconcileRedirectedContextFailure(error, followedModelSubmission) {
+  if (!followedModelSubmission || !isContextOverflowWithoutGeneration(error)) return error
+  // A later hop can report its own overflow but cannot prove rejection of the
+  // original submission. Keep usage evidence without giving context recovery
+  // a parsed provider error that would authorize sending the POST again.
+  return Object.assign(new Error('Model redirect follow-up did not establish the initial request outcome.', { cause: error }), {
+    code: 'MODEL_REDIRECT_CONTEXT_OUTCOME_UNPROVEN', retryable: false, ...(error.usage ? { usage: error.usage } : {}),
+  })
+}
+
+function createStreamingOutboundTracker({ config, fetchImpl, singlePhysicalAttempt, externalSignal }) {
+  let requestStarted = false
+  let followedModelSubmission = false
+  const guardedFetch = (url, init) => {
+    let hops = 0
+    const submittingModelRequest = String(init?.method || '').toUpperCase() === 'POST'
+    return fetchModelOutbound(url, init, {
+      config, fetchImpl, maxRedirects: singlePhysicalAttempt === true ? 0 : undefined,
+      onRequestStart: () => {
+        throwIfModelRequestAbortedBeforeSend(externalSignal)
+        requestStarted = true
+        hops += 1
+        followedModelSubmission = submittingModelRequest && hops > 1
+      },
+    })
+  }
+  return { guardedFetch, getRequestStarted: () => requestStarted,
+    reconcileContextFailure: (error, responseReceived) => reconcileRedirectedContextFailure(error, responseReceived && followedModelSubmission) }
+}
+
 /** Provider streaming boundary: transport deadlines, frames and tool assembly. */
 export async function* streamModelProviderEvents({
   config,
@@ -302,6 +405,8 @@ export async function* streamModelProviderEvents({
   fetchImpl = fetchWithEnvProxy,
   tools,
   toolChoice,
+  reasoningStepMaxChars,
+  singlePhysicalAttempt = false,
   externalSignal,
   env = process.env,
   onFirstByte = null,
@@ -313,32 +418,35 @@ export async function* streamModelProviderEvents({
   }
 
   const profile = profileForConfig(config, env)
-  let requestStarted = false
-  const guardedFetch = (url, init) => fetchModelOutbound(url, init, {
-    config,
-    fetchImpl,
-    onRequestStart: () => {
-      throwIfModelRequestAbortedBeforeSend(externalSignal)
-      requestStarted = true
-    },
+  const { guardedFetch, getRequestStarted, reconcileContextFailure } = createStreamingOutboundTracker({
+    config, fetchImpl, singlePhysicalAttempt, externalSignal,
   })
   if (!profile.supportsStreaming) {
-    yield* requestNonStreamingAsEvents({
-      config,
-      messages,
-      fetchImpl: guardedFetch,
-      tools,
-      toolChoice,
-      externalSignal,
-      env,
-      profile,
-      onFirstByte,
-      onProviderAttempt,
-      modelRequestId,
-      getRequestStarted: () => requestStarted,
-      buildRequest,
-      createTimeoutError: modelTimeoutError,
-    })
+    try {
+      yield* requestNonStreamingAsEvents({
+        config,
+        messages,
+        fetchImpl: guardedFetch,
+        tools,
+        toolChoice,
+        externalSignal,
+        env,
+        profile,
+        onFirstByte,
+        onProviderAttempt,
+        modelRequestId,
+        getRequestStarted,
+        buildRequest,
+        createTimeoutError: modelTimeoutError,
+      })
+    } catch (error) {
+      const reconciled = reconcileContextFailure(error, true)
+      if (reconciled === error) throw error
+      throw modelRequestOutcomeUnknown(redactModelError(reconciled, config), {
+        modelRequestId, phase: 'response', responseReceived: true, requestStarted: getRequestStarted(),
+        externalAborted: externalSignal?.aborted === true,
+      })
+    }
     return
   }
 
@@ -360,6 +468,9 @@ export async function* streamModelProviderEvents({
   }
   throwIfModelRequestAbortedBeforeSend(externalSignal)
   const controller = new AbortController()
+  const shortStepStopper = shortStepStopperForRequest(
+    { profile, providerAdapter, tools, toolChoice, reasoningStepMaxChars }, controller, externalSignal,
+  )
 
   let timedOutPhase = null
   let timeoutMs = 0
@@ -380,14 +491,7 @@ export async function* streamModelProviderEvents({
 
   armTimer('first_token', profile.timeouts.firstTokenMs)
 
-  let onExternalAbort = null
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort()
-    else {
-      onExternalAbort = () => controller.abort()
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
-    }
-  }
+  const releaseExternalAbort = bindStreamAbort(externalSignal, controller)
 
   let responseReceived = false
   try {
@@ -404,11 +508,16 @@ export async function* streamModelProviderEvents({
       env,
       tools,
       toolChoice,
+      shortStepStopper,
+      reasoningStepMaxChars,
+      trackedRequest: Boolean(String(modelRequestId || '').trim()),
       controller,
       armTimer,
       clearTimer,
     })
-  } catch (error) {
+  } catch (failure) {
+    const error = shortStepStopper ? shortStepStopper.confirm(failure) : failure
+    if (isExecutionShortStepStop(error)) throw error
     if (error?.name === 'AbortError' && !externalSignal?.aborted) {
       const phase = timedOutPhase || 'request'
       const hint = phase === 'first_token'
@@ -420,20 +529,19 @@ export async function* streamModelProviderEvents({
         modelRequestId,
         phase,
         responseReceived,
-        requestStarted,
+        requestStarted: getRequestStarted(),
       })
     }
-    throw modelRequestOutcomeUnknown(redactModelError(error, config), {
+    const reconciled = reconcileContextFailure(error, responseReceived)
+    throw modelRequestOutcomeUnknown(redactModelError(reconciled, config), {
       modelRequestId,
       phase: timedOutPhase || (responseReceived ? 'response' : 'request'),
       responseReceived,
       externalAborted: externalSignal?.aborted === true,
-      requestStarted,
+      requestStarted: getRequestStarted(),
     })
   } finally {
     clearTimer()
-    if (externalSignal && onExternalAbort) {
-      externalSignal.removeEventListener('abort', onExternalAbort)
-    }
+    releaseExternalAbort()
   }
 }

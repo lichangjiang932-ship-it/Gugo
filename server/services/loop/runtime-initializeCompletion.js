@@ -6,6 +6,7 @@ import { ARTIFACT_DELIVERY_INCOMPLETE_REASON } from '../turnTerminalProjection.j
 import { restoreCompletionPolicyState } from './completionPolicy.js'
 import { restoreMutationVerificationRecovery } from './mutationVerificationRecovery.js'
 import { createRequestedMutationContract } from './requestedMutationContract.js'
+import { restoreExecutionShortStepContinuation } from './executionShortStep.js'
 import { initializePdfLayoutCompletion } from './runtime-initializeTerminalCompletion.js'
 import { getTodoStatuses } from '../todoTracker.js'
 import {
@@ -22,7 +23,7 @@ import { validateLocalHtmlDelivery } from '../localHtmlDeliveryValidation.js'
 import { ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, FILE_WRITE_TOOL_NAMES, GENERATED_ARTIFACT_TYPE, MANAGED_ATTACHMENT_EXECUTION_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PROJECT_SCOPE_TARGET, buildPdfLayoutExecutionContract, executeServerTool, hasSuccessfulLocalPreflightRead, normalizeMutationTarget, restoreExecutionConvergence, shellTargetWithCwd, targetsMatch, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
 import { priorOutcomeStatusCopy } from './incompleteTerminalPresentation.js'
 import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, shouldRepairLegacyWorkspaceMutationCheckpoint } from './runtimeState.js'
-import { buildTaskVerificationRepairPrompt, hasPendingTaskVerificationRepair, observeTaskVerificationMutation, observeTaskVerificationRepair, restoreTaskVerificationRepair, taskVerificationRepairBlockerText, taskVerificationRepairDetails, taskVerificationRepairExhausted } from './taskVerificationRepair.js'
+import { createTaskWork } from './taskWork.js'
 
 /** Restored completion-policy counters, memoized on the loop state when present. */
 function completionPolicyCounters(s) {
@@ -309,32 +310,14 @@ function installTaskVerification(s) {
     for (const match of command.replace(quoted, ' ').matchAll(literal)) addReference(match[1])
     return [...references].some((candidate) => targetsMatch(candidate, target, s.executionScope))
   }
-  s.taskVerificationRepair = restoreTaskVerificationRepair(
-    s.restoredState?.completionGuards?.taskVerificationRepair,
-    s.loopPolicyMode === 'light' ? { maxFailures: 6 } : {},
-  )
-  s.hasPendingTaskVerificationRepair = () => hasPendingTaskVerificationRepair(s.taskVerificationRepair)
-  s.taskVerificationRepairExhausted = () => taskVerificationRepairExhausted(s.taskVerificationRepair)
-  s.taskVerificationRepairPrompt = () => buildTaskVerificationRepairPrompt(s.taskVerificationRepair)
-  s.taskVerificationRepairBlockerText = () => taskVerificationRepairBlockerText(
-    s.taskVerificationRepair, { locale: s.locale },
-  )
-  s.taskVerificationRepairDetails = () => taskVerificationRepairDetails(s.taskVerificationRepair)
-  const workspaceRoot = s.verificationProjectDirectory
-    || s.outputDirectoryContext?.projectDirectory || ''
-  s.observeTaskVerificationMutation = (targets) => observeTaskVerificationMutation(
-    s.taskVerificationRepair, targets, { workspaceRoot },
-  )
-  s.observeTaskVerificationRepair = (call, result) => observeTaskVerificationRepair(
-    s.taskVerificationRepair,
-    call,
-    result,
-    {
-      mutationObserved: s.mutationExecutionRequested && s.mutationExecutionObserved,
-      batchId: s.iteration?.taskVerificationBatchId,
-      workspaceRoot,
-    },
-  )
+  const work = createTaskWork({
+    guards: s.restoredState?.completionGuards,
+    workspaceRoot: s.verificationProjectDirectory || s.outputDirectoryContext?.projectDirectory || '',
+    maxFailures: s.loopPolicyMode === 'light' ? 6 : undefined,
+    locale: s.locale,
+  })
+  s.taskWork = work
+  s.hasPendingTaskVerificationRepair = work.pending
   s.hasPendingMutationVerification = () => s.pendingMutationTargets.size > 0
     || s.pendingDeletionTargets.size > 0
     || s.hasPendingTaskVerificationRepair()
@@ -471,7 +454,9 @@ function installFinalAnswerEvidence(s) {
     ? normalizeFinalAnswerToolEvidence(restoredEvidence)
     : collectFinalAnswerToolEvidence(s.convo)
   s.finalAnswerClaimAuditRetries = Math.max(0, Math.floor(Number(s.restoredState?.completionGuards?.finalAnswerClaimAuditRetries) || 0))
-  s.reasoningRunawayRetries = Math.max(0, Math.floor(Number(s.restoredState?.completionGuards?.reasoningRunawayRetries) || 0))
+  s.executionShortStepContinuation = restoreExecutionShortStepContinuation(s.restoredState?.completionGuards?.executionShortStepContinuation)
+  s.reasoningRunawayRetries = Math.max(s.executionShortStepContinuation ? 1 : 0,
+    Math.floor(Number(s.restoredState?.completionGuards?.reasoningRunawayRetries) || 0))
   s.finalAnswerEvidenceReview = /^[a-f0-9]{64}$/i.test(String(restoredReview?.digest || ''))
     ? { digest: String(restoredReview.digest), iteration: Math.max(0, Number(restoredReview.iteration) || 0) }
     : null
@@ -541,6 +526,6 @@ export async function initializeCompletion(s) {
   // tell whether this turn actually worked on a checklist (stale todos from an
   // earlier turn must never block an unrelated answer).
   s.todoBaselineSignature = JSON.stringify([...getTodoStatuses(s.job?.sessionId)])
-  s.openTodosReminded = false
+  s.openTodosReminded = s.restoredState?.completionGuards?.openTodosReminded === true
   return { kind: 'next' }
 }

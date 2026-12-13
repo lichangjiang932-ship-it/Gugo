@@ -4,7 +4,6 @@ import { projectJobForClient } from './jobRuntimeProjection.js'
 import {
   enqueueJobSteeringTransition,
   requestJobCancellationTransition,
-  resumeJobAfterApprovalTransition,
 } from './jobRuntimeTransitionStore.js'
 import { cancelJobWake } from './jobWakeStore.js'
 import { resumeJobDirectoryAuthorization } from './jobDirectoryAuthorization.js'
@@ -17,6 +16,7 @@ import {
 import { approveRuntimeJobPlan } from './jobPlanApprovalRuntime.js'
 import { wrapJobModelFailure } from './jobModelFailure.js'
 import { requireRuntimeUserId } from './jobRuntimeIdentity.js'
+import { createJobWorkspaceBinding, JobWorkspaceError, withJobWorkspaceBinding } from './jobWorkspaceBinding.js'
 
 function newId(prefix) {
   return `${prefix}-${crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
@@ -44,27 +44,30 @@ export async function createRuntimeJob(runtime, prompt, options = {}) {
     modelProviderId: binding.providerId,
     modelConfigRevision: binding.configRevision,
   })
+  const workspaceBinding = createJobWorkspaceBinding({ userId, workspacePath: options.workspacePath })
+  const workspace = { userId, workspaceBinding }
   let plan
   try {
-    plan = await runtime.planner(prompt, {
+    plan = await withJobWorkspaceBinding(workspace, () => runtime.planner(prompt, {
       userId,
       modelName: modelSnapshot.modelName,
       modelProviderId: modelSnapshot.modelProviderId,
       modelConfigRevision: modelSnapshot.modelConfigRevision,
       modelEnv: binding.env,
-    })
+    }))
   } catch (error) {
+    if (error instanceof JobWorkspaceError) throw error
     const modelFailure = wrapJobModelFailure(error, modelSnapshot)
     throw modelFailure || error
   }
   const id = newId('job')
-  const { event } = await persistGuardedGeneratedPlan({
-    id, userId, prompt, sourceType, sourceId, grants, autoRetry,
+  const { event } = await withJobWorkspaceBinding(workspace, () => persistGuardedGeneratedPlan({
+    id, userId, prompt, sourceType, sourceId, grants, autoRetry, workspaceBinding,
     plan,
     ...modelSnapshot,
     requirePlanApproval,
     taskPlanGuard: runtime.taskPlanGuard,
-  })
+  }))
   runtime.cacheJobOwner(id, userId)
   runtime.emit(event)
   return runtime.getJob(id, { userId })
@@ -166,31 +169,6 @@ export function requestRuntimeJobCancel(runtime, jobId, { userId } = {}) {
   return runtime.getJob(jobId, { userId })
 }
 
-export function resumeRuntimeAfterApproval(runtime, jobId, { userId, stepId = null } = {}) {
-  const job = runtime.getJob(jobId, { userId })
-  if (!job || job.status !== 'awaiting_approval') return job
-  // In the original process the durable waiter will resume itself. Only a
-  // restarted process, which has no active controller, needs requeueing.
-  const scope = { jobId }
-  if (runtime.activeControllers.has(jobId) || runtime.runtimeCore.lease.isActive(scope)) return job
-  const recoveryLease = runtime.runtimeCore.lease.acquire(scope)
-  if (!recoveryLease) return runtime.getJob(jobId, { userId })
-  let transition
-  try {
-    transition = resumeJobAfterApprovalTransition({
-      jobId,
-      userId,
-      stepId,
-      leaseOwnerId: runtime.runtimeCore.lease.ownerId,
-    })
-  } finally {
-    recoveryLease.release()
-  }
-  if (!transition.changed) return runtime.getJob(jobId, { userId })
-  runtime.emit(transition.event)
-  return runtime.getJob(jobId, { userId })
-}
-
 export async function createRuntimePlan(runtime, {
   userId,
   title,
@@ -201,6 +179,7 @@ export async function createRuntimePlan(runtime, {
   modelConfigRevision = null,
   env = process.env,
   autoRetry = false,
+  workspacePath,
 } = {}) {
   requireRuntimeUserId(userId, 'createPlan')
   const binding = runtime.resolveModelBinding({
@@ -216,12 +195,14 @@ export async function createRuntimePlan(runtime, {
     modelConfigRevision: binding.configRevision,
   })
   const id = newId('job')
-  const { event } = await persistGuardedStructuredPlan({
-    id, userId, title, prompt, steps,
+  const workspaceBinding = createJobWorkspaceBinding({ userId, workspacePath })
+  const workspace = { userId, workspaceBinding }
+  const { event } = await withJobWorkspaceBinding(workspace, () => persistGuardedStructuredPlan({
+    id, userId, title, prompt, steps, workspaceBinding,
     autoRetry,
     ...modelSnapshot,
     taskPlanGuard: runtime.taskPlanGuard,
-  })
+  }))
   runtime.cacheJobOwner(id, userId)
   runtime.emit(event)
   return runtime.getJob(id, { userId })

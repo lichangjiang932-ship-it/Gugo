@@ -7,6 +7,7 @@ import { prepareInlineSkillsForPrompt } from './promptCompiler.js'
 import { TurnEngineError } from './turnResolutionRuntime.js'
 import { normalizeServerToolsConfig } from './turnToolSpecs.js'
 import { normalizeSessionWorkspaceMode } from './turnSessionWorkspaceBinding.js'
+import { withExistingFileEditPolicy } from '../core/existingFileEditPolicy.js'
 
 const MODEL_MODES = new Set(['agent', 'chat_only'])
 
@@ -178,6 +179,18 @@ async function prepareTurnStartSession(ports, request) {
   const defaultOutputDirectory = String(
     turnDirectory.defaultOutputDirectory || projectDirectory || '',
   ).trim() || null
+  let editExistingBinding = null
+  if (request.normalizedToolsConfig.editExistingPaths) {
+    try {
+      if (!normalizedWorkspacePath || !ports.bindExistingFileEditScope) throw new Error('A host workspace binding is required')
+      editExistingBinding = ports.bindExistingFileEditScope(projectDirectory, request.normalizedToolsConfig.editExistingPaths)
+      if (!/^sha256-[a-f0-9]{64}$/u.test(editExistingBinding?.fingerprint || '') || typeof editExistingBinding.lookup !== 'function') {
+        throw new Error('Unverifiable host workspace binding')
+      }
+    } catch {
+      throw new TurnEngineError('TURN_EDIT_SCOPE_UNAVAILABLE', 'The explicit workspace and all listed regular files must be available and verifiable before starting.', 400)
+    }
+  }
   if (!session && occupied) {
     session = await ports.claimLegacySession({ userId, sessionId, authMode })
     if (!session) throw new TurnEngineError('SESSION_NOT_FOUND', 'session not found', 404)
@@ -207,7 +220,7 @@ async function prepareTurnStartSession(ports, request) {
   }
   return {
     session, modelBinding, normalizedWorkspacePath, projectDirectory,
-    defaultOutputDirectory, createdAt, pendingSession, atomicTurnStart,
+    defaultOutputDirectory, createdAt, pendingSession, atomicTurnStart, editExistingBinding,
   }
 }
 
@@ -308,6 +321,7 @@ function turnStartedPayload(request, prepared, messages) {
     skillIds: request.normalizedSkillIds,
     skillDefinitions: normalizedSkillDefinitions,
     toolsConfig: request.normalizedToolsConfig,
+    ...(prepared.editExistingBinding ? { editExistingBinding: prepared.editExistingBinding.fingerprint } : {}),
     intentMode: request.normalizedIntentMode,
     ...(request.normalizedLocale ? { locale: request.normalizedLocale } : {}),
     ...(request.normalizedApprovalMode ? { approvalMode: request.normalizedApprovalMode } : {}),
@@ -362,6 +376,10 @@ async function initializeTurnStart(ports, input) {
     const session = await ports.readSession({ userId: request.userId, sessionId: request.sessionId })
     if (!session) {
       try { await emitter.close() } catch { /* preserve the authoritative read failure */ }
+      // An existing session can disappear after the commit and before lease acquisition.
+      if (session === null && prepared.session) {
+        throw new TurnEngineError('SESSION_NOT_FOUND', 'session not found', 404)
+      }
       throw new TurnEngineError(
         'TURN_START_COMMIT_UNVERIFIED',
         'turn start commit completed without a readable session',
@@ -388,6 +406,7 @@ async function initializeTurnStart(ports, input) {
       skillIds: request.normalizedSkillIds,
       skillDefinitions: normalizedSkillDefinitions,
       toolsConfig: request.normalizedToolsConfig,
+      editExistingBinding: prepared.editExistingBinding,
       intentMode: request.normalizedIntentMode,
       ...(request.normalizedLocale ? { locale: request.normalizedLocale } : {}),
       approvalMode: request.normalizedApprovalMode,
@@ -405,6 +424,7 @@ export function createTurnStartRuntime({
   lastEvent,
   resolveModelBinding,
   resolveProjectDirectory = null,
+  bindExistingFileEditScope = null,
   now,
   writeSession,
   readMessages,
@@ -424,6 +444,7 @@ export function createTurnStartRuntime({
     resolveProjectDirectory: typeof resolveProjectDirectory === 'function'
       ? resolveProjectDirectory
       : () => ({ workspacePath: null, projectDirectory: null, defaultOutputDirectory: null }),
+    bindExistingFileEditScope: typeof bindExistingFileEditScope === 'function' ? bindExistingFileEditScope : null,
     now: requirePort('now', now),
     writeSession: requirePort('writeSession', writeSession),
     readMessages: requirePort('readMessages', readMessages),
@@ -434,5 +455,9 @@ export function createTurnStartRuntime({
     createEmitter: requirePort('createEmitter', createEmitter),
     commitTurnStart: typeof commitTurnStart === 'function' ? commitTurnStart : null,
   }
-  return Object.freeze({ initialize: (input) => initializeTurnStart(ports, input) })
+  return Object.freeze({
+    initialize: (input) => input?.toolsConfig?.editExistingPaths
+      ? withExistingFileEditPolicy(null, () => initializeTurnStart(ports, input))
+      : initializeTurnStart(ports, input),
+  })
 }

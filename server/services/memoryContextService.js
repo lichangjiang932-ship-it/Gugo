@@ -73,6 +73,31 @@ function safeWarn(logger, message, meta) {
   }
 }
 
+function prioritizeProjectMemories(candidates, activeDirectory, query) {
+  const root = normalizeWorkspacePath(activeDirectory)
+  const terms = String(query || '').replaceAll('\\', '/').toLowerCase()
+    .match(/(?:[\p{L}\d_@.-]+\/)*[\p{L}\d_-]+\.[a-z0-9]{1,10}\b/gu)?.slice(0, 12) || []
+  const ranked = candidates.map(memory => {
+    const workspace = normalizeWorkspacePath(memory.frontmatter?.workspace)
+    const local = memory.type === 'project' && root && workspace === root
+    const text = `${memory.title || ''}\n${memory.body || ''}`.replaceAll('\\', '/').toLowerCase()
+    const exactPath = terms.some(term => text.includes(term))
+    // Preserve the retrieval order inside each tier, including semantic hits.
+    const tier = memory.pinned ? 4 : local && exactPath ? 3 : exactPath ? 2 : local ? 1 : 0
+    return { memory, workspace, tier }
+  }).sort((left, right) => right.tier - left.tier)
+  const seen = new Set()
+  const result = []
+  for (const { memory, workspace } of ranked) {
+    const body = String(memory.body || '').trim()
+    const key = JSON.stringify([memory.agentId, memory.type, workspace, body])
+    if (body && seen.has(key)) continue
+    seen.add(key)
+    result.push(memory)
+  }
+  return result
+}
+
 /**
  * 为 chat turn、job 与 subagent 准备同一种长期记忆注入数据。
  *
@@ -163,7 +188,8 @@ export function prepareMemoryInjectionContext({
     }))
   let fitted
   try {
-    fitted = fitMemorySystemBlock(candidates, { tokenCap: memoryInjectionTokenCap(tokenCap), query, buildBlock, now })
+    const ranked = prioritizeProjectMemories(candidates, activeProjectDir, query)
+    fitted = fitMemorySystemBlock(ranked, { tokenCap: memoryInjectionTokenCap(tokenCap), query, buildBlock, now })
   } catch (error) {
     safeWarn(warn, error?.message || error, { userId, agentId, phase: 'render' })
     return emptyContext({ query, error })

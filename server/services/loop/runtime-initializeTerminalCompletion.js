@@ -1,4 +1,12 @@
 import { isTrustedPdfLayoutReceipt } from '../../utils/pdfLayoutReceipt.js'
+import {
+  FINAL_ANSWER_CLAIM_REJECTED_PHASE,
+  FINAL_ANSWER_EVIDENCE_CONTRADICTION,
+  isFinalAnswerAuditCode,
+  HOST_EDIT_HANDOFF_REJECTED_PHASE,
+  HOST_EDIT_HANDOFF_REPLY_INVALID,
+  isHostEditHandoffIssue,
+} from '../../../shared/finalAnswerAuditCodes.js'
 import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
 import { consumeVerificationObservation } from './verificationObservationConsumer.js'
 import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
@@ -23,12 +31,24 @@ function normalizedRequirements(reason, provided) {
   return requirements
 }
 
+async function reportFinalClaimRejection(s, code, suppliedCodes) {
+  if (code !== FINAL_ANSWER_EVIDENCE_CONTRADICTION || !Array.isArray(suppliedCodes)) return
+  const codes = new Set(suppliedCodes.filter(isFinalAnswerAuditCode))
+  try {
+    for (const auditCode of codes) {
+      await s.onModelPhase?.({ phase: FINAL_ANSWER_CLAIM_REJECTED_PHASE, iteration: s.iter, error: auditCode })
+    }
+  } catch { /* Diagnostics do not replace the existing terminal rejection. */ }
+}
+
 function createFinishIncomplete(s, formatIncompleteTerminalText) {
   return async ({
     text,
     reason,
     code = null,
     missingRequirements = null,
+    finalAnswerAuditCodes = null,
+    hostHandoffIssue = null,
     retryable,
     manualRetryable,
     taskVerification = null,
@@ -68,8 +88,9 @@ function createFinishIncomplete(s, formatIncompleteTerminalText) {
     if (!completion.closed) return { deferredForSteering: true }
     s.suppressTerminalArtifacts()
     if (!completion.prepared) s.convo.push({ role: 'assistant', content: s.finalText })
+    let checkpointConfirmed
     try {
-      await s.persistTurn({
+      checkpointConfirmed = await s.persistTurn({
         final: {
           text: s.finalText,
           iterations: s.iter + 1,
@@ -77,12 +98,18 @@ function createFinishIncomplete(s, formatIncompleteTerminalText) {
           reason: incompleteReason,
           ...terminalMetadata,
         },
-      })
+      }) === true
       s.finalCheckpointPersisted = true
       if (!completion.prepared) await s.steeringController.acknowledge(steeringLeaseId)
     } catch (error) {
       await s.steeringController.release(steeringLeaseId)
       throw error
+    }
+    // A user steering deferral or failed checkpoint is not a terminal rejection.
+    await reportFinalClaimRejection(s, code, finalAnswerAuditCodes)
+    if (checkpointConfirmed && code === HOST_EDIT_HANDOFF_REPLY_INVALID && isHostEditHandoffIssue(hostHandoffIssue)) {
+      try { await s.onModelPhase?.({ phase: HOST_EDIT_HANDOFF_REJECTED_PHASE, iteration: s.iter, error: hostHandoffIssue }) }
+      catch { /* The rejection is already committed; this is advisory telemetry. */ }
     }
     return s.emitTurnStopping({
       text: s.finalText,
@@ -126,6 +153,7 @@ function createFinishTerminalResult(s, { formatIncompleteTerminalText, sourceHan
     steeringLeaseId = null,
     finalMetadata = {},
     appendTextToConversation = true,
+    deferForSteering = true,
   } = {}) => {
     const sourceHandoffFiltered = result?.incomplete === true
       && s.requiresSourceHandoffProtection
@@ -185,6 +213,7 @@ function createFinishTerminalResult(s, { formatIncompleteTerminalText, sourceHan
       leaseId: steeringLeaseId,
       incomplete: result?.incomplete === true,
       reason: result?.reason || null,
+      deferForSteering,
     })
     if (!completion.closed) return null
     const isUserPaused = result?.paused === true
@@ -276,7 +305,11 @@ export function recordVerificationObservations(s, outcome, executedCall, succeed
     call: executedCall, result: outcome.result, succeeded,
     htmlTargets: Object.freeze([...s.localHtmlDeliveryTargets]), executionScope: s.executionScope,
   }), Object.freeze({
-    observe: s.observeTaskVerificationRepair, repairPrompt: s.taskVerificationRepairPrompt,
+    observe: (call, result) => s.taskWork.verify(call, result, {
+      mutationObserved: s.mutationExecutionRequested && s.mutationExecutionObserved,
+      batchId: s.iteration?.taskVerificationBatchId,
+    }),
+    repairPrompt: s.taskWork.repairPrompt,
     normalizeTarget: normalizeMutationTarget, targetsMatch,
   }), Object.freeze({
     markProgress: () => s.loopGuard.markProgress?.(),

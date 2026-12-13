@@ -1,5 +1,6 @@
 import { assertRuntimeStage } from './runtimeContract.js'
 import { publishContextUsage } from './runtimeContextDiagnostics.js'
+import { reconcileRepairAdvice } from './taskVerificationRepairPresentation.js'
 import { buildToolResultMessage, mapWithConcurrency, resolveToolResultMaxChars } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
 import { EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD, EXECUTION_CONVERGENCE_MARKER, EXECUTION_CONVERGENCE_ROUND_THRESHOLD, JOB_READ_CONCURRENCY, REPEAT_CALL_GUARD_MARKER, TOOL_FAILURE_STRATEGY_MARKER, isCommandExecutionTool } from '../toolLoopHeuristics.js'
@@ -260,6 +261,7 @@ export async function completeToolBatch(s) {
   if (previewObservation) await previewObservation
   const deferredSystemContextCount = i.deferredPostBatchMessages.length
   s.convo.push(...i.deferredPostBatchMessages)
+  reconcileRepairAdvice(s.convo, s.taskWork)
   s.pendingEphemeralToolMessages.push(...i.deferredEphemeralToolMessages)
   if (deferredSystemContextCount > 0) {
     await s.persistTurn({ boundary: 'post-tool-system-context' })

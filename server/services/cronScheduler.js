@@ -360,6 +360,7 @@ async function runAgentSession(job) {
     sourceType: 'cron',
     sourceId: job.id,
     grants: job.grants,
+    workspacePath: payload.workspacePath,
   })
   return { backgroundJobId: backgroundJob?.id || null, agentId }
 }

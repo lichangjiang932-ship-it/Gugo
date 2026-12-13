@@ -122,14 +122,18 @@ const COMMANDS = {
     usage: [
       'run "<prompt>" [--model <name>] [--provider <id>] [--mode normal|acceptEdits|plan|bypass]',
       '    [--cwd <dir>] [--session-id <id>] [--timeout <ms>] [--output jsonl|text] [--progress]',
-      '    [--file <path>] [--image <path>]',
+      '    [--file <path>] [--image <path>] [--allow-tools <comma-separated names>] [--host-project-tests]',
+      '    [--edit-existing-paths <comma-separated workspace-relative paths>]',
       'run --resume <turnId> [--session-id <id>] [--cwd <dir>] [--timeout <ms>] [--output jsonl|text] [--progress]',
       'run [options] -- <prompt>',
     ],
     notes: ['A prompt may also arrive on stdin: echo "<prompt>" | gugo run [options].',
       'Without --mode, normal is narrowed by a saved plan policy; saved acceptEdits/bypass never silently widen it.',
       '--file and --image are repeatable (8 attachments total). JSONL is the default output.',
-      '--resume recovers the persisted turn; it cannot be combined with a new prompt, attachments, mode or model selection.',
+      '--allow-tools narrows already authorized tools (up to 256 names); it does not grant capabilities or bypass approvals. Agent delegation is unavailable in a restricted turn.',
+      '--host-project-tests leaves project tests to the host. This internal option requires --allow-tools restricted to the file phase, including read_file and a file editor.',
+      '--edit-existing-paths requires explicit --cwd and --allow-tools limited to file inspection and edit_file. It permits only listed existing regular files; new files, link aliases, Shell and other writers are not supported.',
+      '--resume restores the persisted turn, including its tool and edit scope; it cannot be combined with --edit-existing-paths, --host-project-tests, --allow-tools, a new prompt, attachments, mode or model selection.',
       'Use -- before a literal prompt such as --help. A value following an option is never a help flag.'],
   },
   chat: {
@@ -237,7 +241,7 @@ function booleanFlags(command) {
   if (command === 'usage') return USAGE_BOOLEAN_FLAGS
   if (command === 'doctor') return ['--headless', '--probe', '--integrity', '--json']
   if (command === 'config') return ['--json']
-  if (command === 'run' || command === 'chat') return ['--progress']
+  if (command === 'run' || command === 'chat') return ['--progress', '--host-project-tests']
   return []
 }
 
@@ -266,7 +270,7 @@ function takeHelpFlags(target) {
 }
 
 function validateHelpArgs({ command, args }, parseRunArgs) {
-  if (command === 'run' || command === 'chat') return parseRunArgs(args)
+  if (command === 'run' || command === 'chat') return parseRunArgs(args, { command })
   if (command === 'doctor') return parseDoctorArgs(args)
   if (command === 'config') return parseConfigArgs(args)
   if (command === 'trace') return parseTraceArgs(args, { help: true })

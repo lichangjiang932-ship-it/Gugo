@@ -137,6 +137,21 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
     purpose: 'Describes how a live steering update is delivered without breaking tool pairing.',
   }),
   Object.freeze({
+    name: 'EXECUTION_SHORT_STEP_MARKER',
+    definedIn: 'server/services/loop/executionShortStep.js',
+    purpose: 'Requests a single concrete delivery step; only the durable model checkpoint may authorize continuation.',
+  }),
+  Object.freeze({
+    name: 'HOST_PATCH_READBACK_MARKER',
+    definedIn: 'server/services/loop/hostPatchReadback.js',
+    purpose: 'Advises that the named repair file matched its committed digest, without settling project tests or completion.',
+  }),
+  Object.freeze({
+    name: 'HOST_EDIT_HANDOFF_MARKER',
+    definedIn: 'server/services/loop/hostPatchReadback.js',
+    purpose: 'Identifies a caller-authorized answer-only request after read-back; restores the same no-tool request recipe.',
+  }),
+  Object.freeze({
     name: 'LOCAL_HTML_DELIVERY_GUARD_MARKER',
     definedIn: 'server/services/loop/runtime.js',
     purpose: 'Requires a local HTML deliverable to pass validation before completion.',
@@ -215,8 +230,11 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
  * - 2026-11-27: registered MODEL_STREAM_TIMEOUT_RECOVERY_MARKER (37 -> 38)
  * - 2026-12-05: removed 2 genuinely unread write-only markers (DIRECTORY_AUTHORIZATION_REFRESH_MARKER,
  *   SKILL_TRUNCATION_MARKER; 38 -> 36; kept compaction-consumed guard prefixes intact)
+ * - 2026-12-10: registered EXECUTION_SHORT_STEP_MARKER for bounded file delivery (36 -> 37)
+ * - 2026-12-11: registered HOST_PATCH_READBACK_MARKER for advisory receipt reuse (37 -> 38)
+ * - 2026-12-11: registered HOST_EDIT_HANDOFF_MARKER for no-tool receipt handoff (38 -> 39)
  */
-export const CONTROL_MARKER_COUNT_BASELINE = 36
+export const CONTROL_MARKER_COUNT_BASELINE = 39
 
 export const CONTROL_MARKER_NAMES = Object.freeze(CONTROL_MARKER_REGISTRY.map((entry) => entry.name))
 

@@ -14,11 +14,14 @@
  * whose acceptance cannot be machine-checked can declare `manual`, which tool
  * success can never satisfy.
  *
- * Pure module: no DB, no I/O. The service supplies already-loaded events.
+ * The caller supplies already-loaded events; the catalog verifies tool roles.
  */
+import { posix, win32 } from 'node:path'
 import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
-import { parseTaskAcceptanceContract } from '../../shared/taskAcceptanceContract.js'
+import { cleanGoalEvidenceId as cleanId, cleanGoalEvidenceText as cleanText, normalizeStepAcceptance } from '../../shared/goalStepAcceptance.js'
 import { isSubstantiveToolCall } from '../utils/toolLoopGuard.js'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../utils/toolSchemaMetadata.js'
+import { getBuiltinSpec } from './toolRegistry.js'
 
 export const GOAL_EVIDENCE_SCHEMA_VERSION = 2
 
@@ -35,24 +38,12 @@ export const GOAL_EVIDENCE_CODES = Object.freeze({
   INVALID: 'GOAL_EVIDENCE_INVALID',
 })
 
-export const GOAL_ACCEPTANCE_KINDS = Object.freeze([
-  'tool', 'command', 'file', 'artifact', 'verification', 'manual', 'contract',
-])
+export { GOAL_ACCEPTANCE_KINDS, normalizeStepAcceptance } from '../../shared/goalStepAcceptance.js'
 
-const MAX_ID = 200
-const MAX_TEXT = 1_000
 export const DEFAULT_COMMAND_TOOLS = Object.freeze([
   'run_command', 'run_test', 'run_project_check', 'bash_exec', 'bash_background',
   'docker_exec', 'run_code',
 ])
-
-function cleanId(value) {
-  return String(value ?? '').trim().slice(0, MAX_ID)
-}
-
-function cleanText(value) {
-  return String(value ?? '').trim().slice(0, MAX_TEXT)
-}
 
 function payloadOf(event) {
   return event?.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
@@ -68,7 +59,7 @@ export function isSuccessfulToolCompletedEvent(event) {
   const result = payload.result
   if (result === false) return false
   if (result && typeof result === 'object' && !Array.isArray(result)) {
-    if (result.ok === false || result.isError === true || result.denied === true) return false
+    if (result.ok === false || result.executed === false || result.isError === true || result.denied === true) return false
     if (result.cancelled === true || result.interrupted === true || result.dryRun === true || result.dry_run === true) return false
     if (['failed', 'blocked', 'cancelled', 'interrupted', 'running', 'pending', 'queued', 'partial'].includes(String(result.status || '').toLowerCase())) return false
     // A command that ran but failed is not evidence of a passing step.
@@ -80,6 +71,22 @@ export function isSuccessfulToolCompletedEvent(event) {
 function normalizePath(value) {
   const raw = String(value ?? '').trim().replaceAll('\\', '/').replace(/\/+$/u, '')
   return /^[a-z]:\//iu.test(raw) || raw.startsWith('//') ? raw.toLowerCase() : raw
+}
+
+function absoluteEvidencePath(value) {
+  const raw = typeof value === 'string' ? value.trim() : ''
+  if (!raw || raw.includes('\0')) return null
+  const slashes = raw.replaceAll('\\', '/')
+  if (/^[a-z]:\//iu.test(slashes) || /^\/\/[^/]+\/[^/]+(?:\/|$)/u.test(slashes)) {
+    const normalized = win32.normalize(raw).replaceAll('\\', '/').toLowerCase()
+    return /^[a-z]:\/$/u.test(normalized) ? normalized : normalized.replace(/\/+$/u, '')
+  }
+  if (!raw.startsWith('/')) return null
+  return posix.normalize(raw).replace(/\/+$/u, '') || '/'
+}
+
+function commandDirectory(value) {
+  return absoluteEvidencePath(value) ?? normalizePath(value)
 }
 
 function toolNameOf(event) {
@@ -98,9 +105,32 @@ function resultOf(event) {
   return result && typeof result === 'object' && !Array.isArray(result) ? result : {}
 }
 
+function patchFileOutputs(result) {
+  // Modern receipts identify the final surviving files, including moves. An
+  // empty list is authoritative even if an earlier operation wrote the path.
+  if (Array.isArray(result.writtenFileDigests)) {
+    return result.writtenFileDigests.flatMap(item => [item?.path, item?.displayPath]
+      .filter(path => typeof path === 'string' && path)
+      .map(path => ({ path, sha256: item.sha256 })))
+  }
+  const files = new Map()
+  for (const change of result.changes) {
+    if (!change?.path) continue
+    if (change.op === 'delete' || change.movedTo) files.delete(normalizePath(change.path))
+    if (change.op === 'delete') continue
+    const path = change.movedTo || change.path
+    files.set(normalizePath(path), { path, sha256: change.sha256 })
+  }
+  return [...files.values()]
+}
+
 function resultFileOutputs(event) {
   const outputs = []
   const result = resultOf(event)
+  if (['apply_patch', 'patch_file'].includes(toolNameOf(event))
+    && (Array.isArray(result.writtenFileDigests) || Array.isArray(result.changes) && !result.path)) {
+    return patchFileOutputs(result)
+  }
   const path = result.path || result.filePath || result.target || result.fullPath || result.output
   if (typeof path === 'string') outputs.push({ path, sha256: result.sha256 })
   for (const key of ['paths', 'changedPaths', 'files', 'verifiedOutputs']) {
@@ -117,25 +147,27 @@ function commandExecutionCwd(event) {
   // New host receipts are authoritative. A malformed new receipt is not an
   // invitation to fall back to the model's requested directory.
   if (Object.hasOwn(result, 'executionCwd')) {
-    if (typeof result.executionCwd !== 'string') return null
-    const value = result.executionCwd.trim()
-    const absolute = value.startsWith('/') || /^[a-z]:[\\/]/iu.test(value)
-      || /^\\\\[^\\/]+[\\/][^\\/]+/u.test(value)
-    return absolute && !value.includes('\0') ? normalizePath(value) : null
+    return absoluteEvidencePath(result.executionCwd)
   }
   // Historical receipts did not separate the request, display and execution
   // locations. Preserve their old comparison; do not rewrite persisted data.
-  return normalizePath(argsOf(event).cwd || result.cwd)
+  return commandDirectory(argsOf(event).cwd || result.cwd)
 }
 
 const FILE_MUTATION_TOOLS = new Set([
-  'write_file', 'edit_file', 'multi_edit', 'apply_patch', 'patch_file', 'copy_file', 'move_file',
+  ...BUILTIN_FILE_EDIT_TOOL_NAMES,
   'create_pdf', 'create_docx', 'create_xlsx', 'create_pptx', ...DEFAULT_COMMAND_TOOLS,
 ])
 const SUCCESS_STATUSES = new Set(['pass', 'passed', 'success', 'succeeded', 'complete', 'completed', 'ok'])
 
+function isBuiltinFileMutationEvidence(event) {
+  const name = toolNameOf(event)
+  return FILE_MUTATION_TOOLS.has(name) && getBuiltinSpec(name) !== null
+}
+
 function successfulCommandExit(event) {
   const result = resultOf(event)
+  if (result.executed === false || result.timedOut === true || result.timed_out === true) return false
   const exit = result.exitCode ?? result.exit_code
   if (exit === null || exit === undefined || exit === '' || typeof exit === 'boolean') return false
   if (!Number.isFinite(Number(exit)) || Number(exit) !== 0) return false
@@ -171,18 +203,23 @@ function checkFor(entry) {
   }
   if (kind === 'command') {
     const tools = entry.tools.length > 0 ? entry.tools : [...DEFAULT_COMMAND_TOOLS]
-    const cwd = entry.cwd ? normalizePath(entry.cwd) : ''
+    const cwd = entry.cwd ? commandDirectory(entry.cwd) : ''
+    const identifies = (event, allowUnknownDirectory = false) => {
+      if (!tools.includes(toolNameOf(event))) return false
+      const args = argsOf(event)
+      const actual = commandExecutionCwd(event)
+      if (cwd && actual !== cwd) {
+        // Request data can mark an uncertain attempt as relevant, never prove a success.
+        const requested = commandDirectory(args.cwd)
+        if (!allowUnknownDirectory || actual || (requested && requested !== cwd)) return false
+      }
+      const command = args.command ?? args.cmd ?? resultOf(event).command
+      return !entry.command || (typeof command === 'string' && command.trim() === entry.command)
+    }
     return {
       label: `command ${entry.command || tools.join('/')}${cwd ? ` in ${entry.cwd}` : ''} succeeding`,
-      test: (event) => {
-        if (!tools.includes(toolNameOf(event))) return false
-        if (!successfulCommandExit(event)) return false
-        const args = argsOf(event)
-        const actual = commandExecutionCwd(event)
-        if (cwd && actual !== cwd) return false
-        const command = args.command ?? args.cmd ?? resultOf(event).command
-        return !entry.command || (typeof command === 'string' && command.trim() === entry.command)
-      },
+      identifies,
+      test: (event) => identifies(event) && successfulCommandExit(event),
     }
   }
   if (kind === 'file') {
@@ -191,7 +228,7 @@ function checkFor(entry) {
     return {
       label: `file ${entry.path}${sha256 ? ` @${sha256.slice(0, 12)}` : ''} written`,
       test: (event) => {
-        if (!FILE_MUTATION_TOOLS.has(toolNameOf(event))) return false
+        if (!isBuiltinFileMutationEvidence(event)) return false
         if (DEFAULT_COMMAND_TOOLS.includes(toolNameOf(event)) && !successfulCommandExit(event)) return false
         return resultFileOutputs(event).some((output) => normalizePath(output.path) === path
           && (!sha256 || String(output.sha256 || '').toLowerCase() === sha256))
@@ -238,87 +275,91 @@ export function normalizeStepEvidence(value) {
   })
 }
 
-/**
- * Normalize a step's declared acceptance.
- *
- * Strings stay human-readable notes (they cannot gate). Objects must use one of
- * `GOAL_ACCEPTANCE_KINDS`. A step that declares no typed entry gets the
- * backward-compatible `tool` check, which is still bounded to the plan session.
- */
-export function normalizeStepAcceptance(value) {
-  // Idempotent: callers may hand over an already-normalized plan (the service
-  // normalizes once and passes it down). Without this guard the second pass
-  // saw a non-array, dropped every check and silently fell back to the
-  // permissive default.
-  const normalizedInput = value && !Array.isArray(value) && Array.isArray(value.checks)
-  const list = normalizedInput ? value.checks : Array.isArray(value) ? value : []
-  const notes = []
-  if (normalizedInput && Array.isArray(value.notes)) notes.push(...value.notes.map(cleanText).filter(Boolean))
-  const checks = []
-  const entries = list.flatMap(item => item?.kind === 'contract'
-    ? parseTaskAcceptanceContract(item).checks.map(check => ({ ...check, contractReceipt: true })) : [item])
-  for (const item of entries) {
-    if (typeof item === 'string') {
-      const text = cleanText(item)
-      if (text) notes.push(text)
-      continue
-    }
-    if (!item || typeof item !== 'object' || Array.isArray(item)) throw new TypeError('invalid typed goal acceptance')
-    const kind = cleanId(item.kind).toLowerCase()
-    if (!GOAL_ACCEPTANCE_KINDS.includes(kind)) {
-      throw new TypeError(`unknown goal acceptance kind: ${kind || '(missing)'}`)
-    }
-    if (kind === 'command') {
-      checks.push(Object.freeze({
-        kind,
-        tools: (Array.isArray(item.tools) ? item.tools : []).map(cleanId).filter(Boolean).slice(0, 16),
-        cwd: item.cwd ? cleanText(item.cwd) : '',
-        command: item.command ? cleanText(item.command) : '',
-      }))
-      continue
-    }
-    if (kind === 'file') {
-      if (typeof item.path !== 'string' || !item.path.trim()) throw new TypeError('file acceptance requires a path')
-      checks.push(Object.freeze({
-        kind, path: cleanText(item.path), sha256: cleanId(item.sha256),
-        ...(item.contractReceipt === true ? { contractReceipt: true } : {}),
-      }))
-      continue
-    }
-    if (kind === 'artifact') {
-      checks.push(Object.freeze({
-        kind, artifactId: cleanId(item.artifactId), type: cleanId(item.type),
-      }))
-      continue
-    }
-    checks.push(Object.freeze({ kind, ...(kind === 'verification' && item.contractReceipt === true
-      ? { checkKind: item.checkKind, cwd: cleanText(item.cwd), contractReceipt: true } : {}) }))
-  }
-  return Object.freeze({
-    checks: Object.freeze(checks.length > 0 ? checks : [{ kind: 'tool' }]),
-    notes: Object.freeze(notes),
-    declared: normalizedInput && value.declared === false && checks.length === 1 && checks[0].kind === 'tool'
-      ? false : checks.length > 0,
-  })
-}
-
 function fail(code, detail) {
   return Object.freeze({ verified: false, code, detail })
 }
 
-function completedToolEvidence(events) {
+function toolEvidenceTimeline(events) {
   const proposed = new Map()
+  const started = new Map()
   const completed = []
-  for (const event of events) {
+  for (const [order, event] of events.entries()) {
     const payload = payloadOf(event)
     const id = cleanId(payload.toolCallId)
-    if (id && (event.type === 'tool.call' || event.type === 'tool.started')) proposed.set(id, payload)
+    if (id && (event.type === 'tool.call' || event.type === 'tool.started')) {
+      const previous = proposed.get(id) || {}
+      const declaration = { ...previous, ...payload, args: { ...(previous.args || {}), ...(payload.args || {}) } }
+      proposed.set(id, declaration)
+      if (event.type === 'tool.started') started.set(id, { ...event, payload: declaration, order, startedOrder: order })
+    }
     if (event.type !== 'tool.completed') continue
     const declaration = proposed.get(id) || {}
-    completed.push({ ...event, payload: { ...declaration, ...payload,
-      args: { ...(declaration.args || {}), ...(payload.args || {}) } } })
+    // Older successful receipts have no started row; keep their completion order.
+    const startedOrder = started.get(id)?.order
+    completed.push({ ...event, order, startedOrder: startedOrder ?? order, observedStart: startedOrder !== undefined,
+      payload: { ...declaration, ...payload, args: { ...(declaration.args || {}), ...(payload.args || {}) } } })
+    started.delete(id)
   }
-  return completed
+  return { completed, pending: [...started.values()] }
+}
+
+function observedWriteTargets(event) {
+  const result = resultOf(event)
+  if (result.changed === false || result.dryRun === true || result.dry_run === true) return []
+  if (Array.isArray(result.changedAbsolutePaths)) return result.changedAbsolutePaths
+  if (Array.isArray(result.changedPaths)) {
+    const mapped = new Map((Array.isArray(result.verifiedOutputs) ? result.verifiedOutputs : [])
+      .filter(output => absoluteEvidencePath(output?.absolutePath)).map(output => [output.path, output.absolutePath]))
+    return result.changedPaths.map(target => mapped.get(target) ?? target)
+  }
+  if (!isSuccessfulToolCompletedEvent(event) || DEFAULT_COMMAND_TOOLS.includes(toolNameOf(event))) return []
+  // Old edit_file receipts recorded a line delta but not an absolute target.
+  // A bare historic path/digest alone never implied a change.
+  if (result.changed === true) return resultFileOutputs(event).map(output => output.path)
+  return (Array.isArray(result.changes) ? result.changes : [])
+    .filter(change => change?.additions > 0 || change?.deletions > 0)
+    .map(change => change.path)
+}
+
+function touchesContractFile(event, target) {
+  if (!isBuiltinFileMutationEvidence(event)) return false
+  const result = resultOf(event)
+  const matches = value => normalizePath(value) === target
+  if (matches(argsOf(event).path) || resultFileOutputs(event).some(output => matches(output.path))) return true
+  // A later removal or rename supersedes an earlier digest even though the
+  // removed path no longer appears in the patch's surviving output list.
+  if (Array.isArray(result.changedPaths) && result.changedPaths.some(matches)) return true
+  if (Array.isArray(result.changedAbsolutePaths) && result.changedAbsolutePaths.some(matches)) return true
+  return Array.isArray(result.changes) && result.changes.some(change => matches(change?.path) || matches(change?.movedTo))
+}
+
+function observedWorkspaceWrite(event, cwd) {
+  const root = absoluteEvidencePath(cwd)
+  if (!root || !isBuiltinFileMutationEvidence(event)) return false
+  const prefix = root.endsWith('/') ? root : `${root}/`
+  return observedWriteTargets(event).some(target => {
+    const raw = typeof target === 'string' ? target : target?.path
+    if (typeof raw !== 'string' || !raw.trim() || raw.includes('\0')) return false
+    const absolute = absoluteEvidencePath(raw)
+    // Without a host-bound path, an observed legacy write may affect this check.
+    return !absolute || absolute === root || absolute.startsWith(prefix)
+  })
+}
+
+function latestExactCommandEvidence(predicate, timeline) {
+  let latest = null
+  for (const event of [...timeline.completed, ...timeline.pending]) {
+    // The runner completes skipped/superseded calls for transcript continuity.
+    if (event.type === 'tool.completed' && !event.observedStart && resultOf(event).executed === false) continue
+    if (!predicate.identifies(event, true)) continue
+    if (!latest || event.startedOrder > latest.startedOrder
+        || (event.startedOrder === latest.startedOrder && event.order > latest.order)) latest = event
+  }
+  if (!latest || !isSuccessfulToolCompletedEvent(latest) || !predicate.test(latest)) return []
+  const cwd = commandExecutionCwd(latest)
+  const invalidated = timeline.completed.some(event => event !== latest && event.order > latest.startedOrder
+    && observedWorkspaceWrite(event, cwd))
+  return invalidated ? [] : [latest]
 }
 
 /**
@@ -351,7 +392,8 @@ export function verifyStepEvidence({ events = [], evidence = null, sessionId = n
   try { plan = normalizeStepAcceptance(acceptance) } catch (error) {
     return fail(GOAL_EVIDENCE_CODES.INVALID, error.message)
   }
-  const toolEvents = completedToolEvidence(list)
+  const timeline = toolEvidenceTimeline(list)
+  const toolEvents = timeline.completed
   const successful = toolEvents.filter(isSuccessfulToolCompletedEvent)
 
   // Manual acceptance is a human decision; tool success can never stand in.
@@ -406,10 +448,10 @@ export function verifyStepEvidence({ events = [], evidence = null, sessionId = n
   }
   for (const predicate of predicates) {
     const pool = predicate.check.kind === 'file' && predicate.check.contractReceipt
-      ? toolEvents.filter(event => FILE_MUTATION_TOOLS.has(toolNameOf(event))
-        && (resultFileOutputs(event).some(output => normalizePath(output.path) === normalizePath(predicate.check.path))
-          || normalizePath(argsOf(event).path) === normalizePath(predicate.check.path))).slice(-1) : successful
-    const matching = pool.filter((event) => isSuccessfulToolCompletedEvent(event) && predicate.test(event))
+      ? toolEvents.filter(event => touchesContractFile(event, normalizePath(predicate.check.path))).slice(-1) : successful
+    const matching = predicate.check.kind === 'command' && predicate.check.command
+      ? latestExactCommandEvidence(predicate, timeline)
+      : pool.filter((event) => isSuccessfulToolCompletedEvent(event) && predicate.test(event))
     if (matching.length > 0) satisfied.push({ label: predicate.label, toolCallIds: matching.map((event) => cleanId(payloadOf(event).toolCallId)).filter(Boolean) })
     else unsatisfied.push(predicate.label)
   }

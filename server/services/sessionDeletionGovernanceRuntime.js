@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 
 import { getDb } from '../db.js'
 import { acquireCompactionArchiveGovernanceLease } from './compactionArchiveGovernanceRuntime.js'
+import { hasActiveTurnExecutionLeaseForSessionInDb } from './turnExecutionLeaseStore.js'
 
 const STAGING = 'staging'
 const DATABASE_COMMITTED = 'database_committed'
@@ -15,6 +16,13 @@ function deletionError(code, message, statusCode = 409, cause = null, details = 
   error.statusCode = statusCode
   Object.assign(error, details)
   return error
+}
+
+// Both deletion write transactions use a fresh expiry check on their own connection.
+function assertSessionInactive(db, operation) {
+  if (hasActiveTurnExecutionLeaseForSessionInDb(db, operation)) {
+    throw deletionError('SESSION_ACTIVE', 'session has an active turn')
+  }
 }
 
 function processIsAlive(pid) {
@@ -389,6 +397,7 @@ export function runGovernedSessionDeletion({
     const initial = db.transaction(() => {
       const validated = validate()
       if (validated === null) return null
+      assertSessionInactive(db, operation)
       const preview = port.previewDeletion({ userId, scope })
       insertOperation(db, {
         ...operation,
@@ -427,6 +436,7 @@ export function runGovernedSessionDeletion({
             { databaseCommitted: false },
           )
         }
+        assertSessionInactive(db, operation)
         port.assertDeletionStable(receipt)
         const committed = commitDatabaseDeletion(validated)
         markDatabaseCommitted(db, operation, port, receipt)

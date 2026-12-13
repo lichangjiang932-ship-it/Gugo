@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../../utils/toolSchemaMetadata.js'
 
 // ★ 从 200 提到 2000 并可配。200 轮对「读完一个中型项目再逐个文件改」
 // 是够不到的:光探索就可能几十轮,真正动手改又是几十轮,
@@ -68,13 +69,13 @@ export const ARTIFACT_RECOVERY_PHASE_FORCE = 'force'
 export const MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS = 2
 export const MAX_CAPABILITY_TOOL_NAMES = 256
 export const DYNAMIC_EXECUTION_TOOL_NAMES = new Set([
-  'list_directory', 'read_file', 'write_file', 'edit_file', 'multi_edit', 'apply_patch',
-  'patch_file', 'bash_exec', 'run_command', 'run_project_check', 'git_status', 'git_diff',
+  'list_directory', 'read_file', ...BUILTIN_FILE_EDIT_TOOL_NAMES,
+  'bash_exec', 'run_command', 'run_project_check', 'git_status', 'git_diff',
 ])
 export const DYNAMIC_MUTATION_TOOL_NAMES = new Set([
-  'write_file', 'edit_file', 'multi_edit', 'apply_patch', 'patch_file', 'bash_exec', 'run_command',
+  ...BUILTIN_FILE_EDIT_TOOL_NAMES, 'bash_exec', 'run_command',
 ])
-export const PATCH_WRITE_TOOL_NAMES = new Set(['write_file', 'edit_file', 'patch_file', 'apply_patch'])
+export const PATCH_WRITE_TOOL_NAMES = new Set(BUILTIN_FILE_EDIT_TOOL_NAMES)
 export const CAPABILITY_CONTROL_TOOL_NAMES = new Set([
   'load_skill', 'search_tools', 'Agent', 'manage_todos', 'reflect',
   'request_clarification', 'request_directory', 'set_deliverables', 'sleep_until',
@@ -83,11 +84,7 @@ export const DIRECTORY_AUTHORIZATION_WAIT_CLAIM = /(?:please\s+(?:choose|select|
 export const EXPLICIT_LOCAL_DIRECTORY_CONTEXT = /\[LOCAL PATH (?:ACCESS|REFERENCE)|\[VERIFIED LOCAL FILESYSTEM ACCESS\]|(?:^|[\s"'`])(?:[a-z]:[\\/]|\\\\[^\\\s]+\\[^\\\s]+|\/(?:home|users|workspace|mnt|tmp)\/)|(?:save|write|export).{0,40}(?:folder|directory|desktop)|(?:\u4fdd\u5b58|\u5199\u5165|\u5bfc\u51fa).{0,20}(?:\u76ee\u5f55|\u6587\u4ef6\u5939|\u684c\u9762)/im
 export const MANAGED_ATTACHMENT_MARKER = /\[GUGO_MANAGED_ATTACHMENT\b|\[\u9644\u4ef6\s*:|attachment:\/\//i
 export const LOCAL_MUTATION_TOOLS = new Set([
-  'write_file',
-  'edit_file',
-  'apply_patch',
-  'patch_file',
-  'multi_edit',
+  ...BUILTIN_FILE_EDIT_TOOL_NAMES,
   'file_download',
   'browser_download',
   'image_transform',
@@ -129,10 +126,7 @@ export const CLARIFICATION_CAPABILITY_DENIAL = /(?:do(?:es)?\s+not\s+have|cannot
 export const CODE_EXECUTION_CAPABILITY = /(?:code\s+execution|execute\s+code|run\s+(?:code|scripts?)|shell|terminal|command\s+execution|python|node\.?(?:js)?|\u4ee3\u7801\u6267\u884c|\u6267\u884c\u4ee3\u7801|\u8fd0\u884c\u4ee3\u7801|\u8fd0\u884c\u811a\u672c|\u547d\u4ee4\u884c|\u7ec8\u7aef|\u811a\u672c)/i
 export const FILE_WRITE_CAPABILITY = /(?:file\s+(?:write|edit|modif|generat)|(?:write|edit|modify|generate|create).{0,24}(?:files?|documents?|images?|pdf|png|jpe?g)|document\s+generation|filesystem\s+write|\u6587\u4ef6\u5199\u5165|\u5199\u5165\u6587\u4ef6|\u5199\u6587\u4ef6|\u7f16\u8f91\u6587\u4ef6|\u4fee\u6539\u6587\u4ef6|\u6587\u4ef6\u751f\u6210|\u751f\u6210\u6587\u4ef6|\u4ea7\u7269\u751f\u6210|(?:\u7f16\u8f91|\u4fee\u6539|\u751f\u6210|\u521b\u5efa|\u5199\u5165).{0,16}(?:pdf|png|jpe?g|\u56fe\u50cf|\u56fe\u7247|\u6587\u6863|\u6587\u4ef6))/i
 export const FILE_WRITE_TOOL_NAMES = new Set([
-  'write_file',
-  'edit_file',
-  'apply_patch',
-  'multi_edit',
+  ...BUILTIN_FILE_EDIT_TOOL_NAMES,
   'browser_download',
   'image_transform',
   'media_transform',

@@ -9,7 +9,7 @@ import { createPartialResultFallback } from '../partialResultFallback.js'
 import { MAX_DYNAMIC_SKILLS_PER_TURN, hasRuntimeSkillActivationBlock } from '../runtimeSkillActivation.js'
 import { EXPLICIT_LOCAL_DIRECTORY_CONTEXT, FILE_WRITE_TOOL_NAMES, PROJECT_SCOPE_TARGET, SERVER_TOOL_SPECS, VERIFICATION_TOOLS, hasCommandExecutionTool, shouldRequirePdfLayoutVerification, toolNameFromSpec, DYNAMIC_EXECUTION_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, CAPABILITY_CONTROL_TOOL_NAMES, MAX_CAPABILITY_TOOL_NAMES, isCommandExecutionTool } from '../toolLoopHeuristics.js'
 import { normalizeDirectoryAuthorizationResolutions } from '../turnResolutionRuntime.js'
-import { restoreDirectoryAuthorizationToolSpecs } from '../turnToolSpecs.js'
+import { applyServerToolsConfig, restoreDirectoryAuthorizationToolSpecs } from '../turnToolSpecs.js'
 import { createDisabledToolGuard, createExplicitReadOnlyGuard, createRedundantImageGuard, createWorkspaceTargetGuard } from './guards.js'
 import { isExplicitLocalMutationRetryRequest, isLocalMutationContinuationRequest, recoverPriorLocalMutationTargets, restoreNamedToolSpecs } from './runtimeState.js'
 
@@ -27,7 +27,9 @@ export function initializeGoalToolVisibility(s) {
   }
   if (!context?.active || !Array.isArray(context.toolSpecs) || context.toolSpecs.length === 0) return
   const present = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
-  for (const spec of context.toolSpecs) {
+  const candidates = Object.hasOwn(s.toolsConfig || {}, 'allowed')
+    ? applyServerToolsConfig(context.toolSpecs, s.toolsConfig) : context.toolSpecs
+  for (const spec of candidates) {
     const name = toolNameFromSpec(spec)
     if (!name || present.has(name)) continue
     s.activeToolSpecs.push({ ...spec, __gugoDynamicTool: true })
@@ -131,7 +133,9 @@ function initializeArtifactToolVisibility(s) {
       return s.job?.origin === 'chat' || !isFileArtifactTool(name) || s.stepArtifactTools.has(name)
     }),
     s.directoryAuthorizationResolutions,
-    SERVER_TOOL_SPECS,
+    // A strict turn receives the already host-projected catalog. Never regain
+    // static tools here that account-level or Plan policy removed.
+    Object.hasOwn(s.toolsConfig || {}, 'allowed') ? s.eligibleFallbackToolSpecs : SERVER_TOOL_SPECS,
   )
   if (s.artifactDeliveryStep) {
     const activeNames = new Set(
@@ -229,6 +233,7 @@ function initializeExecutionIntent(s) {
   s.workspaceTargetValidationError = createWorkspaceTargetGuard({
     enabled: s.exactWorkspaceTargetConstraint,
     exactTargetPaths: s.exactWorkspaceTargetPaths,
+    editExistingPaths: s.toolsConfig?.editExistingPaths,
     getExecutionScope: () => s.executionScope,
   }).validate
   const loopPolicyMode = s.job?.origin === 'chat' ? s.loopPolicyMode : null

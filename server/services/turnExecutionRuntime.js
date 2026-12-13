@@ -110,6 +110,54 @@ async function loadTurnExecutionRecovery(runtime, input) {
   }
 }
 
+function assembleTurnPromptMessages(promptMessages, historyMessages, recovery, resumeContext) {
+  let stablePrefixEnd = 0
+  while (
+    stablePrefixEnd < promptMessages.length
+    && promptMessages[stablePrefixEnd]?.role === 'system'
+    && promptMessages[stablePrefixEnd]?.__gugoPromptStability === 'stable'
+  ) {
+    stablePrefixEnd += 1
+  }
+  const hasPriorHistory = historyMessages.length > 1 && historyMessages.at(-1)?.role === 'user'
+  const trailingPromptBlocks = promptMessages.slice(stablePrefixEnd)
+  const beforeHistoryBlocks = []
+  const volatileTailBlocks = []
+  for (const block of trailingPromptBlocks) {
+    const text = typeof block?.content === 'string' ? block.content : ''
+    if (block?.role === 'system' && text.startsWith('# Session Context') && text.includes('## Compacted Archive')) {
+      beforeHistoryBlocks.push(block)
+    } else {
+      volatileTailBlocks.push(block)
+    }
+  }
+  if (hasPriorHistory) {
+    const deliverablesBlock = buildSessionDeliverablesContextBlock(recovery.storedMessages)
+    if (deliverablesBlock) volatileTailBlocks.push(deliverablesBlock)
+  }
+  const baseMessages = hasPriorHistory && stablePrefixEnd > 0 && (beforeHistoryBlocks.length > 0 || volatileTailBlocks.length > 0)
+    ? [
+        ...promptMessages.slice(0, stablePrefixEnd),
+        ...beforeHistoryBlocks,
+        ...historyMessages.slice(0, -1),
+        ...volatileTailBlocks,
+        historyMessages.at(-1),
+      ]
+    : [...promptMessages, ...historyMessages]
+  const earlyPausedResponse = !recovery.restoredCheckpointState
+    && resumeContext?.resolution?.type === 'user_paused_resume'
+    ? String(resumeContext.resolution.response || '').trim()
+    : ''
+  if (!earlyPausedResponse) return baseMessages
+  return [
+    ...baseMessages,
+    {
+      role: 'user',
+      content: `[TURN_RESOLUTION:${resumeContext.pausedSequence ?? 0}] The user sent a new message after pausing: ${JSON.stringify(earlyPausedResponse)}. Read this latest user message carefully and decide the next step — continue with adjustments, change direction, or answer directly. Newer user direction takes precedence over prior plans.`,
+    },
+  ]
+}
+
 async function prepareTurnPromptAndTools(runtime, input, recovery, configuredApprovalMode, signal) {
   const { deps, executionToolContextRuntime } = runtime
   const { userId, sessionId, turnId, content, agentId, skillIds, skillDefinitions } = input
@@ -190,47 +238,7 @@ async function prepareTurnPromptAndTools(runtime, input, recovery, configuredApp
     : selected
   const historyMessages = expandStoredMessages(promptStoredMessages)
   const promptMessages = Array.isArray(promptContext.messages) ? promptContext.messages : []
-  let stablePrefixEnd = 0
-  while (
-    stablePrefixEnd < promptMessages.length
-    && promptMessages[stablePrefixEnd]?.role === 'system'
-    && promptMessages[stablePrefixEnd]?.__gugoPromptStability === 'stable'
-  ) {
-    stablePrefixEnd += 1
-  }
-  const hasPriorHistory = historyMessages.length > 1 && historyMessages.at(-1)?.role === 'user'
-  // Chronology + KV-cache order:
-  //   [Stable System Prefix] -> [Compacted Archive (older history)]
-  //   -> [Recent Post-Compaction History] -> [Turn-Volatile Tail] -> [Current User Turn]
-  // Placing Compacted Archive ahead of recent history prevents older summaries
-  // from overshadowing newer user instructions.
-  const trailingPromptBlocks = promptMessages.slice(stablePrefixEnd)
-  const beforeHistoryBlocks = []
-  const volatileTailBlocks = []
-  for (const block of trailingPromptBlocks) {
-    const text = typeof block?.content === 'string' ? block.content : ''
-    if (block?.role === 'system' && text.startsWith('# Session Context') && text.includes('## Compacted Archive')) {
-      beforeHistoryBlocks.push(block)
-    } else {
-      volatileTailBlocks.push(block)
-    }
-  }
-  if (hasPriorHistory) {
-    const deliverablesBlock = buildSessionDeliverablesContextBlock(recovery.storedMessages)
-    if (deliverablesBlock) volatileTailBlocks.push(deliverablesBlock)
-  }
-  const messages = hasPriorHistory && stablePrefixEnd > 0 && (beforeHistoryBlocks.length > 0 || volatileTailBlocks.length > 0)
-    ? [
-        ...promptMessages.slice(0, stablePrefixEnd),
-        ...beforeHistoryBlocks,
-        ...historyMessages.slice(0, -1),
-        ...volatileTailBlocks,
-        historyMessages.at(-1),
-      ]
-    : [
-        ...promptMessages,
-        ...historyMessages,
-      ]
+  const messages = assembleTurnPromptMessages(promptMessages, historyMessages, recovery, input.resumeContext)
   const toolResolutionMessages = Array.isArray(recovery.restoredCheckpointState?.messages)
     ? recovery.restoredCheckpointState.messages
     : messages

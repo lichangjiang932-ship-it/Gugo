@@ -3,7 +3,7 @@ import { EventWriteBehindError, findTurnEventFenceError } from './eventWriteBehi
 import { publishCommittedAgentEvent } from '../core/agentEventConsumerRuntime.js'
 import { logWarn } from '../utils/logger.js'
 import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
-import { modelProviderStopDiagnostic } from '../../shared/modelProviderStopDiagnostic.js'
+import { incompleteBoundaryPayload } from './turnEventBoundaryPayload.js'
 
 export const TURN_EVENT_PERSISTENCE_FAILURE_CODE = 'TURN_EVENT_PERSISTENCE_FAILED'
 export const TURN_TERMINAL_PERSISTENCE_FAILURE_CODE = 'TURN_TERMINAL_PERSISTENCE_FAILED'
@@ -16,89 +16,6 @@ const DURABLE_BOUNDARY_EVENT_TYPES = new Set([
   'turn.interrupted',
   'turn.blocked',
 ])
-
-const INCOMPLETE_BOUNDARY_DEFAULTS = Object.freeze({
-  'turn.cancelled': {
-    incompleteReason: 'turn_incomplete',
-    missingRequirements: ['remaining_task_steps'],
-    nextAction: 'retry_turn',
-  },
-  'turn.failed': {
-    incompleteReason: 'turn_incomplete',
-    missingRequirements: ['remaining_task_steps'],
-    nextAction: 'retry_turn',
-  },
-  'turn.interrupted': {
-    incompleteReason: 'model_call_interrupted',
-    missingRequirements: ['model_response', 'remaining_task_steps'],
-    nextAction: 'resume_turn',
-  },
-  'turn.blocked': {
-    incompleteReason: 'recovery_blocked',
-    missingRequirements: ['execution_environment_repair', 'explicit_recovery_retry'],
-    nextAction: 'retry_recovery',
-  },
-  'turn.paused': {
-    incompleteReason: 'turn_incomplete',
-    missingRequirements: ['user_clarification'],
-    nextAction: 'provide_input',
-  },
-})
-
-function withoutLegacyPresentationFields(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
-  const stable = { ...value }
-  delete stable.message
-  delete stable.hint
-  delete stable.reason
-  const providerDiagnostic = modelProviderStopDiagnostic(value)
-  if (providerDiagnostic) stable.reason = providerDiagnostic
-  return stable
-}
-
-function normalizedBoundaryStringList(value, fallback) {
-  const values = Array.isArray(value) && value.length > 0 ? value : fallback
-  return [...new Set(values.map((entry) => String(entry || '').trim()).filter(Boolean))].slice(0, 16)
-}
-
-function incompleteBoundaryPayload(type, value) {
-  const defaults = INCOMPLETE_BOUNDARY_DEFAULTS[type]
-  if (!defaults) return value
-  const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
-  const error = source.error && typeof source.error === 'object' && !Array.isArray(source.error)
-    ? source.error
-    : null
-  const stableSource = withoutLegacyPresentationFields(source)
-  if (error) stableSource.error = withoutLegacyPresentationFields(error)
-  const rawIncompleteReason = String(
-    source.incompleteReason || error?.incompleteReason || defaults.incompleteReason,
-  ).trim().toLowerCase()
-  const incompleteReason = /^[a-z][a-z0-9_]{1,95}$/u.test(rawIncompleteReason)
-    ? rawIncompleteReason
-    : defaults.incompleteReason
-  const missingRequirements = normalizedBoundaryStringList(
-    source.missingRequirements || error?.missingRequirements,
-    defaults.missingRequirements,
-  )
-  const rawNextAction = String(
-    source.nextAction || error?.nextAction || defaults.nextAction,
-  ).trim().toLowerCase().slice(0, 80)
-  const nextAction = /^[a-z][a-z0-9_]{0,79}$/u.test(rawNextAction)
-    ? rawNextAction
-    : defaults.nextAction
-  return {
-    ...stableSource,
-    incompleteReason,
-    missingRequirements,
-    nextAction,
-    verifiedLocalFiles: Array.isArray(source.verifiedLocalFiles)
-      ? source.verifiedLocalFiles
-      : Array.isArray(error?.verifiedLocalFiles) ? error.verifiedLocalFiles : [],
-    retainedLocalFiles: Array.isArray(source.retainedLocalFiles)
-      ? source.retainedLocalFiles
-      : Array.isArray(error?.retainedLocalFiles) ? error.retainedLocalFiles : [],
-  }
-}
 
 export function isTerminalTurnEventType(value) {
   return TERMINAL_EVENT_TYPES.has(String(value || ''))
@@ -165,6 +82,12 @@ function defaultVerifyEventCommit({ event, storedEvent } = {}) {
       type: storedEvent.type,
     } : null,
   }
+}
+
+function isTurnStartAdmissionRefusal(error) {
+  const status = error?.status ?? error?.statusCode
+  return (error?.code === 'SESSION_NOT_FOUND' && status === 404)
+    || (error?.code === 'USER_DATA_CLEAR_IN_PROGRESS' && status === 409)
 }
 
 function unverifiedCommitError(event, verification) {
@@ -248,13 +171,30 @@ function authoritativeDeferredEntries(result, requestedBatch) {
   return committed
 }
 
+function startAllowsAgentEvents(start, scope) {
+  return start?.type === 'turn.started' && start.sequence === 0
+    && start.sessionId === scope.sessionId && start.turnId === scope.turnId
+    && !Object.hasOwn(start.payload?.toolsConfig || {}, 'editExistingPaths')
+}
+
 function publishLiveEvent(runtime, entry) {
-  try {
-    const delivery = runtime.publishCommittedEvent(entry)
-    if (delivery && typeof delivery.catch === 'function') delivery.catch(() => {})
-  } catch {
-    // Live observers are non-authoritative and cannot change persistence ACKs.
+  const publish = () => {
+    try {
+      const delivery = runtime.publishCommittedEvent(entry)
+      if (delivery && typeof delivery.catch === 'function') delivery.catch(() => {})
+    } catch { /* live observers cannot change persistence ACKs */ }
   }
+  if (entry.event?.type === 'turn.started') {
+    runtime.state.allowAgentEvents = startAllowsAgentEvents(entry.event, runtime.scope)
+  } else if (runtime.state.allowAgentEvents === null && runtime.readStartEvent) {
+    // Resume, cancellation and retry emitters may not run inside the loop's
+    // async scope. A single persisted-start lookup gates all their live events.
+    runtime.state.allowAgentEvents = Promise.resolve().then(() => runtime.readStartEvent(runtime.scope))
+      .then(start => startAllowsAgentEvents(start, runtime.scope), () => false)
+  }
+  const allowed = runtime.state.allowAgentEvents
+  if (allowed === null || allowed === true) publish()
+  else if (allowed !== false) void allowed.then(allowed => { if (allowed) publish() })
 }
 
 async function journalReportedFailure(runtime, failure) {
@@ -381,6 +321,8 @@ async function appendTurnEvent(runtime, type, payload, options) {
     } catch (error) {
       const fenceError = findTurnEventFenceError(error)
       if (fenceError) throw fenceError
+      // A refused start wrote no event and must not enter the persistence-failure journal.
+      if (type === 'turn.started' && commitEvent && isTurnStartAdmissionRefusal(error)) throw error
       const failedAt = runtime.now()
       const failedEntry = {
         userId: runtime.scope.userId,
@@ -485,6 +427,7 @@ export function createTurnEventEmitter({
   onWriterOpen = null,
   onWriterClose = null,
   publishCommittedEvent = publishCommittedAgentEvent,
+  readStartEvent = null,
   warn = logWarn,
 } = {}) {
   if (!userId) throw new TypeError('userId is required')
@@ -505,6 +448,7 @@ export function createTurnEventEmitter({
     closePromise: null,
     deferredSinceBarrier: [],
     executionLease: null,
+    allowAgentEvents: null,
     observedFailureSignal: null,
   }
   const eventWriteBehind = createEventWriteBehind()
@@ -527,6 +471,7 @@ export function createTurnEventEmitter({
     recordEmergencyFailure,
     createClosedError,
     publishCommittedEvent,
+    readStartEvent,
     warn,
   }
   const emit = (type, payload = {}, options = {}) => emitTurnEvent(

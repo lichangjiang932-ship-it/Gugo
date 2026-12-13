@@ -188,9 +188,11 @@ function commandArgumentAnalysis(argumentText, { cwdMarkers = [], ...options } =
     options,
   )
   const nonCwdPositionals = positional.filter((token) => !cwdMarkers.includes(token))
+  const scriptFiles = nonCwdPositionals.filter(file => /\.[cm]?[jt]sx?$/iu.test(file)).slice(0, MAX_TARGET_PATHS)
   return {
     coverage: targeted || nonCwdPositionals.length > 0 ? 'targeted' : 'cwd',
     targetPaths: normalizedTargetPaths([...selectorValues, ...nonCwdPositionals]),
+    ...(scriptFiles.length ? { scriptFiles } : {}),
   }
 }
 
@@ -491,6 +493,7 @@ export function commandCheckDescriptors(command) {
       cwdSuffix,
       coverage,
       targetPaths,
+      ...(kind === 'test' && descriptor.scriptFiles ? { testFiles: descriptor.scriptFiles } : {}),
     })
   }
   return [...descriptors.values()]
@@ -575,6 +578,7 @@ export function taskVerificationScopes(call, result) {
     cwdSuffix,
     coverage,
     targetPaths = [],
+    testFiles,
   }) => {
     const scopedCwd = scopePathWithSuffix(cwd, persistentResultCwd ? '' : cwdSuffix)
     return {
@@ -584,6 +588,7 @@ export function taskVerificationScopes(call, result) {
       verifierFamily,
       coverage,
       targetPaths,
+      ...(testFiles ? { testFiles } : {}),
       scope: `${kind}\u0000${scopedCwd}\u0000${commandScope}`,
       scopeLabel: `${kind}@${scopedCwd}`,
     }

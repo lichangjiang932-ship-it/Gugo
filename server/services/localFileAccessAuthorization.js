@@ -26,6 +26,8 @@ export function findAuthorizedDirectoryGrant({
   userId,
   rawPath,
   accessMode = 'read_only',
+  allowBypass = true,
+  preferExact = false,
 } = {}, { resolveDirectoryRequestPath }) {
   if (!userId || typeof rawPath !== 'string' || !rawPath.trim()) return null
   if (!['read_only', 'read_write'].includes(accessMode)) return null
@@ -40,7 +42,7 @@ export function findAuthorizedDirectoryGrant({
   const checkedPath = target.exists ? target.fullPath : target.anchorPath
   if (!checkedPath) return null
 
-  if (isApprovalBypassEnabled({ userId })) {
+  if (allowBypass && isApprovalBypassEnabled({ userId })) {
     let authorizedPath = target.fullPath
     try {
       if (target.exists && fs.statSync(target.fullPath).isFile()) {
@@ -63,7 +65,9 @@ export function findAuthorizedDirectoryGrant({
     }
   }
 
-  const row = getGrantRows(userId).find((grant) => {
+  const rows = getGrantRows(userId)
+  if (preferExact) rows.sort((a, b) => Number(samePath(b.root_path, checkedPath)) - Number(samePath(a.root_path, checkedPath)))
+  const row = rows.find((grant) => {
     if (grant.resource_type !== 'directory') return false
     if (accessMode === 'read_write' && grant.access_mode !== 'read_write') return false
     try {
@@ -146,7 +150,7 @@ export function resolveAuthorizedLocalPath({
   allowMissing = false,
   allowWorkspace = process.env.WORKSPACE_FS_ENABLED === '1',
   allowAllFiles = true,
-}, { getProjectDirectory, getScopedAuthorizedWorktreeRoot = null }) {
+}, { getProjectDirectory, getScopedAuthorizedWorktreeRoot = null, getScopedJobProjectDirectory = null }) {
   const raw = typeof rawPath === 'string' ? rawPath.trim() : ''
   if (!raw) throw serviceError('path 必填', 400, 'PATH_REQUIRED')
   const managedAttachment = resolveManagedAttachmentPath({ userId, rawPath: raw, write })
@@ -164,7 +168,8 @@ export function resolveAuthorizedLocalPath({
   const hasProjectGrant = inScopedWorktree || Boolean(userId && getGrantRows(userId).some((row) => (
     row.resource_type === 'directory'
     && fs.existsSync(row.root_path)
-    && samePath(row.root_path, projectDirectory)
+    && (samePath(row.root_path, projectDirectory)
+      || (isInside(row.root_path, projectDirectory) && getScopedJobProjectDirectory?.({ userId })))
   )))
   if (!path.isAbsolute(raw) && !workspaceEnabled && !bypassEnabled && !hasProjectGrant) {
     // Include the authorized roots so the caller can correct a relative path
@@ -188,6 +193,9 @@ export function resolveAuthorizedLocalPath({
   const basePath = path.isAbsolute(raw) ? raw : path.resolve(projectDirectory, raw)
   const target = resolveTarget(basePath, { allowMissing })
   const checkedPath = target.exists ? target.fullPath : target.anchorPath
+  const pathEvidence = target.canonicalPath && target.canonicalPath !== target.fullPath
+    ? { canonicalPath: target.canonicalPath }
+    : {}
 
   if (bypassEnabled) {
     return {
@@ -195,13 +203,14 @@ export function resolveAuthorizedLocalPath({
       displayPath: target.fullPath,
       source: 'bypass',
       rootPath: path.parse(target.fullPath).root,
+      ...pathEvidence,
     }
   }
 
   const auxiliary = resolveHostAuxiliaryLocalPath({
     target, checkedPath, worktreeRoot, workspaceTrusted, write,
   })
-  if (auxiliary) return auxiliary
+  if (auxiliary) return { ...auxiliary, ...pathEvidence }
 
   if (!userId) {
     const error = serviceError('路径越出 workspace', 403, 'PATH_NOT_AUTHORIZED')
@@ -216,6 +225,7 @@ export function resolveAuthorizedLocalPath({
       displayPath: target.fullPath,
       source: 'all_files',
       rootPath: path.parse(target.fullPath).root,
+      ...pathEvidence,
     }
   }
 
@@ -252,5 +262,6 @@ export function resolveAuthorizedLocalPath({
     source: 'grant',
     rootPath: grant.root_path,
     grantId: grant.id,
+    ...pathEvidence,
   }
 }

@@ -7,11 +7,21 @@ export function createJobRuntimeLoopHost({
   tickMs = 250,
   maxConcurrency = process.env.JOB_RUNTIME_CONCURRENCY,
   runTick = () => runJobRuntimeTick.call(runtime, DEFAULT_JOB_RUNTIME_TICK_DEPENDENCIES),
+  sweepApprovals = null,
+  approvalSweepMs = 30_000,
   onError = (error) => console.error('[jobs] tick failed:', error?.stack || error),
 } = {}) {
   const activeTicks = new Set()
   let shutdownRequested = false
   let shutdownPromise = null
+  let approvalSweepTimer = null
+  const stopApprovalSweep = () => {
+    clearInterval(approvalSweepTimer)
+    approvalSweepTimer = null
+  }
+  const runApprovalSweep = () => {
+    try { sweepApprovals() } catch (error) { onError(error) }
+  }
 
   const host = {
     activeTicks,
@@ -22,15 +32,22 @@ export function createJobRuntimeLoopHost({
       return shutdownPromise
     },
     start() {
-      if (shutdownRequested) return false
-      return scheduler.start()
+      if (shutdownRequested || !scheduler.start()) return false
+      // Maintenance cannot share the execution slots: all can be awaiting approval.
+      if (typeof sweepApprovals === 'function') {
+        approvalSweepTimer = setInterval(runApprovalSweep, approvalSweepMs)
+        approvalSweepTimer.unref?.()
+      }
+      return true
     },
     stop() {
+      stopApprovalSweep()
       scheduler.stop()
     },
     shutdown() {
       if (shutdownPromise) return shutdownPromise
       shutdownRequested = true
+      stopApprovalSweep()
       shutdownPromise = scheduler.shutdown().then(() => Promise.allSettled([...activeTicks]))
       return shutdownPromise
     },

@@ -1,4 +1,5 @@
 import { TurnEngineError } from './turnResolutionRuntime.js'
+import { recoverTurnDirectory } from './turnExistingEditBinding.js'
 import {
   failedRetryRejectionEvidenceMessage,
   failedRetryRejectionFromMessage,
@@ -11,7 +12,12 @@ import {
   isValidFailedRetryAttemptRecord,
   replayPersistedTurnEvents,
 } from './turnRecoveryProjection.js'
-import { MAX_FAILED_TURN_RETRIES } from './turnFailedRetryPolicy.js'
+import {
+  canRetryReasoningRunawayCheckpoint,
+  failureSupportsFailedRetry,
+  isReasoningRunawayFailure,
+  MAX_FAILED_TURN_RETRIES,
+} from './turnFailedRetryPolicy.js'
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -211,8 +217,8 @@ async function prepareFailedRetryAttempt({ deps, scope, last, persistedEvents, r
       code: 'TURN_FAILED_RETRY_LIMIT_REACHED', status: 409,
     }) }
   }
-  if (last.payload?.error?.retryable !== true
-    && last.payload?.error?.manualRetryable !== true) {
+  const reasoningRunaway = isReasoningRunawayFailure(last.payload)
+  if (!failureSupportsFailedRetry(last.payload) && !reasoningRunaway) {
     return { rejected: await rejectFailedRetry({
       code: 'TURN_FAILED_RETRY_NOT_ALLOWED',
       status: 409,
@@ -228,6 +234,9 @@ async function prepareFailedRetryAttempt({ deps, scope, last, persistedEvents, r
     )) }
   }
   const checkpoint = await deps.runtimeCore.checkpoint.load(scope)
+  if (reasoningRunaway && !canRetryReasoningRunawayCheckpoint(checkpoint, last.sequence)) {
+    return { rejected: await rejectFailedRetry({ code: 'TURN_FAILED_RETRY_NOT_ALLOWED', status: 409 }) }
+  }
   if (!checkpoint?.state || !Number.isInteger(checkpoint.eventSequence)) {
     return { rejected: await rejectFailedRetry(new TurnEngineError(
       'TURN_FAILED_RETRY_CHECKPOINT_REQUIRED',
@@ -349,6 +358,11 @@ export function createTurnFailedRetryRuntime({
     })
     if (prepared.rejected) return prepared.rejected
     const { attemptPayload } = prepared
+    if (started.payload.toolsConfig?.editExistingPaths) {
+      // Validate before the retry event, checkpoint and assistant evidence
+      // are rewritten. Recovery and the adapter still recheck before use.
+      await recoverTurnDirectory(deps, userId, started.payload)
+    }
     const commitError = await commitFailedRetryAttempt({
       deps,
       createEmitter,

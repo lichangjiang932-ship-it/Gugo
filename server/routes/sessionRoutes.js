@@ -26,6 +26,12 @@ function routeParts(pathname) {
   return pathname.split('/').filter(Boolean)
 }
 
+function sessionActive(res) {
+  return sendJson(res, 409, {
+    error: { code: 'SESSION_ACTIVE', message: 'session has an active turn' },
+  })
+}
+
 function sendSessionError(res, error) {
   const hostUnavailable = describeTurnEngineHostUnavailableError(error)
   if (hostUnavailable) {
@@ -41,6 +47,7 @@ function sendSessionError(res, error) {
       },
     })
   }
+  if (error?.code === 'SESSION_ACTIVE') return sessionActive(res)
   if (error?.code === 'SESSION_REVISION_CONFLICT') {
     return sendJson(res, 409, {
       error: {
@@ -252,11 +259,7 @@ export async function handleSessionRequest(
     const sessionId = decodeURIComponent(parts[2])
     const body = await readJson(req, { maxBytes: 64 * 1024 })
     const turnEngine = await resolveTurnEngine(engine)
-    if (await turnEngine.hasActiveSession({ userId, sessionId })) {
-      return sendJson(res, 409, {
-        error: { code: 'SESSION_ACTIVE', message: 'session has an active turn' },
-      })
-    }
+    if (await turnEngine.hasActiveSession({ userId, sessionId })) return sessionActive(res)
     const result = await admin.forkSession({
       userId,
       sessionId,
@@ -273,11 +276,7 @@ export async function handleSessionRequest(
     const sessionId = decodeURIComponent(parts[2])
     const body = await readJson(req, { maxBytes: 16 * 1024 * 1024 })
     const turnEngine = await resolveTurnEngine(engine)
-    if (await turnEngine.hasActiveSession({ userId, sessionId })) {
-      return sendJson(res, 409, {
-        error: { code: 'SESSION_ACTIVE', message: 'session has an active turn' },
-      })
-    }
+    if (await turnEngine.hasActiveSession({ userId, sessionId })) return sessionActive(res)
     const result = await admin.replaceSessionMessages({
       userId,
       sessionId,
@@ -315,11 +314,7 @@ export async function handleSessionRequest(
     const sessionId = decodeURIComponent(parts[2])
     const body = await readJson(req, { maxBytes: 64 * 1024 })
     const turnEngine = await resolveTurnEngine(engine)
-    if (await turnEngine.hasActiveSession({ userId, sessionId })) {
-      return sendJson(res, 409, {
-        error: { code: 'SESSION_ACTIVE', message: 'session has an active turn' },
-      })
-    }
+    if (await turnEngine.hasActiveSession({ userId, sessionId })) return sessionActive(res)
     const result = await admin.deleteSession({
       userId,
       sessionId,

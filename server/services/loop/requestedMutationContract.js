@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { directFileMaintenanceTarget } from '../../utils/executionIntent.js'
 import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
 
 const FILE_REFERENCE = /(?:[`"']([^`"'\r\n]+\.(?:[a-z0-9]{1,12}))|((?:[a-z]:[\\/])?(?:\.{1,2}[\\/]|[\\/])?(?:[^\s`"'<>|?*，。；：！？()[\]{}\\/]+[\\/])*[^\s`"'<>|?*，。；：！？()[\]{}\\/]+\.(?:[a-z0-9]{1,12})))/giu
@@ -9,8 +10,19 @@ const CANCEL_WRITE = /^(?:(?:please|also|then)\s+|(?:请|同时|然后)\s*)*(?:(
 const MAX_TARGETS = 512
 
 function instructionClauses(text) {
-  return String(text || '').replace(/```[\s\S]*?```|(?:https?|attachment):\/\/[^\s]+/giu,
-    (value) => ' '.repeat(value.length)).split(/[;\r\n。！？!?]+/u).map((value) => value.trim())
+  const source = String(text || '').replace(/```[\s\S]*?```|(?:https?|attachment):\/\/[^\s]+/giu, value => ' '.repeat(value.length))
+  // Keep the original text at the same offsets. Neither a period inside a
+  // quoted path nor an apostrophe in a word delimits a new instruction.
+  const masked = source.replace(/`[^`\r\n]+`|"[^"\r\n]+"|(?<![\p{L}\p{N}])'[^'\r\n]+'(?![\p{L}\p{N}])/gu,
+    quote => quote.replace(/[.;。！？!?]/gu, ' '))
+  const clauses = []
+  let start = 0
+  for (const boundary of masked.matchAll(/\.(?=\s|$)|[;\r\n。！？!?]+/gu)) {
+    clauses.push(source.slice(start, boundary.index).trim())
+    start = boundary.index + boundary[0].length
+  }
+  clauses.push(source.slice(start).trim())
+  return clauses
 }
 
 function references(text) {
@@ -64,6 +76,16 @@ export function requestedFileMutations(text) {
   return boundedTargets(paths)
 }
 
+function exclusiveRepairTarget(text, target, scope) {
+  const direct = directFileMaintenanceTarget(text)
+  if (!direct || !targetsMatch(direct, target, scope)) return false
+  return instructionClauses(text).some((clause) => {
+    if (!exclusiveWrite(clause)) return false
+    const named = requestedFileMutations(clause)
+    return named.length > 0 && named.every(candidate => targetsMatch(candidate, target, scope))
+  })
+}
+
 function contractHash(text, scope) {
   return createHash('sha256').update(JSON.stringify([
     scope?.userId, scope?.sessionId, scope?.jobId, scope?.projectDirectory, String(text || ''),
@@ -83,7 +105,10 @@ export function createRequestedMutationContract({
 } = {}) {
   const hash = contractHash(text, scope)
   const initial = enabled ? requestedFileMutations(text) : []
-  let required = initial.length > 1 ? initial : []
+  const requiresConcreteMutationEvidence = Boolean(scope.projectDirectory) && initial.length > 0
+    && initial.every(candidate => targetsMatch(candidate, initial[0], scope))
+    && exclusiveRepairTarget(text, initial[0], scope)
+  let required = requiresConcreteMutationEvidence ? [initial[0]] : initial.length > 1 ? initial : []
   let observed = new Set()
   if (enabled && restored?.sourceHash === hash) {
     if (restored.version !== 1 || !validPaths(restored.required) || !validPaths(restored.observed)
@@ -96,6 +121,7 @@ export function createRequestedMutationContract({
     observed = new Set(restored.observed)
   }
   return Object.freeze({
+    requiresConcreteMutationEvidence,
     missing: () => required.filter((value) => !observed.has(value)),
     satisfied: () => required.every((value) => observed.has(value)),
     record(paths) {
