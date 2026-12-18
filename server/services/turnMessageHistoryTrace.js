@@ -1,4 +1,5 @@
 import { SOURCE_BEARING_ARTIFACT_TOOLS, parsedObject } from './turnMessageLocalFileEvidence.js'
+import { serializeToolResult } from '../utils/toolCallResults.js'
 
 const MAX_TOOL_CALLS_PER_GROUP = 8
 // Historical tool arguments are audit/context hints, not an artifact source
@@ -19,6 +20,8 @@ const ARTIFACT_TYPE_BY_TOOL = Object.freeze({
   render_pdf_pages: 'image',
 })
 const MAX_TOOL_GROUPS_PER_TURN = 16
+const MAX_HOST_READ_GROUPS_PER_TURN = 2
+const HOST_READ_TOOLS = new Set(['read_file', 'list_directory', 'git_status'])
 const STORED_MESSAGE_SOURCE_ID = Symbol('gugoStoredMessageSourceId')
 
 export function tagStoredMessageSource(message, sourceId) {
@@ -130,6 +133,10 @@ function boundedToolResult(value, toolName = '') {
   }
   const text = typeof value === 'string' ? value : JSON.stringify(value ?? {})
   if (text.length <= MAX_TOOL_RESULT_CHARS) return text
+  if (toolName === 'Agent') {
+    const receipt = parsedObject(text) || { ok: false, code: 'tool_result_unavailable' }
+    return serializeToolResult(receipt, { maxChars: MAX_TOOL_RESULT_CHARS, toolName })
+  }
   const tailChars = 1_000
   const marker = `\n[tool result truncated: ${text.length} chars total]\n`
   const headChars = Math.max(0, MAX_TOOL_RESULT_CHARS - tailChars - marker.length)
@@ -183,16 +190,34 @@ function artifactReferenceArguments(call, resultMessage) {
   })
 }
 
+function isSuccessfulHostRead(call, tool) {
+  const name = call?.function?.name
+  if (!HOST_READ_TOOLS.has(name) || !String(call.id).startsWith('host_verify_')
+    || tool?.role !== 'tool' || tool.tool_call_id !== call.id || tool.name !== name) return false
+  const result = parsedObject(tool.content)
+  if (result?.ok !== true || result.error || result.executed === false || result.requiresUserVerification
+    || result.dryRun || result.dry_run || (result.exitCode ?? result.exit_code ?? 0) !== 0
+    || result.denied || result.policyDenied || result.cancelled || result.interrupted || result.timedOut
+    || result.truncated || result._truncated || result.contextCompacted) return false
+  return result.formatValidated !== false && !result.formatValidationPolicyBlocked
+    && (!result.extractionStatus || result.extractionStatus === 'text')
+}
+
+// Host readbacks have an empty assistant message. Treat the whole batch as
+// ordinary history if any call has a different origin or an uncertain outcome.
+function isHostReadGroup(assistant, tools) {
+  const calls = assistant?.tool_calls
+  return assistant?.role === 'assistant' && !assistant.content
+    && Array.isArray(calls) && calls.length > 0 && calls.length === tools.length
+    && calls.every((call, index) => isSuccessfulHostRead(call, tools[index]))
+}
+
 function normalizeGroups(messages, excludedCallIds) {
   const groups = []
   let active = null
   const flush = () => {
     if (!active?.assistant.tool_calls.length) return
     const resultsById = new Map(active.tools.map((message) => [message.tool_call_id, message]))
-    for (const call of active.assistant.tool_calls) {
-      const reference = artifactReferenceArguments(call, resultsById.get(call.id))
-      if (reference) call.function.arguments = reference
-    }
     const tools = active.assistant.tool_calls.map((call) => resultsById.get(call.id) || {
       role: 'tool',
       tool_call_id: call.id,
@@ -203,7 +228,14 @@ function normalizeGroups(messages, excludedCallIds) {
         error: 'The prior tool result was not retained.',
       }),
     })
-    groups.push([active.assistant, ...tools])
+    // Match by call ID before history clipping turns valid JSON into a preview.
+    const hostRead = resultsById.size === active.tools.length && isHostReadGroup(active.assistant, tools)
+    for (const tool of tools) tool.content = boundedToolResult(tool.content, tool.name)
+    for (const call of active.assistant.tool_calls) {
+      const reference = artifactReferenceArguments(call, resultsById.get(call.id))
+      if (reference) call.function.arguments = reference
+    }
+    groups.push({ messages: [active.assistant, ...tools], hostRead })
   }
 
   for (const message of Array.isArray(messages) ? messages : []) {
@@ -234,7 +266,7 @@ function normalizeGroups(messages, excludedCallIds) {
         role: 'tool',
         tool_call_id: toolCallId,
         name,
-        content: boundedToolResult(message.content, name),
+        content: message.content,
       })
     }
   }
@@ -255,17 +287,50 @@ export function collectToolCallIds(messages) {
 }
 
 export function extractTurnToolTrace(messages, { excludedCallIds = new Set() } = {}) {
-  const groups = normalizeGroups(messages, excludedCallIds).slice(-MAX_TOOL_GROUPS_PER_TURN)
-  const retained = []
+  const groups = normalizeGroups(messages, excludedCallIds)
+  const retained = new Set()
+  const readbacks = []
   let retainedChars = 0
   for (let index = groups.length - 1; index >= 0; index -= 1) {
     const group = groups[index]
-    const size = jsonLength(group)
-    if (retained.length > 0 && retainedChars + size > MAX_TURN_TOOL_CONTEXT_CHARS) break
-    retained.unshift(...group)
+    if (group.hostRead) {
+      if (readbacks.length < MAX_HOST_READ_GROUPS_PER_TURN) readbacks.push(group)
+      continue
+    }
+    const size = jsonLength(group.messages)
+    if (size > MAX_TURN_TOOL_CONTEXT_CHARS) continue
+    if (retainedChars + size > MAX_TURN_TOOL_CONTEXT_CHARS) break
+    retained.add(group)
+    retainedChars += size
+    if (retained.size === MAX_TOOL_GROUPS_PER_TURN) break
+  }
+  for (const group of readbacks) {
+    if (retained.size === MAX_TOOL_GROUPS_PER_TURN) break
+    const size = jsonLength(group.messages)
+    if (retainedChars + size > MAX_TURN_TOOL_CONTEXT_CHARS) continue
+    retained.add(group)
     retainedChars += size
   }
-  return retained
+  return groups.filter(group => retained.has(group)).flatMap(group => group.messages)
+}
+
+// Reuse stored messages verbatim, including legacy fields and artifact references.
+// Offsets refer to the trace with optional groups removed.
+export function splitStoredToolTrace(trace) {
+  const primary = []
+  const readbacks = []
+  for (let index = 0; index < trace.length; index += 1) {
+    const assistant = trace[index]
+    const count = assistant?.tool_calls?.length
+    if (count > 0 && count <= MAX_TOOL_CALLS_PER_GROUP
+      && isHostReadGroup(assistant, trace.slice(index + 1, index + 1 + count))) {
+      readbacks.push({ offset: primary.length, messages: trace.slice(index, index + 1 + count) })
+      index += count
+    } else {
+      primary.push(assistant)
+    }
+  }
+  return { primary, readbacks: readbacks.slice(-MAX_HOST_READ_GROUPS_PER_TURN).reverse() }
 }
 
 export const TURN_TOOL_CONTEXT_LIMITS = Object.freeze({

@@ -7,6 +7,34 @@ import { createRoot } from 'react-dom/client'
 import MessageRow from '../../src/pages/ChatSplit/chatMessages/MessageRow.jsx'
 import { translateKey } from '../../src/i18n/translations.js'
 
+test('assistant acceptance checks expand on success and failure and disappear for legacy messages', async context => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement,
+    SVGElement: dom.window.SVGElement, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(document.getElementById('root'))
+  context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  const report = ['passed', 'failed', 'pending', 'skipped'].map(status => ({
+    id: status, description: `Check ${status}`, check_type: 'test', status,
+  }))
+  async function render(id, meta, lang) {
+    const msg = { id, role: 'assistant', content: 'Result', meta }
+    await act(async () => root.render(<MessageRow key={id} msg={msg} rowKey={id}
+      generatingMessageId="" lang={lang} t={key => translateKey(key, lang)} />))
+  }
+  await render('done', { acceptanceReport: report.slice(0, 1) }, 'en')
+  assert.match(document.body.textContent, /Acceptance checks passed 1\/1/)
+  await render('failed', { failed: true, acceptanceReport: report }, 'zh')
+  const summary = [...document.querySelectorAll('summary')].find(node => node.textContent.includes('验收通过 1/4'))
+  const details = summary.closest('details')
+  assert.equal(details.open, false)
+  summary.click()
+  assert.equal(details.open, true)
+  assert.deepEqual([...details.querySelectorAll('li')].map(row => row.textContent),
+    ['通过Check passed', '未通过Check failed', '待验收Check pending', '已跳过Check skipped'])
+  await render('legacy', {}, 'zh')
+  assert.doesNotMatch(document.body.textContent, /验收通过/)
+})
+
 function addChatStyles(dom) {
   const style = dom.window.document.createElement('style')
   style.textContent = readFileSync(new URL('../../src/index.css', import.meta.url), 'utf8')
@@ -14,6 +42,29 @@ function addChatStyles(dom) {
   dom.window.document.head.append(style)
 }
 const summary = '任务尚未完全通过验证。已完成的本地修改会保留；请检查后继续。'
+test('reasoning stops distinguish stale runtime, short-step exhaustion and loop detection without replay', async context => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement, IS_REACT_ACT_ENVIRONMENT: true })
+  const root = createRoot(document.getElementById('root'))
+  context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  const calls = []
+  context.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url)
+    return Response.json({ ok: true, kernelRevision: 'old', capabilities: { localHtmlPreviewSession: 1 } })
+  })
+  const msg = { id: 'stalled', role: 'assistant', content: '', meta: {
+    failed: true, serverTurnId: 'stalled', serverFailure: { code: 'REASONING_RUNAWAY', incompleteReason: 'reasoning_runaway',
+      missingRequirements: ['bounded_model_response', 'reasoning_step_budget', 'reasoning_recovery_spent'] },
+  } }
+  await act(async () => root.render(<MessageRow msg={msg} rowKey={msg.id} generatingMessageId="" lang="zh" t={key => translateKey(key, 'zh')} />))
+  assert.match(document.body.textContent, /重启.*后端/u)
+  assert.match(document.body.textContent, /单步/u)
+  assert.match(document.body.textContent, /已用完/u)
+  assert.doesNotMatch(document.body.textContent, /重复分析|出现重复/u)
+  assert.equal(document.body.textContent.split('单步推理').length,2)
+  assert.deepEqual(calls, ['/api/health'])
+})
+
 test('completion failure shows one red summary, keeps each file once, and retains structured diagnostics', async context => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
   addChatStyles(dom)

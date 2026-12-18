@@ -29,6 +29,7 @@ import {
 import {
   isTaskVerificationCommand,
 } from '../taskVerificationCheckScope.js'
+import { isWindowsCmdInspectionChain } from './windowsCmdInspection.js'
 
 export function hasInlinePythonMutation(code) {
   return PYTHON_INLINE_MUTATION.test(code)
@@ -134,7 +135,12 @@ export function windowsCmdScript(call) {
 }
 
 export function isReadOnlyWindowsCmdVerificationCall(call) {
+  if (!isCommandExecutionTool(call) || call?.args?.expected_outputs?.length) return false
+  const command = call?.args?.command
+  // JS trim() also strips characters that cmd can retain in a redirect target.
+  if (typeof command !== 'string' || /[^\S \t]/u.test(command)) return false
   const script = windowsCmdScript(call)
+  if (isWindowsCmdInspectionChain(script || command)) return true
   if (!script) return false
   // Only null-device / descriptor redirects are harmless. Any remaining
   // redirect, pipe, separator, or escape keeps the conservative mutation path.
@@ -200,6 +206,9 @@ export function isMutationExecutionCall(call, artifactId = null, { userId = null
   if (LOCAL_MUTATION_TOOLS.has(call?.name)) return isLocalMutationCall(call, { userId })
   if (isCommandExecutionTool(call)) return isLocalMutationCall(call, { userId })
   const metadata = getToolMetadata(call?.name, { args: call?.args, userId })
+  // Project checks need execution approval. Their success advances the loop
+  // only when the verification consumer clears outstanding evidence.
+  if (metadata.origin === 'builtin' && VERIFICATION_TOOLS.has(call.name)) return false
   // Dynamic MCP/plugin writes normally use riskClass=external and do not
   // appear in the built-in connector-name list. A successful one is concrete
   // mutation evidence; ignoring it makes the completion guard ask the model

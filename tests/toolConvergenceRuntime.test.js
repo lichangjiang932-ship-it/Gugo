@@ -236,6 +236,34 @@ test('run_command: convergence recognizes repeated installs despite command argu
   assert.equal(executed.some((item) => item === 'write_file:result.txt'), true)
 })
 
+test('repeated blocked probes reach a bounded stop without dispatch or another long execution window', async () => {
+  const prompt = 'Edit src/app.js and verify the file.'
+  let proposed = 0
+  let executed = 0
+  const result = await runToolsLoop({
+    approvalPrincipal: INTERNAL_APPROVAL_PRINCIPAL,
+    job: { id: 'blocked-probes', userId: null, origin: 'chat', prompt, userPrompt: prompt },
+    step: { id: 'blocked-step', kind: 'chat' },
+    messages: [{ role: 'user', content: prompt }], intentMode: 'execute',
+    toolSpecs: [spec('write_file'), spec('run_command'), spec('read_file')],
+    maxIters: 24, enableToolHooks: false,
+    runModel: async ({ tools }) => {
+      if (!tools.length) return { content: 'The required edit is outstanding.', toolCalls: [] }
+      proposed++
+      const command = proposed <= 3 ? 'python inspect_' + proposed + '.py' : 'npm ls'
+      return { toolCalls: [toolCall('probe-' + proposed, 'run_command', { command })] }
+    },
+    executeTool: async () => {
+      executed++
+      return { ok: true, exitCode: 0, stdout: 'probe' }
+    },
+  })
+  assert.equal(executed, 3)
+  assert.ok(proposed < 12, 'the same blocked proposal was repeated ' + proposed + ' times')
+  assert.equal(result.noProgress, true)
+  assert.equal(result.code, 'repeated_tool_call')
+})
+
 test('read-only planning never activates execution convergence', async () => {
   const observedRequests = []
   let modelCalls = 0

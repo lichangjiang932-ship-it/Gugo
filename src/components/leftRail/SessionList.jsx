@@ -9,6 +9,7 @@ const CONTEXT_MENU_WIDTH = 176
 const CONTEXT_MENU_HEIGHT = 160
 const VIEWPORT_MARGIN = 8
 const PROJECT_PAGE_SIZE = 12
+const PROJECT_PREVIEW_SIZE = 3
 const SESSION_PAGE_SIZE = 30
 
 function clampMenuPosition(desiredLeft, desiredTop, measured = {}) {
@@ -335,14 +336,27 @@ export default function SessionList({
     </div>
   }
 
-  const renderSessionPage = (items, key) => {
-    const limit = sessionLimits.get(key) || SESSION_PAGE_SIZE
+  const renderSessionPage = (items, key, initialLimit = SESSION_PAGE_SIZE) => {
+    const limit = sessionLimits.get(key) || initialLimit
     const visible = items.slice(0, limit)
     const active = items.find((session) => session.id === activeSessionId)
     if (active && !visible.includes(active)) visible.push(active)
     const remaining = items.length - visible.length
     return <>
       {visible.map((session, index) => renderSession(session, index))}
+      {limit > initialLimit && initialLimit === PROJECT_PREVIEW_SIZE && items.length > initialLimit && (
+        <ActionButton size="sm" variant="ghost" data-session-less={key}
+          onClick={() => {
+            onMenuClose()
+            setSessionLimits(current => {
+              const next = new Map(current)
+              next.delete(key)
+              return next
+            })
+          }}>
+          {t('nav.fewerConversations')}
+        </ActionButton>
+      )}
       {remaining > 0 && <ActionButton size="sm" variant="ghost" data-session-more={key}
         onClick={() => { onMenuClose(); setSessionLimits((current) => new Map(current).set(key, limit + SESSION_PAGE_SIZE)) }}
         className="my-1">
@@ -400,7 +414,7 @@ export default function SessionList({
         </button>
       </div>
       <div id={regionId} hidden={isCollapsed} className="left-rail-project-sessions" data-project-sessions={project.path}>
-        {!isCollapsed && (project.sessions.length ? renderSessionPage(project.sessions, `project:${project.key}`)
+        {!isCollapsed && (project.sessions.length ? renderSessionPage(project.sessions, `project:${project.key}`, PROJECT_PREVIEW_SIZE)
           : <p className="px-2 py-2 text-xs text-ink-fade">{t('nav.emptyProject')}</p>)}
       </div>
     </section>
@@ -418,7 +432,7 @@ export default function SessionList({
         {t('nav.moreProjects', { count: remainingProjects })}
       </ActionButton>}
     </section>}
-    <section aria-label={t('chatMessages.workspaceRecent')}>
+    {(orderedSessions.length > 0 || !projects.length || showSearchAction) && <section aria-label={t('chatMessages.workspaceRecent')}>
       <div className="left-rail-section-heading left-rail-action-scope">
         <span className="min-w-0 flex-1">
           {t('chatMessages.workspaceRecent')}
@@ -432,7 +446,10 @@ export default function SessionList({
       </div>
       {orderedSessions.length
         ? <div>{renderSessionPage(orderedSessions, 'recent')}</div>
-        : <div className="px-2 py-1 text-ui leading-5 text-ink-fade">{t('nav.emptyTitle')}</div>}
-    </section>
+        : <div className="studio-empty-history text-ink-fade">
+          <span aria-hidden="true"><i /><i /><i /></span>
+          <p>{t('nav.emptyTitle')}</p>
+        </div>}
+    </section>}
   </div>
 }

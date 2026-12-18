@@ -710,13 +710,17 @@ test('lightMutationDiskVerifier enforces real host disk SHA-256 and Office integ
     assert.equal(state.pendingDeletionTargets.has('<workspace>'), true) // unverified shell deletion stayed pending
     assert.equal(state.pendingDeletionTargets.has('already-gone.txt'), false)
 
-    // Shell project_scope passes when declared expected_outputs exist and validate on disk.
-    fs.writeFileSync(path.join(tmpDir, 'out.txt'), 'generated\n', 'utf8')
+    // Shell project_scope passes when the executor marked the declared output created and it validates on disk.
+    const generatedPath = path.join(tmpDir, 'out.txt')
+    fs.writeFileSync(generatedPath, 'generated\n', 'utf8')
     const declaredCheck = await verifySingleMutationTargetOnDisk('<workspace>', {
       projectDirectory: tmpDir,
       messages: [
         { role: 'assistant', content: '', tool_calls: [{ id: 'sh-2', function: { name: 'bash_exec', arguments: JSON.stringify({ command: 'python gen.py', expected_outputs: ['out.txt'] }) } }] },
-        { role: 'tool', tool_call_id: 'sh-2', name: 'bash_exec', content: JSON.stringify({ ok: true, exitCode: 0 }) },
+        { role: 'tool', tool_call_id: 'sh-2', name: 'bash_exec', content: JSON.stringify({
+          ok: true, exitCode: 0, executionCwd: tmpDir, changedPaths: ['out.txt'],
+          verifiedOutputs: [{ path: 'out.txt', absolutePath: generatedPath, status: 'created', type: 'file' }],
+        }) },
       ],
     })
     assert.equal(declaredCheck.verified, true)

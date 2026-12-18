@@ -292,6 +292,7 @@ test('file_download streams binary bytes, verifies SHA-256, and writes atomicall
   assert.equal(result.ok, true)
   assert.equal(result.bytes, body.length)
   assert.equal(result.sha256, digest)
+  assert.equal(result.absolutePath, path.join(fs.realpathSync(root), 'downloads/data.bin'))
   assert.equal(validations, 1)
   assert.deepEqual(fs.readFileSync(path.join(root, 'downloads/data.bin')), body)
   assert.deepEqual(

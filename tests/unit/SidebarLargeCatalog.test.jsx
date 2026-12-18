@@ -32,9 +32,14 @@ test('conversation pages expand explicitly and collapsed projects do not keep hi
     workspacePath: 'D:/one-project', createdAt: 1000 - index, updatedAt: 1000 - index }))
   await mount(context, sessions, 'r-99')
   const before = document.querySelectorAll('[data-session-row]').length
-  assert.ok(before <= 31)
+  assert.deepEqual(Array.from(document.querySelectorAll('[data-session-row]'), (row) => row.dataset.sessionRow),
+    ['r-0', 'r-1', 'r-2', 'r-99'])
   await act(async () => document.querySelector('[data-session-more]').click())
   assert.ok(document.querySelectorAll('[data-session-row]').length > before)
+  assert.equal(document.querySelectorAll('[data-session-row="r-99"]').length, 1)
+  await act(async () => document.querySelector('[data-session-less]').click())
+  assert.equal(document.querySelectorAll('[data-session-row]').length, before)
+  assert.ok(document.querySelector('[data-session-row="r-99"]'))
   await act(async () => document.querySelector('[data-project-toggle]').click())
   assert.equal(document.querySelectorAll('[data-session-row]').length, 0)
   assert.equal(document.querySelector('[data-project-sessions]').hidden, true)

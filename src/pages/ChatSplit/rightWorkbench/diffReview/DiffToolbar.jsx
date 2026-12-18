@@ -26,6 +26,9 @@ function ViewToggle({ active, children, onClick, testId }) {
  */
 export default function DiffToolbar({
   compact = false,
+  label,
+  draftActive = false,
+  locked = false,
   fileListOpen = false,
   onClose,
   onExpandToggle,
@@ -54,24 +57,24 @@ export default function DiffToolbar({
   return (
     <header ref={rootRef} onKeyDown={event => { if (menu && event.key === 'Escape' && !isCompositionEvent(event)) { event.preventDefault(); event.stopPropagation(); setMenu(''); rootRef.current?.querySelector('[data-testid=diff-more]')?.focus() } }} className="flex h-10 shrink-0 items-center gap-1 border-b border-ink/10 px-2" data-testid="diff-toolbar">
       {/* One entry for this comparison set; no second diff/file navigation mode. */}
-      <button type="button" className={BUTTON} data-testid="diff-toggle-files" aria-pressed={fileListOpen}
+      <button type="button" className={BUTTON} data-testid="diff-toggle-files" disabled={draftActive} aria-pressed={fileListOpen}
         aria-label={t(fileListOpen ? 'diffReview.hideFiles' : 'diffReview.showFiles')}
         title={t(fileListOpen ? 'diffReview.hideFiles' : 'diffReview.showFiles')} onClick={() => onToggleFileList?.()}>
         <Menu className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
       </button>
 
-      <span className="min-w-0 flex-1" />
+      <span className="min-w-0 flex-1 truncate text-xs font-medium text-ink-soft" title={label}>{label}</span>
 
       <details className="relative" open={menu === 'more'}>
         <summary
-          data-testid="diff-more"
-          onClick={(event) => { event.preventDefault(); setMenu(menu === 'more' ? '' : 'more') }}
+          data-testid="diff-more" aria-disabled={draftActive || undefined}
+          onClick={(event) => { event.preventDefault(); if (draftActive) return; setMenu(menu === 'more' ? '' : 'more') }}
           aria-label={t('diffReview.more')} title={t('diffReview.more')}
           className={`${BUTTON} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>
           <MoreVertical className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
         </summary>
         <div role="menu" data-testid="diff-view-menu" className={MENU}>
-          {target && onTargetChange && <DiffReadingControls target={target} onTargetChange={onTargetChange} t={t} />}
+          {!locked && target && onTargetChange && <DiffReadingControls target={target} onTargetChange={onTargetChange} t={t} />}
           <button type="button" role="menuitem" data-testid="diff-collapse-all" className={MENU_ITEM} onClick={() => { setMenu(''); onViewChange?.({ ...view, collapseToken: (view.collapseToken || 0) + 1 }) }}>
             <span className="min-w-0 flex-1">{t('diffReview.collapseAll')}</span>
           </button>
@@ -88,7 +91,7 @@ export default function DiffToolbar({
             onClick={() => { setMenu(''); onReviewCode?.() }}>
             <span className="min-w-0 flex-1">{t('diffReview.reviewCode')}</span>
           </button>
-          <button type="button" role="menuitem" data-testid="diff-refresh" className={MENU_ITEM} onClick={() => { setMenu(''); onRefresh?.() }}>
+          <button type="button" role="menuitem" data-testid="diff-refresh" disabled={locked} className={MENU_ITEM} onClick={() => { setMenu(''); onRefresh?.() }}>
             <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
             <span className="min-w-0 flex-1">{t('diffReview.refresh')}</span>
           </button>

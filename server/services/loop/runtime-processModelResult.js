@@ -1,7 +1,12 @@
+import { prepareDraftBatch } from './textDraft.js'
+import { deferredBuiltinSpec } from './toolDiscovery.js'
+import { missingCheckStop, missingRequestedCheckRequirement, requestedCheckCommand } from './requestedProjectCheck.js'
+import { isCommandExecutionTool } from './heuristics/capabilityChecks.js'
 import { processOutputContinuation } from './steering.js'
 import { FINAL_ANSWER_EVIDENCE_CONTRADICTION } from '../../../shared/finalAnswerAuditCodes.js'
 import { currentExecutionShortStepReservation } from './executionShortStep.js'
 import { finishClarification } from './runtime-completeIteration.js'
+import { existingHtmlOffer } from './existingHtmlDelivery.js'
 import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { modelAssistantHistoryMessage, sourceHandoffViolation } from './runtimeState.js'
 import { publishContextUsage } from './runtimeContextDiagnostics.js'
@@ -11,7 +16,7 @@ import { verifyLightModePendingMutations } from './lightMutationDiskVerifier.js'
 import { auditFinalAnswerClaims, buildFinalAnswerClaimAuditCorrection } from './finalAnswerEvidenceReview.js'
 import { getTodoStatuses } from '../todoTracker.js'
 import { inspectToolLoopModelResponse } from '../../core/toolLoopAdapter.js'
-import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
+import { applyToolSchemaDefaults, buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
 import { observeToolCalls } from '../../utils/toolProgress.js'
 import { ARTIFACT_DELIVERY_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, EXECUTION_EVIDENCE_GUARD_MARKER, MAX_DIRECTORY_RESUME_RETRIES, MAX_EXECUTION_EVIDENCE_RETRIES, MAX_MUTATION_VERIFICATION_RETRIES, MAX_PDF_LAYOUT_VERIFICATION_RETRIES, MAX_SOURCE_HANDOFF_RETRIES, PDF_LAYOUT_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_VERIFICATION_OK, POST_MUTATION_VERIFICATION_GUARD_MARKER, PROJECT_SCOPE_TARGET, buildJobToolIdempotencyKey, commandExecutionToolLabel, hasCommandExecutionTool, requestedPdfSectionLabel, scopeTextToolCallIds, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_DELIVERABLE_SELECTION_RETRIES } from '../toolLoopHeuristics.js'
 
@@ -76,6 +81,11 @@ async function handleDirectoryAndArtifactCompletion(s) {
     })
   }
   if (s.hasRequiredArtifacts()) return null
+  const offer = existingHtmlOffer(s, { answer: i.content })
+  if (offer) {
+    s.clearArtifactRecovery()
+    return finishClarification(s, offer.question, offer)
+  }
   const missing = s.missingArtifactTools()
   if (s.artifactRecoveryPhase === ARTIFACT_RECOVERY_PHASE_DIAGNOSE && s.forcedArtifactToolName) {
     if (i.content) s.convo.push(modelAssistantHistoryMessage(i.content, i.modelResult))
@@ -122,7 +132,7 @@ async function handleExecutionVerificationCompletion(s) {
     && await scheduleMutationVerificationRecovery(s, { content: i.content, steeringLeaseId: i.steeringLeaseId })) {
     return { kind: 'continue' }
   }
-  if (!s.hasRequiredExecutionEvidence()) {
+  if (!s.hasRequiredExecutionEvidence() && !missingRequestedCheckRequirement(s)?.checkOnly) {
     const canRetry = s.executionEvidenceRetries < MAX_EXECUTION_EVIDENCE_RETRIES
       && s.iter + 1 < s.maxIters
     if (!canRetry) {
@@ -227,11 +237,19 @@ async function handleExecutionVerificationCompletion(s) {
   })
 }
 
+function hasSingleVerifiedHtmlAmongLocalOutputs(s) {
+  if (!s.requiresPersistedArtifact || s.expectedArtifactTools?.size !== 1
+    || !s.expectedArtifactTools.has('create_html_app') || s.artifactIds.length < 2) return false
+  const verified = s.artifactIds.filter(id => s.artifactProvenance.get(id)?.verified)
+  return verified.length === 1 && s.artifactProvenance.get(verified[0]).toolName === 'create_html_app'
+    && s.artifactIds.every(id => id === verified[0] || id.startsWith('local-'))
+}
+
 async function handleDeliveryAndFinalAnswer(s) {
   const i = s.iteration
   const { DELIVERABLE_SELECTION_FALLBACK_MARKER, DELIVERABLE_SELECTION_GUARD_MARKER, SOURCE_HANDOFF_GUARD_MARKER } = s.d
   if (s.needsDeliverableSelection()) {
-    if (s.deliverableSelectionRetries >= MAX_DELIVERABLE_SELECTION_RETRIES) {
+    if (s.deliverableSelectionRetries >= MAX_DELIVERABLE_SELECTION_RETRIES || hasSingleVerifiedHtmlAmongLocalOutputs(s)) {
       const fallback = s.applySafeDeliverableFallback()
       if (fallback) {
         s.convo.push({
@@ -286,9 +304,7 @@ async function handleDeliveryAndFinalAnswer(s) {
       }
       if (claimAudit.hardContradiction || i.hostAnswerOnly) {
         return incompleteResult(s, {
-          text: s.locale === 'en'
-            ? 'Final answer withheld because it contradicted observed tool execution/check receipts.'
-            : '回答断言与本轮真实工具执行/检查回执矛盾，已拒绝作为完成结果输出。',
+          text: '',
           reason: 'final_answer_evidence_contradiction',
           code: FINAL_ANSWER_EVIDENCE_CONTRADICTION,
           finalAnswerAuditCodes: claimAudit.violations.map(violation => violation.code),
@@ -297,8 +313,25 @@ async function handleDeliveryAndFinalAnswer(s) {
         })
       }
     }
+    if (claimAudit.ok && claimAudit.unmetChecks?.length) {
+      // An honest status update is not a false claim, but an explicitly
+      // required failing check must not become a completed turn either.
+      return incompleteResult(s, {
+        reason: 'task_verification_repair_pending',
+        auditedPartialText: s.guardPriorOutcomeStatusText?.(i.content) ?? i.content,
+        taskVerification: {
+          version: 1,
+          checks: claimAudit.unmetChecks.map(kind => ({
+            kind, status: 'failed', code: 'VERIFICATION_FAILED', failures: 1,
+          })),
+        },
+        steeringLeaseId: i.steeringLeaseId,
+      })
+    }
   }
-  const todoReminder = s.iter + 1 < s.maxIters ? openTodoReminder(s) : ''
+  const b = s.budget?.snapshot?.()
+  const canContinue = !(b?.maxModelCalls > 0 && b.modelCalls >= b.maxModelCalls)
+  const todoReminder = s.iter + 1 < s.maxIters && canContinue ? openTodoReminder(s) : ''
   if (todoReminder) {
     return persistContinuation(s, i.content, i.steeringLeaseId, {
       extendWindow: true,
@@ -357,10 +390,38 @@ async function handleDeliveryAndFinalAnswer(s) {
   return { kind: 'break' }
 }
 
+async function requireRequestedCheck(s) {
+  const check = missingRequestedCheckRequirement(s)
+  if (!check) return null
+  const { steeringLeaseId } = s.iteration
+  if (s.iter + 1 >= s.maxIters || s.mutationVerificationRetries >= MAX_MUTATION_VERIFICATION_RETRIES
+    || !s.availableVerificationToolNames?.some(name => name === 'run_project_check' || name === 'run_test' || isCommandExecutionTool(name))) {
+    return incompleteResult(s, missingCheckStop(steeringLeaseId, check))
+  }
+  s.mutationVerificationRetries++
+  return persistContinuation(s, '', steeringLeaseId, {
+    systemContent: [POST_MUTATION_VERIFICATION_GUARD_MARKER,
+      'The remaining requested check is ' + requestedCheckCommand(check) + ' at the project root.',
+      check.checkOnly
+        ? 'Use the existing authorized tool for this check only. Leave the source unchanged; report a failure rather than repairing the code. Do not rerun other passing checks.'
+        : 'Readback is not a passing check. Use the existing authorized project check, respect any denial, and inspect failures before repairing.',
+      'Only a fresh passing result can settle this requirement.',
+    ].join(' '),
+  })
+}
+
 async function processCompletionResponse(s) {
-  for (const handler of [handleDirectoryAndArtifactCompletion, handleExecutionVerificationCompletion]) {
+  for (const handler of [handleDirectoryAndArtifactCompletion, handleExecutionVerificationCompletion, requireRequestedCheck]) {
     const outcome = await handler(s)
     if (outcome) return outcome
+  }
+  const gate = s.taskWork?.acceptance
+  if (gate?.reviewPending()) {
+    const lease = s.iteration.steeringLeaseId
+    if (s.iter + 1 >= s.maxIters || !gate.requestReview()) return incompleteResult(s, gate.stop(lease))
+    return persistContinuation(s, '', lease, {
+      systemContent: 'Review the pending subjective criteria with manage_todos.reviews. Cite a current receipt and a concrete observation for each. Repair failed items before retrying.',
+    })
   }
   return handleDeliveryAndFinalAnswer(s)
 }
@@ -388,9 +449,13 @@ async function scheduleModelToolCalls(s) {
   })
   i.modelOutputInspection = inspectToolLoopModelResponse(i.modelResult)
   i.modelOutputTruncated = i.modelOutputInspection.truncated
-  const normalized = normalizeToolCalls(i.scopedToolCalls, {
-    toolSpecs: s.activeToolSpecs,
-  }).map(s.normalizeArtifactReplacementCall)
+  // Apply defaults before hooks and checkpointing. Mount only at dispatch,
+  // after truncation, recovery and policy checks have admitted the call.
+  const calls = normalizeToolCalls(i.scopedToolCalls, { toolSpecs: s.activeToolSpecs }).map(call => {
+    const deferred = deferredBuiltinSpec(s, call.name)
+    return s.normalizeArtifactReplacementCall(deferred ? applyToolSchemaDefaults(call, [deferred]) : call)
+  })
+  const normalized = prepareDraftBatch(s, calls)
   if (!i.modelOutputTruncated && normalized.some((call) => (
     call.argumentRepair?.kind === 'closed_truncated_json'
   ))) {
@@ -401,6 +466,11 @@ async function scheduleModelToolCalls(s) {
   }
   if (currentExecutionShortStepReservation(s) && (i.modelOutputTruncated || normalized.length === 0)) {
     return finishSpentShortStep(s, i.modelOutputTruncated)
+  }
+  const source = i.publication
+  if (source && (normalized.length!==1 || normalized[0].name!=='create_html_app' || normalized[0].args?.html!==source.token)) {
+    for (const call of normalized) call.parseError={ok:false,executed:false,code:'DELIVERY_REFERENCE_REQUIRED',
+      error:'This step only accepts the supplied source reference. No action was executed.'}
   }
   s.checkpointCalls = normalized.map((call) => ({
     ...call,
@@ -451,13 +521,18 @@ async function scheduleModelToolCalls(s) {
 export async function processModelResult(s) {
   const i = s.iteration
   ;({ content: i.content, toolCalls: i.rawToolCalls } = i.modelResult)
-  if (currentExecutionShortStepReservation(s) && !i.rawToolCalls?.length) {
+  const reservation = currentExecutionShortStepReservation(s)
+  if (reservation && !i.rawToolCalls?.length) {
     const { truncated } = inspectToolLoopModelResponse(i.modelResult)
     const question = typeof i.content === 'string' ? i.content.trim() : ''
     if (!truncated && /^[^?？\r\n。！!]{2,500}[?？]$/u.test(question) && !question.includes('```')) {
       return finishClarification(s, question)
     }
-    return finishSpentShortStep(s, truncated)
+    // A post-tool checkpoint can already have all execution evidence. Let the
+    // normal completion gates evaluate a visible answer, never a truncated one.
+    if (truncated || !question || reservation.tool !== 'checkpoint_progress') {
+      return finishSpentShortStep(s, truncated)
+    }
   }
   s.modelInvocation = null
   s.restoredModelInvocation = null

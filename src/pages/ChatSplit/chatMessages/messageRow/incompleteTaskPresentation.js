@@ -1,5 +1,7 @@
 import { getVisibleModelErrorMessage } from '../../../../lib/chatFlowGuards.js'
+import { turnFailureDiagnostic } from '../../../../lib/turnFailureDiagnostics.js'
 import { normalizePublicFailureCode } from '../../../../../shared/turnEventProjection.js'
+import { redactSensitiveText } from '../../../../../shared/sensitiveText.js'
 import { modelRequestFailureCopy } from '../../../../lib/modelRequestDiagnostics.js'
 import { modelProviderStopDiagnostic } from '../../../../../shared/modelProviderStopDiagnostic.js'
 import { SUPPORTED_LANGUAGES, translateKey } from '../../../../i18n/translations.js'
@@ -13,6 +15,17 @@ const SAVED_INCOMPLETE_COPY = new Set(SUPPORTED_LANGUAGES.flatMap(({ code }) => 
 export function savedIncompleteSummary(content) {
   const text = typeof content === 'string' ? content.trim() : ''
   return SAVED_INCOMPLETE_COPY.has(text) ? text : ''
+}
+
+export function savedDiagnosticSummary(content, diagnostic) {
+  if (!content || typeof content !== 'string') return false
+  const text = content.trim()
+  if (savedIncompleteSummary(text)) return true
+  const keys = diagnostic.kind === 'evidence'
+    ? ['errors.legacyChatFailure', 'errors.legacyEvidenceStop', 'chatMessages.incompleteReasonFinalAnswerContradiction']
+    : ['errors.legacyContextDrift', 'errors.turnExecutionContextChanged']
+  return SUPPORTED_LANGUAGES.some(({ code }) => [...keys, diagnostic.reasonKey]
+    .some(key => text === translateKey(key, code)))
 }
 
 // Validate the original text before case normalization. Unicode case folding can
@@ -30,6 +43,7 @@ const REASON_KEYS = Object.freeze({
   empty_model_response: 'chatMessages.incompleteReasonEmptyModelResponse',
   execution_budget_exhausted: 'chatMessages.incompleteReasonBudget',
   execution_evidence_missing: 'chatMessages.incompleteReasonExecutionEvidence',
+  plan_response_invalid: 'errors.turnPlanResponseInvalid',
   external_application_window: 'chatMessages.incompleteReasonExternalApp',
   final_answer_evidence_contradiction: 'chatMessages.incompleteReasonFinalAnswerContradiction',
   final_answer_evidence_review_missing: 'chatMessages.incompleteReasonFinalAnswerReview',
@@ -39,12 +53,14 @@ const REASON_KEYS = Object.freeze({
   iteration_limit_reached: 'chatMessages.incompleteReasonIterationLimit',
   local_html_delivery_validation_failed: 'chatMessages.incompleteReasonHtmlValidation',
   model_call_interrupted: 'errors.turnModelInterrupted',
+  model_output_truncated: 'chatMessages.incompleteReasonOutputTruncated',
   model_not_loaded: 'chatMessages.incompleteReasonModelNotLoaded',
   model_request_outcome_unknown: 'chatMessages.modelRequestUnknownBody',
   pdf_layout_verification_missing: 'chatMessages.incompleteReasonPdfValidation',
   post_mutation_verification_missing: 'chatMessages.incompleteReasonMutationVerification',
   recovery_blocked: 'errors.turnRecoveryBlocked',
   recovery_attempts_exhausted: 'chatMessages.incompleteReasonRecoveryExhausted',
+  reasoning_exhausted: 'chatMessages.incompleteReasonReasoningExhausted',
   reasoning_runaway: 'chatMessages.incompleteReasonReasoningRunaway',
   side_effect_outcome_unknown: 'chatMessages.sideEffectUnknownBody',
   task_verification_repair_exhausted: 'chatMessages.incompleteReasonVerificationExhausted',
@@ -65,6 +81,10 @@ const REASON_KEYS = Object.freeze({
 const REQUIREMENT_KEYS = Object.freeze({
   authorized_directory: 'chatMessages.incompleteRequirementDirectory',
   bounded_model_response: 'chatMessages.incompleteRequirementBoundedModelResponse',
+  reasoning_step_budget: 'chatMessages.reasoningStepBudget',
+  reasoning_repetition: 'chatMessages.reasoningRepetition',
+  reasoning_hard_budget: 'chatMessages.reasoningHardBudget',
+  reasoning_recovery_spent: 'chatMessages.reasoningRecoverySpent',
   deliverable_artifact: 'chatMessages.incompleteRequirementArtifact',
   deliverable_docx: 'chatMessages.incompleteRequirementDocx',
   deliverable_html: 'chatMessages.incompleteRequirementHtml',
@@ -74,7 +94,9 @@ const REQUIREMENT_KEYS = Object.freeze({
   deliverable_xlsx: 'chatMessages.incompleteRequirementXlsx',
   deliverable_selection: 'chatMessages.incompleteRequirementSelection',
   diff_or_project_check: 'chatMessages.incompleteRequirementProjectCheck',
+  deletion_verification: 'chatMessages.incompleteRequirementDeletion',
   execution_evidence: 'chatMessages.incompleteRequirementExecutionEvidence',
+  scoped_tool_response: 'errors.planResponseRequired',
   external_app_verification: 'chatMessages.incompleteRequirementExternalApp',
   external_application_window: 'chatMessages.incompleteRequirementExternalApp',
   final_answer_consistency_review: 'chatMessages.incompleteRequirementFinalAnswerReview',
@@ -114,6 +136,7 @@ const DEFAULT_REQUIREMENTS = Object.freeze({
   empty_model_response: ['model_response'],
   execution_budget_exhausted: ['remaining_task_steps'],
   execution_evidence_missing: ['execution_evidence'],
+  plan_response_invalid: ['scoped_tool_response'],
   external_application_window: ['external_app_verification'],
   final_answer_evidence_contradiction: ['grounded_verification_evidence'],
   final_answer_evidence_review_missing: ['final_answer_consistency_review'],
@@ -165,12 +188,26 @@ const VERIFICATION_DIAGNOSTIC_KEYS = Object.freeze({
 })
 
 const VERIFICATION_NEXT_STEP_KEYS = Object.freeze({
+  plan_response_invalid: 'errors.planResponseNext',
   task_verification_repair_exhausted: 'chatMessages.incompleteNextVerificationExhausted',
   task_verification_repair_pending: 'chatMessages.incompleteNextVerificationPending',
 })
 
 function translated(t, key, values) {
   return String(typeof t === 'function' ? t(key, values) : key)
+}
+
+export function compactVerificationSummary(failure, t) {
+  const missing = Array.isArray(failure?.missingRequirements) ? [...new Set(failure.missingRequirements)] : []
+  const recognized = ['mutation_readback', 'diff_or_project_check', 'deletion_verification']
+  if (failure?.incompleteReason === 'post_mutation_verification_missing'
+    && missing.length && missing.every(code => recognized.includes(code))) {
+    const checks = missing.map(code => t(REQUIREMENT_KEYS[code])).join(' · ')
+    const key = 'chatMessages.incompletePendingChecks'
+    const summary = t(key, { checks })
+    if (summary && summary !== key) return summary
+  }
+  return t('chatMessages.replyPartiallyCompleted')
 }
 
 export function normalizeIncompleteReasonCode(value) {
@@ -191,11 +228,32 @@ const AUTHORIZATION_REASONS = new Set([
  * refusal or a permission stop that sentence is both redundant and wrong.
  */
 export function incompleteCardExplainsStop(failure) {
-  return AUTHORIZATION_REASONS.has(normalizeIncompleteReasonCode(failure?.incompleteReason))
+  return normalizeReason(failure || {}) === 'plan_response_invalid'
+    || normalizeReason(failure || {}) === 'reasoning_runaway'
+    || AUTHORIZATION_REASONS.has(normalizeIncompleteReasonCode(failure?.incompleteReason))
+}
+
+export function isBudgetStop(failure) {
+  const reason = normalizeIncompleteReasonCode(failure?.incompleteReason)
+  return reason === 'reasoning_exhausted'
+    || (failure?.code === 'AGENT_BUDGET_EXHAUSTED' && reason === 'model_output_truncated')
+}
+
+function budgetStopReason(msg, reasonKey, t) {
+  // Older servers used the same reason for both limits and appended a command.
+  const partial = String(msg.meta.serverPartialText || '').trim()
+  const command = partial.indexOf('/compact')
+  const text = command < 0 ? partial : partial.slice(0, command).replace(/[^。.!?！？\n]*$/u, '').trim()
+  if (!text || /^(?:AGENT_BUDGET_EXHAUSTED|MODEL_OUTPUT_TRUNCATED|REASONING_EXHAUSTED)$/iu.test(text)) {
+    return translated(t, reasonKey)
+  }
+  return text
 }
 
 function normalizeReason(failure) {
   const reason = normalizeIncompleteReasonCode(failure?.incompleteReason)
+  // Older checkpoints incorrectly classified rejected proposals as missing writes.
+  if (failure?.code === 'PLAN_RESPONSE_INVALID' && (!reason || reason === 'execution_evidence_missing')) return 'plan_response_invalid'
   if (reason) return reason
   return normalizePublicFailureCode(failure?.code, 'TURN_INCOMPLETE').toLowerCase()
 }
@@ -234,10 +292,12 @@ function verificationCheckPresentations(failure, t) {
     const status = String(check?.status || '').trim().toLowerCase()
     const kind = String(check?.kind || '').trim().toLowerCase()
     if (!status || !kind || SUCCESS_VERIFICATION_STATUSES.has(status)) return null
-    const cwd = String(check?.cwd || '.').trim().slice(0, 1_000) || '.'
-    const command = String(check?.commandScope || kind).trim().slice(0, 1_000) || kind
+    // The same fields feed both the visible details and “Copy diagnostics”.
+    // Redact before truncating so a cut-off credential cannot slip through.
+    const cwd = redactSensitiveText(check?.cwd).trim().slice(0, 1_000) || '.'
+    const command = redactSensitiveText(check?.commandScope || kind).trim().slice(0, 1_000) || kind
     const code = String(check?.code || 'VERIFICATION_INDETERMINATE').trim().toUpperCase()
-    const rawDiagnostic = String(check?.diagnostic || '').trim().slice(0, 1_200)
+    const rawDiagnostic = redactSensitiveText(check?.diagnostic).trim().slice(0, 1_200)
     const diagnosticKey = VERIFICATION_DIAGNOSTIC_KEYS[code]
       || VERIFICATION_DIAGNOSTIC_KEYS[rawDiagnostic.toUpperCase()]
     const diagnostic = diagnosticKey
@@ -265,6 +325,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
   verifiedCount = 0,
 } = {}) {
   const failure = msg?.meta?.serverFailure || {}
+  const diagnostic = turnFailureDiagnostic(failure)
   const incompleteReasonCode = normalizeIncompleteReasonCode(failure.incompleteReason)
   const cancelled = isGenericCancellation(msg, failure, incompleteReasonCode)
   const reasonCode = normalizeReason(failure)
@@ -293,7 +354,12 @@ export function buildIncompleteTaskPresentation(msg, t, {
     ? modelRequestFailureCopy(failure, t)
     : null
   const providerStop = modelProviderStopDiagnostic(failure)
+  const preciseStop = reasonCode === 'reasoning_runaway' && ['reasoning_repetition','reasoning_hard_budget','reasoning_step_budget']
+    .find(key=>Array.isArray(failure.missingRequirements) && failure.missingRequirements.includes(key))
   const reason = cancelled ? translated(t, 'chatMessages.incompleteReasonCancelled')
+    : isBudgetStop(failure) ? budgetStopReason(msg, reasonKey, t)
+    : diagnostic ? getVisibleModelErrorMessage(failure, t)
+    : preciseStop ? translated(t,REQUIREMENT_KEYS[preciseStop])
     : providerStop || (outcomeUnknownCopy ? outcomeUnknownCopy.reason
     : (reasonCode === 'recovery_blocked' && specificFailureReason) ? specificFailureReason
     : reasonKey
@@ -301,7 +367,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
     : specificFailureReason || translated(t, recordedUnknownReason
       ? 'chatMessages.incompleteReasonRecordedCode'
       : 'chatMessages.incompleteReasonFallback', { code: reasonCode.toUpperCase() }))
-  const rawRequirements = Array.isArray(failure.missingRequirements)
+  const rawRequirements = reasonCode === 'plan_response_invalid' ? [] : Array.isArray(failure.missingRequirements)
     ? failure.missingRequirements
     : []
   const requirementCodes = [...new Set((rawRequirements.length > 0
@@ -309,7 +375,9 @@ export function buildIncompleteTaskPresentation(msg, t, {
     : defaultRequirementsForReason(reasonCode))
     .map((value) => String(value || '').trim().toLowerCase())
     .filter((value) => /^[a-z][a-z0-9_]{1,95}$/u.test(value)))]
-  const missing = requirementCodes.length > 0
+  const missing = diagnostic?.missingKeys
+    ? diagnostic.missingKeys.map(key => translated(t, key))
+    : requirementCodes.length > 0
     ? requirementCodes.map((code) => (
         reasonCode === 'model_request_outcome_unknown' && code === 'operation_outcome_verification'
           ? translated(t, 'modelRequestRecovery.verifyModelOutcome') : REQUIREMENT_KEYS[code]
@@ -332,7 +400,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
     ? false
     : failure.retryable === true
   const manualRetryable = failure.manualRetryable === true
-  const verificationNextStepKey = VERIFICATION_NEXT_STEP_KEYS[reasonCode]
+  const verificationNextStepKey = diagnostic?.nextKey || VERIFICATION_NEXT_STEP_KEYS[reasonCode]
   // A lost connection is not a diagnosis. The reader closed the app or the line
   // dropped — they know. What they need is that the checkpoint survived and how
   // to carry on, in one line. The reason/missing/next-step breakdown below exists
@@ -349,7 +417,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
     && reasonCode === 'model_request_outcome_unknown'
     && outcomeUnknownCopy?.specific !== true
     && !providerStop
-  const conciseModelStop = !cancelled
+  const conciseModelStop = !diagnostic && !cancelled
     && failure.code !== 'TURN_CANCELLED'
     && verifiedCount === 0
     && retainedCount === 0
@@ -358,6 +426,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
       'model_request_outcome_unknown',
       'model_call_interrupted',
       'model_output_truncated',
+      'reasoning_exhausted',
       'empty_model_response',
       'reasoning_runaway',
       'recovery_blocked',
@@ -365,10 +434,11 @@ export function buildIncompleteTaskPresentation(msg, t, {
     ].includes(reasonCode)
   return {
     cancelled,
+    hasDiagnostic: Boolean(diagnostic),
     titleKey: cancelled
       ? 'chatMessages.toolStopped'
       : connectionLost ? 'chatMessages.connectionLostTitle' : 'chatMessages.incompleteTitle',
-    code: cancelled ? 'TURN_CANCELLED' : incompleteReasonCode.toUpperCase()
+    code: cancelled ? 'TURN_CANCELLED' : reasonCode === 'plan_response_invalid' ? 'PLAN_RESPONSE_INVALID' : incompleteReasonCode.toUpperCase()
       || normalizePublicFailureCode(failure.code, 'TURN_INCOMPLETE'),
     missing: cancelled || connectionLost ? [] : missing,
     nextStep: cancelled || connectionLost ? '' : translated(t, (reasonCode === 'model_request_outcome_unknown' ? 'modelRequestRecovery.nextVerifyModel' : verificationNextStepKey) || (retryable

@@ -4,6 +4,7 @@ import {
   CARGO_ARGUMENTS,
   DOTNET_ARGUMENTS,
   ESLINT_ARGUMENTS,
+  EXTENDED_COMMAND_PROFILES,
   GO_PROJECT_ARGUMENTS,
   GO_TEST_ARGUMENTS,
   GRADLE_ARGUMENTS,
@@ -35,30 +36,6 @@ const TRUSTED_VERIFICATION_ENV_VALUES = new Map([
   ['CI', new Set(['1', 'true'])],
   ['NODE_ENV', new Set(['test'])],
 ])
-const EXTENDED_COMMAND_PROFILES = Object.freeze([
-  { pattern: /^(?:(?:\.?[\\/])?vendor[\\/]bin[\\/])?phpunit(?:\.bat)?((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'phpunit', cwdMarkers: ['.'] },
-  { pattern: /^(?:bundle\s+exec\s+)?rspec((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'rspec', cwdMarkers: ['.'] },
-  { pattern: /^(?:bundle\s+exec\s+)?rubocop((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'rubocop', cwdMarkers: ['.'] },
-  { pattern: /^swift\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'swift-test', cwdMarkers: ['.'] },
-  { pattern: /^swift\s+build((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'swift-build', cwdMarkers: ['.'] },
-  { pattern: /^swiftlint(?:\s+lint)?((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'swiftlint', cwdMarkers: ['.'] },
-  { pattern: /^xcodebuild\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'xcodebuild-test', cwdMarkers: ['.'] },
-  { pattern: /^ktlint((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'ktlint', cwdMarkers: ['.'] },
-  { pattern: /^detekt((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'detekt', cwdMarkers: ['.'] },
-  { pattern: /^sbt\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'sbt-test', cwdMarkers: ['.'] },
-  { pattern: /^(?:bazel|bazelisk)\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'bazel-test', cwdMarkers: ['//...', '...'] },
-  { pattern: /^(?:bazel|bazelisk)\s+build((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'bazel-build', cwdMarkers: ['//...', '...'] },
-  { pattern: /^ctest((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'ctest', cwdMarkers: ['.'] },
-  { pattern: /^cmake\s+--build((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'cmake-build', cwdMarkers: ['.'] },
-  { pattern: /^meson\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'meson-test', cwdMarkers: ['.'] },
-  { pattern: /^(?:dart|flutter)\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'dart-test', cwdMarkers: ['.'] },
-  { pattern: /^(?:dart|flutter)\s+analyze((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'dart-analyze', cwdMarkers: ['.'] },
-  { pattern: /^flutter\s+build((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'flutter-build', cwdMarkers: ['.'] },
-  { pattern: /^mix\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'mix-test', cwdMarkers: ['.'] },
-  { pattern: /^busted((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'busted', cwdMarkers: ['.'] },
-  { pattern: /^(?:dotnet\s+)?msbuild((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'msbuild', cwdMarkers: ['.'] },
-])
-
 function isTaskVerificationTool(name) {
   return name === 'run_project_check'
     || name === 'run_test'
@@ -360,10 +337,17 @@ function normalizeCommand(value) {
 /**
  * Each package manager runs its own scripts against its own lockfile resolution,
  * so a passing `pnpm test` says nothing about a failing `npm test`: the verifier
- * family names the manager. `run_project_check` runs `npm run <check>`.
+ * family names the manager. run_project_check reports its selected manager in result.command.
  */
 export function packageScriptFamily(manager, kind) {
   return `package-script:${String(manager || 'npm').toLowerCase()}:${kind}`
+}
+
+const PLAIN_PACKAGE_SCRIPT = /^(npm|pnpm|yarn|bun)\s+(?:run\s+)?((?:test|lint|build|check|typecheck)(?::[a-z0-9][a-z0-9:_-]{0,63})?)$/iu
+
+// Keep legacy npm scope keys. Other managers need distinct keys in the repair maps.
+function packageScriptScope(manager, check) {
+  return manager.toLowerCase() === 'npm' ? 'package-script:' + check : packageScriptFamily(manager, check)
 }
 
 function verifierFamilyForCommand(segment, kind) {
@@ -480,11 +464,9 @@ export function commandCheckDescriptors(command) {
     const { kind, coverage, targetPaths = [], verifierFamily: explicitVerifierFamily } = descriptor
     const verifierFamily = explicitVerifierFamily || verifierFamilyForCommand(segment, kind)
     if (!verifierFamily) return []
-    const packageScript = segment.match(
-      /^(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?((?:test|lint|build|check|typecheck)(?::[a-z0-9][a-z0-9:_-]{0,63})?)\s*$/iu,
-    )
+    const packageScript = segment.match(PLAIN_PACKAGE_SCRIPT)
     const commandScope = packageScript && !environmentPrelude
-      ? `package-script:${packageScript[1]}`
+      ? packageScriptScope(packageScript[1], packageScript[2])
       : normalizeCommand([...preludes, segment].join(' && '))
     descriptors.set(`${kind}\u0000${commandScope}`, {
       kind,
@@ -548,10 +530,14 @@ export function taskVerificationScopes(call, result) {
   if (name === 'run_project_check') {
     const checkName = String(result?.check || call?.args?.check || '')
     const kind = normalizeCheckKind(checkName.split(':')[0])
+    const command = String(result?.command || '').trim()
+    const script = command.match(PLAIN_PACKAGE_SCRIPT)
+    if (command && script?.[2] !== checkName) return []
+    const manager = script?.[1] || 'npm'
     if (kind) descriptors = [{
       kind,
-      commandScope: `package-script:${checkName}`,
-      verifierFamily: packageScriptFamily('npm', checkName),
+      commandScope: packageScriptScope(manager, checkName),
+      verifierFamily: packageScriptFamily(manager, checkName),
       coverage: checkName.includes(':') ? 'targeted' : 'cwd',
     }]
   } else if (name === 'run_test') {

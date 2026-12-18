@@ -51,7 +51,7 @@
 .left-rail-session-list {
   display: flex;
   flex-direction: column;
-  gap: calc(var(--space-section) + 2px);
+  gap: 12px;
   padding-bottom: 8px;
 }
 
@@ -148,8 +148,23 @@
   -webkit-line-clamp: 2;
 }
 
+.left-rail-session-row[data-active="false"] .left-rail-session-title {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .left-rail-session-open { grid-column: 1 / -1; grid-row: 1; }
+  .left-rail-session-open + .left-rail-action { grid-column: 2; grid-row: 1; }
+  .left-rail-session-row:is(:hover, :focus-within, :has([aria-expanded="true"])) .left-rail-session-time {
+    visibility: hidden;
+  }
+  .left-rail-session-open:not(:has(time)) { padding-right: 36px; }
+}
+
 .left-rail-session-time {
-  align-self: flex-start;
+  align-self: center;
   max-width: 70px;
   flex-shrink: 0;
   overflow: hidden;
@@ -194,6 +209,7 @@
   color: rgb(var(--color-ink-rgb));
 }
 
+.left-rail-project-header .left-rail-action,
 .left-rail-action-scope:hover .left-rail-action,
 .left-rail-action-scope:focus-within .left-rail-action,
 .left-rail-action:focus-visible,

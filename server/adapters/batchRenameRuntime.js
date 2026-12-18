@@ -268,6 +268,8 @@ export async function batchRename(args, context) {
     renamed: mappings.map((mapping) => ({
       from: mapping.source.displayPath,
       to: mapping.destination.displayPath,
+      fromAbsolutePath: mapping.source.canonicalPath ?? mapping.source.fullPath,
+      toAbsolutePath: mapping.destination.canonicalPath ?? mapping.destination.fullPath,
       type: mapping.type,
       recursive: mapping.type === 'directory',
       unchanged: mapping.source.fullPath === mapping.destination.fullPath,

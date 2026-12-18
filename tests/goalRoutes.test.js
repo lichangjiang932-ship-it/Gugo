@@ -77,6 +77,34 @@ function seedSuccessfulTool({ userId, sessionId, turnId, toolCallId }) {
   emit('turn.completed', { text: 'ok' }, 2)
 }
 
+test('HTTP goal dependencies round-trip and waiting steps cannot start before verified predecessors', async () => {
+  const { token, userId } = issueTestSession({ email: 'goal-deps-http@example.invalid' })
+  const sessionId = 'deps-http'
+  upsertSession({ id: sessionId, userId, title: 'Graph' })
+  await withServer(async baseUrl => {
+    const call = api(baseUrl, token)
+    const created = await call('POST', '/api/goals/create', {
+      sessionId, objective: 'Report', steps: [{ title: 'Data' }, { title: 'Publish', dependsOn: [1] }],
+    })
+    assert.equal(created.status, 201)
+    const { id: planId, steps } = created.body.plan
+    assert.deepEqual(steps[1].dependsOn, [1])
+    assert.equal((await call('POST', '/api/goals/approve', { planId, expectedVersion: 1 })).status, 200)
+    const update = (stepId, status, extra) => call('POST', '/api/goals/step', { planId, stepId, status, expectedVersion: 2, ...extra })
+    assert.equal((await update(steps[1].id, 'in_progress')).status, 409)
+    const blocked = await update(steps[0].id, 'blocked', { blockedReason: 'Need sample data; token=PRIVATE_VALUE' })
+    assert.equal(blocked.status, 200)
+    assert.match(blocked.body.plan.steps[0].blockedReason, /Need sample data/)
+    assert.doesNotMatch(JSON.stringify(blocked.body), /PRIVATE_VALUE/)
+    assert.equal(blocked.body.plan.steps[0].evidence, null)
+    const invalid = await call('POST', '/api/goals/rewrite', { planId, expectedVersion: 3, steps: [
+      { title: 'a', dependsOn: [2] }, { title: 'b', dependsOn: [1] },
+    ] })
+    assert.equal(invalid.status, 400)
+    assert.equal(getGoalPlan({ userId, planId }).version, 3)
+  })
+})
+
 test('goal routes require authentication', async () => {
   await withServer(async (baseUrl) => {
     const call = api(baseUrl, '')

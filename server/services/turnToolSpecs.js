@@ -96,6 +96,7 @@ const WORKSPACE_INDEPENDENT_CONTROL_TOOLS = new Set([
   'load_skill',
   'search_tools',
   'manage_todos',
+  'draft_text',
   'read_artifact_source',
   'reflect',
   'request_clarification',

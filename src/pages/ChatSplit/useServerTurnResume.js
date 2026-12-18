@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { appendServerArtifact } from '../../lib/serverArtifactRevisions.js'
 import { createBufferedTurnActivityDispatcher, dispatchTurnEvent, runServerTurn } from '../../lib/turnClient.js'
+import { getServerTurn } from '../../lib/turnClient/turnRequests.js'
 import {
   createTurnFailureError,
   isModelRequestOutcomeUnknownRecoveryKind,
@@ -22,7 +23,9 @@ import { mergeAssistantText, missingAssistantTextSuffix } from '../../lib/assist
 import { streamResumeOwnerScope } from '../../lib/streamResumeDismissals.js'
 import {
   USER_PAUSED_TURN_CODE,
+  acceptedUserPauseResponse,
   claimServerTurnResume,
+  confirmedUserPauseSequence,
   failedRetryFailureFromError,
   isRecoverableServerMessage,
   matchesFailedTurnRetryResume,
@@ -66,6 +69,7 @@ export default function useServerTurnResume({
   failedTurnRetry = null,
   onFailedTurnRetryConsumed,
   onFailedTurnRetrySettled,
+  onUserPauseResumeRejected,
 }) {
   useEffect(() => {
     const current = stateRef.current
@@ -95,6 +99,10 @@ export default function useServerTurnResume({
     if (!manualRecovery && message?.meta?.serverRecoveryBlocked === true
       && isSideEffectOutcomeUnknownRecoveryKind(message.meta.serverRecoveryKind)) return
     const failedRetry = matchesFailedTurnRetryResume(session, message, failedTurnRetry)
+    if ((failedTurnRetry?.code === USER_PAUSED_TURN_CODE || failedTurnRetry?.dismissalKey) && !failedRetry) {
+      onFailedTurnRetryConsumed?.(failedTurnRetry)
+      return
+    }
     if (
       !session?.id
       || !turnId
@@ -104,6 +112,7 @@ export default function useServerTurnResume({
 
     const controller = new AbortController()
     const owner = { sessionId: session.id, turnId }
+    const ownerScope = streamResumeOwnerScope(current)
     try {
       registerTurnRun({ sessionId: session.id, turnId, controller })
     } catch (error) {
@@ -119,22 +128,22 @@ export default function useServerTurnResume({
       return
     }
     if (failedRetry) onFailedTurnRetryConsumed?.(failedTurnRetry)
-    const taskId = `resume-${turnId}`
+    // Cleanup is per UI attempt. Another resume of the same durable turn
+    // can start before this attempt's delayed row removal fires.
+    const attemptId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const taskId = `resume-${turnId}-${attemptId}`
     const serverArtifacts = [...(message.meta?.serverArtifacts || [])]
     const failedRetryPartialText = failedRetry && typeof message.meta?.serverPartialText === 'string'
       ? message.meta.serverPartialText
       : ''
     const isUserPausedRetry = failedRetry && failedTurnRetry?.code === USER_PAUSED_TURN_CODE
+    let afterSequence = serverResumeAfterSequence(message)
     const resumeResolution = failedRetry
       ? (isUserPausedRetry
           ? {
               type: 'user_paused_resume',
-              ...(Number.isInteger(message?.meta?.serverLastSequence) && message.meta.serverLastSequence >= 0
-                ? { paused_sequence: message.meta.serverLastSequence }
-                : {}),
-              ...(String(failedTurnRetry?.response || '').trim()
-                ? { response: String(failedTurnRetry.response).trim() }
-                : {}),
+              ...(afterSequence >= 0 ? { paused_sequence: afterSequence } : {}),
+              ...(failedTurnRetry.response ? { response: failedTurnRetry.response } : {}),
             }
           : null)
       : message.meta?.serverResumeResolution || null
@@ -192,14 +201,15 @@ export default function useServerTurnResume({
       failedTurnRetry,
       message,
     })
-    runServerTurn({
+    let resumeRequestIssued = false
+    const runResume = () => runServerTurn({
       sessionId: session.id,
       turnId,
       resume: true,
       retryFailed: resumeFlags.retryFailed,
       retryRecovery: resumeFlags.retryRecovery,
       resumeResolution,
-      afterSequence: serverResumeAfterSequence(message),
+      afterSequence,
       signal: controller.signal,
       syncSessionSnapshot: true,
       onConnectionState: ({ status, attempt, maxAttempts }) => {
@@ -217,7 +227,22 @@ export default function useServerTurnResume({
       onActivity: turnActivityDispatcher.onActivity,
       onApprovalResolved: (approvalId) => dismissResolvedApproval?.(approvalId),
       onEvent: async (event, eventMeta) => {
-        if (event?.type === 'turn.resumed') resumeAccepted = true
+        if (event?.type === 'turn.resumed') {
+          if (!isUserPausedRetry) resumeAccepted = true
+          else if (!resumeAccepted) {
+            const receipt = acceptedUserPauseResponse(event, resumeResolution, {
+              ...owner, messageId: message.id,
+            })
+            if (receipt) {
+              resumeAccepted = true
+              if (streamResumeOwnerScope(stateRef.current) === ownerScope) {
+                if (receipt.steering) dispatch({ type: 'INSERT_STEERING_MESSAGE', payload: receipt.steering })
+                // A draft callback cannot invalidate a committed server event.
+                try { failedTurnRetry.onAccepted?.() } catch { /* presentation only */ }
+              }
+            }
+          }
+        }
         const previousAssistantText = currentAssistantText
         currentAssistantText = reduceResumedAssistantText(currentAssistantText, event)
         if (event.type === 'turn.interrupted'
@@ -241,7 +266,27 @@ export default function useServerTurnResume({
           dispatchMessage('UPDATE_LAST_MESSAGE_META', { serverLastSequence: event.sequence })
         }
       },
-    }).then(({ terminal, sessionSnapshot }) => {
+    })
+    const startResume = async () => {
+      if (isUserPausedRetry && afterSequence < 0) {
+        // A legacy transcript has no trustworthy cursor. Confirm the current
+        // server pause before writing a resolution and replay from that cursor.
+        const turn = await getServerTurn({ ...owner, signal: controller.signal })
+        const confirmedSequence = confirmedUserPauseSequence(turn, owner)
+        const latest = stateRef.current
+        const row = latest.sessions.find(item => item.id === session.id)?.messages?.find(item => item.id === message.id)
+        if (confirmedSequence === null || streamResumeOwnerScope(latest) !== ownerScope
+          || latest.activeSessionId !== session.id || row?.meta?.serverTurnId !== turnId
+          || row.meta.cancelled === true || serverResumeAfterSequence(row) >= 0) {
+          throw Object.assign(new Error('TURN_RESOLUTION_STALE'), { code: 'TURN_RESOLUTION_STALE' })
+        }
+        resumeResolution.paused_sequence = confirmedSequence
+        afterSequence = confirmedSequence
+      }
+      resumeRequestIssued = true
+      return runResume()
+    }
+    startResume().then(({ terminal, sessionSnapshot }) => {
       if (failedRetry) failedRetryResult = { terminal }
       turnActivityDispatcher.flush()
       if (terminal.type === 'turn.failed') {
@@ -365,9 +410,9 @@ export default function useServerTurnResume({
     }).catch((error) => {
       if (failedRetry) failedRetryResult = { failed: true, error }
       turnActivityDispatcher.flush()
-      const stopped = isUserStopped(error)
+      const stopped = isUserStopped(error) && (!isUserPausedRetry || resumeRequestIssued)
       const recoveryDeadLetter = error?.recovery?.status === 'dead_letter'
-      const permanentFailedRetryRejection = resumeFlags.retryFailed
+      const permanentFailedRetryRejection = failedRetry
         && isPermanentFailedRetryRejectionFailure(error)
       const recoveryFailure = recoveryDeadLetter
         ? {
@@ -399,6 +444,15 @@ export default function useServerTurnResume({
         latency: Math.max(0, completedAt - turnStartedAt),
       }
       if (shouldKeepResumePending({ resumeResolution, resumeAccepted, stopped })) {
+        const resumeError = getVisibleModelErrorMessage(error, t)
+        if (isUserPausedRetry) {
+          const latest = stateRef.current.sessions.find(item => item.id === session.id)?.messages
+            ?.find(item => item.id === message.id)
+          const stale = streamResumeOwnerScope(stateRef.current) !== ownerScope
+            || latest?.meta?.serverTurnId !== turnId || latest.meta.cancelled === true
+            || serverResumeAfterSequence(latest) > serverResumeAfterSequence(message)
+          if (stale) return
+        }
         dispatchMessage('UPDATE_LAST_MESSAGE_META', {
           ...timingMeta,
           streaming: false,
@@ -408,11 +462,17 @@ export default function useServerTurnResume({
           paused: true,
           serverConnectionState: 'paused',
           directoryAuthorizationPending: false,
-          directoryAuthorizationError: getVisibleModelErrorMessage(error, t),
+          directoryAuthorizationError: resumeError,
+          ...(isUserPausedRetry ? {
+            serverClarification: message.meta.serverClarification,
+            serverPartialText: message.meta.serverPartialText,
+            ...(afterSequence >= 0 ? { serverLastSequence: afterSequence } : {}),
+          } : {}),
           serverResumeResolution: null,
           serverArtifacts,
         })
         dispatch({ type: 'UPDATE_TASK', payload: { id: taskId, updates: { status: TASK_STATUS.PENDING, stepLabel: t('chat.serverTurn.resumeFailed') } } })
+        if (isUserPausedRetry && !isUserStopped(error)) onUserPauseResumeRejected?.({ sessionId: session.id, message: resumeError })
         return
       }
       if (!stopped) {
@@ -486,5 +546,5 @@ export default function useServerTurnResume({
       if (abortCtrlRef.current === controller) abortCtrlRef.current = null
       setTimeout(() => dispatch({ type: 'REMOVE_TASK', payload: taskId }), 5000)
     })
-  }, [abortCtrlRef, clearToolApprovalForOwner, dismissPendingApprovalForOwner, dismissResolvedApproval, dispatch, failedTurnRetry, manualRecoveryResume, onFailedTurnRetryConsumed, onFailedTurnRetrySettled, onManualRecoveryConsumed, requestServerToolApproval, resumingTurnIdsRef, stateActiveSessionId, stateRef, stateResumeSignal, stateTurnRunActive, t])
+  }, [abortCtrlRef, clearToolApprovalForOwner, dismissPendingApprovalForOwner, dismissResolvedApproval, dispatch, failedTurnRetry, manualRecoveryResume, onFailedTurnRetryConsumed, onFailedTurnRetrySettled, onManualRecoveryConsumed, onUserPauseResumeRejected, requestServerToolApproval, resumingTurnIdsRef, stateActiveSessionId, stateRef, stateResumeSignal, stateTurnRunActive, t])
 }

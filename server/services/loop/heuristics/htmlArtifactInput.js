@@ -6,6 +6,7 @@ import {
 } from '../../../adapters/codingAgentTools.js'
 import {
   FS_SHELL_TOOL_SPECS,
+  readFileTool,
   resolveForFileTool,
 } from '../../../adapters/fsShellTools.js'
 import {
@@ -236,6 +237,8 @@ export async function inlineHtmlAttachmentUris(value, { userId } = {}) {
   }
   return resolved
 }
+
+export { readFileTool as readDeliveryInput }
 
 export async function resolveHtmlArtifactArgs(args = {}, { userId, prompt = '' } = {}) {
   const resolved = { ...args }

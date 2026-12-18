@@ -66,6 +66,21 @@ test('monorepo verification commands and vitest run are recognized without mutat
   assert.equal(commandCheckDescriptors('cd packages && cd api && npm test')[0].cwdSuffix, 'packages/api')
 })
 
+test('an unrelated successful read cannot verify unknown shell writes or deletions', async t => {
+  const projectDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-unrelated-read-'))
+  t.after(() => fs.rmSync(projectDirectory, { recursive: true, force: true }))
+  const messages = [
+    { role: 'assistant', tool_calls: [{ id: 'w', function: { name: 'bash_exec', arguments: '{"command":"node build.js"}' } }] },
+    { role: 'tool', name: 'bash_exec', tool_call_id: 'w', content: '{"ok":true,"exitCode":0}' },
+    { role: 'assistant', tool_calls: [{ id: 'r', function: { name: 'read_file', arguments: '{"path":"unrelated.txt"}' } }] },
+    { role: 'tool', name: 'read_file', tool_call_id: 'r', content: '{"ok":true,"path":"unrelated.txt","content":"foo"}' },
+  ]
+  const check = await verifySingleMutationTargetOnDisk('<workspace>', { projectDirectory, messages })
+  assert.equal(check.verified, false)
+  const deletion = verifySingleDeletionTargetOnDisk('<workspace>', { projectDirectory, messages })
+  assert.equal(deletion.verified, false)
+})
+
 test('lightMutationDiskVerifier supports git subdirectory and shell deletion in git repos', async () => {
   const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-p22-git-'))
   try {
@@ -81,12 +96,14 @@ test('lightMutationDiskVerifier supports git subdirectory and shell deletion in 
     execFileSync('git', ['commit', '-m', 'init'], { cwd: repoDir, windowsHide: true })
 
     const baseline = captureWorkspaceGitBaseline(path.join(repoDir, 'sub'))
+    fs.writeFileSync(path.join(repoDir, 'unrelated.txt'), 'not part of sub')
     fs.writeFileSync(fileA, 'export const x = 2\n', 'utf8')
     const mutCheck = await verifySingleMutationTargetOnDisk('<workspace>', {
       projectDirectory: path.join(repoDir, 'sub'),
       workspaceGitBaseline: baseline,
     })
     assert.equal(mutCheck.verified, true, mutCheck.reason)
+    assert.deepEqual(mutCheck.verifiedPaths.map(file => path.resolve(file)), [path.resolve(fileA)])
 
     fs.unlinkSync(fileB)
     const delCheck = verifySingleDeletionTargetOnDisk('<workspace>', {
@@ -94,6 +111,12 @@ test('lightMutationDiskVerifier supports git subdirectory and shell deletion in 
       workspaceGitBaseline: baseline,
     })
     assert.equal(delCheck.verified, true, delCheck.reason)
+    for (let index = 0; index < 65; index++) fs.writeFileSync(path.join(repoDir, 'sub', index + '.txt'), 'extra')
+    const overflow = await verifySingleMutationTargetOnDisk('<workspace>', {
+      projectDirectory: path.join(repoDir, 'sub'), workspaceGitBaseline: baseline,
+    })
+    assert.equal(overflow.verified, false)
+    assert.equal(overflow.reason, 'git_changes_exceed_limit')
   } finally {
     fs.rmSync(repoDir, { recursive: true, force: true })
   }

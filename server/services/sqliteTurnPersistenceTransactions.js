@@ -14,6 +14,8 @@ import {
 } from './turnEventStore.js'
 import {
   canRetryReasoningRunawayCheckpoint,
+  isDraftBudgetFailure,
+  validDraftBudgetCheckpoint,
   failureAllowsFailedRetry,
   failureSupportsFailedRetry,
   isReasoningRunawayFailure,
@@ -407,6 +409,9 @@ function commitTurnFailedRetryTransaction(runtime, { userId, event, message } = 
     }
     const failure = failureEvent.payload
     if (!failureAllowsFailedRetry(failure, event.payload)
+      || (isDraftBudgetFailure(failure) && !validDraftBudgetCheckpoint({
+        state: checkpointState, eventSequence: checkpoint.event_sequence,
+      }, failureEvent.sequence, { userId, sessionId: event.sessionId, turnId: event.turnId }))
       || (isReasoningRunawayFailure(failure) && !canRetryReasoningRunawayCheckpoint({
         state: checkpointState, eventSequence: checkpoint.event_sequence,
       }, failureEvent.sequence))) {

@@ -314,8 +314,9 @@ export function captureWorkspaceGitBaseline(projectDirectory) {
     const repoRoot = path.resolve(rawRoot)
     const normalizedRoot = normalizeMutationTarget(repoRoot)
     if (!normalizedRoot) return null
-    const stdout = execFileSync('git', ['status', '--porcelain=v1', '-z', '-uall'], {
-      cwd: repoRoot, encoding: 'utf8', maxBuffer: GIT_STATUS_MAX_BUFFER, timeout: GIT_STATUS_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
+    // A pre-turn status check should leave the user's index untouched.
+    const stdout = execFileSync('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uall', '--', '.'], {
+      cwd: projectDirectory, encoding: 'utf8', maxBuffer: GIT_STATUS_MAX_BUFFER, timeout: GIT_STATUS_TIMEOUT_MS, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
     })
     const entries = parsePorcelainStatusEntries(stdout)
     if (entries.length > MAX_GIT_BASELINE_ENTRIES) return null

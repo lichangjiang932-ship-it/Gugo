@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createTurnTerminalOutcomeRuntime } from '../server/services/turnTerminalOutcomeRuntime.js'
+import { createTurnEvidenceMessage } from '../server/services/turnEvidenceMessageProjection.js'
+import { TURN_EVENT_PAYLOAD_SCHEMAS } from '../shared/turnEvents.js'
+import { normalizeServerSessionSnapshot } from '../src/lib/turnClient/sessionSnapshot.js'
+import { dispatchTurnEvent } from '../src/lib/turnClient/turnEventDispatch.js'
 import { flushCheckpoint } from '../server/services/loop/checkpoint.js'
 
 const scope = { userId: 'user-1', sessionId: 'session-1', turnId: 'turn-1' }
@@ -37,6 +41,53 @@ function completedEvidence(order) {
       return event
     },
   }
+}
+
+for (const type of ['turn.completed', 'turn.failed']) {
+  test(`${type} carries bounded public acceptance checks into live and restored chat`, async () => {
+    const report = Array.from({ length: 65 }, (_, index) => ({
+      id: String(index), description: `Check ${index}`, check_type: 'test',
+      status: ['passed', 'failed', 'pending', 'skipped'][index % 4],
+    }))
+    const expected = report.slice(0, 64)
+    const events = []
+    const messages = []
+    const state = { ...completedState(), checkpointIterations: 1 }
+    const evidence = {
+      ...completedEvidence(events),
+      verifiedLocalFilesAt: () => [],
+      retainedLocalFilesAt: () => [],
+      boundaryOptions: options => ({
+        afterAppend: () => messages.push(createTurnEvidenceMessage(options, { ...scope, ...state })),
+      }),
+    }
+    await createTurnTerminalOutcomeRuntime({
+      now: () => 2000,
+      writeMessage: message => messages.push(message),
+      scheduleMemoryExtraction: () => {},
+      runMemoryModel: async () => ({ text: '' }),
+    }).settleResult({
+      scope, state, evidence, signal: new AbortController().signal,
+      result: {
+        text: 'result', iterations: 1, incomplete: type === 'turn.failed',
+        acceptanceReport: report.map(item => ({ ...item, raw: 'private evidence' })),
+      },
+      recordCanaryTerminal: async () => {},
+    })
+    const [[, eventType, payload]] = events
+    assert.equal(eventType, type)
+    assert.deepEqual(payload.acceptanceReport, expected)
+    const schema = TURN_EVENT_PAYLOAD_SCHEMAS[type]
+    schema.parse(payload)
+    assert.equal(schema.safeParse({ ...payload, acceptanceReport: report }).success, false)
+    assert.equal(schema.safeParse({ ...payload, acceptanceReport: [{ ...report[0], status: 'unknown' }] }).success, false)
+    const actions = []
+    const dispatch = action => actions.push(action)
+    await dispatchTurnEvent({ type, payload, turnId: scope.turnId, sequence: 3 }, { dispatch })
+    assert.deepEqual(actions.find(action => action.type === 'UPDATE_LAST_MESSAGE_META').payload.acceptanceReport, expected)
+    const snapshot = normalizeServerSessionSnapshot({ complete: true, messages })
+    assert.deepEqual(snapshot.messages[0].meta.acceptanceReport, expected)
+  })
 }
 
 test('completed outcome dispatches a non-blocking notification hook with delivery evidence', async () => {

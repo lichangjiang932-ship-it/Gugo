@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import ModelQualityPanel from './ModelQualityPanel.jsx'
 import ActionButton from '../ui/ActionButton.jsx'
 import { getUsageReportApi } from '../../lib/usageClient.js'
 
@@ -159,6 +160,7 @@ export default function SettingsUsagePanel({ t }) {
 
       {!error && !report && <p className="mt-4 text-sm text-ink-fade">{t('usage.loading')}</p>}
 
+      {!error && <ModelQualityPanel rows={modelRows} coverage={report?.qualityCoverage} t={t} />}
       {!error && report && empty && <p data-testid="settings-usage-empty" className="mt-4 text-sm text-ink-soft">{t('usage.noData')}</p>}
 
       {!error && report && !empty && (

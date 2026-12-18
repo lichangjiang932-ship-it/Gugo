@@ -49,7 +49,10 @@ function makeStreamTimeoutError(request, overrides = {}) {
   return Object.assign(err, overrides)
 }
 
-function createTestEngine({ runModel, executeTool = async () => ({ ok: true }), toolSpecs = [], autoRecoverModelStreamTimeouts = 3 }) {
+function createTestEngine({
+  runModel, executeTool = async () => ({ ok: true }), toolSpecs = [],
+  autoRecoverModelStreamTimeouts = 3, readFileAccessStatus = () => ({ grants: [] }),
+}) {
   return new TurnEngine({
     runLoop: runToolLoop,
     runModel,
@@ -59,7 +62,7 @@ function createTestEngine({ runModel, executeTool = async () => ({ ok: true }), 
     scheduleMemoryExtraction: () => {},
     runMemoryModel: async () => '',
     readApprovalMode: () => 'normal',
-    readFileAccessStatus: () => ({ grants: [] }),
+    readFileAccessStatus,
     readRuntimePlugins: () => [],
     readRuntimePluginStates: () => [],
     resolveToolSpecs: async () => toolSpecs,
@@ -311,6 +314,9 @@ test('TurnEngine keeps the tool result without replay after an unknown model req
   const engine = createTestEngine({
     autoRecoverModelStreamTimeouts: 2,
     toolSpecs: [toolSpec],
+    readFileAccessStatus: () => ({
+      grants: [{ id: 'plan-read', path: tempDir, resourceType: 'directory', accessMode: 'read_only', scope: 'session', available: true }],
+    }),
     executeTool: async () => {
       toolExecutions += 1
       return { ok: true, path: 'plan.md', content: 'Internship plan content.' }

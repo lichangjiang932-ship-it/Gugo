@@ -4,11 +4,17 @@ import MarkdownRenderer from '../../../../components/MarkdownRenderer.jsx'
 import { executionClock } from './timelinePresentation.js'
 import { executionResultSummary } from '../../../../lib/executionResultSummary.js'
 import { toolCallLabel } from '../../../../lib/toolCallPresentation.js'
+import WorkBatch from './WorkBatch.jsx'
 import { ToolCallTrace } from '../ActivityTraces.jsx'
 
 export function TimelineSegments({ artifacts, onLinkClick, onOpenArtifact, segments, streaming, workspacePath = '' }) {
+  const plan = segments.flatMap(segment => segment.calls || []).find(c=>c.name === 'manage_todos' && c.status === 'success')
+  const Batch = plan ? WorkBatch : ToolCallTrace
   return segments.map((segment, index) => segment.kind === 'tools' ? (
-    <ToolCallTrace
+    <Batch
+      firstPlanId={plan?.id}
+      hasIntro={segments[index-1]?.kind === 'text'}
+      live={streaming && index === segments.length-1}
       key={segment.key}
       calls={segment.calls}
       stepOffset={segment.stepOffset}

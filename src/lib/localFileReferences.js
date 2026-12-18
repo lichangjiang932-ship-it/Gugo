@@ -13,11 +13,55 @@ import {
   callResult,
   callSucceeded,
   isDryRunCall,
+  isUnappliedMutation,
+  pathContainsKey,
+  recordedFilePublications,
   resultPaths,
   validChangeStats,
   workspacePathResolver,
 } from './toolCallMutationEvidence.js'
 
+
+// Persisted local receipts are turn-scoped, not ordered by call. When this
+// same turn later publishes/moves that path, require fresh readback before
+// treating an undated local receipt as proof of the current content.
+function hasCurrentFileReceipt(toolCalls) {
+  const calls = Array.isArray(toolCalls) ? toolCalls : []
+  const publications = calls.flatMap((call, index) =>
+    (recordedFilePublications(call) || []).map(effect => ({ ...effect, index })))
+  if (!publications.length) return () => true
+
+  const readbacks = new Map()
+  const mutations = new Map()
+  calls.forEach((call, index) => {
+    const name = callName(call)
+    if (name !== 'read_file' && !MUTATION_TOOL_NAMES.has(name)) return
+    const result = callResult(call)
+    if (result?.ok !== true || !callSucceeded(call, result) || isDryRunCall(call, result)
+      || isUnappliedMutation(call, result) || result.error || result.timedOut || result.systemFailure) return
+    const sha256 = typeof result.sha256 === 'string' && /^[a-f0-9]{64}$/iu.test(result.sha256)
+      ? result.sha256.toLowerCase() : null
+    if (name === 'read_file') {
+      const target = absolutePath(result.absolutePath || result.path)
+      if (target && sha256) readbacks.set(target.key, { index, sha256 })
+      return
+    }
+    const paths = Array.isArray(result.changedAbsolutePaths)
+      ? result.changedAbsolutePaths.map(path => absolutePath(path)?.key).filter(Boolean)
+      : [...resultPaths(result).keys()]
+    for (const path of paths) mutations.set(path, { index, sha256 })
+  })
+
+  return (key) => {
+    const publication = publications.findLast(({ from, to, recursive }) =>
+      [from, to].some(path => path && (key === path.key || (recursive && pathContainsKey(path.key, key)))))
+    if (!publication) return true
+    const mutation = mutations.get(key)
+    const latest = mutation?.index > publication.index ? mutation : publication
+    const read = readbacks.get(key)
+    return read?.index > latest.index && (!latest.sha256 || read.sha256 === latest.sha256)
+  }
+}
 
 function artifactIdsFromResult(result = {}, paths = new Map()) {
   const idsByPath = new Map([...paths.keys()].map((key) => [key, new Set()]))
@@ -269,12 +313,14 @@ function referencesFromReceipts(receipts, {
   messageId = '',
   mutations = new Map(),
   serverArtifacts = [],
+  toolCalls = [],
   turnId = '',
 } = {}) {
   const references = []
   const seen = new Set()
   const retained = kind === 'retained'
   const referenced = kind === 'referenced'
+  const currentReceipt = hasCurrentFileReceipt(toolCalls)
   for (const receipt of Array.isArray(receipts) ? receipts : []) {
     const id = String(receipt?.id || '').trim()
     const path = String(receipt?.path || '').trim()
@@ -285,7 +331,7 @@ function referencesFromReceipts(receipts, {
       : referenced
         ? referencedFileHref({ id, turnId })
         : verifiedFileHref({ id, turnId })
-    if (!id || !key || !filename || !url || seen.has(id)) continue
+    if (!id || !key || !filename || !url || seen.has(id) || !currentReceipt(key)) continue
     seen.add(id)
     const type = normalizeArtifactReferenceType({ filename })
     const identity = `${buildArtifactReferenceIdentity({ filename, messageId, type })}:${key}`
@@ -375,6 +421,7 @@ export function buildVerifiedLocalFileReferences({
       messageId,
       mutations,
       serverArtifacts,
+      toolCalls: calls,
       turnId,
     })
   }
@@ -396,9 +443,10 @@ export function buildVerifiedLocalFileReferences({
   })
 
   const references = []
+  const currentReceipt = hasCurrentFileReceipt(calls)
   for (const [key, mutation] of mutations) {
     const read = reads.get(key)
-    if (!read) continue
+    if (!read || !currentReceipt(key)) continue
     // The readback is the authoritative final state. A write tool may normalize
     // or otherwise alter its input before persisting it.
     const content = read.content ?? mutation.content
@@ -456,6 +504,7 @@ export function buildRetainedLocalFileReferences({
     kind: 'retained',
     messageId,
     mutations: mutationEvidence(calls),
+    toolCalls: calls,
     turnId,
   })
 }
@@ -469,12 +518,14 @@ export function buildRetainedLocalFileReferences({
 export function buildReferencedLocalFileReferences({
   referencedLocalFiles,
   messageId = '',
+  toolCalls = [],
   turnId = '',
 } = {}) {
   if (!Array.isArray(referencedLocalFiles)) return []
   return referencesFromReceipts(referencedLocalFiles, {
     kind: 'referenced',
     messageId,
+    toolCalls,
     turnId,
   })
 }

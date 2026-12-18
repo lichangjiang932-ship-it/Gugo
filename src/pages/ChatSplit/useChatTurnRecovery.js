@@ -24,6 +24,7 @@ import { safeSideEffectResumeDescriptor } from '../../lib/sideEffectRecoveryClie
 import {
   USER_PAUSED_TURN_CODE,
   latestUserPausedTurn,
+  sameUserPause,
   matchesManualRecoveryResume,
 } from './serverTurnResumePolicy.js'
 
@@ -146,12 +147,15 @@ export default function useChatTurnRecovery({
   const onFailedTurnRetryConsumed = useCallback((consumed) => {
     if (streamResumeOwnerScope(stateRef.current) !== ownerScope) return
     setFailedTurnRetry((current) => (
-      current?.sessionId === consumed?.sessionId && current?.turnId === consumed?.turnId
-        ? null
-        : current
+      current === consumed ? null : current
     ))
   }, [ownerScope, setFailedTurnRetry, stateRef])
   const onFailedTurnRetrySettled = handleTurnResult
+  const onUserPauseResumeRejected = useCallback(({ sessionId, message }) => {
+    const current = stateRef.current
+    if (streamResumeOwnerScope(current) !== ownerScope || current?.activeSessionId !== sessionId) return
+    toast?.error?.({ title: t('chat.serverTurn.resumeFailed'), body: message })
+  }, [ownerScope, stateRef, t, toast])
   useServerTurnResume({
     abortCtrlRef,
     dispatch,
@@ -171,6 +175,7 @@ export default function useChatTurnRecovery({
     failedTurnRetry,
     onFailedTurnRetryConsumed,
     onFailedTurnRetrySettled,
+    onUserPauseResumeRejected,
   })
   useEffect(() => {
     if (!activeSessionId) return
@@ -213,35 +218,31 @@ export default function useChatTurnRecovery({
   // A hand-paused turn is continued only when the user asks for it: it is not
   // recoverable-on-its-own, so nothing resumes it automatically.
   const pausedTurn = useMemo(() => latestUserPausedTurn(messages), [messages])
-  const continueSameTaskAvailable = !!pausedTurn && !isGenerating
+  const continuingPausedTurn = failedTurnRetry?.code === USER_PAUSED_TURN_CODE
+    && failedTurnRetry.sessionId === activeSessionId && sameUserPause(pausedTurn, failedTurnRetry)
+  const continueSameTaskAvailable = !!pausedTurn && !isGenerating && !continuingPausedTurn
   const handleContinueSameTask = useCallback((options = {}) => {
-    if (!pausedTurn) return
+    const current = stateRef.current
+    if (!activeSessionId || activeSessionId !== current.activeSessionId
+      || streamResumeOwnerScope(current) !== ownerScope
+      || hasTurnRun(activeSessionId) || abortCtrlRef.current) return
+    const session = current.sessions.find((item) => item.id === activeSessionId)
+    const latestPause = latestUserPausedTurn(session?.messages)
+    if (!sameUserPause(pausedTurn, latestPause)) return
     const response = typeof options === 'string'
       ? options.trim()
       : String(options?.response || '').trim()
-    if (response && activeSessionId) {
-      const pausedSequence = Number.isInteger(pausedTurn.pausedSequence) ? pausedTurn.pausedSequence : 0
-      const resumeKey = `resume:${pausedSequence}`
-      dispatch({
-        type: 'INSERT_STEERING_MESSAGE',
-        payload: {
-          id: `${pausedTurn.turnId}:resume:${pausedSequence}:user`,
-          sessionId: activeSessionId,
-          turnId: pausedTurn.turnId,
-          beforeMessageId: pausedTurn.messageId,
-          clientRequestId: resumeKey,
-          content: response,
-          createdAt: Date.now(),
-        },
-      })
-    }
-    setFailedTurnRetry({
+    // Hold draft text out of the transcript until the server accepts this
+    // exact pause. In particular, a legacy row must not invent a resume:0 id.
+    const retry = {
+      ...latestPause,
       sessionId: activeSessionId,
-      turnId: pausedTurn.turnId,
-      code: USER_PAUSED_TURN_CODE,
       ...(response ? { response } : {}),
-    })
-  }, [activeSessionId, dispatch, pausedTurn, setFailedTurnRetry])
+      ...(typeof options?.onAccepted === 'function' ? { onAccepted: options.onAccepted } : {}),
+    }
+    setFailedTurnRetry((pending) => pending?.code === USER_PAUSED_TURN_CODE
+      && pending.sessionId === activeSessionId && sameUserPause(pending, retry) ? pending : retry)
+  }, [abortCtrlRef, activeSessionId, ownerScope, pausedTurn, setFailedTurnRetry, stateRef])
   const handleDismissResume = useCallback(() => {
     if (activeSessionId) dismissSessionResume(activeSessionId)
   }, [activeSessionId, dismissSessionResume])
@@ -249,12 +250,16 @@ export default function useChatTurnRecovery({
     && (resumeState.code === 'TURN_INCOMPLETE' || resumeState.manualRetryable === true)
   const manualRetryAvailable = resumeAvailable && resumeState.manualRetryable === true
   const handleResume = useCallback(() => {
-    if (streamResumeOwnerScope(stateRef.current) !== ownerScope) return
+    const current = stateRef.current
+    if (streamResumeOwnerScope(current) !== ownerScope || current.activeSessionId !== activeSessionId) return
     if (!isStreamResumeStateForSession(resumeState, activeSessionId)) return
     if (resumeState.code !== 'TURN_INCOMPLETE' && resumeState.manualRetryable !== true) return
+    const dismissalKey = streamResumeDismissalKey(latestStreamResumeMessage(messages), { sessionId: activeSessionId })
+    const session = current.sessions.find(item => item.id === activeSessionId)
+    if (!dismissalKey || dismissalKey !== streamResumeDismissalKey(latestStreamResumeMessage(session?.messages), { sessionId: activeSessionId })) return
     setResumeStates((current) => updateStreamResumeStates(current, activeSessionId, null))
-    setFailedTurnRetry(resumeState)
-  }, [activeSessionId, ownerScope, resumeState, setFailedTurnRetry, setResumeStates, stateRef])
+    setFailedTurnRetry({ ...resumeState, dismissalKey })
+  }, [activeSessionId, messages, ownerScope, resumeState, setFailedTurnRetry, setResumeStates, stateRef])
 
   return {
     handlePause,

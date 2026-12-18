@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { existingHtmlResolution } from './loop/existingHtmlDelivery.js'
 import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
 
 const TURN_RESOLUTION_MARKER = '[TURN_RESOLUTION:'
@@ -332,6 +333,10 @@ export function createTurnResolutionRuntime({ normalizePath } = {}) {
         directoryResolution,
         { normalizePath },
       )
+    }
+    const existingHtmlDecision = existingHtmlResolution(state, resumeContext)
+    if (existingHtmlDecision) {
+      restored.completionGuards = { ...state.completionGuards, existingHtmlDecision }
     }
     if (isRecord(restored.final) && restored.final.paused === true) delete restored.final
     return restored

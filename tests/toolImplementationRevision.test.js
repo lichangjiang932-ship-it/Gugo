@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -11,6 +12,7 @@ const { closeDb, createUser } = await import('../server/db.js')
 const { upsertServer } = await import('../server/mcp/mcpStore.js')
 const {
   resolveToolImplementationRevisions,
+  warmBuiltinToolRevision,
 } = await import('../server/services/toolImplementationRevision.js')
 const { registerDynamicTool } = await import('../server/services/toolRegistry.js')
 
@@ -28,6 +30,35 @@ function toolSpec(name) {
     function: { name, parameters: { type: 'object', properties: {} } },
   }
 }
+
+test('builtin warmup joins concurrent callers and primes the exact synchronous recovery fingerprint', async (t) => {
+  const cold = await import('../server/services/toolImplementationRevision.js?cold-reference')
+  const expected = cold.resolveToolImplementationRevisions().builtinRevision
+  const original = fs.readFileSync
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (String(file).endsWith('.js')) throw new Error('unexpected synchronous source read')
+    return original(file, ...args)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+  const pending = warmBuiltinToolRevision()
+  assert.equal(warmBuiltinToolRevision(), pending)
+  assert.equal(await pending, expected)
+  assert.equal(resolveToolImplementationRevisions().builtinRevision, expected)
+})
+
+test('failed warmup does not publish a partial revision or prevent a retry', async (t) => {
+  const fresh = await import('../server/services/toolImplementationRevision.js?retry')
+  const read = t.mock.method(fs.promises, 'readFile', async () => {
+    throw Object.assign(new Error('unavailable'), { code: 'EACCES' })
+  })
+  await assert.rejects(fresh.warmBuiltinToolRevision(), { code: 'TOOL_IMPLEMENTATION_REVISION_UNAVAILABLE' })
+  read.mock.restore()
+  assert.equal(await fresh.warmBuiltinToolRevision(), resolveToolImplementationRevisions().builtinRevision)
+})
 
 test('tool revisions cover built-ins and statically executable Connector tools', () => {
   const revisions = resolveToolImplementationRevisions({

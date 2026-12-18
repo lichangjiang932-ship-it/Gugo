@@ -1,40 +1,32 @@
-function normalizeMemberStatus(rawStatus, fallbackStatus = 'running') {
-  const value = String(rawStatus || '').trim().toLowerCase()
-  if (value === 'completed' || value === 'success') return 'completed'
-  if (value === 'failed' || value === 'error') return 'failed'
-  if (value === 'cancelled' || value === 'interrupted') return 'cancelled'
-  if (value === 'running' || value === 'in_progress') return 'running'
-  if (value === 'pending') return 'pending'
-  return fallbackStatus
+import { memberOutcome, restoreBatchSummary } from '../../shared/subagentOutcome.js'
+
+export function memberNeedsAttention(member) {
+  return !['completed', 'pending', 'running'].includes(member.status)
 }
 
 function defaultMemberStatusForCall(callStatus) {
-  if (callStatus === 'success') return 'completed'
+  if (callStatus === 'success') return 'unknown'
   if (callStatus === 'error') return 'failed'
   if (callStatus === 'cancelled') return 'cancelled'
   return 'running'
 }
 
-function createMemberEntry(index, raw = {}, fallbackStatus = 'running') {
+function createMemberEntry(index, request, fallbackStatus = 'running') {
+  // A model-supplied task describes intent. Only events and receipts can
+  // supply status, duration, steps or output.
+  const raw = request || {}
   return {
     index,
     type: String(raw.subagent_type || raw.type || 'general').trim() || 'general',
     role: String(raw.role || raw.description || `subtask ${index + 1}`).trim(),
     description: String(raw.description || raw.prompt || raw.role || `subtask ${index + 1}`).trim(),
-    status: normalizeMemberStatus(raw.status, fallbackStatus),
+    status: fallbackStatus,
     iteration: 0,
     activeTool: null,
-    steps: Array.isArray(raw.steps)
-      ? raw.steps.map((step, stepIndex) => ({
-          toolCallId: String(step?.toolCallId || `step-${stepIndex + 1}`),
-          name: String(step?.name || '').trim(),
-          target: String(step?.target || '').trim(),
-          status: step?.status || (step?.ok === false ? 'error' : 'success'),
-        })).filter((step) => step.name)
-      : [],
-    durationMs: Number(raw.durationMs) > 0 ? Number(raw.durationMs) : 0,
-    result: typeof raw.result === 'string' ? raw.result : '',
-    error: typeof raw.error === 'string' ? raw.error : '',
+    steps: [],
+    durationMs: 0,
+    result: '',
+    error: '',
   }
 }
 
@@ -74,21 +66,49 @@ export function formatSubagentDurationMs(durationMs) {
   return `${minutes}m ${seconds}s`
 }
 
+function applyDependencies(member, source) {
+  const numbers = values => Array.isArray(values) ? values.filter(n => Number.isSafeInteger(n) && n > 0 && n <= member.index) : []
+  if (typeof source?.assignedModel === 'string') member.assignedModel = source.assignedModel.slice(0, 200)
+  if (source?.dependsOn) member.dependsOn = numbers(source.dependsOn)
+  if (source?.blockedBy) member.blockedBy = numbers(source.blockedBy)
+  if (source?.synthesis === true || source?.mergeFindings === true) member.synthesis = true
+}
+
+function progressToolId(value) {
+  if (typeof value === 'string') return value.trim() ? value : ''
+  return Number.isSafeInteger(value) ? String(value) : ''
+}
+
+function pendingProgressStep(steps, toolCallId, name, allowLegacyMatch = true) {
+  if (toolCallId) return steps.find(step => step.toolCallId === toolCallId && step.status === 'running')
+  if (!name || !allowLegacyMatch) return undefined
+  const active = steps.filter(step => step.name === name && step.status === 'running')
+  return active.length === 1 ? active[0] : undefined
+}
+
 export function parseSubagentVisualization({
   args = {},
   result = null,
   liveOutput = '',
   callStatus = 'running',
 } = {}) {
-  const fallbackStatus = defaultMemberStatusForCall(callStatus)
   const rawTasks = Array.isArray(args?.tasks) && args.tasks.length > 0 ? args.tasks : null
+  const fallbackStatus = rawTasks?.length > 1 && callStatus === 'error' ? 'unknown' : defaultMemberStatusForCall(callStatus)
   const members = rawTasks
     ? rawTasks.map((task, index) => createMemberEntry(index, task, callStatus === 'running' ? 'pending' : fallbackStatus))
     : [createMemberEntry(0, args || {}, fallbackStatus)]
 
+  members.forEach((member, index) => applyDependencies(member, rawTasks?.[index]))
+  let liveParallel
   const liveEvents = parseLiveProgressLines(liveOutput)
   for (const event of liveEvents) {
+    // A clipped stream may begin in the middle of a team. Never expand a
+    // sparse array from an unchecked member index.
+    if (!Number.isSafeInteger(event.index) || event.index < 0 || event.index >= Math.max(256, members.length)) continue
+    if (typeof event.parallel === 'boolean') liveParallel = event.parallel
     const member = ensureMember(members, event.index, 'running')
+    if (member.settled) continue
+    applyDependencies(member, event)
     if (event.kind === 'member_start') {
       if (event.type) member.type = String(event.type)
       if (event.role) member.role = String(event.role)
@@ -101,40 +121,42 @@ export function parseSubagentVisualization({
     } else if (event.kind === 'tool_start') {
       const name = String(event.name || '').trim()
       const target = String(event.target || '').trim()
-      const toolCallId = String(event.toolCallId || `step-${member.steps.length + 1}`)
+      const toolCallId = progressToolId(event.toolCallId)
       member.status = 'running'
-      if (name) {
+      if (name && (!toolCallId || !member.steps.some(step => step.toolCallId === toolCallId))) {
         member.activeTool = { name, target }
-        const existing = member.steps.find((step) => step.toolCallId === toolCallId)
-        if (!existing) {
-          member.steps.push({ toolCallId, name, target, status: 'running' })
-        }
+        member.steps.push({ toolCallId, name, target, status: 'running' })
       }
     } else if (event.kind === 'tool_result') {
-      const toolCallId = String(event.toolCallId || '')
-      const ok = event.ok !== false
-      const matched = [...member.steps].reverse().find((step) => (
-        (toolCallId && step.toolCallId === toolCallId)
-        || (step.name === event.name && step.status === 'running')
-      ))
-      if (matched) matched.status = ok ? 'success' : 'error'
-      if (member.activeTool && member.activeTool.name === event.name) {
-        member.activeTool = null
+      if (typeof event.ok !== 'boolean') continue
+      const toolCallId = progressToolId(event.toolCallId)
+      const name = String(event.name || '').trim()
+      const matched = pendingProgressStep(member.steps, toolCallId, name)
+      if (matched) {
+        matched.status = event.ok ? 'success' : 'error'
+        if (member.activeTool) {
+          const latest = member.steps.findLast(step => step.status === 'running')
+          member.activeTool = latest ? { name: latest.name, target: latest.target } : null
+        }
       }
     } else if (event.kind === 'member_done') {
-      member.status = normalizeMemberStatus(event.status, event.ok ? 'completed' : 'failed')
+      member.status = memberOutcome(event)
+      member.settled = true
       member.activeTool = null
       if (Number(event.durationMs) > 0) member.durationMs = Number(event.durationMs)
     }
   }
 
-  const runs = Array.isArray(result?.runs) ? result.runs : null
-  if (runs && runs.length > 0) {
+  const compact = restoreBatchSummary(result?.batchOutcome)
+  const runs = Array.isArray(result?.runs) && result.runs.length ? result.runs
+    : compact?.states.map(status => ({ status })) || result?.team?.members
+  if (Array.isArray(runs) && runs.length > 0) {
     runs.forEach((run, index) => {
       const member = ensureMember(members, index, fallbackStatus)
       if (run?.type) member.type = String(run.type)
       if (run?.description) member.description = String(run.description)
-      member.status = normalizeMemberStatus(run?.status, run?.ok === false ? 'failed' : 'completed')
+      applyDependencies(member, run)
+      member.status = memberOutcome(run)
       member.activeTool = null
       if (Number(run?.durationMs) > 0) member.durationMs = Number(run.durationMs)
       if (typeof run?.result === 'string' && run.result) member.result = run.result
@@ -148,7 +170,8 @@ export function parseSubagentVisualization({
         })).filter((step) => step.name)
       }
     })
-  } else if (callStatus !== 'running') {
+  }
+  if (callStatus !== 'running') {
     for (const member of members) {
       if (member.status === 'running' || member.status === 'pending') {
         member.status = fallbackStatus
@@ -157,14 +180,14 @@ export function parseSubagentVisualization({
     }
   }
 
-  const completedCount = members.filter((member) => (
-    member.status === 'completed' || member.status === 'failed' || member.status === 'cancelled'
-  )).length
+  const completedCount = members.filter(member => member.status === 'completed').length
+  const attentionCount = members.filter(memberNeedsAttention).length
   const totalSteps = members.reduce((sum, member) => sum + member.steps.length, 0)
   return {
-    isParallel: members.length > 1 || result?.parallel === true,
+    isParallel: typeof result?.parallel === 'boolean' ? result.parallel : liveParallel ?? members.length > 1,
     members,
     completedCount,
+    attentionCount,
     totalCount: members.length,
     totalSteps,
   }

@@ -6,6 +6,7 @@ import rehypeHighlight from 'rehype-highlight'
 import FullscreenMediaModal from './FullscreenMediaModal.jsx'
 import { findArtifactReferenceByHref, findArtifactReferenceByLocalPath, normalizeArtifactLocalPath, remarkArtifactReferences, remarkLocalPathLinks } from '../lib/artifactReferences.js'
 import { findArtifactReferenceBySupersededArtifactHref } from '../lib/artifactReferencePath.js'
+import { OutputTable } from './markdown/OutputReader.jsx'
 import { CodeBlock, SelectableFileLink } from './markdown/MarkdownControls.jsx'
 import { nodeText } from './markdown/markdownUtils.js'
 import { MarkdownImageProvider, MarkdownImageRenderer } from './markdown/MarkdownImage.jsx'
@@ -93,9 +94,9 @@ function MarkdownCode({ className, children, ...props }) {
 
 function MarkdownTable({ children, ...props }) {
   return (
-    <div className="my-3 overflow-x-auto rounded-card border border-ink/12">
+    <OutputTable streaming={useContext(StreamingMarkdownContext)}>
       <table className="m-0 w-full border-collapse text-sm [&_tbody_tr:hover]:bg-paper-2/40 [&_tbody_tr:last-child_td]:border-b-0" {...props}>{children}</table>
-    </div>
+    </OutputTable>
   )
 }
 

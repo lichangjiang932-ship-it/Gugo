@@ -172,6 +172,9 @@ function toRun(storedRun) {
     ? [{ type: SUBAGENT_RECOVERY_EVENT, ...recovery }]
     : publicTrace(storedTrace)
   const provider = providerProvenanceFromTrace(storedTrace)
+  const terminal = trace.at(-1)
+  const deniedByUser = storedRun.status === 'interrupted' && terminal?.type === 'interrupted'
+    && terminal.reason === 'approval_denied' && provider?.decision !== 'handled'
   return {
     id: storedRun.id,
     userId: storedRun.userId,
@@ -185,6 +188,7 @@ function toRun(storedRun) {
       ? storedRun.modelConfigRevision
       : null,
     status: storedRun.status,
+    ...(deniedByUser ? { deniedByUser: true, code: 'approval_denied' } : {}),
     resultText: storedRun.resultText || '',
     trace,
     ...(provider ? { provider } : {}),

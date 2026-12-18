@@ -13,7 +13,7 @@ function sameAttachmentDraft(left = [], right = []) {
   })
 }
 
-function subtractAcceptedAttachments(current = [], accepted = []) {
+export function subtractAcceptedAttachments(current = [], accepted = []) {
   const acceptedCounts = new Map()
   for (const item of accepted) {
     const key = attachmentDraftKey(item)
@@ -41,12 +41,13 @@ export function applyAcceptedChatDraft({
   draftSessionId = null,
   input = '',
   inputSnapshot = '',
+  textEdited = false,
   sentAttachments = [],
   setAttachments,
   setInput,
 } = {}) {
   const originStillActive = activeSessionId === draftSessionId
-  const textUnchanged = originStillActive && input === inputSnapshot
+  const textUnchanged = originStillActive && !textEdited && input === inputSnapshot
   const attachmentsUnchanged = originStillActive
     && sameAttachmentDraft(attachments, sentAttachments)
   const acceptedAttachments = originStillActive

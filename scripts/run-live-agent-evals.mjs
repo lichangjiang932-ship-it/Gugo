@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
+import { reportedModelName } from '../shared/reportedModel.js'
+import { compareProbes, hasProbes, parseProbeResult, probeAdvice } from './behaviorProbes.mjs'
+import { nextRepair } from './liveRepair.mjs'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { validEditExistingPaths } from '../shared/existingFileEditScope.js'
 import { normalizeOptionalUsageNumber } from '../shared/modelUsage.js'
 import { aggregateLiveEval, liveEvalComparison, renderComparisonTable } from './liveEvalMetrics.mjs'
 import {
@@ -117,6 +121,10 @@ function normalizeTask(value, datasetDirectory) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 6 * 60 * 60 * 1000) {
     throw inputError(`${id}: timeoutMs must be between 1000 and 21600000`)
   }
+  if (value.editExistingPaths !== undefined && (mode !== 'acceptEdits' || !validEditExistingPaths(value.editExistingPaths)
+    || !Array.isArray(value.verify) || !value.verify.length || value.verify.some(item => !item?.script))) {
+    throw inputError(`${id}: scoped repair requires acceptEdits, existing source paths and independent script verification`)
+  }
   const expectedTerminals = value.expectedTerminals === undefined
     ? null
     : Array.isArray(value.expectedTerminals)
@@ -134,6 +142,7 @@ function normalizeTask(value, datasetDirectory) {
   }
   return {
     id, prompt, source, mode, timeoutMs,
+    ...(value.editExistingPaths ? { editExistingPaths: value.editExistingPaths } : {}),
     ...(setupScript ? { setupScript } : {}),
     ...(expectedTerminals ? { expectedTerminals } : {}),
     verifiers: (Array.isArray(value.verify) ? value.verify : [])
@@ -153,6 +162,13 @@ export async function loadLiveEvalDataset(datasetPath) {
   for (const task of tasks) {
     const stat = await fs.stat(task.source).catch(() => null)
     if (!stat?.isDirectory()) throw inputError(`${task.id}: workspace is not a directory`)
+    for (const name of task.editExistingPaths || []) {
+      const target = path.resolve(task.source, name)
+      const info = await fs.lstat(target).catch(() => null)
+      if (!info?.isFile() || !isInside(await fs.realpath(task.source), await fs.realpath(target))) {
+        throw inputError(`${task.id}: missing or unsafe edit target`)
+      }
+    }
     if (task.setupScript) {
       const setupStat = await fs.lstat(task.setupScript).catch(() => null)
       if (!setupStat?.isFile() || setupStat.isSymbolicLink()) {
@@ -258,6 +274,22 @@ function measuredWireChanges(wireEvents, key, fullyObserved) {
   return { [key === 'prefixChanged' ? 'wirePrefixChanges' : 'wireToolSchemaChanges']: observed.filter(Boolean).length }
 }
 
+// A cancelled generation may have no usage receipt. Keep the subtotal of
+// distinct completed requests separate from a fully attributable run total.
+export function reportedUsage(events) {
+  const samples = new Map()
+  for (const event of events) {
+    if (event.type !== 'model.phase' || event.payload?.phase !== 'completed') continue
+    const key = modelAttemptKey(event.payload)
+    const { promptTokens, completionTokens } = event.payload.usage || {}
+    if (!key || ![promptTokens, completionTokens].every(n => Number.isSafeInteger(n) && n >= 0)) continue
+    const total = promptTokens + completionTokens
+    samples.set(key, samples.has(key) && samples.get(key) !== total ? null : total)
+  }
+  const measured = [...samples.values()].filter(Number.isSafeInteger)
+  return { requests: measured.length, tokens: measured.length ? measured.reduce((sum, n) => sum + n, 0) : null }
+}
+
 function evaluationMetrics(events, terminal, verifications, observedModelRoute) {
   const started = events.find((event) => event?.type === 'turn.started')?.payload || {}
   const toolEvents = events.filter((event) => event?.type === 'tool.call')
@@ -285,6 +317,9 @@ function evaluationMetrics(events, terminal, verifications, observedModelRoute) 
     approvalMode: started.approvalMode || null,
     modelRequests: completedRequests.length,
     modelFailures,
+    ...([terminal?.payload?.code, terminal?.payload?.error?.code, terminal?.payload?.incompleteReason,
+      terminal?.payload?.error?.incompleteReason].some(value => String(value).toUpperCase() === 'REASONING_RUNAWAY')
+      ? { reasoningStopped: true } : {}),
     modelFailovers,
     toolCalls: toolEvents.length,
     toolFailures,
@@ -389,17 +424,29 @@ async function readReport(file) {
   return report
 }
 
-async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, keep, provider = '', model = '' }) {
+async function probeWorkspace(task, workspace, env, deadline) {
+  const cwd = path.join(path.dirname(workspace), path.basename(workspace) + '-public-probes')
+  await fs.cp(workspace, cwd, { recursive: true, errorOnExist: true, force: false })
+  const timeoutMs = Math.min(5000, deadline - Date.now())
+  if (timeoutMs <= 0) return null
+  const script = fileURLToPath(new URL('./behaviorProbes.mjs', import.meta.url))
+  const outcome = await runProcess(process.execPath, [script, task.id], { cwd, env, timeoutMs })
+  return outcome.code === 0 && !outcome.timedOut ? parseProbeResult(task.id, outcome.stdout) : null
+}
+
+async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, keep, repair, provider = '', model = '' }) {
   const workspace = path.join(runRoot, task.id, `attempt-${attempt}`, 'workspace')
   const dataRoot = path.join(runRoot, task.id, `attempt-${attempt}`, 'data')
   await fs.mkdir(path.dirname(workspace), { recursive: true })
   await assertWorkspaceCopySafe(task.source)
   await fs.cp(task.source, workspace, { recursive: true, force: false, errorOnExist: true })
   await fs.mkdir(dataRoot, { recursive: true })
+  // Setup and independent verifiers do not need model credentials.
+  const verifierEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !/^MODEL_/iu.test(key)))
   if (task.setupScript) {
     const setupOutcome = await runProcess(processCommand, [task.setupScript], {
       cwd: workspace,
-      env,
+      env: verifierEnv,
       timeoutMs: Math.min(task.timeoutMs, 60_000),
     })
     if (setupOutcome.code !== 0 || setupOutcome.timedOut) {
@@ -409,6 +456,8 @@ async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, k
   const startedAt = Date.now()
   const cliArgs = [
     cli, 'run', '--cwd', workspace, '--mode', task.mode,
+    ...(task.editExistingPaths ? ['--host-project-tests', '--allow-tools=read_file,edit_file',
+      '--edit-existing-paths=' + task.editExistingPaths.join(',')] : []),
     ...(provider ? ['--provider', provider] : []),
     ...(model ? ['--model', model] : []),
     '--timeout', String(task.timeoutMs), '--output', 'jsonl', '--', task.prompt,
@@ -416,7 +465,9 @@ async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, k
   const execution = await runProcess(processCommand, cliArgs, {
     cwd: workspace,
     timeoutMs: task.timeoutMs + WATCHDOG_GRACE_MS,
-    env: { ...env, APP_DATA_DIR: dataRoot, GUGO_HOME: env.GUGO_HOME || dataRoot, GUGO_LOAD_DOTENV: '0' },
+    env: { ...env, APP_DATA_DIR: dataRoot, APP_DB_PATH: path.join(dataRoot, 'app.db'),
+      APP_CONFIG_PATH: path.join(dataRoot, 'runtime.json'), ARTIFACT_DIR: path.join(dataRoot, 'artifacts'),
+      WORKSPACE_ROOT: workspace, GUGO_HOME: env.GUGO_HOME || dataRoot, GUGO_LOAD_DOTENV: '0' },
   })
   const { events, captureComplete } = jsonlEvents(execution.stdout)
   const terminal = terminalEvent(events)
@@ -428,13 +479,24 @@ async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, k
     ? (!execution.timedOut && allowedTerminals.includes(String(terminal?.type || '')))
     : (execution.code === 0 && terminal?.type === 'turn.completed')
   if (completedCleanly) {
+    // Verifiers run on a disposable copy when a follow-up is possible. They
+    // cannot seed the next attempt with incidental files from the check.
+    const checked = repair ? path.join(path.dirname(workspace), 'checked') : workspace
+    if (repair) {
+      await assertWorkspaceCopySafe(workspace)
+      await fs.cp(workspace, checked, { recursive: true, errorOnExist: true, force: false })
+    }
     for (const verifier of task.verifiers) {
-      const cwd = verifier.cwd ? path.resolve(workspace, verifier.cwd) : workspace
-      if (!isInside(workspace, cwd)) throw inputError(`${task.id}: verifier cwd escapes the copied workspace`)
-      const outcome = await runProcess(verifier.command, verifier.args, { cwd, env, timeoutMs: task.timeoutMs })
+      const cwd = verifier.cwd ? path.resolve(checked, verifier.cwd) : checked
+      if (!isInside(checked, cwd)) throw inputError(`${task.id}: verifier cwd escapes the copied workspace`)
+      const outcome = await runProcess(verifier.command, verifier.args, { cwd, env: verifierEnv, timeoutMs: task.timeoutMs })
       verifications.push({ ...verifier, ...outcome, passed: outcome.code === 0 && !outcome.timedOut })
     }
   }
+  const useProbes = repair && hasProbes(task.id) && processCommand === process.execPath
+    && task.verifiers.every(v => v.script && isInside(fileURLToPath(new URL('../evals/verifiers/', import.meta.url)), v.script))
+  const probes = useProbes && completedCleanly
+    ? await probeWorkspace(task, workspace, verifierEnv, startedAt + task.timeoutMs) : null
   const passed = completedCleanly
     && verifications.length === task.verifiers.length && verifications.every((item) => item.passed)
   const expectedBehaviorCount = task.verifiers.filter((item) => item.category !== 'doc_wording').length
@@ -451,6 +513,15 @@ async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, k
   return {
     id: task.id, attempt, passed, behaviorPassed, docWordingPassed, durationMs: Date.now() - startedAt,
     terminalType: terminal?.type || null,
+    ...(useProbes ? { probes } : {}),
+    reportedUsage: reportedUsage(events),
+    reportedModels: [...new Set(events.flatMap(({ type, payload }) => {
+      const name = type === 'model.phase' && payload?.phase === 'completed' && reportedModelName(payload.reportedModel)
+      return name ? [name] : []
+    }))].slice(0, 5),
+    terminalCode: [terminal?.payload?.code, terminal?.payload?.error?.code]
+      .find(value => typeof value === 'string' && /^[A-Z0-9_]{2,96}$/u.test(value)) ?? null,
+    recoveryCount: events.filter(event => event.type === 'model.phase' && event.payload?.phase === 'retrying').length,
     observedModelRoute,
     execution: { code: execution.code, signal: execution.signal, timedOut: execution.timedOut,
       stdout: execution.stdout, stderr: execution.stderr, error: execution.error },
@@ -460,10 +531,39 @@ async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, k
   }
 }
 
+async function initialProbes(task, options, attempt) {
+  const parent = path.join(options.runRoot, task.id, 'original-' + attempt)
+  await assertWorkspaceCopySafe(task.source)
+  await fs.mkdir(parent, {recursive:true})
+  const source = path.join(parent,'original')
+  await fs.cp(task.source,source,{recursive:true,force:false,errorOnExist:true})
+  const env = Object.fromEntries(Object.entries(options.env).filter(([key]) => !/^MODEL_/iu.test(key)))
+  const before = await probeWorkspace(task,source,env,Date.now()+5000)
+  if (!before) throw inputError('Public counterexample preflight unavailable')
+  return before
+}
+
 async function runTaskRepeated(task, options) {
   const runs = []
   for (let attempt = 1; attempt <= options.repeat; attempt += 1) {
-    runs.push(await runTaskOnce(task, { ...options, attempt }))
+    const before = options.diagnose ? await initialProbes(task, options, attempt) : null
+    const advice = before ? probeAdvice(task.id, before) : ''
+    const request = advice ? { ...task, prompt: task.prompt + '\nHost-generated public counterexamples on the ORIGINAL project. Address the contract generally; do not hard-code sample values.\n' + advice } : task
+    const first = await runTaskOnce(request, { ...options, attempt })
+    if (before) {
+      first.initialProbes = before
+      first.initialComparison = compareProbes(before,first.probes)
+    }
+    runs.push(first)
+    const next = options.repair && nextRepair(task, first, options.env)
+    if (next) {
+      const source = path.join(options.runRoot, task.id, 'attempt-' + attempt, 'workspace')
+      first.repair = await runTaskOnce({ ...task, source, timeoutMs: next.timeoutMs, prompt: next.prompt },
+        { ...options, env: next.env, attempt: attempt + '-repair' })
+      if (Object.hasOwn(first, 'probes')) {
+        first.comparison = compareProbes(first.probes, first.repair.probes)
+      }
+    }
   }
   const passedRuns = runs.filter((run) => run.passed).length
   const behaviorPassedRuns = runs.filter((run) => run.behaviorPassed).length
@@ -493,6 +593,9 @@ export async function runLiveEvaluation({
   model = '',
   repeat = 1,
   keep = false,
+  repair = false,
+  diagnose = false,
+  taskId = '',
   env = process.env,
   cliPath = fileURLToPath(new URL('../bin/yma-cli.js', import.meta.url)),
   processCommand = process.execPath,
@@ -503,6 +606,18 @@ export async function runLiveEvaluation({
   if (!isLiveEvalRepeat(repeat)) throw inputError(`repeat must be an integer between 1 and ${MAX_REPEAT}`)
   const baseline = baselinePath ? await readReport(baselinePath) : null
   const dataset = await loadLiveEvalDataset(datasetPath)
+  if (taskId) dataset.tasks = dataset.tasks.filter(task => task.id === taskId)
+  if (!dataset.tasks.length) throw inputError('Unknown task selection')
+  if (diagnose && (!repair || !taskId || !hasProbes(taskId) || processCommand !== process.execPath
+    || !['reliability-scoped','reliability-extended'].some(file =>
+      dataset.path === fileURLToPath(new URL('../evals/' + file + '.json', import.meta.url))))) {
+    throw inputError('Diagnosis requires --repair and a supported built-in task')
+  }
+  if (repair && (repeat !== 1 || baselinePath || dataset.tasks.some(task =>
+    !task.editExistingPaths || task.setupScript || task.expectedTerminals
+    || task.verifiers.some(v => !v.script || v.category !== 'behavior')))) {
+    throw inputError('Repair requires a single scoped pass with independent behavioral checks')
+  }
   const fingerprint = await datasetFingerprint(dataset)
   const runRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-live-eval-'))
   const cli = path.resolve(cliPath)
@@ -510,7 +625,7 @@ export async function runLiveEvaluation({
   try {
     for (const task of dataset.tasks) {
       results.push(await runTaskRepeated(task, {
-        runRoot, repeat, cli, processCommand, env, keep, provider, model,
+        runRoot, repeat, cli, processCommand, env, keep, provider, model, repair, diagnose,
       }))
     }
     const endFingerprint = await datasetFingerprint(dataset).catch(() => null)
@@ -521,6 +636,8 @@ export async function runLiveEvaluation({
       repeat,
       protocol: {
         platform: process.platform, arch: process.arch, nodeVersion: process.version,
+        ...(repair ? { repair: 'single-scoped-assertion' } : {}),
+        ...(diagnose ? { publicPreflight: true } : {}),
         watchdogGraceMs: WATCHDOG_GRACE_MS,
         inputsStable: endFingerprint === fingerprint,
         // Arbitrary argv or an alternate interpreter can consume files the dataset never declared.

@@ -1,13 +1,45 @@
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import { messageIndexForTurn, subscribeRevealTurn } from '../../lib/chatMessageSignals.js'
 import { buildPriorSessionArtifactReferences } from '../../lib/sessionArtifactReferences.js'
 import MessageRow from './chatMessages/MessageRow.jsx'
+import { MessageForkScope } from './chatMessages/messageRow/MetaActions.jsx'
 import ChatMiniTimeline from './chatMessages/ChatMiniTimeline.jsx'
 import NewConversationWelcome from './chatMessages/NewConversationWelcome.jsx'
 import ScrollFadeContainer from '../../components/ui/ScrollFadeContainer.jsx'
 import useChatMessageViewport from './chatMessages/useChatMessageViewport.js'
+
+// The parent recreates these handlers when the composer or live output changes.
+// Give memoized rows stable event handlers, never callbacks from an uncommitted render.
+// Absence remains visible to the row so unavailable actions cannot be triggered.
+function useRowAction(action) {
+  const latest = useRef(action)
+  useLayoutEffect(() => {
+    latest.current = action
+    return () => { latest.current = undefined }
+  }, [action])
+  const invoke = useCallback((...args) => latest.current?.(...args), [])
+  return typeof action === 'function' ? invoke : action
+}
+
+// Each row receives only the trusted references strictly BEFORE its own message.
+// Reuse those snapshots for the unchanged immutable prefix. A streaming tail
+// cannot change its own prior references, and scope changes discard the cache.
+function priorReferenceSelector(ownerScope, sessionId) {
+  let previous = []
+  let references = []
+  return (messages) => {
+    const limit = Math.min(previous.length, messages.length)
+    let firstChange = 0
+    while (firstChange < limit && previous[firstChange] === messages[firstChange]) firstChange++
+    if (messages.length === previous.length && firstChange >= messages.length - 1) return references
+    const next = buildPriorSessionArtifactReferences(messages, { ownerScope, sessionId })
+    references = next.map((value, index) => index <= firstChange && index < limit ? references[index] : value)
+    previous = messages
+    return references
+  }
+}
 
 export default function ChatMessages({
   messages,
@@ -28,6 +60,10 @@ export default function ChatMessages({
   onExpandCompaction,
   onRetryModelFailure,
   onPromptSelect,
+  welcomeDraft,
+  projectHistory,
+  revealMessage,
+  draftVersion,
   routeHash = '',
   modelReadinessKind = '',
   onConfigureModel,
@@ -38,6 +74,7 @@ export default function ChatMessages({
   // (it may be windowed), so the request arrives as an event and is resolved here,
   // against the same full-array index the mini timeline uses.
   const revealTurn = viewport.scrollToTurn
+  useImperativeHandle(revealMessage, () => revealTurn, [revealTurn])
   useEffect(() => subscribeRevealTurn((turnId) => {
     const index = messageIndexForTurn(messages, turnId)
     if (index >= 0) revealTurn(index)
@@ -56,13 +93,26 @@ export default function ChatMessages({
   const generatingMessageId = isGenerating
     ? messages.findLast((message) => message?.role === 'assistant')?.id
     : null
-  const priorArtifactReferencesByIndex = useMemo(
-    () => buildPriorSessionArtifactReferences(messages, {
-      ownerScope: recoveryOwnerScope,
-      sessionId,
-    }),
-    [messages, recoveryOwnerScope, sessionId],
+  const selectReferences = useMemo(
+    () => priorReferenceSelector(recoveryOwnerScope, sessionId),
+    [recoveryOwnerScope, sessionId],
   )
+  const priorArtifactReferencesByIndex = useMemo(
+    () => selectReferences(messages),
+    [messages, selectReferences],
+  )
+  const rowActions = {
+    onSideEffectResolved: useRowAction(onSideEffectResolved),
+    onAuthorizeDirectoryRequest: useRowAction(onAuthorizeDirectoryRequest),
+    onRejectDirectoryRequest: useRowAction(onRejectDirectoryRequest),
+    onAnswerClarification: useRowAction(onAnswerClarification),
+    onExpandCompaction: useRowAction(onExpandCompaction),
+    onOpenArtifact: useRowAction(onOpenArtifact),
+    onOpenInPreview: useRowAction(onOpenInPreview),
+    onManageModels: useRowAction(onManageModels),
+    onForkMessage: useRowAction(onForkMessage),
+    onRetryModelFailure: useRowAction(onRetryModelFailure),
+  }
 
   return (
     <div className="chat-messages-shell relative flex min-h-0 flex-1 flex-col">
@@ -87,35 +137,30 @@ export default function ChatMessages({
                 <span>{t('chatWindow.olderHidden', { count: hiddenCount })}</span>
               </div>
             )}
-            {visibleMessages.map((msg, index) => (
-              <MessageRow
-                key={msg.id ?? hiddenCount + index}
-                msg={msg}
-                priorArtifactReferences={priorArtifactReferencesByIndex[hiddenCount + index]}
-                sessionId={sessionId}
-                workspacePath={workspacePath}
-                recoveryOwnerScope={recoveryOwnerScope}
-                onSideEffectResolved={onSideEffectResolved}
-                rowKey={msg.id ?? hiddenCount + index}
-                turnIndex={hiddenCount + index}
-                generatingMessageId={generatingMessageId != null && msg.id === generatingMessageId ? generatingMessageId : null}
-                lang={lang}
-                isForkingMessage={msg.id === forkingMessageId}
-                onAuthorizeDirectoryRequest={onAuthorizeDirectoryRequest}
-                onRejectDirectoryRequest={onRejectDirectoryRequest}
-                onAnswerClarification={onAnswerClarification}
-                onExpandCompaction={onExpandCompaction}
-                onOpenArtifact={onOpenArtifact}
-                onOpenInPreview={onOpenInPreview}
-                onManageModels={onManageModels}
-                onForkMessage={sessionId && !isGenerating ? onForkMessage : null}
-                onRetryModelFailure={onRetryModelFailure}
-                t={t}
-              />
-            ))}
+            <MessageForkScope enabled={Boolean(sessionId) && !isGenerating}>
+              {visibleMessages.map((msg, index) => (
+                <MessageRow
+                  {...rowActions}
+                  key={msg.id ?? hiddenCount + index}
+                  msg={msg}
+                  priorArtifactReferences={priorArtifactReferencesByIndex[hiddenCount + index]}
+                  sessionId={sessionId}
+                  workspacePath={workspacePath}
+                  recoveryOwnerScope={recoveryOwnerScope}
+                  rowKey={msg.id ?? hiddenCount + index}
+                  turnIndex={hiddenCount + index}
+                  generatingMessageId={generatingMessageId != null && msg.id === generatingMessageId ? generatingMessageId : null}
+                  lang={lang}
+                  isForkingMessage={msg.id === forkingMessageId}
+                  t={t}
+                />
+              ))}
+            </MessageForkScope>
           </>
         ) : (
           <NewConversationWelcome
+            key={JSON.stringify([workspacePath, draftVersion])}
+            projectHistory={projectHistory} draft={welcomeDraft}
             onPromptSelect={onPromptSelect}
             workspacePath={workspacePath}
             modelReadinessKind={modelReadinessKind}

@@ -25,77 +25,7 @@ import { contentLineCount, lineChangeStats } from './fsTextChangeStats.js'
 import { openExistingEditFile, writeExistingEditFile } from './existingFileEditScope.js'
 import { currentExistingFileEditBinding, existingEditDenied, existingFileEditPolicyActive } from '../core/existingFileEditPolicy.js'
 
-const LARGE_FILE_SLICE_MAX_CHARS = 512 * 1024
-
-function readLargeTextFileSlice(full, { offset, limit }) {
-  const fd = fs.openSync(full, 'r')
-  try {
-    const probe = Buffer.alloc(8192)
-    const probeBytes = fs.readSync(fd, probe, 0, probe.length, 0)
-    if (probe.subarray(0, probeBytes).includes(0)) {
-      const err = badReq('大文件为二进制格式，无法按 UTF-8 文本分片读取。', 415)
-      err.code = 'BINARY_FILE_UNSUPPORTED'
-      throw err
-    }
-  } finally {
-    fs.closeSync(fd)
-  }
-  return new Promise((resolve, reject) => {
-    const stream = fs.createReadStream(full, { encoding: 'utf8', highWaterMark: 64 * 1024 })
-    const targetEnd = offset + limit
-    const collected = []
-    let lineIndex = 0
-    let carry = ''
-    let chars = 0
-    let hasMore = false
-    let settled = false
-    const finish = () => {
-      if (settled) return
-      settled = true
-      resolve({ lines: collected, hasMore })
-    }
-    stream.on('data', (chunk) => {
-      if (settled) return
-      const parts = (carry + chunk).split('\n')
-      carry = parts.pop() ?? ''
-      for (const line of parts) {
-        if (lineIndex >= targetEnd) {
-          hasMore = true
-          stream.destroy()
-          finish()
-          return
-        }
-        if (lineIndex >= offset) {
-          if (chars + line.length + 1 > LARGE_FILE_SLICE_MAX_CHARS && collected.length > 0) {
-            hasMore = true
-            stream.destroy()
-            finish()
-            return
-          }
-          collected.push(line)
-          chars += line.length + 1
-        }
-        lineIndex += 1
-      }
-    })
-    stream.on('end', () => {
-      if (settled) return
-      if (carry) {
-        if (lineIndex >= targetEnd) {
-          hasMore = true
-        } else if (lineIndex >= offset) {
-          collected.push(carry)
-        }
-      }
-      finish()
-    })
-    stream.on('error', (error) => {
-      if (settled) return
-      settled = true
-      reject(error)
-    })
-  })
-}
+import { readIndexedWindow } from './indexedTextWindow.js'
 
 function scopedCanonicalReadPath(full, onResolvedReadTarget) {
   if (!onResolvedReadTarget) return null
@@ -107,7 +37,7 @@ function scopedCanonicalReadPath(full, onResolvedReadTarget) {
   return canonical
 }
 
-export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userId = null }, { onResolvedReadTarget = null } = {}) {
+export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userId = null }, { onResolvedReadTarget = null, signal = null } = {}) {
   const resolved = resolveForFileTool(rawPath, { userId })
   const full = resolved.fullPath
   const scopedCanonical = scopedCanonicalReadPath(full, onResolvedReadTarget)
@@ -142,7 +72,7 @@ export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userI
     const extension = path.extname(full).toLowerCase()
     const isBinaryDocument = ['.pdf', '.docx', '.pptx', '.xlsx'].includes(extension)
     if (l > 0 && !isBinaryDocument) {
-      const sliced = await readLargeTextFileSlice(full, { offset: o, limit: l })
+      const sliced = await readIndexedWindow(full, { offset: o, limit: l, userId, signal })
       return {
         ok: true,
         path: resolved.displayPath,

@@ -35,7 +35,8 @@ import CollapsedArtifactContent from './messageRow/CollapsedArtifactContent.jsx'
 import { SideEffectRecoveryCard } from './messageRow/FailureCards.jsx'
 import InlineSideEffectRecoveryCard from './messageRow/InlineSideEffectRecoveryCard.jsx'
 import IncompleteTaskNotice from './messageRow/IncompleteTaskNotice.jsx'
-import { normalizeIncompleteReasonCode } from './messageRow/incompleteTaskPresentation.js'
+import { compactVerificationSummary, normalizeIncompleteReasonCode } from './messageRow/incompleteTaskPresentation.js'
+import { turnFailureDiagnostic } from '../../../lib/turnFailureDiagnostics.js'
 import { assistantExecutionPresentation, executionClock } from './messageRow/timelinePresentation.js'
 import { AssistantMeta, UserMeta } from './messageRow/MetaActions.jsx'
 import { InlineDirectoryRequestCard, UserBubble } from './messageRow/UserBubble.jsx'
@@ -80,6 +81,7 @@ function deriveMessageReferences({
     ? buildReferencedLocalFileReferences({
         referencedLocalFiles: msg.meta?.referencedLocalFiles,
         messageId: msg.id,
+        toolCalls: msg.meta?.toolCalls,
         turnId: msg.meta?.serverTurnId,
       })
     : []
@@ -103,6 +105,26 @@ function deriveMessageReferences({
     artifactReferences,
     inlineArtifactReferences,
   }
+}
+
+function AcceptanceReport({ items, t }) {
+  if (!Array.isArray(items) || !items.length) return null
+  const passed = items.filter(item => item.status === 'passed').length
+  return (
+    <details className="my-2 text-xs text-muted">
+      <summary className="cursor-pointer">{t('chatMessages.acceptanceReport')} {passed}/{items.length}</summary>
+      <ul className="mt-2 space-y-1">
+        {items.map((item, index) => (
+          <li key={`${item.id}-${index}`} className="flex gap-2">
+            <span className={item.status === 'failed' ? 'shrink-0 text-danger' : 'shrink-0'}>
+              {t(`chatMessages.acceptanceStatus.${item.status}`)}
+            </span>
+            <span className="min-w-0 break-words">{item.description || item.id}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  )
 }
 
 function MessageRow({
@@ -202,10 +224,12 @@ function MessageRow({
     && isModelRequestOutcomeUnknownRecoveryKind(msg.meta?.serverRecoveryKind)
     && msg.meta?.serverConnectionState === 'blocked'
   const serverFailure = msg.meta?.serverFailure
+  const failureDiagnostic = turnFailureDiagnostic(serverFailure)
   const hasFileOrVerificationEvidence = verifiedLocalFileReferences.length > 0
     || retainedLocalFileReferences.length > 0
     || (Array.isArray(serverFailure?.taskVerification?.checks) && serverFailure.taskVerification.checks.length > 0)
-  const hasIncompleteEvidence = expectsFileReceipt
+  const hasIncompleteEvidence = Boolean(failureDiagnostic)
+    || expectsFileReceipt
     || verifiedLocalFileReferences.length > 0
     || retainedLocalFileReferences.length > 0
     || Boolean(normalizeIncompleteReasonCode(serverFailure?.incompleteReason))
@@ -224,7 +248,7 @@ function MessageRow({
     && !showSideEffectRecoveryCard
     && !showModelRequestRecoveryCard
     && !(isUserPaused && msg.meta?.failed !== true)
-    && (!genericBlockedWithoutPartialText || hasFileOrVerificationEvidence)
+    && (!genericBlockedWithoutPartialText || hasFileOrVerificationEvidence || failureDiagnostic)
     && hasTerminalOutcome
     && (msg.meta?.serverConnectionState === 'blocked' || hasIncompleteEvidence)
     && msg.meta?.serverConnectionState !== 'reconnecting'
@@ -233,6 +257,7 @@ function MessageRow({
   const hasStructuredVerificationChecks = Array.isArray(serverFailure?.taskVerification?.checks)
     && serverFailure.taskVerification.checks.length > 0
   const compactIncomplete = showIncompleteTaskNotice
+    && !failureDiagnostic
     && !showSideEffectRecoveryCard && !showModelRequestRecoveryCard
     && !hasStructuredVerificationChecks
     && msg.meta?.cancelled !== true && msg.meta?.paused !== true && msg.meta?.interrupted !== true
@@ -240,6 +265,8 @@ function MessageRow({
     && (!serverFailure?.incompleteReason || serverFailure.incompleteReason === 'post_mutation_verification_missing')
 
   const explicitProviderFailureSummary = (() => {
+    if (!hasTerminalOutcome) return ''
+    if (failureDiagnostic) return ''
     const code = String(serverFailure?.code || '').trim().toUpperCase()
     const status = Number(serverFailure?.status)
     if (code === 'MODEL_INSUFFICIENT_BALANCE' || status === 402) return t('errors.modelInsufficientBalance')
@@ -288,9 +315,10 @@ function MessageRow({
             />
           ) : (
             <AssistantAnswer
-              completionSummary={explicitProviderFailureSummary || (compactIncomplete ? t('chatMessages.replyPartiallyCompleted') : '')}
+              completionSummary={explicitProviderFailureSummary || (compactIncomplete ? compactVerificationSummary(serverFailure, t) : '')}
               execution={execution}
-              hideCancelledFallback={showIncompleteTaskNotice}
+              hideCancelledFallback={showIncompleteTaskNotice && !(genericBlockedWithoutPartialText && failureDiagnostic)}
+              failureDiagnostic={hasTerminalOutcome ? failureDiagnostic : null}
               artifactPreview={artifactPreview}
               artifactReferences={artifactReferences}
               inlineArtifactReferences={inlineArtifactReferences}
@@ -319,6 +347,9 @@ function MessageRow({
             }}
             t={t}
           />
+        )}
+        {msg.role === 'assistant' && isMessageComplete && (
+          <AcceptanceReport items={msg.meta?.acceptanceReport} t={t} />
         )}
         {showSideEffectRecoveryCard ? (
           <InlineSideEffectRecoveryCard sessionId={sessionId} msg={msg} ownerScope={recoveryOwnerScope}
@@ -375,7 +406,8 @@ function MessageRow({
         )}
         {showIncompleteTaskNotice && (
           <IncompleteTaskNotice
-            summaryShown={compactIncomplete || Boolean(explicitProviderFailureSummary)}
+            summaryShown={compactIncomplete || Boolean(explicitProviderFailureSummary) || Boolean(genericBlockedWithoutPartialText && failureDiagnostic)}
+            showReasonInDetails={compactIncomplete}
             expectsFileReceipt={expectsFileReceipt}
             msg={msg}
             retainedCount={retainedLocalFileReferences.length}

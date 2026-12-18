@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { createAppServer } from '../server/appServer.js'
 import { createBuiltinHttpCapabilities } from '../server/core/builtinHttpCapabilities.js'
 import { issueTestSession } from './helpers/testAuth.js'
 
@@ -83,4 +84,37 @@ test('builtin diagnostics rejects unauthenticated requests before reading runtim
 
   assert.equal(res.statusCode, 401)
   assert.equal(reads, 0)
+})
+
+
+test('diagnostics receipt is authenticated, non-cacheable and separate from public liveness', async (t) => {
+  const { token } = issueTestSession()
+  const server = createAppServer({ getEnv: () => ({}) })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const base = `http://127.0.0.1:${server.address().port}`
+  const endpoint = `${base}/api/system/diagnostics`
+
+  const health = await fetch(`${base}/api/health`)
+  assert.equal(health.status, 200)
+  assert.deepEqual(Object.keys(await health.json()).sort(), ['capabilities', 'kernelRevision', 'ok', 'time', 'version'])
+
+  const denied = await fetch(endpoint)
+  assert.equal(denied.status, 401)
+  assert.deepEqual(await denied.json(), { error: 'Unauthorized' })
+
+  const headers = { authorization: `Bearer ${token}` }
+  const allowed = await fetch(endpoint, { headers })
+  assert.equal(allowed.status, 200)
+  const runtime = (await allowed.json()).runtime
+  assert.deepEqual(Object.keys(runtime.build || {}).sort(), ['id', 'instanceId', 'source', 'startedAt'])
+  assert.equal(allowed.headers.get('cache-control'), 'no-store')
+  assert.equal(runtime.build.source, 'startup-core')
+  assert.match(runtime.build.id, /^sha256:[0-9a-f]{64}$/u)
+  assert.match(runtime.build.instanceId, /^[0-9a-f-]{36}$/u)
+  assert.match(runtime.build.startedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u)
+  assert.equal(typeof runtime.turnHost.ready, 'boolean')
+
+  const repeated = await fetch(endpoint, { headers })
+  assert.deepEqual((await repeated.json()).runtime.build, runtime.build)
 })

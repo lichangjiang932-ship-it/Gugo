@@ -24,7 +24,8 @@ export async function* streamOpenAICompatible(args = {}) {
     ...args,
     // Transport fallbacks preserve the trusted owner even when they rebuild
     // the request with only their own provider/stream arguments.
-    buildRequest: (requestArgs) => buildModelProviderRequest({ ...requestArgs, cacheOwnerId: args.cacheOwnerId }),
+    buildRequest: (requestArgs) => buildModelProviderRequest({ ...requestArgs, actionProfile:args.actionProfile,
+      budgetContext: args.budgetContext, cacheOwnerId: args.cacheOwnerId }),
   })
 }
 

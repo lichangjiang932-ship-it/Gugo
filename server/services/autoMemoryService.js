@@ -1,4 +1,6 @@
 import { findExactMemory, upsertMemory, withMemoryMatchTransaction } from './memoryStore.js'
+import { lessonFromReceipt } from './loop/verifiedRepair.js'
+import { getScopedTurnProjectDirectory } from './localFileAccessService.js'
 import { logWarn } from '../utils/logger.js'
 
 const ALLOWED_TYPES = new Set(['user', 'feedback', 'project', 'reference'])
@@ -109,6 +111,7 @@ export function storeMemoryCandidates({
   sessionId = null,
   sourceMessageId = null,
   source = 'auto_chat',
+  projectDirectory = getScopedTurnProjectDirectory({ userId }),
   candidates = [],
   signal = null,
 } = {}) {
@@ -125,11 +128,12 @@ export function storeMemoryCandidates({
       continue
     }
     const candidate = normalized.candidate
+    const workspace = candidate.type === 'project' ? projectDirectory : null
     const memory = withMemoryMatchTransaction({ userId, agentId: memoryScope, includeGlobal: true, signal }, () => {
-      const matchingManual = findExactMemory({ userId, agentId: memoryScope, includeGlobal: true,
+      const matchingManual = findExactMemory({ userId, agentId: memoryScope, includeGlobal: true, workspace,
         title: candidate.title, mode: 'automatic', source: 'manual', signal })
       if (matchingManual) return null
-      const matchingAuto = findExactMemory({ userId, agentId: memoryScope, type: candidate.type,
+      const matchingAuto = findExactMemory({ userId, agentId: memoryScope, type: candidate.type, workspace,
         title: candidate.title, body: candidate.body, mode: 'automatic', source: 'auto', signal })
       return upsertMemory({
         id: matchingAuto?.id,
@@ -139,11 +143,12 @@ export function storeMemoryCandidates({
         body: candidate.body,
         frontmatter: {
           ...(matchingAuto?.frontmatter || {}),
+          // Only the host's journal parser supplies provenance. Model JSON
+          // cannot assign a workspace, source or skill installation state.
+          ...(source === 'experience_abstraction' ? candidate.provenance : {}),
+          ...(workspace ? { workspace } : {}),
           source,
           confidence: candidate.confidence,
-          // Provenance belongs to the candidate: two memories from one run can
-          // come from different turns of evidence.
-          ...(candidate.provenance || {}),
         },
         pinned: matchingAuto?.pinned || false,
         sourceSessionId: sessionId,
@@ -169,6 +174,7 @@ export async function extractAndStoreAutoMemories({
     return { attempted: false, stored: [], skipped: true }
   }
   const { message: sourceMessage, text: userText } = latestUserMessage(messages)
+  const projectDirectory = getScopedTurnProjectDirectory({ userId })
   const response = await callModel({
     ...(signal ? { signal } : {}),
     messages: [
@@ -204,6 +210,7 @@ export async function extractAndStoreAutoMemories({
     userId,
     agentId,
     sessionId,
+    projectDirectory,
     sourceMessageId: sourceMessage?.id || null,
     source: 'auto_chat',
     candidates,
@@ -211,6 +218,15 @@ export async function extractAndStoreAutoMemories({
   })
   if (signal?.aborted) return { attempted: true, stored: [], refused, skipped: true }
   return { attempted: true, stored, refused, skipped: false }
+}
+
+export function storeVerifiedRepairLesson({ userId, sessionId, agentId, verifiedRepair, locale, signal }) {
+  if (!userId || signal?.aborted || !verifiedRepair || process.env.GUGO_VERIFIED_REPAIR_MEMORY === '0') return false
+  const workspaceRoot = getScopedTurnProjectDirectory({ userId })
+  const candidate = lessonFromReceipt(verifiedRepair, { userId, workspaceRoot, locale })
+  if (!candidate) return false
+  const result = storeMemoryCandidates({ userId, sessionId, agentId, signal, projectDirectory:workspaceRoot, candidates:[candidate] })
+  return result.stored.length > 0
 }
 
 export function scheduleAutoMemoryExtraction(options = {}) {
@@ -223,6 +239,7 @@ export function scheduleAutoMemoryExtraction(options = {}) {
   const task = setImmediate(() => {
     signal?.removeEventListener('abort', cancelQueuedExtraction)
     if (signal?.aborted) return
+    try { storeVerifiedRepairLesson(options) } catch (error) { logWarn('memory.verified_repair', error?.code || 'write_failed') }
     extractAndStoreAutoMemories(options).catch((error) => {
       if (signal?.aborted) return
       logWarn('memory.auto_extract', error?.message || error, {

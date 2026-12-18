@@ -34,6 +34,7 @@ test('priorTurnOutcome preserves structured incompleteReason, missingRequirement
           taskVerification: {
             checks: [
               { name: 'pptx_check', status: 'failed', summary: 'missing slide 4' },
+              { kind: 'test', commandScope: 'npm test', status: 'failed', diagnostic: '2 failed' },
               { name: 'syntax', status: 'passed' },
             ],
           },
@@ -49,8 +50,9 @@ test('priorTurnOutcome preserves structured incompleteReason, missingRequirement
   assert.equal(parsed.error.incompleteReason, 'post_mutation_verification_missing')
   assert.deepEqual(parsed.error.missingRequirements, ['verified_local_file'])
   assert.equal(parsed.error.nextAction, 'verify_output')
-  assert.equal(parsed.error.failedChecks.length, 1)
+  assert.equal(parsed.error.failedChecks.length, 2)
   assert.equal(parsed.error.failedChecks[0].name, 'pptx_check')
+  assert.deepEqual(parsed.error.failedChecks[1], { name: 'npm test', status: 'failed', summary: '2 failed' })
   assert.match(parsed.error.message, /post_mutation_verification_missing/)
 })
 

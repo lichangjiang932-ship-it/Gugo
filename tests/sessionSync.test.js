@@ -1774,6 +1774,32 @@ test('cross-user session mutations return 404 without changing the owner history
   assert.equal(listMessages({ userId: owner.userId, sessionId })[0].content, 'private')
 })
 
+test('an older withheld answer recovers only the immediately preceding public audit codes', () => {
+  const { userId } = issueTestSession({ email: 'legacy-audit@example.com' })
+  const sessionId = 'legacy-audit'
+  upsertSession({ id: sessionId, userId, title: 'Earlier failed checks' })
+  for (const turnId of ['old', 'fresh', 'other']) {
+    upsertMessage({ id: turnId + ':user', userId, sessionId, role: 'user', content: 'Continue' })
+    let sequence = 0
+    const append = (type, payload) => appendTurnEvent({ userId, event: createTurnEvent({
+      id: turnId + '-' + sequence, sessionId, turnId, type, payload, sequence: sequence++, createdAt: sequence,
+    }) })
+    append('turn.started', {})
+    append('model.phase', { phase: 'final_answer_claim_rejected', error: 'unverified_test_pass_claim' })
+    append('model.phase', { phase: 'final_answer_claim_rejected', error: 'PRIVATE_PROVIDER_MESSAGE' })
+    if (turnId === 'other') append('model.phase', { phase: 'completed' })
+    const code = 'FINAL_ANSWER_EVIDENCE_CONTRADICTION'
+    const missingRequirements = ['grounded_verification_evidence']
+    if (turnId === 'fresh') missingRequirements.push('visual_verification_missing')
+    append('turn.failed', { code, error: { code, retryable: true, missingRequirements } })
+  }
+  const { messages } = getSessionSnapshot({ userId, sessionId })
+  const missing = id => messages.find(m => m.id === id + ':assistant').modelContext.error.missingRequirements
+  assert.deepEqual(missing('old'), ['grounded_verification_evidence', 'unverified_test_pass_claim'])
+  assert.deepEqual(missing('fresh'), ['grounded_verification_evidence', 'visual_verification_missing'])
+  assert.deepEqual(missing('other'), ['grounded_verification_evidence'])
+})
+
 test('CAS session deletion cascades strong references and clears weak references', { concurrency: false }, () => {
   const { userId } = issueTestSession({ email: 'session-delete@example.com' })
   const sessionId = 'session-delete'

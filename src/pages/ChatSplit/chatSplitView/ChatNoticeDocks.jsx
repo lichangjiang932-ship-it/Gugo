@@ -31,9 +31,9 @@ export default function ChatNoticeDocks({
       {resumeAvailable && !isGenerating && (
         <div className="chat-notice-dock mx-auto w-full min-w-0 max-w-[780px] px-4 pb-1.5 sm:px-6" data-testid="chat-resume-dock">
           <div className="flex flex-wrap items-center gap-2 rounded-control border border-ink/10 border-l-2 border-l-warning/55 bg-paper-2/45 px-3 py-2 text-xs">
-            <span className="min-w-0 basis-48 flex-1 leading-relaxed text-ink-soft">{t(manualRetryAvailable
-              ? 'toast.chatTaskRetryHint'
-              : 'toast.chatResumeHint')}</span>
+            {manualRetryAvailable && (
+              <span className="min-w-0 basis-48 flex-1 leading-relaxed text-ink-soft">{t('toast.chatTaskRetryHint')}</span>
+            )}
             <button type="button" onClick={onResume} className="h-7 px-3 rounded-md bg-accent text-accent-contrast">
               {t(manualRetryAvailable ? 'toast.chatTaskRetryButton' : 'toast.chatResumeButton')}
             </button>

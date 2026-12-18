@@ -1,6 +1,13 @@
+import { createDraftLedger } from './draftLedger.js'
+import { recordMilestone, restoreMilestones } from './workMilestones.js'
+import { checklistUpdate, TODO_LIMIT } from '../../../shared/taskChecklist.js'
+import { restoreBatchSummary, summarizeBatch, withDeliveryAcceptance } from '../../../shared/subagentOutcome.js'
 import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
+import { rememberSearch, restoreSearchMemory } from './taskSearchMemory.js'
+import { createRepairRecorder } from './verifiedRepair.js'
+import { repairStrategy } from './repairProgression.js'
 import { recoveryDecision, repairAction } from './taskWorkPolicy.js'
 import {
   buildTaskVerificationRepairPrompt, hasPendingTaskVerificationRepair,
@@ -26,7 +33,7 @@ function strings(items, limit) {
 
 function todosFrom(items) {
   if (!Array.isArray(items)) return null
-  return items.slice(0, 40).filter(item => TODO_STATES.has(item?.status))
+  return items.slice(0, TODO_LIMIT).filter(item => TODO_STATES.has(item?.status))
     .map(item => ({ content: label(item.content, 240), status: item.status })).filter(item => item.content)
 }
 
@@ -99,17 +106,22 @@ function rememberTestLinks(progress, result) {
 function goalProgress(result) {
   if (result?.completed || result?.plan?.status !== 'approved' || !Array.isArray(result.openSteps)) return null
   const blocked = result.openSteps.filter(step => step?.status === 'blocked').map(step => step.id)
-  const next = result.openSteps.find(step => step?.id === result.nextStepId && step.status !== 'blocked')
+  const next = result.openSteps.find(step => step?.id === result.nextStepId
+    && step.status !== 'blocked' && !step.waitingFor?.length
+    && (!Array.isArray(result.readyStepIds) || result.readyStepIds.includes(step.id)))
   return {
     planId: label(result.plan.id), nextStepId: label(next?.id), title: label(next?.title),
     blockedSteps: strings(blocked, 6), remaining: result.openSteps.length,
+    waitingSteps: strings(result.waitingStepIds, 6),
+    alternatives: strings(Array.isArray(result.readyStepIds) ? result.readyStepIds.filter(id => id !== next?.id) : [], 4),
   }
 }
 
 function restoredGoal(goal) {
   if (!goal?.planId || !Number.isSafeInteger(goal.remaining) || goal.remaining < 1) return null
   return { planId: label(goal.planId), nextStepId: label(goal.nextStepId), title: label(goal.title),
-    blockedSteps: strings(goal.blockedSteps, 6), remaining: goal.remaining }
+    blockedSteps: strings(goal.blockedSteps, 6), remaining: goal.remaining,
+    waitingSteps: strings(goal.waitingSteps, 6), alternatives: strings(goal.alternatives, 4) }
 }
 
 function restoreProgress(raw) {
@@ -117,9 +129,11 @@ function restoreProgress(raw) {
   return {
     version: 1,
     goal: restoredGoal(data.goal),
+    delegation: restoreBatchSummary(data.delegation),
     todos: todosFrom(data.todos),
     reads: Array.isArray(data.reads) ? data.reads.slice(0, MAX_RECENT_FILES).map(readWindow).filter(Boolean) : [],
     queries: strings(data.queries, MAX_RECENT_QUERIES),
+    search: restoreSearchMemory(data.search),
     repeated: Number.isSafeInteger(data.repeated) ? Math.max(0, Math.min(16, data.repeated)) : 0,
     impact: normalizeImpact(data.impact),
     testLinks: testLinksFrom(data.testLinks),
@@ -137,7 +151,7 @@ function observeSearch(progress, call, result) {
     args.include_references ? 'impact' : '',
   ].filter(Boolean).join(' '), 64)
   const query = label(`${call.name} ${selector} @ ${scope}${filter ? ` ${filter}` : ''} (${Number(result.total) || 0})`)
-  progress.repeated = progress.queries.includes(query) ? Math.min(16, progress.repeated + 1) : 0
+  rememberSearch(progress, call, result)
   progress.queries = [query, ...progress.queries.filter(value => value !== query)].slice(0, MAX_RECENT_QUERIES)
   if (call.name !== 'find_symbol' || !result.impact) return
   if (args.include_references === true) rememberTestLinks(progress, result)
@@ -147,9 +161,23 @@ function observeSearch(progress, call, result) {
     callers: Array.isArray(callers) ? callers.slice(0, 4).map(site => `${site?.file}:${site?.line}`) : [] })
 }
 
+// Only observed, unambiguous symbol-to-test links may inform this hint.
+// A hint is not a tool call, permission grant, or passing test receipt.
+function withSuggestedTests(next, links, target, scope) {
+  if (next?.action !== 'verify_change' || !target || target === PROJECT_SCOPE_TARGET) return next
+  const tests = new Set()
+  for (const { source, test } of links) {
+    if (test.length <= 240 && targetsMatch(source, target, scope)) tests.add(test)
+    if (tests.size === 4) break
+  }
+  return tests.size ? { ...next, suggestedTests: [...tests] } : next
+}
+
 function checkStep(entry) {
+  const action = repairAction(entry)
   return {
-    action: repairAction(entry), kind: entry.kind, cwd: label(entry.cwd), command: label(entry.commandScope, 240),
+    action, ...(action === 'change_hypothesis' ? { strategy: repairStrategy(entry) } : {}),
+    kind: entry.kind, cwd: label(entry.cwd), command: label(entry.commandScope, 240),
     failures: entry.failures, sameFailureCount: entry.sameFailureCount,
     locations: entry.locations.slice(0, 3).map(site => ({ path: label(site.path), line: site.line })),
   }
@@ -173,21 +201,50 @@ function planNextWork({ pending, decision, indeterminate, missing, unverified, g
   return null
 }
 
+function verificationStop(checks, locale, steeringLeaseId = null) {
+  const exhausted = taskVerificationRepairExhausted(checks)
+  if (!exhausted && !hasPendingTaskVerificationRepair(checks)) return null
+  return {
+    text: taskVerificationRepairBlockerText(checks, { locale }),
+    reason: exhausted ? 'task_verification_repair_exhausted' : 'task_verification_repair_pending',
+    code: exhausted ? 'TASK_VERIFICATION_REPAIR_EXHAUSTED' : 'TASK_VERIFICATION_REPAIR_PENDING',
+    missingRequirements: exhausted
+      ? ['verification_failure_repair', 'conclusive_project_verification', 'explicit_recovery_retry']
+      : ['conclusive_project_verification', 'rerun_verification_scope'],
+    retryable: !exhausted,
+    ...(exhausted ? { manualRetryable: true } : {}),
+    taskVerification: taskVerificationRepairDetails(checks), steeringLeaseId,
+  }
+}
+
 /** One instance per execution. The mutable verification maps never leave this
  * closure. All projections are disposable, bounded copies of host observations. */
-export function createTaskWork({ guards, workspaceRoot = '', maxFailures, locale } = {}) {
+export function createTaskWork({ job, guards, workspaceRoot = '', maxFailures, locale, userId, acceptance } = {}) {
   const checks = restoreTaskVerificationRepair(guards?.taskVerificationRepair, { maxFailures })
+  const recorder = createRepairRecorder({ userId, workspaceRoot, checks })
   const scope = { projectDirectory: workspaceRoot }
   let progress = restoreProgress(guards?.taskProgress)
+  const drafts = createDraftLedger(job,guards?.draftLedger)
+  let milestones = restoreMilestones(guards?.workMilestones)
   const wasRead = (target, line) => progress.reads.some(read => targetsMatch(read.path, target, scope)
     && line > read.offset && line <= read.offset + read.returnedLines)
 
-  function observe(call, result) {
-    if (result?.ok !== true || result.executed === false || result.dry_run || result.dryRun) return
+  function observe(call, result, observation) {
+    const savedDraft = drafts.observe(call, result, observation)
+    recordMilestone(milestones, call, result, observation, checks.mutationEpoch, savedDraft)
+    // A failed group can contain completed work. Keep only the last group's
+    // ordered outcomes, not prompts, error bodies or authorization data.
+    if (call.name === 'Agent' && result?.executed !== false && !result?.dry_run && !result?.dryRun) {
+      const batch = summarizeBatch(result?.runs)
+      if (batch) progress.delegation = withDeliveryAcceptance(batch, result.deliveryAcceptance)
+    }
+    if (result?.ok !== true || result.executed === false || result.dry_run || result.dryRun
+      || result.denied || result.cancelled || result.interrupted || result.requiresUserVerification) return
     if (['goal_plan_status', 'goal_step_update', 'goal_plan_rewrite', 'goal_plan_propose'].includes(call.name)) {
       progress.goal = goalProgress(result)
     } else if (call.name === 'manage_todos') {
-      progress.todos = todosFrom(result.todos)
+      const update = checklistUpdate(result, call.args)
+      if (update) progress.todos = todosFrom(update)
     } else if (call.name === 'read_file' && !result.truncated && !result._truncated && typeof result.content === 'string') {
       const read = readWindow({ path: result.absolutePath || result.path || call.args?.path,
         offset: result.offset ?? call.args?.offset, returnedLines: result.returnedLines || result.content.split('\n').length })
@@ -202,11 +259,14 @@ export function createTaskWork({ guards, workspaceRoot = '', maxFailures, locale
   }
 
   function mutation(targets) {
+    acceptance?.invalidate()
+    recorder.clear()
     const change = observeTaskVerificationMutation(checks, targets, { workspaceRoot })
     const affected = [...targets]
     progress.reads = progress.reads.filter(read => !affected.some(target => target === PROJECT_SCOPE_TARGET || targetsMatch(read.path, target, scope)))
     progress.repeated = 0
     progress.queries = []
+    progress.search = restoreSearchMemory()
     progress.impact = null
     return change
   }
@@ -241,10 +301,16 @@ export function createTaskWork({ guards, workspaceRoot = '', maxFailures, locale
     const unresolved = new Set([...checks.pending.keys(), ...checks.indeterminate.keys(), ...checks.overflowScopes.keys()])
     const decision = recoveryDecision({ pending, indeterminate: Boolean(checks.lastIndeterminate),
       overflow: checks.verificationOverflowed, goal: progress.goal, repeated: progress.repeated })
+    if (decision?.action === 'change_search_strategy' && progress.search.strategy) {
+      const suggestedReads = progress.search.hits.filter(hit => !wasRead(hit.file, hit.line))
+        .slice(0, 2).map(hit => ({ path: label(hit.file, 300), offset: Math.max(0, hit.line - 13), limit: 25 }))
+      return { pending, decision: { ...decision, strategy: progress.search.strategy,
+        ...(suggestedReads.length ? { suggestedReads } : {}) }, unresolved }
+    }
     return { pending, decision, unresolved }
   }
 
-  function project({ missing = [], changed = [], unverified = [], count = 0 } = {}) {
+  function project({ missing = [], changed = [], unverified = [], count = 0, suggestTests = true } = {}) {
     const { pending, decision, unresolved } = recovery()
     const next = planNextWork({ pending, decision, indeterminate: checks.lastIndeterminate,
       missing, unverified, goal: progress.goal, todos: progress.todos, reads: progress.reads, scope })
@@ -253,8 +319,12 @@ export function createTaskWork({ guards, workspaceRoot = '', maxFailures, locale
     const checksPassed = [...checks.verified.values()].filter(entry => !unresolved.has(entry.scope)).slice(-4)
       .map(entry => ({ kind: entry.kind, cwd: label(entry.cwd), command: label(entry.commandScope, 160) }))
     return {
-      next, toolResults: count, filesChanged: files.length, changed: strings(files.slice(-6), 6),
+      next: suggestTests ? withSuggestedTests(next, progress.testLinks, unverified[0], scope) : next,
+      ...(progress.delegation ? { delegation: structuredClone(progress.delegation) } : {}),
+      toolResults: count, filesChanged: files.length, changed: strings(files.slice(-6), 6),
       remainingSteps: progress.goal?.remaining || 0, blockedSteps: [...(progress.goal?.blockedSteps || [])],
+      ...(progress.goal?.waitingSteps?.length ? { waitingSteps: [...progress.goal.waitingSteps] } : {}),
+      ...(progress.goal?.alternatives?.length ? { readyAlternatives: [...progress.goal.alternatives] } : {}),
       remainingTargets: missing.length, missing: strings(missing, 6), unverified: strings(unverified, 5),
       pendingChecks: unresolved.size, checksPassed, openItems: open.length, todos: open.slice(0, 4).map(item => ({ ...item })),
       recentReads: progress.reads.slice(0, 4).map(read => label(read.path)), recentQueries: progress.queries.slice(0, 3),
@@ -263,38 +333,30 @@ export function createTaskWork({ guards, workspaceRoot = '', maxFailures, locale
   }
 
   function progressFields() {
-    const { unresolved, decision } = recovery()
+    const { unresolved, decision, pending } = recovery()
     const openItems = progress.todos?.filter(item => item.status !== 'completed').length || 0
     const openSteps = progress.goal?.remaining ?? openItems
     return {
       ...(decision ? { nextAction: decision.action } : {}),
+      ...(decision?.action === 'change_hypothesis' ? { repairStrategy: repairStrategy(pending[decision.index]) } : {}),
       ...(openSteps ? { openSteps } : {}),
       ...(unresolved.size ? { pendingChecks: unresolved.size } : {}),
     }
   }
 
-  function verificationStop(steeringLeaseId = null) {
-    const exhausted = taskVerificationRepairExhausted(checks)
-    if (!exhausted && !hasPendingTaskVerificationRepair(checks)) return null
-    return {
-      text: taskVerificationRepairBlockerText(checks, { locale }),
-      reason: exhausted ? 'task_verification_repair_exhausted' : 'task_verification_repair_pending',
-      code: exhausted ? 'TASK_VERIFICATION_REPAIR_EXHAUSTED' : 'TASK_VERIFICATION_REPAIR_PENDING',
-      missingRequirements: exhausted
-        ? ['verification_failure_repair', 'conclusive_project_verification', 'explicit_recovery_retry']
-        : ['conclusive_project_verification', 'rerun_verification_scope'],
-      retryable: !exhausted,
-      ...(exhausted ? { manualRetryable: true } : {}),
-      taskVerification: taskVerificationRepairDetails(checks), steeringLeaseId,
-    }
-  }
-
   return Object.freeze({
-    observe, mutation, inspection, missingTarget, project, progressFields, verificationStop,
-    steer: () => { progress = { ...restoreProgress(), todos: [] } },
+    acceptance,
+    observe, mutation, inspection, missingTarget, project, progressFields, verificationStop: lease => verificationStop(checks,locale,lease),
+    verifiedRepair: recorder.current,
+    draftParts: drafts.read,
+    steer: () => { drafts.clear(); recorder.clear(); milestones = restoreMilestones(); progress = { ...restoreProgress(), todos: [] } },
+    progressMark: () => milestones.ids.length,
+    milestoneIteration: () => milestones.iteration,
     todos: () => progress.todos && structuredClone(progress.todos),
-    snapshot: () => structuredClone({ taskProgress: progress, taskVerificationRepair: serializeTaskVerificationRepair(checks) }),
-    verify: (call, result, options) => observeTaskVerificationRepair(checks, call, result, { ...options, workspaceRoot, testLinks: progress.testLinks }),
+    verificationSnapshot: () => serializeTaskVerificationRepair(checks),
+    snapshot: () => structuredClone({ ...drafts.snapshot(), taskProgress: progress, taskVerificationRepair: serializeTaskVerificationRepair(checks),
+      ...(milestones.ids.length ? {workMilestones:milestones} : {}) }),
+    verify: (call, result, options) => recorder.observe(observeTaskVerificationRepair(checks, call, result, { ...options, workspaceRoot, testLinks: progress.testLinks })),
     mutationEpochs: () => [...checks.mutationTargets],
     pending: () => hasPendingTaskVerificationRepair(checks),
     exhausted: () => taskVerificationRepairExhausted(checks),

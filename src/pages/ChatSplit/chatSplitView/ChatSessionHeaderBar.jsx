@@ -1,4 +1,6 @@
 import { ListChecks } from 'lucide-react'
+import SessionResults from '../outcomes/SessionResults.jsx'
+import ConversationFinder from '../chatMessages/ConversationFinder.jsx'
 
 import { previewShortcutLabel } from '../../../lib/previewShortcuts.js'
 import { ChatPreviewButton, ChatSessionHeading, ChatWorkbenchToggle } from './ChatSessionHeader.jsx'
@@ -40,6 +42,7 @@ function TodoProgressRing({ done, total }) {
  */
 export default function ChatSessionHeaderBar({
   activeSession = null,
+  transcript,
   hasMessages = true,
   hasWorkspace = false,
   workspacePath = '',
@@ -55,6 +58,8 @@ export default function ChatSessionHeaderBar({
   onViewTabChange = null,
   workbenchOpen = false,
 }) {
+  const showTranscriptTools = viewTab === 'chat' && hasMessages && transcript
+  const scope = JSON.stringify([transcript?.ownerScope, transcript?.sessionId])
   const previewLabel = t('workbench.preview')
   const previewTitle = t('workbench.previewWithShortcut', { label: previewLabel, shortcut: previewShortcutLabel() })
   // The task list's progress, on the button that opens it: the one number a
@@ -104,6 +109,12 @@ export default function ChatSessionHeaderBar({
         </nav>
       )}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {showTranscriptTools && transcript.sessionId && transcript.ownerScope && (
+          <SessionResults key={`results:${scope}`} workspacePath={workspacePath} {...transcript} />
+        )}
+        {showTranscriptTools && (
+          <ConversationFinder key={`find:${scope}`} messages={transcript.messages} onReveal={transcript.onReveal} />
+        )}
         <button type="button" data-testid="header-plan-toggle" data-has-progress={todoProgress ? true : undefined} aria-pressed={planVisible || undefined} onClick={() => (planVisible ? onClosePlan?.() : onOpenPlan?.())} onKeyDown={(event) => { if (event.key === 'Escape' && planVisible) { event.preventDefault(); onClosePlan?.() } }} title={planTitle} aria-label={planTitle} className={`chat-chrome-button inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-control text-xs text-ink/75 hover:bg-ink/[0.06] hover:text-ink ${todoProgress ? 'chat-plan-chip px-2.5 text-ink' : 'w-8'}`}>
           {todoProgress
             ? <TodoProgressRing done={todosDone} total={todoList.length} />

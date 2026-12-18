@@ -1,10 +1,6 @@
 import { getPublicAccount } from './authAccount.js'
 import { getSessionByToken } from '../db.js'
-import {
-  selectActiveMemoriesForInjection,
-  buildMemorySystemBlock,
-  touchMemoryUsage,
-} from '../services/memoryStore.js'
+import { prepareMemoryInjectionContext } from '../services/memoryContextService.js'
 import { dispatchHooks } from '../services/hooksService.js'
 import { ensureDefaultAgent, getAgent } from '../services/agentStore.js'
 import {
@@ -22,6 +18,7 @@ import {
 import { logWarn } from '../utils/logger.js'
 import { getRuntimeEnv } from '../utils/runtimeEnv.js'
 import { profileForConfig } from './modelEndpoint.js'
+import { legacyBoostLimit } from './modelWireBudget.js'
 
 function authToken(req) {
   const header = req.headers.authorization || ''
@@ -214,17 +211,15 @@ export async function prepareModelProxyRequest({
     try {
       if (session?.user_id) {
         const cap = Number(getRuntimeEnv().MEMORY_INJECT_TOKEN_CAP || 800)
-        const picked = selectActiveMemoriesForInjection({
-          userId: session.user_id,
-          tokenCap: cap,
-          agentId: injectedAgentId,
+        // Only a host-bound turn can supply workspace identity. Do not
+        // treat directories in a proxy request as trusted project context.
+        const picked = prepareMemoryInjectionContext({
+          userId: session.user_id, tokenCap: cap, agentId: injectedAgentId, linkDepth: 0,
         })
-        if (picked.memories.length) {
-          const block = buildMemorySystemBlock(picked.memories)
+        if (picked.text) {
           const insertAt = promptSystemBlockCount || (injectedAgentId ? 1 : 0)
-          preparedMessages.splice(insertAt, 0, { role: 'system', content: block })
-          injectedMemoryIds = picked.memories.map((memory) => memory.id)
-          touchMemoryUsage(session.user_id, injectedMemoryIds)
+          preparedMessages.splice(insertAt, 0, { role: 'system', content: picked.text })
+          injectedMemoryIds = picked.memoryIds
         }
       }
     } catch (error) {
@@ -243,7 +238,7 @@ export async function prepareModelProxyRequest({
     for (const candidate of requestCandidates) {
       const current = Number(candidate.maxTokens) || 0
       if (current > 0) {
-        candidate.maxTokens = Math.max(current, Math.min(Math.floor(boost), 32_000))
+        candidate.maxTokens = legacyBoostLimit(current, boost)
       }
     }
   }

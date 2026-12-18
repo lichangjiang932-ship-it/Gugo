@@ -175,7 +175,8 @@ export function reduceMessageState(state, action) {
           if (session.id !== targetSessionId) return session
           const duplicate = session.messages.some((message) => (
             message.id === id
-              || message?.meta?.steeringClientRequestId === clientRequestId
+              || (payload.turnId && message?.meta?.serverTurnId === payload.turnId
+                && message.meta.steeringClientRequestId === clientRequestId)
           ))
           if (duplicate) return session
           let assistantIndex = payload.beforeMessageId

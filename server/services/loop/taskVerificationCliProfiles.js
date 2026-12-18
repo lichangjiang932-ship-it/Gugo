@@ -1,3 +1,27 @@
+export const EXTENDED_COMMAND_PROFILES = Object.freeze([
+  { pattern: /^(?:(?:\.?[\\/])?vendor[\\/]bin[\\/])?phpunit(?:\.bat)?((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'phpunit', cwdMarkers: ['.'] },
+  { pattern: /^(?:bundle\s+exec\s+)?rspec((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'rspec', cwdMarkers: ['.'] },
+  { pattern: /^(?:bundle\s+exec\s+)?rubocop((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'rubocop', cwdMarkers: ['.'] },
+  { pattern: /^swift\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'swift-test', cwdMarkers: ['.'] },
+  { pattern: /^swift\s+build((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'swift-build', cwdMarkers: ['.'] },
+  { pattern: /^swiftlint(?:\s+lint)?((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'swiftlint', cwdMarkers: ['.'] },
+  { pattern: /^xcodebuild\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'xcodebuild-test', cwdMarkers: ['.'] },
+  { pattern: /^ktlint((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'ktlint', cwdMarkers: ['.'] },
+  { pattern: /^detekt((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'detekt', cwdMarkers: ['.'] },
+  { pattern: /^sbt\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'sbt-test', cwdMarkers: ['.'] },
+  { pattern: /^(?:bazel|bazelisk)\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'bazel-test', cwdMarkers: ['//...', '...'] },
+  { pattern: /^(?:bazel|bazelisk)\s+build((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'bazel-build', cwdMarkers: ['//...', '...'] },
+  { pattern: /^ctest((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'ctest', cwdMarkers: ['.'] },
+  { pattern: /^cmake\s+--build((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'cmake-build', cwdMarkers: ['.'] },
+  { pattern: /^meson\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'meson-test', cwdMarkers: ['.'] },
+  { pattern: /^(?:dart|flutter)\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'dart-test', cwdMarkers: ['.'] },
+  { pattern: /^(?:dart|flutter)\s+analyze((?:\s+[^\r\n]*)?)$/iu, kind: 'lint', family: 'dart-analyze', cwdMarkers: ['.'] },
+  { pattern: /^flutter\s+build((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'flutter-build', cwdMarkers: ['.'] },
+  { pattern: /^mix\s+test((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'mix-test', cwdMarkers: ['.'] },
+  { pattern: /^busted((?:\s+[^\r\n]*)?)$/iu, kind: 'test', family: 'busted', cwdMarkers: ['.'] },
+  { pattern: /^(?:dotnet\s+)?msbuild((?:\s+[^\r\n]*)?)$/iu, kind: 'build', family: 'msbuild', cwdMarkers: ['.'] },
+])
+
 export const NON_VERDICT_OR_MUTATING_ARGUMENT = /(?:^|\s)(?:--if-present|--help|-h|--version|--collect-only|--co|--list|--list-tests|--listtests|--show-config|--showconfig|--show-files|--show-settings|--setup-only|--fixtures(?:-per-test)?|--clear-cache|--clearcache|--pass-with-no-tests|--passwithnotests|--no-run|--print-config|--env-info|--dry-run|--fix(?:-only)?|--write|--install-types|--update(?:snapshot)?|--bless|--accept|--cache(?:-clear|-location)?|--add-noqa|--coverage(?:directory)?|--output(?:file)?|-o|--junitxml|--cov-report|--basetemp|--test-reporter-destination|--results-directory|--logger|--log-file)(?:[=\s]|$)|(?:^|\s)-u(?:\s|$)|(?:^|\s)-D(?:skipTests|maven\.test\.skip)(?:=true)?(?:\s|$)|(?:^|\s)(?:-x|--exclude-task)\s+test(?:\s|$)|(?:^|\s)-list(?:[=\s]|$)/iu
 export const MAKE_NON_VERDICT_OR_MUTATING_ARGUMENT = /(?:^|\s)(?:-n|-q|-t|--just-print|--recon|--question|--touch)(?:\s|$)/iu
 

@@ -57,16 +57,18 @@ function normalizeSnapshotToolCall(call) {
   }
 }
 
+const unavailableReceipt = {
+  ok: false,
+  code: 'tool_result_unavailable',
+  error: 'The prior tool result was not retained by the server.',
+}
+
 function unavailableToolResult(call) {
   return {
     role: 'tool',
     tool_call_id: call.id,
     name: call.function.name,
-    content: JSON.stringify({
-      ok: false,
-      code: 'tool_result_unavailable',
-      error: 'The prior tool result was not retained by the server.',
-    }),
+    content: JSON.stringify(unavailableReceipt),
   }
 }
 
@@ -114,9 +116,14 @@ export function toolCallsFromContext(context) {
     } else if (message?.role === 'tool') {
       const entry = byId.get(message.tool_call_id)
       if (!entry) continue
-      const parsed = parseToolResult(message.content)
+      const result = parseToolResult(message.content)
+      const previewOnly = (result?.truncated || result?._truncated) && result.ok !== false
+        && !result.runs && !result.batchOutcome && !result.deliveryAcceptance
+      const unavailable = entry.name === 'Agent'
+        && (!result || typeof result !== 'object' || Array.isArray(result) || previewOnly)
+      const parsed = unavailable ? unavailableReceipt : result
       entry.status = parsed?.ok === false ? TOOL_CALL_STATUS.ERROR : TOOL_CALL_STATUS.SUCCESS
-      entry.result = String(message.content || '')
+      entry.result = unavailable ? JSON.stringify(unavailableReceipt) : String(message.content || '')
       entry.error = parsed?.ok === false ? parsed?.error || 'Tool call failed' : undefined
       entry.errorCode = parsed?.ok === false && parsed?.code ? String(parsed.code) : undefined
       entry.errorStatus = parsed?.ok === false && Number.isInteger(parsed?.status)

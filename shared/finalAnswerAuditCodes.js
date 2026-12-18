@@ -4,6 +4,8 @@ export const FINAL_ANSWER_AUDIT_CODE = Object.freeze({
   unverifiedTests: 'unverified_test_pass_claim',
   unverifiedFileMutation: 'unverified_file_mutation_claim',
   objectiveCheckContradiction: 'semantic_objective_check_contradiction',
+  scopedAssertionCountMismatch: 'scoped_assertion_count_mismatch',
+  visualVerificationMissing: 'visual_verification_missing',
 })
 
 export const FINAL_ANSWER_CLAIM_REJECTED_PHASE = 'final_answer_claim_rejected'

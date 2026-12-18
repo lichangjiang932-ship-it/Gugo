@@ -173,6 +173,9 @@ test('TurnEngine consumes steering arriving at the iteration limit before emitti
   let modelCalls = 0
   const engine = new TurnEngine({
     runLoop: (options) => runToolLoop({ ...options, maxIters: 1, enableToolHooks: false }),
+    readFileAccessStatus: () => ({
+      grants: [{ id: 'steering-read', path: tempDir, resourceType: 'directory', accessMode: 'read_only', scope: 'session', available: true }],
+    }),
     toolSpecs: [readFile],
     resolveToolSpecs: async () => [readFile],
     readApprovalMode: () => 'off',

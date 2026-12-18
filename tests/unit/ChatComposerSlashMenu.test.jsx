@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 
 import ChatComposer from '../../src/pages/ChatSplit/ChatComposer.jsx'
 
@@ -24,8 +23,6 @@ function setupDom() {
   globalThis.KeyboardEvent = dom.window.KeyboardEvent
   globalThis.localStorage = dom.window.localStorage
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
-  dom.window.HTMLElement.prototype.attachEvent = () => {}
-  dom.window.HTMLElement.prototype.detachEvent = () => {}
   globalThis.requestAnimationFrame = (callback) => setTimeout(callback, 0)
   globalThis.cancelAnimationFrame = (id) => clearTimeout(id)
   Object.defineProperty(globalThis, 'navigator', {
@@ -38,6 +35,7 @@ function setupDom() {
 async function renderComposer(onSelect, handleKeyDown = () => {}) {
   const dom = setupDom()
   const rootElement = dom.window.document.getElementById('root')
+  const { createRoot } = await import('react-dom/client')
   const root = createRoot(rootElement)
   await act(async () => {
     root.render(

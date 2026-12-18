@@ -5,6 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { createCanvas } from '@napi-rs/canvas'
+import { captureHtmlScreenshot, checkHtmlRenderCancellation, htmlRenderError } from '../adapters/htmlScreenshot.js'
 import { loadPdfJs, PDFJS_STANDARD_FONT_DATA_URL } from '../adapters/pdfToolSupport.js'
 import { sanitizeChildEnv } from '../utils/sensitiveEnv.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
@@ -287,42 +288,36 @@ export async function renderDocxPageToPng({ inputPath, page = 1, dpi = 144, sign
   }
 }
 
-export async function renderHtmlFileToPng({ inputPath, width = 1280, height = 800, signal = null } = {}) {
-  const caps = await detectVisualRenderers()
-  if (!caps.chromiumPath) {
-    const err = new Error('No local Chromium/Edge browser found for HTML screenshot rendering')
-    err.statusCode = 503
-    throw err
+export { assertHtmlRenderConsole } from '../adapters/htmlScreenshot.js'
+
+export async function renderHtmlFileToPng(
+  { inputPath, width = 1280, height = 800, signal = null } = {},
+  { detectRenderers = detectVisualRenderers, execBrowser = execFileAsync } = {},
+) {
+  checkHtmlRenderCancellation(signal)
+  let chromiumPath
+  try {
+    chromiumPath = (await detectRenderers())?.chromiumPath
+  } catch {
+    checkHtmlRenderCancellation(signal)
+    throw htmlRenderError('HTML_RENDER_BROWSER_UNAVAILABLE', 'Local browser detection failed.', { statusCode: 503 })
+  }
+  checkHtmlRenderCancellation(signal)
+  if (!chromiumPath) {
+    throw htmlRenderError('HTML_RENDER_BROWSER_UNAVAILABLE', 'No local Chromium or Edge was found for HTML screenshot rendering.', { statusCode: 503 })
   }
   const safeW = Math.max(480, Math.min(1920, Math.floor(Number(width) || 1280)))
   const safeH = Math.max(360, Math.min(2400, Math.floor(Number(height) || 800)))
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-vis-html-'))
-  try {
-    const outPath = path.join(tmpDir, 'page.png')
-    const userDataDir = path.join(tmpDir, 'profile')
-    await execFileAsync(caps.chromiumPath, [
-      '--headless=new',
-      '--disable-gpu',
-      '--hide-scrollbars',
-      '--no-first-run',
-      '--no-default-browser-check',
-      `--user-data-dir=${userDataDir}`,
-      `--window-size=${safeW},${safeH}`,
-      '--virtual-time-budget=3000',
-      `--screenshot=${outPath}`,
-      pathToFileURL(path.resolve(inputPath)).href,
-    ], { env: sanitizeChildEnv(), timeout: 30000, shell: false, windowsHide: true, ...(signal ? { signal } : {}) })
-    if (!fs.existsSync(outPath)) throw new Error('Headless browser did not produce screenshot output')
-    return {
-      buffer: fs.readFileSync(outPath),
-      page: 1,
-      totalPages: 1,
-      width: safeW,
-      height: safeH,
-      renderer: path.basename(caps.chromiumPath).toLowerCase(),
-    }
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+  const screenshot = await captureHtmlScreenshot({
+    chromiumPath, inputPath, width: safeW, height: safeH, signal, execBrowser,
+  })
+  return {
+    ...screenshot,
+    page: 1,
+    totalPages: 1,
+    width: safeW,
+    height: safeH,
+    renderer: path.win32.basename(chromiumPath).toLowerCase(),
   }
 }
 
@@ -400,6 +395,7 @@ export async function inspectVisualArtifact({
     path: fullPath,
     ext,
     renderer: rendered.renderer,
+    ...(rendered.browserExitCode != null ? { browserExitCode: rendered.browserExitCode } : {}),
     page: rendered.page,
     totalPages: rendered.totalPages,
     width: rendered.width,

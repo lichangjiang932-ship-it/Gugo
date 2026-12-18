@@ -730,6 +730,76 @@ function runOneReadBatch({ toolCalls, executeTool }) {
   }).then((result) => ({ result, calls: modelCalls }))
 }
 
+test('单条并行读取只改变 limit 时保留重复观察停止信号', async () => {
+  let reads = 0
+  const result = await runToolsLoop({
+    job: { id: 'same-read-window', origin: 'chat', prompt: '读取文件' },
+    approvalPrincipal: INTERNAL_APPROVAL_PRINCIPAL,
+    step: { id: 'read', kind: 'chat' },
+    messages: [{ role: 'user', content: '读取文件' }],
+    toolSpecs: SERVER_TOOL_SPECS.filter(spec => spec.function.name === 'read_file'),
+    maxIters: 10,
+    enableToolHooks: false,
+    runModel: async ({ toolChoice }) => {
+      if (toolChoice === 'none') return { content: '读取已停止。', toolCalls: [] }
+      const call = batchReadCall('read-' + reads, 'same.txt')
+      call.function.arguments = JSON.stringify({ path: 'same.txt', limit: 100 + reads })
+      return { content: '', toolCalls: [call] }
+    },
+    executeTool: async () => {
+      reads++
+      return { ok: true, path: 'same.txt', content: 'same', returnedLines: 1, totalLines: 1 }
+    },
+  })
+  assert.equal(result.code, 'repeated_tool_observation')
+  assert.equal(reads, 7)
+  assert.equal(result.retryable, false)
+})
+
+test('并行段内解除连败后仍能识别重复观察，后续成功读取不能覆盖判定', async () => {
+  const repeated = Array.from({ length: 7 }, (_, index) => ({
+    id: 'same-' + index, type: 'function',
+    function: { name: 'read_file', arguments: JSON.stringify({ path: 'same.txt', limit: 100 + index }) },
+  }))
+  const { result } = await runOneReadBatch({
+    toolCalls: [...failingReads(), ...repeated, batchReadCall('other', 'other.txt')],
+    executeTool: async ({ args }) => args.path.startsWith('missing-')
+      ? { ok: false, code: 'ENOENT', error: 'not found' }
+      : { ok: true, path: args.path, content: 'same' },
+  })
+  assert.equal(result.code, 'repeated_tool_observation')
+  assert.equal(result.noProgress, true)
+})
+
+test('交替重复已通过的项目检查会触发滚动窗口停止', async () => {
+  const prompt = '修改项目源码并运行测试'
+  const checks = []
+  const result = await runToolsLoop({
+    job: { id: 'repeat-passing-checks', origin: 'chat', prompt, userPrompt: prompt },
+    approvalPrincipal: INTERNAL_APPROVAL_PRINCIPAL,
+    step: { id: 'checks', kind: 'chat' },
+    messages: [{ role: 'user', content: prompt }],
+    intentMode: 'execute',
+    toolSpecs: SERVER_TOOL_SPECS.filter(spec => spec.function.name === 'run_project_check'),
+    maxIters: 16,
+    enableToolHooks: false,
+    runModel: async ({ toolChoice }) => {
+      if (toolChoice === 'none') return { content: '检查已停止。', toolCalls: [] }
+      const check = checks.length % 2 ? 'lint' : 'test'
+      return { content: '', toolCalls: [{
+        id: 'check-' + checks.length, type: 'function',
+        function: { name: 'run_project_check', arguments: JSON.stringify({ check }) },
+      }] }
+    },
+    executeTool: async ({ args }) => {
+      checks.push(args.check)
+      return { ok: true, cwd: '.', check: args.check, exitCode: 0, stdout: 'passed' }
+    },
+  })
+  assert.equal(result.code, 'repeated_tool_call_window')
+  assert.equal(checks.length, 12)
+})
+
 test('同一个读批次里有一个读回来了,连败判词就不该留下', async () => {
   // The guard zeroes its consecutive-failure count on any success, so a verdict
   // it no longer agrees with has to go with it — otherwise this round stops even

@@ -72,6 +72,21 @@ test('distinct reviewer model receives bounded evidence and returns an isolated 
   })
 })
 
+test('reviewer is isolated from worker directives, secrets and same-model case variants', async () => {
+  let envelope
+  const reviewer = createTaskReviewer({ reviewerModelName:'worker-MODEL',requireIndependent:true,
+    autoSelectDistinctModel:false, runReviewerModel:async()=>assert.fail('case variants are not independent') })
+  assert.equal((await reviewer(reviewInput())).verdict,'blocked')
+  const guarded = createTaskReviewer({ reviewerModelName:'separate-reviewer',
+    runReviewerModel:async ({ messages })=>{
+      envelope = messages
+      return '<task_evaluation>{"verdict":"fixable","summary":"missing edge case","issues":["missing"],"evidence":[]}</task_evaluation>'
+    } })
+  await guarded(reviewInput({text:'token=PRIVATE_WORKER_VALUE',evidence:['password=PRIVATE_USER_VALUE']}))
+  assert.doesNotMatch(JSON.stringify(envelope),/PRIVATE_WORKER_VALUE|PRIVATE_USER_VALUE/)
+  assert.match(JSON.stringify(envelope),/counterexample/u)
+})
+
 test('configured reviewer fails closed on malformed output or model failure', async () => {
   const malformed = createTaskReviewer({
     reviewerModelName: 'reviewer-model',

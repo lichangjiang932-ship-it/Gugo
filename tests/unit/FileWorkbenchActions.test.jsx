@@ -296,6 +296,9 @@ test('workspace folders load only on disclosure, filter loaded paths, and open t
   assert.equal(row('tests').getAttribute('aria-expanded'), 'false')
   await act(async () => row('tests').click())
   assert.equal(row('tests/same.md').getAttribute('aria-current'), 'true')
+  await act(async () => toggle.click())
+  await act(async () => element.querySelector('[data-testid="workbench-back-to-results"]').click())
+  assert.equal(element.querySelector('[data-testid="workbench-file-content"]'), null)
 })
 
 test('workspace requests cannot repopulate a collapsed branch or leak into a new session at the same path', async (context) => {

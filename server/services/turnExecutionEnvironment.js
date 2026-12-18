@@ -474,6 +474,7 @@ function normalizeDirectoryAuthorization(value) {
 
 export function assertTurnExecutionEnvironmentCompatible(expectedValue, currentValue, {
   directoryAuthorization = null,
+  privateDraftRestart = false,
 } = {}) {
   const expected = normalizeTurnExecutionEnvironmentSnapshot(expectedValue)
   const current = normalizeTurnExecutionEnvironmentSnapshot(currentValue)
@@ -497,6 +498,11 @@ export function assertTurnExecutionEnvironmentCompatible(expectedValue, currentV
     throw driftError(TURN_RUNTIME_PLUGIN_RELEASE_DRIFT, expected, current)
   }
   if (expected.components.toolImplementations !== current.components.toolImplementations) {
+    // No prior tool is executed on draft restart. Accept a new built-in
+    // implementation only when every other owner-checked component matches.
+    if (privateDraftRestart && buildSnapshot({ ...expected, toolImplementations: {
+      ...expected.toolImplementations, builtinRevision: current.toolImplementations.builtinRevision,
+    } }).fingerprint === current.fingerprint) return current
     throw driftError(TURN_TOOL_IMPLEMENTATION_DRIFT, expected, current)
   }
   let resolution

@@ -4,7 +4,9 @@ import {
   buildRetainedLocalFileReferences,
   buildVerifiedLocalFileReferences,
 } from '../../../lib/localFileReferences.js'
-import { verifiedLocalFileIdentity } from '../../../lib/verifiedLocalFileIdentity.js'
+import {
+  currentDeliveryReferences, messageScopeMatchesIndex, normalizeTrustedSessionScope,
+} from '../../../lib/trustedSessionFileIndex.js'
 
 function collectAttachmentArtifacts(attachments, { messageId = '', current = false } = {}) {
   return (Array.isArray(attachments) ? attachments : [])
@@ -19,9 +21,13 @@ function collectAttachmentArtifacts(attachments, { messageId = '', current = fal
     }))
 }
 
-export function collectArtifacts(messages, currentAttachments = []) {
-  const messageArtifacts = messages.flatMap((message, index) => {
+export function collectArtifacts(messages, currentAttachments = [], options = {}) {
+  const scope = normalizeTrustedSessionScope(options)
+  const scoped = options.ownerScope === undefined ? messages
+    : messages.map(msg => scope && messageScopeMatchesIndex(msg, scope) ? msg : null)
+  const messageArtifacts = scoped.flatMap((message, index) => {
     if (message?.role === 'user') {
+      if (options.outputsOnly) return []
       return collectAttachmentArtifacts(message.attachments, { messageId: message.id || String(index) })
     }
     if (message?.role !== 'assistant') return []
@@ -51,6 +57,7 @@ export function collectArtifacts(messages, currentAttachments = []) {
       messageId: message?.id,
       turnId: message?.meta?.serverTurnId,
     }).map((reference) => ({
+      ...reference,
       ...(reference.previewArtifact?.directFile || {}),
       id: reference.id,
       messageId: message.id,
@@ -64,13 +71,15 @@ export function collectArtifacts(messages, currentAttachments = []) {
         id: artifact.id || `${message.id || index}-${artifact.url}`,
         messageId: message.id,
       }))
-    return [...managedArtifacts, ...retainedLocalFiles, ...verifiedLocalFiles]
+    return [...managedArtifacts, ...retainedLocalFiles, ...verifiedLocalFiles].map(file => ({
+      ...file, userAttachment: false, sourceMessageIndex: index, sourceTurnId: message.meta?.serverTurnId,
+    }))
   }).reverse()
   const newestFirst = [
     ...collectAttachmentArtifacts(currentAttachments, { current: true }).reverse(),
     ...messageArtifacts,
   ]
-  const seenLocalFiles = new Set()
+  const live = new Set(currentDeliveryReferences(scoped, messageArtifacts.filter(file => !file.userAttachment)))
   const seenAttachments = new Set()
   return newestFirst.filter((artifact) => {
     if (artifact?.userAttachment === true) {
@@ -79,10 +88,6 @@ export function collectArtifacts(messages, currentAttachments = []) {
       seenAttachments.add(identity)
       return true
     }
-    if (artifact?.verifiedLocalFile !== true && artifact?.retainedLocalFile !== true) return true
-    const identity = verifiedLocalFileIdentity(artifact)
-    if (!identity || seenLocalFiles.has(identity)) return !identity
-    seenLocalFiles.add(identity)
-    return true
+    return live.has(artifact)
   })
 }

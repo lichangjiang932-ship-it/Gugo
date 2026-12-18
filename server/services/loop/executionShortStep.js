@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { cycleInstruction, workCycle } from './workCycle.js'
 import { normalizeEditExistingPaths, validEditExistingPaths } from '../../../shared/existingFileEditScope.js'
 import { currentExistingFileEditBinding } from '../../core/existingFileEditPolicy.js'
 import { directFileMaintenanceTarget } from '../../utils/executionIntent.js'
@@ -9,10 +10,13 @@ import { targetsMatch } from './heuristics/mutationClassification.js'
 import { requestedFileMutations } from './requestedMutationContract.js'
 
 export const EXECUTION_SHORT_STEP_MARKER = '[EXECUTION SHORT STEP]'
+export const FIRST_EXECUTION_ACTION_MARKER = '[FIRST EXECUTION ACTION]'
 const RETRY_MARKER = `${EXECUTION_SHORT_STEP_MARKER} Continue from the committed tool results.`
 const DEFAULT_REASONING_CHARS = 16_000
 const ARTIFACT_CREATION_REASONING_CHARS = 32_000
 const ARTIFACT_CREATION_SHORT_STEP_TOOLS = new Set(['create_html_app', 'create_pptx', 'create_docx', 'create_pdf', 'create_xlsx'])
+const FIRST_ACTION_TOOLS = new Set(['read_file', 'list_directory', 'find_files', 'grep_code', 'find_symbol',
+  'git_status', 'git_diff', 'read_artifact_source', 'draft_text', 'run_project_check', 'run_test'])
 const WORKSPACE_WRITERS = ['write_file', 'edit_file', 'apply_patch']
 const MAX_SCOPED_EDIT_CHOICES = 8
 const SCOPED_EDIT_HISTORY_LIMIT = 80
@@ -37,6 +41,9 @@ export function restoreExecutionShortStepContinuation(value) {
     || !/^[a-zA-Z0-9._:-]{1,200}$/u.test(value.priorInvocationId || '')
     || !/^[a-zA-Z0-9_]{1,64}$/u.test(value.tool || '')) return null
   return { iteration: value.iteration, priorInvocationId: value.priorInvocationId, tool: value.tool,
+    ...(Number.isSafeInteger(value.progressMark) && value.progressMark >= 0 && value.progressMark <= 64 ? { progressMark:value.progressMark } : {}),
+    ...(value.afterMilestone === true && value.tool === 'checkpoint_progress' ? {afterMilestone:true} : {}),
+    ...(value.repetition === true ? { repetition: true } : {}),
     ...(value.tool === 'edit_file' && value.editCue === SCOPED_VISIBLE_EDIT_CUE ? { editCue: value.editCue } : {}) }
 }
 
@@ -182,7 +189,19 @@ function directWorkspaceRepairTarget(state, target) {
     && isInside(root, path.resolve(root, target)) && targetsMatch(direct, target, state.executionScope)
 }
 
-export function selectExecutionShortStep(state, tools, env) {
+export function selectExecutionShortStep(state, tools, env, cycle = workCycle(state, tools)) {
+  if (!cycle) return selectBoundedAction(state, tools, env)
+  const chars = shortStepReasoningChars(env)
+  if (cycle.mode === 'plan') return {tool:'manage_todos', chars:Math.min(chars, 8000), cycle}
+  const action = selectBoundedAction(state, tools, env)
+  if (cycle.active && !action?.groundedEdit && !action?.readTarget && !action?.scopedEditChoices) {
+    const explicit = String((env || process.env).MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS ?? '').trim()
+    return { tool:'checkpoint_progress', chars:explicit ? chars : Math.min(chars,12000), cycle }
+  }
+  return { ...(action || {tool:'checkpoint_progress', chars}), cycle }
+}
+
+function selectBoundedAction(state, tools, env) {
   if (state.job?.origin !== 'chat' || state.approvalMode === 'plan' || state.explicitReadOnlyConstraint
     || state.explicitToolFree || state.codeSnippetRequested || state.intentMode === 'answer') return null
   const chars = shortStepReasoningChars(env)
@@ -216,30 +235,86 @@ export function selectExecutionShortStep(state, tools, env) {
       if (scopedEditChoices.length) return { tool, chars, scopedEditChoices }
     }
   }
+  if (!tool && wantsBoundedFirstAction(state, offered)) {
+    return { tool: 'checkpoint_progress', chars, firstAction: true }
+  }
   const envCharsRaw = String((env || process.env).MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS ?? '').trim()
+  // Multi-file work and the final handoff are not single-file writes.
+  // Offer one bounded checkpoint continuation only after actual tool work.
+  if (!tool && (state.intentMode === 'execute' || state.mutationExecutionRequested) && state.iter > 0 && offered.size
+    && typeof state.saveCheckpoint === 'function' && Array.isArray(state.convo)
+    && state.convo.findLastIndex(message => message.role === 'tool') > state.convo.findLastIndex(message => message.role === 'user')) {
+    return { tool: 'checkpoint_progress', chars: envCharsRaw ? chars : 80000 }
+  }
   const toolChars = tool && !envCharsRaw && ARTIFACT_CREATION_SHORT_STEP_TOOLS.has(tool)
     ? Math.max(chars, ARTIFACT_CREATION_REASONING_CHARS)
     : chars
   return tool ? { tool, chars: toolChars } : null
 }
 
+// Ask for one observable first step on an execution turn that otherwise has
+// no specialized plan. This is a prompt cue only: it cannot force a tool,
+// shorten the configured hard cap, or authorize another physical request.
+function wantsBoundedFirstAction(state, offered) {
+  return state.iter === 0 && (state.directExecutionRequested || state.intentMode === 'execute')
+    && !state.generatedWorkflowStep && !state.goalPlanBinding?.planId && !state.goalPlanBinding?.unknown
+    && !state.appliedSteeringIds?.size && !currentExecutionShortStepReservation(state)
+    && [...offered].some(name => FIRST_ACTION_TOOLS.has(name))
+}
+
+// A creative write may have been planning productively when its soft timer
+// fired. Only the already-reserved, single continuation may use headroom.
+// Never extend a repeating loop, a read, or an explicit operator cutoff.
+export function requestReasoningWindow(plan, reservation, env = process.env) {
+  if (!reservation || reservation.repetition || reservation.tool !== plan.tool
+    || String(env.MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS ?? '').trim()
+    || !(WORKSPACE_WRITERS.includes(plan.tool) || ARTIFACT_CREATION_SHORT_STEP_TOOLS.has(plan.tool))) return plan.chars
+  const hard = Number(env.MODEL_EXECUTION_REASONING_MAX_CHARS ?? env.MODEL_REASONING_MAX_CHARS)
+  const ceiling = Number.isSafeInteger(hard) && hard > 0 ? Math.min(64000, hard - 1) : 64000
+  return Math.max(plan.chars, Math.min(ceiling, plan.chars + 32000))
+}
+
 function shortStepAction(plan, continuing) {
+  if (plan.cycle && !plan.groundedEdit && !plan.readTarget && !plan.scopedEditChoices) return cycleInstruction(plan.cycle, continuing)
+  if (plan.firstAction) {
+    return 'Begin with one small, observable step that advances the user’s request: use an already offered, authorized focused read, requested check, or short draft, or ask one concrete question if blocked. Do not solve the entire task before the first action or make an unrelated edit merely to show progress.'
+  }
+  if (plan.tool === 'checkpoint_progress') {
+    return 'Use only confirmed tool results. Do not repeat a completed write. If the requested checks are satisfied, give the concise final answer now. Otherwise take one missing verification or diagnostic step, or report the exact blocker. Do not claim unverified success.'
+  }
+  if (continuing && !plan.scopedEditChoices && (plan.tool === 'write_file' || ARTIFACT_CREATION_SHORT_STEP_TOOLS.has(plan.tool))) {
+    return `Stop planning variants. Use the current requirements and existing evidence. Take the smallest useful next action: resolve a missing input, compose a bounded part with draft_text if available, or call ${plan.tool} when ready. Do not restart the entire design. If blocked, ask one concrete question instead of guessing.`
+  }
   if (continuing && plan.scopedEditChoices?.length) {
     return `For this response, address exactly one small, justified change and submit only one edit_file call. ${SCOPED_CHOICE_LABEL}${JSON.stringify(plan.scopedEditChoices)}. Set old_string to an exact excerpt of that receipt's content and expected_sha256 to its version_ref when present, otherwise its full sha256. Provide only the minimal replacement and set replace_all=false. Leave the other fixes for following steps. If no exact edit is justified, do one focused read instead; do not guess.`
   }
+  if (plan.groundedEdit && !plan.partialRead && !continuing) {
+    return 'Implementation step. Keep the decision brief (one or two sentences). The current read_file receipt contains the named file. When the fix is clear, call edit_file now with a minimal exact replacement from that read, using version_ref when available or sha256 as expected_sha256 and replace_all=false. Put the implementation directly in the tool arguments. Do not simulate execution, enumerate alternatives or re-read unrelated files.'
+  }
+  if (continuing && plan.tool === 'edit_file' && plan.groundedEdit && !plan.partialRead) {
+    return 'Use the complete read_file receipt already in this request. No alternative designs or test scaffolding. Select a single failing behavior and submit one minimal edit_file replacement with the exact observed old_string, its version_ref or sha256 and replace_all=false. If the current source is no longer available, request only the missing lines.'
+  }
   if (plan.partialRead) return 'The current read_file receipt contains a line window of the named file and the whole-file SHA-256. If the fix is clear and the exact old_string is visible in that window, call edit_file now with a minimal exact replacement from that read, its sha256 as expected_sha256, and replace_all=false. Do not edit outside the observed window or rewrite the file. If a necessary line is missing, read only that range.'
-  if (plan.groundedEdit) return 'The current tool receipt already contains the named file. If the fix is clear, call edit_file now with a minimal exact replacement from that read and its sha256 as expected_sha256; do not rewrite the whole file or repeat a completed read.'
   if (plan.readTarget) return `The repair names an exact workspace file. Use the existing permissions and call read_file for ${JSON.stringify(plan.readTarget)} now. No directory listing is needed to locate this named file; if reading fails, use the actual error rather than guessing its contents.`
-  return `If the inputs are ready, call ${plan.tool} now with complete arguments for a complete, polished result that meets the current objective.`
+  return `Take the next useful action toward a complete, polished result. Inspect missing inputs or compose a manageable part first when necessary. Use ${plan.tool} when ready to deliver; never publish a placeholder.`
 }
 
-export function setExecutionShortStepInstruction(conversation, plan, { continuing = false } = {}) {
-  const messages = conversation.filter((message) => !isShortStepInstruction(message))
-  if (plan) {
+export function setExecutionShortStepInstruction(conversation, plan, { continuing = false, repetition = false } = {}) {
+  const messages = conversation.filter((message) => !isShortStepInstruction(message)
+    && !(message?.role === 'system' && message.content?.startsWith?.(FIRST_EXECUTION_ACTION_MARKER + ' ')))
+  if (plan?.cycle?.pagePart) {
     messages.push({ role: 'system', content: [
-      continuing ? RETRY_MARKER : `${EXECUTION_SHORT_STEP_MARKER} Make one concrete, verifiable step now.`,
+      continuing ? RETRY_MARKER : EXECUTION_SHORT_STEP_MARKER,
+      cycleInstruction(plan.cycle, continuing),
+    ].join(' ') })
+  } else if (plan) {
+    messages.push({ role: 'system', content: [
+      plan.firstAction ? `${FIRST_EXECUTION_ACTION_MARKER} Start the first concrete step.`
+        : continuing ? RETRY_MARKER : `${EXECUTION_SHORT_STEP_MARKER} Make one concrete, verifiable step now.`,
       ...(continuing ? ['The last request stopped before any output or tool call. Do not repeat work already confirmed by tool results.'] : []),
+      ...(repetition ? ['The last request stopped for repetitive reasoning. Do not restart the same analysis. Use one observable fact to decide the next action.'] : []),
       shortStepAction(plan, continuing),
+      ...(plan.scopedEditChoices?.length && !continuing ? ['Implement just one change from a current file receipt. Defer the other modules to the next step.'] : []),
       'Do not draft the entire file in reasoning. If a necessary input is missing, make only the next required read or ask one focused question using request_clarification when available.',
       'Do not overwrite an existing file without checking it. Continue from the tool receipt in the next step; do not claim completion until the required file and verification are evidenced.',
     ].join(' ') })

@@ -24,6 +24,7 @@ import {
   rewriteGoalPlan,
   setGoalStepStatus,
 } from '../services/goalPlanService.js'
+import { scheduleGoalSteps } from '../../shared/goalSchedule.js'
 import { GOAL_TOOL_NAMES, GOAL_TOOL_SPECS, GOAL_STEP_STATUS_ENUM } from './goalToolSpecs.js'
 
 export { GOAL_TOOL_NAMES, GOAL_TOOL_SPECS }
@@ -62,20 +63,17 @@ function requireSessionPlan({ userId, sessionId, planId }) {
 
 /** Compact next-state so the agent does not need a second read to know what is left. */
 function planProgress(plan) {
-  if (!plan) return { completed: false, openStepCount: 0, nextStepId: null, openSteps: [] }
-  const open = plan.steps
-    .filter((step) => step.status !== 'done' && step.status !== 'skipped')
-    .sort((left, right) => left.ordinal - right.ordinal)
-  const actionable = open.filter((step) => step.status !== 'blocked')
-  const blocked = open.filter((step) => step.status === 'blocked')
+  const { open, blocked, waiting, ready, next, stalled } = scheduleGoalSteps(plan.steps, plan.status)
   return {
     completed: plan.status === 'completed',
     openStepCount: open.length,
-    nextStepId: actionable[0]?.id || null,
-    replanRequired: blocked.length > 0,
-    blockedStepIds: blocked.map((step) => step.id),
-    openSteps: open.map((step) => ({
-      id: step.id, ordinal: step.ordinal, title: step.title, status: step.status,
+    nextStepId: next?.step.id || null,
+    replanRequired: stalled,
+    readyStepIds: ready.map(entry => entry.step.id),
+    waitingStepIds: waiting.map(entry => entry.step.id),
+    blockedStepIds: blocked.map(entry => entry.step.id),
+    openSteps: open.map(({ step, number, waitingFor }) => ({
+      id: step.id, ordinal: step.ordinal, number, title: step.title, status: step.status, waitingFor,
     })),
   }
 }
@@ -148,7 +146,7 @@ export function dispatchGoalTool(name, args = {}, { userId = null, sessionId = n
             note: String(args?.note || '').trim(),
           }
         : null
-      const plan = setGoalStepStatus({ userId, planId, stepId, status, evidence, expectedVersion })
+      const plan = setGoalStepStatus({ userId, planId, stepId, status, evidence, blockedReason: args.note, expectedVersion })
       const step = plan.steps.find((entry) => entry.id === stepId) || null
       return { ok: true, plan, step, ...planProgress(plan) }
     }

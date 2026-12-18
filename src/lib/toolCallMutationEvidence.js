@@ -54,8 +54,9 @@ export function callResult(call = {}) {
 
 export function callSucceeded(call, result) {
   const status = String(call?.status || '').trim().toLowerCase()
-  if (['cancelled', 'error', 'failed'].includes(status)) return false
-  return result?.ok !== false && !call?.error
+  if (['cancelled', 'error', 'failed', 'interrupted', 'running', 'pending'].includes(status)) return false
+  return result?.ok !== false && !call?.error && result?.executed !== false
+    && !result?.requiresUserVerification && !result?.cancelled && !result?.denied && !result?.interrupted
 }
 
 export function isDryRunCall(call = {}, result = callResult(call)) {
@@ -87,6 +88,56 @@ export function workspacePathResolver(workspacePath = '') {
   }
 }
 
+
+// Keep these publications out of MUTATION_TOOL_NAMES: their receipts invalidate
+// previous file identities, but do not themselves grant a local-file link.
+const FILE_DOWNLOAD_DIGEST = /^[a-f0-9]{64}$/iu
+
+export function isUnappliedMutation(call, result) {
+  return ['skipped', 'not_run', 'noop', 'no_op', 'denied', 'rejected', 'aborted', 'canceled', 'timed_out']
+    .includes(String(call?.status || '').trim().toLowerCase())
+    || result?.skipped === true || result?.changed === false || result?.unchanged === true
+    || result?.noop === true || result?.noOp === true
+}
+
+function publishedReceiptPath(displayPath, absolute, resolve) {
+  if (typeof displayPath !== 'string' || !displayPath.trim() || /\p{Cc}/u.test(displayPath)) return null
+  const direct = absolutePath(displayPath)
+  const canonical = typeof absolute === 'string' ? absolutePath(absolute) : null
+  if (canonical && direct && canonical.key !== direct.key) return null
+  // Relative-only receipts can be shown in the change review. They must not
+  // evict absolute trusted links based on an assumed (possibly changed) root.
+  if (!direct && (/^(?:[a-z][a-z0-9+.-]*:|[\\/])/iu.test(displayPath)
+    || displayPath.split(/[\\/]/u).some(segment => segment === '..'))) return null
+  return canonical || resolve(displayPath)
+}
+
+export function recordedFilePublications(call, result = callResult(call), resolve = absolutePath) {
+  const name = callName(call)
+  if (name !== 'batch_rename' && name !== 'file_download') return null
+  if (result?.ok !== true || !callSucceeded(call, result) || isDryRunCall(call, result)
+    || isUnappliedMutation(call, result) || result.error || result.timedOut
+    || result.systemFailure || result.failureKind || !Array.isArray(result.changedPaths)) return []
+  const changed = new Set(result.changedPaths)
+  if (name === 'file_download') {
+    const to = publishedReceiptPath(result.path, result.absolutePath, resolve)
+    if (!to || !changed.has(result.path) || !Number.isSafeInteger(result.bytes)
+      || result.bytes < 0 || typeof result.sha256 !== 'string' || !FILE_DOWNLOAD_DIGEST.test(result.sha256)) return []
+    return [{ to, sha256: result.sha256.toLowerCase(), recursive: false }]
+  }
+  if (!Array.isArray(result.renamed)) return []
+  return result.renamed.flatMap(rename => {
+    if (!['file', 'directory'].includes(rename?.type) || rename.unchanged !== false
+      || rename.recursive !== (rename.type === 'directory') || rename.from === rename.to || !changed.has(rename.to)) return []
+    const from = publishedReceiptPath(rename.from, rename.fromAbsolutePath, resolve)
+    const to = publishedReceiptPath(rename.to, rename.toAbsolutePath, resolve)
+    return from && to ? [{ from, to, recursive: rename.type === 'directory' && rename.recursive === true }] : []
+  })
+}
+
+export function pathContainsKey(parent, child) {
+  return Boolean(parent && child && (child === parent || child.startsWith(parent.endsWith('/') ? parent : parent + '/')))
+}
 
 export function resultPaths(result = {}, resolve = absolutePath) {
   const values = [

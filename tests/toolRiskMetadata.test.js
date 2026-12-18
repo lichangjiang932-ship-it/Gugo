@@ -9,6 +9,7 @@ import {
   resolveSpecsForMode,
   unregisterDynamicTool,
 } from '../server/services/toolRegistry.js'
+import { classifyToolRisk } from '../server/utils/approvalPolicy.js'
 
 const spec = { type: 'function', function: { name: 'read_user_data', parameters: { type: 'object', properties: {} } } }
 
@@ -54,9 +55,10 @@ test('every builtin spec carries a complete explicit risk declaration', () => {
   // reader's own dev server), 75 → 76 with `find_files` (read-only, parallel-
   // safe name/glob discovery — the read+concurrency-safe twin of grep_code),
   // 76 → 77 with `inspect_visual_artifact` (read-only local visual rendering),
-  // and 77 → 78 with `goal_plan_propose` (model-initiated unapproved plan draft).
+  // 77 → 78 with `goal_plan_propose` (model-initiated unapproved plan draft),
+  // and 78 → 79 with `draft_text` (turn-scoped text composition).
   // See the declarations in toolSchemaMetadata for the per-tool rationale.
-  assert.equal(names.length, 78)
+  assert.equal(names.length, 79)
   for (const name of names) {
     const spec = getBuiltinSpec(name)
     assert.ok(spec?.metadata, `${name} metadata`)
@@ -66,6 +68,29 @@ test('every builtin spec carries a complete explicit risk declaration', () => {
     assert.equal(typeof spec.metadata.isConcurrencySafe, 'boolean', `${name} concurrency`)
     assert.equal(getToolMetadata(name).source, 'declared', `${name} source`)
   }
+})
+
+test('draft_text composes turn-local text and leaves file approval to the writer', () => {
+  const metadata = getToolMetadata('draft_text')
+  assert.equal(metadata.origin, 'builtin')
+  assert.equal(metadata.source, 'declared')
+  assert.equal(metadata.riskClass, 'read')
+  assert.equal(metadata.isReadOnly, true)
+  assert.equal(metadata.isDestructive, false)
+  assert.equal(metadata.isConcurrencySafe, true)
+  assert.equal(metadata.requiredApproval, false)
+
+  const args = { key: 'body', text: 'sample' }
+  const normal = { mode: 'all', permissionMode: 'normal' }
+  const draft = classifyToolRisk('draft_text', args, { ...normal, metadata })
+  assert.equal(draft.needsApproval, false)
+  assert.notEqual(draft.denied, true)
+  const writer = classifyToolRisk('write_file', { path: 'notes.txt', content: args.text }, {
+    ...normal, metadata: getToolMetadata('write_file'),
+  })
+  assert.equal(writer.needsApproval, true)
+  assert.equal(resolveSpecsForMode('plan').some(entry => entry.name === 'draft_text'), false)
+  assert.equal(classifyToolRisk('draft_text', args, { permissionMode: 'plan', metadata }).denied, true)
 })
 
 test('skill and tool discovery controls are read-only and never grant execution approval', () => {

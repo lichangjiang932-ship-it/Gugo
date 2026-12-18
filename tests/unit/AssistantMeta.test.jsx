@@ -27,8 +27,8 @@ function setupDom() {
 const t = (key, params = {}) => {
   if (key === 'chatMessages.model') return `模型：${params.name}`
   if (key === 'chatMessages.latency') return `${params.value}ms`
-  if (key === 'chatMessages.inputTokensCompact') return `上下文 ${params.value} tok`
-  if (key === 'chatMessages.cacheHitCompact') return `缓存 ${params.percent}%`
+  if (key === 'chatMessages.inputTokensCompact') return `末次请求输入 ${params.value} tok`
+  if (key === 'chatMessages.cacheHitCompact') return `缓存命中 ${params.percent}%`
   return key
 }
 
@@ -58,8 +58,8 @@ test('AssistantMeta renders compact context tokens and measured cache hit rate w
         t={t}
       />,
     ))
-    assert.equal(document.querySelector('[data-testid="assistant-message-tokens"]')?.textContent, '上下文 60.4k tok')
-    assert.equal(document.querySelector('[data-testid="assistant-message-cache-hit"]')?.textContent, '缓存 98%')
+    assert.equal(document.querySelector('[data-testid="assistant-message-tokens"]')?.textContent, '末次请求输入 60.4k tok')
+    assert.equal(document.querySelector('[data-testid="assistant-message-cache-hit"]')?.textContent, '缓存命中 98%')
 
     await act(async () => root.render(
       <AssistantMeta
@@ -82,7 +82,7 @@ test('AssistantMeta renders compact context tokens and measured cache hit rate w
         t={t}
       />,
     ))
-    assert.equal(document.querySelector('[data-testid="assistant-message-tokens"]')?.textContent, '上下文 12.5k tok')
+    assert.equal(document.querySelector('[data-testid="assistant-message-tokens"]')?.textContent, '末次请求输入 12.5k tok')
     assert.equal(document.querySelector('[data-testid="assistant-message-cache-hit"]'), null)
   } finally {
     await act(async () => root.unmount())
@@ -114,8 +114,13 @@ test('AssistantMeta shows the same turn totals after stream completion and snaps
   const timestamp = 10_000
   const message = { id: 'm', role: 'assistant', content: 'done', timestamp,
     meta: { streaming: true, type: 'model_reply', latency: 9999 } }
-  const usage = { promptTokens: 100, completionTokens: 10, totalTokens: 110 }
-  const turnModelUsage = { promptTokens: 12_000, completionTokens: 400, totalTokens: 12_400 }
+  const usage = { promptTokens: 100, completionTokens: 10, totalTokens: 110, cacheHitTokens: 75 }
+  const turnModelUsage = { promptTokens: 12_000, completionTokens: 400, totalTokens: 12_400, cacheHitTokens: 6000 }
+  function checkHover() {
+    const hover = document.querySelector('[data-testid="assistant-message-meta"]')
+    assert.equal(hover.querySelector('[data-testid="assistant-message-tokens"]')?.textContent, '末次请求输入 100 tok')
+    assert.equal(hover.querySelector('[data-testid="assistant-message-cache-hit"]')?.textContent, '缓存命中 75%')
+  }
   let state = { activeSessionId: 's', sessions: [{ id: 's', messages: [message] }] }
   const emit = (type, sequence, createdAt, payload = {}) => dispatchTurnEvent(createTurnEvent({
     id: `event-${sequence}`, sessionId: 's', turnId: 't', type, sequence, createdAt, payload,
@@ -131,6 +136,7 @@ test('AssistantMeta shows the same turn totals after stream completion and snaps
   await view.render(state.sessions[0].messages[0])
   assert.equal(view.read(), '本轮已记录 12.4k token · 用时（含等待）8.2 秒')
   assert.doesNotMatch(document.querySelector('[data-testid="assistant-message-meta"]').textContent, /9999 ms/)
+  checkHover()
 
   const snapshot = normalizeServerSessionSnapshot({ complete: true, messages: [{
     id: 'm', role: 'assistant', content: 'done', createdAt: timestamp + 8_200,
@@ -138,6 +144,33 @@ test('AssistantMeta shows the same turn totals after stream completion and snaps
   }] })
   await view.render(snapshot.messages[0])
   assert.equal(view.read(), '本轮已记录 12.4k token · 用时（含等待）8.2 秒')
+  checkHover()
+})
+
+test('hover never substitutes turn totals for request input or cache measurements', async context => {
+  const view = mountTurnMeta(context, 'en')
+  const turnModelUsage = { promptTokens: 50_000, totalTokens: 52_000, cacheHitTokens: 40_000 }
+  const render = meta => view.render({ id: 'm', role: 'assistant', content: 'done', timestamp: 1000,
+    meta: { type: 'model_reply', turnModelUsage, ...meta } })
+  const input = () => document.querySelector('[data-testid="assistant-message-tokens"]')?.textContent
+  const cache = () => document.querySelector('[data-testid="assistant-message-cache-hit"]')?.textContent
+
+  await render({})
+  assert.equal(view.read(), 'Recorded this turn: 52.0k tokens')
+  assert.equal(input(), undefined)
+  assert.equal(cache(), undefined)
+
+  await render({ modelContextUsage: { inputTokens: 5000 } })
+  assert.equal(input(), 'Last request input 5.0k tok')
+  assert.equal(cache(), undefined)
+
+  await render({ modelUsage: { promptTokens: 900, cacheHitTokens: 0 } })
+  assert.equal(input(), 'Last request input 900 tok')
+  assert.equal(cache(), 'Cache hit 0%')
+
+  await render({ modelContextUsage: { inputTokens: 5000 }, modelUsage: { promptTokens: 900, cacheHitTokens: 300 } })
+  assert.equal(input(), 'Last request input 5.0k tok')
+  assert.equal(cache(), undefined)
 })
 
 test('a chat row shows turn time once, retaining tokens and keeping time when execution has no clock', async (context) => {

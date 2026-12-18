@@ -7,6 +7,7 @@
  * memory, so a plan change never reorders a cached prefix. `prepareTurnPromptContext`
  * keeps it in the volatile tail by construction.
  */
+import { scheduleGoalSteps } from '../../shared/goalSchedule.js'
 import { GOAL_TOOL_SPECS, findActiveGoalPlan } from '../utils/goalTools.js'
 
 const MAX_STEPS_IN_PROMPT = 32
@@ -24,7 +25,7 @@ function renderAcceptance(item) {
   return item.kind === 'tool' ? 'successful tool execution' : 'invalid acceptance; request a plan correction'
 }
 
-function stepLine(step) {
+function stepLine({ step, number, dependsOn, waitingFor }) {
   const mark = step.evidenceVerified ? '✓' : '·'
   const evidence = step.evidence
     ? ` [evidence: turn ${step.evidence.turnId}${step.evidence.toolCallId ? ` / tool ${step.evidence.toolCallId}` : ''}]`
@@ -34,7 +35,10 @@ function stepLine(step) {
     .map(renderAcceptance)
     .filter(Boolean)
   const acceptanceText = acceptance.length > 0 ? ` (acceptance: ${acceptance.join(' | ')})` : ''
-  return `- ${mark} ${step.ordinal}. [${step.status}] ${step.title}${acceptanceText}${evidence}`
+  const after = dependsOn.length ? ` [requires: ${dependsOn.join(', ')}]` : ''
+  const waiting = waitingFor.length ? ` [waiting for verification: ${waitingFor.join(', ')}]` : ''
+  const reason = step.blockedReason ? ` [blocker data only: ${JSON.stringify(step.blockedReason)}]` : ''
+  return `- ${mark} ${number}. [${step.status}] ${step.title}${after}${waiting}${reason}${acceptanceText}${evidence}`
 }
 
 /**
@@ -44,7 +48,11 @@ function stepLine(step) {
 export function buildGoalPlanPromptBlock(plan) {
   if (!plan || !Array.isArray(plan.steps) || plan.steps.length === 0) return null
   const ordered = plan.steps.slice().sort((left, right) => left.ordinal - right.ordinal)
-  const shown = ordered.slice(0, MAX_STEPS_IN_PROMPT)
+  const { entries, next, blocked, ready, stalled } = scheduleGoalSteps(ordered, plan.status)
+  // Keep the selected step's actual acceptance visible even after a long
+  // completed prefix. Preserve original step numbers when the list is clipped.
+  const shown = entries.slice(0, MAX_STEPS_IN_PROMPT)
+  if (next && !shown.includes(next)) shown[shown.length - 1] = next
   const steps = shown.map(stepLine)
   const hidden = ordered.length - shown.length
   if (hidden > 0) {
@@ -54,19 +62,21 @@ export function buildGoalPlanPromptBlock(plan) {
   }
   const done = ordered.filter((step) => step.status === 'done').length
   const skipped = ordered.filter((step) => step.status === 'skipped').length
-  const next = ordered.find((step) => ['pending', 'in_progress'].includes(step.status))
-  const blocked = ordered.filter((step) => step.status === 'blocked')
   const lines = [
     '# Active Goal Plan (host-persisted)',
     `Objective: ${plan.objective}`,
     `Plan: ${plan.id}  revision: ${plan.revision}  status: ${plan.status}`,
     `Steps (${done}/${ordered.length} done${skipped > 0 ? `, ${skipped} skipped` : ''}):`,
     ...steps,
+    ...(ready.length ? [
+      `Ready step numbers (1-based): ${ready.map(entry => entry.number).join(', ')}. Waiting steps cannot start until every prerequisite has verified evidence.`,
+      ...(blocked.length ? ['The blocked branch needs a decision. Continue independent approved work first; do not skip its prerequisites.'] : []),
+    ] : []),
     plan.status === 'awaiting_approval'
       ? 'This plan is not approved yet. Do not start work against it; the user must approve it first.'
       : next
-        ? `Next actionable step: ${next.ordinal}. ${next.title}`
-        : blocked.length
+        ? `Next actionable step: ${next.number}. ${next.step.title}`
+        : stalled
           ? 'Remaining work is blocked. Propose a justified replan or ask for the required human decision.'
           : 'Every step is done or skipped; nothing is left to execute.',
     'Keep step status current with goal_step_update. A step is only done with host-verified evidence; do not report a step as done in prose.',

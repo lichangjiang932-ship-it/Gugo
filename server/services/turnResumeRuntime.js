@@ -1,12 +1,11 @@
-import { createHash } from 'node:crypto'
 import { isPlainObject } from '../utils/toolCallPrimitives.js'
-import { isSubstantiveToolCall } from '../utils/toolLoopGuard.js'
 import { isTerminalTurnEventType } from './turnEventEmitter.js'
 import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
 import { recoveryCandidateVersion } from './turnEnginePolicy.js'
 import {
   excludeVerifiedLocalFiles,
   isValidActiveFailedRetryAttempt,
+  isValidFailedRetryAttemptRecord,
   mergeLocalFileReceipts,
   normalizeResolutionPath,
   replayPersistedTurnEvents,
@@ -22,6 +21,7 @@ import {
 import { createTurnResolutionRuntime, isUserPausedEvent, TurnEngineError } from './turnResolutionRuntime.js'
 import { createTurnResumeDirectoryGrantGuard } from './turnResumeDirectoryGrant.js'
 import { recoverTurnDirectory } from './turnExistingEditBinding.js'
+import { hasOnlyPrivateDraftWork } from './turnFailedRetryPolicy.js'
 
 function rejectResumeApprovalModeOverride(value) {
   if (value === null || value === undefined) return
@@ -46,115 +46,18 @@ function normalizePositiveInteger(value) {
   return Number.isInteger(normalized) && normalized > 0 ? normalized : null
 }
 
-export const DEFAULT_MODEL_INTERRUPTION_MAX_ATTEMPTS = 12
-
-export function resolveModelInterruptionMaxAttempts(env = process.env) {
-  const parsed = Math.floor(Number(env?.TURN_MODEL_INTERRUPTION_MAX_ATTEMPTS))
-  return Number.isFinite(parsed) && parsed >= 1 ? parsed : DEFAULT_MODEL_INTERRUPTION_MAX_ATTEMPTS
-}
-
-const RECOVERY_RESULT_METADATA = new Set(['createdAt', 'updatedAt', 'durationMs', 'elapsedMs'])
-
-function recoveryEvidenceValue(value) {
-  if (Array.isArray(value)) return value.map(recoveryEvidenceValue)
-  if (!isPlainObject(value)) return value
-  return Object.fromEntries(Object.keys(value).sort()
-    .filter((key) => !RECOVERY_RESULT_METADATA.has(key))
-    .map((key) => [key, recoveryEvidenceValue(value[key])]))
-}
-
-function completedRecoveryWork(payload) {
-  const result = payload?.result
-  if (payload?.error || !isPlainObject(result) || result.ok !== true || result.error) return false
-  if (['isError', 'denied', 'cancelled', 'interrupted', 'paused', 'incomplete', 'dryRun', 'dry_run',
-    'timeout', 'timedOut', 'timed_out', 'expired', 'requiresUserVerification']
-    .some((key) => result[key] === true)) return false
-  if (Object.hasOwn(result, 'exitCode') && result.exitCode !== 0) return false
-  if (result.status != null && !['completed', 'complete', 'succeeded', 'success', 'ok']
-    .includes(String(result.status).trim().toLowerCase())) return false
-  return typeof payload.toolCallId === 'string' && payload.toolCallId.trim().length > 0
-    && isSubstantiveToolCall(payload)
-}
-
-function observeRecoveryWork(event, seenCalls, seenResults) {
-  if (event.type !== 'tool.completed' || !completedRecoveryWork(event.payload)) return false
-  const { toolCallId, name, args, result } = event.payload
-  const fingerprint = createHash('sha256')
-    .update(JSON.stringify(recoveryEvidenceValue({ name, args, result }))).digest('hex')
-  const fresh = !seenCalls.has(toolCallId) && !seenResults.has(fingerprint)
-  seenCalls.add(toolCallId)
-  seenResults.add(fingerprint)
-  return fresh
-}
-
-export function modelInterruptionRecoveryState(events = [], maxAttempts = DEFAULT_MODEL_INTERRUPTION_MAX_ATTEMPTS) {
-  const limit = Math.max(1, Math.floor(Number(maxAttempts)) || DEFAULT_MODEL_INTERRUPTION_MAX_ATTEMPTS)
-  const seenCalls = new Set()
-  const seenResults = new Set()
-  let attempts = 0
-  let latest = null
-  for (const event of [...events]
-    .filter((item) => Number.isInteger(item?.sequence))
-    .sort((left, right) => left.sequence - right.sequence)) {
-    if (event.type === 'turn.blocked'
-      && String(event.payload?.code || '').trim().toUpperCase() === 'TURN_MODEL_RECOVERY_EXHAUSTED') {
-      // A durable dead-letter boundary closes the previous automatic retry
-      // budget. An explicit retry starts a fresh recovery window instead of
-      // immediately inheriting the already exhausted counter.
-      attempts = 0
-      latest = null
-      continue
-    }
-    if (event.type === 'turn.interrupted') {
-      attempts += 1
-      latest = event
-      continue
-    }
-    const madeProgress = observeRecoveryWork(event, seenCalls, seenResults)
-    if (madeProgress && latest && event.sequence > latest.sequence) {
-      attempts = 0
-      latest = null
-    }
-  }
-  return {
-    attempts,
-    limit,
-    exhausted: attempts >= limit,
-    causeCode: String(latest?.payload?.code || 'MODEL_CALL_INTERRUPTED').trim().toUpperCase(),
-  }
-}
-
-function persistedPayloadValues(events, field) {
-  const values = []
-  const fields = Array.isArray(field) ? field : [field]
-  for (const event of events) {
-    const payload = event?.payload
-    for (const fieldName of fields) {
-      if (payload && typeof payload === 'object' && Object.hasOwn(payload, fieldName)) {
-        values.push(payload[fieldName])
-      }
-      if (payload?.error && typeof payload.error === 'object'
-        && Object.hasOwn(payload.error, fieldName)) {
-        values.push(payload.error[fieldName])
-      }
-    }
-  }
-  return values
-}
-
-function recoveryStateMatchesBoundary(recoveryState, boundary) {
-  return Boolean(
-    recoveryState?.candidateVersion
-    && boundary?.sequence != null
-    && recoveryState.candidateVersion === recoveryCandidateVersion(boundary),
-  )
-}
-
-function isModelRecoveryExhaustedBlock(event) {
-  return event?.type === 'turn.blocked'
-    && String(event.payload?.code || event.payload?.error?.code || '').trim().toUpperCase()
-      === 'TURN_MODEL_RECOVERY_EXHAUSTED'
-}
+export {
+  DEFAULT_MODEL_INTERRUPTION_MAX_ATTEMPTS,
+  modelInterruptionRecoveryState,
+  resolveModelInterruptionMaxAttempts,
+} from './turnResumeModelRecovery.js'
+import {
+  isModelRecoveryExhaustedBlock,
+  modelInterruptionRecoveryState,
+  persistedPayloadValues,
+  recoveryStateMatchesBoundary,
+  resolveModelInterruptionMaxAttempts,
+} from './turnResumeModelRecovery.js'
 
 function persistedRecoveryEvidence(events) {
   const evidence = {}
@@ -423,7 +326,7 @@ async function blockExhaustedModelRecovery(runtime, input, resumeState) {
   throw error
 }
 
-function failedRetryState(deps, scope, persistedEvents) {
+function failedRetryState(persistedEvents) {
   const latestFailedRetry = persistedEvents
     .filter((event) => event.type === 'turn.attempt' && event.payload?.reason === 'failed_retry')
     .at(-1)
@@ -433,26 +336,123 @@ function failedRetryState(deps, scope, persistedEvents) {
   return { latestFailedRetry, pending }
 }
 
+function ownsRetryCheckpoint(checkpoint, scope) {
+  return checkpoint?.userId === scope.userId && checkpoint.sessionId === scope.sessionId
+    && checkpoint.turnId === scope.turnId && Number.isSafeInteger(checkpoint.eventSequence)
+    && isPlainObject(checkpoint.state) && checkpoint.state.checkpointVersion === 1
+}
+
+function replayTailSequence(events) {
+  return Number.isSafeInteger(events.at(-1)?.sequence) ? events.at(-1).sequence : -1
+}
+
+async function refreshRetryCheckpointSnapshot(runtime, input, resumeState) {
+  const { deps, getTurn } = runtime
+  const { scope } = resumeState
+  const persistedEvents = await replayPersistedTurnEvents(deps.replayEvents, scope)
+  const retry = failedRetryState(persistedEvents)
+  const checkpoint = retry.pending ? await deps.runtimeCore.checkpoint.load(scope) : null
+  let last = resumeState.last
+  for (const boundary of [persistedEvents.at(-1), await deps.lastEvent(scope)]) {
+    if (Number.isSafeInteger(boundary?.sequence) && boundary.sequence > (last?.sequence ?? -1)) last = boundary
+  }
+  if (isTerminalResumeEvent(last)) {
+    return { terminal: true, result: { turn: await getTurn(scope), scheduled: false, locallyActive: false, terminal: true } }
+  }
+  const recovery = await deps.readRecoveryState(scope)
+  const currentRecovery = recoveryStateMatchesBoundary(recovery, last) ? recovery : null
+  if ((last?.type === 'turn.blocked' || currentRecovery?.status === 'dead_letter') && input.retryRecovery !== true) {
+    deadLetterResumeError(last, currentRecovery, persistedEvents)
+  }
+  return { ...resumeState, last, persistedEvents, retry, checkpoint }
+}
+
+function isRetryControlBoundary(event) {
+  return isTerminalResumeEvent(event) || [
+    'turn.paused', 'turn.resumed', 'turn.interrupted', 'turn.blocked', 'approval.required',
+  ].includes(event?.type)
+}
+
+async function activeRetrySnapshotGap(runtime, input, resumeState) {
+  const { active, deps, getTurn } = runtime
+  const { scope, key, last, persistedEvents } = resumeState
+  const entry = active.get(key)
+  const lease = entry?.executionLease
+  // Do not swallow user resolutions or masks of a pause/cancellation. The
+  // only safe shortcut is observation of a still-owned, already running turn.
+  if (lease?.ownerId && entry.controller?.signal?.aborted === false
+    && input.resolution == null && input.retryRecovery !== true && !input.allowUserPauseResume
+    && !isRetryControlBoundary(last) && !pauseState(persistedEvents).pending) {
+    const proof = await deps.runtimeCore?.lease?.proof?.(scope)
+    if (proof?.ownerId === lease.ownerId && Number.isSafeInteger(proof?.fencingToken)
+      && proof.fencingToken > 0 && proof.fencingToken === lease.fencingToken) {
+      const turn = await getTurn(scope)
+      if (active.get(key) === entry && !entry.controller.signal.aborted
+        && turn?.sessionId === scope.sessionId && turn.turnId === scope.turnId) {
+        if (isTerminalResumeEvent(turn.lastEvent)) return { turn, scheduled: false, locallyActive: false, terminal: true }
+        if (turn.status === 'running' && !isRetryControlBoundary(turn.lastEvent)
+          && turn.recovery?.status !== 'dead_letter') {
+          return { turn, scheduled: false, locallyActive: true, terminal: false }
+        }
+      }
+    }
+  }
+  const error = new TurnEngineError('TURN_EVENT_SEQUENCE_GAP', 'The durable retry advanced during recovery. Reconnect to read its new checkpoint before continuing.', 409)
+  error.retryable = true
+  throw attachPersistedRecoveryEvidence(error, persistedEvents)
+}
+
+async function readFailedRetryResumeSnapshot(runtime, input, resumeState) {
+  const { deps } = runtime
+  const { scope } = resumeState
+  const initialRetry = failedRetryState(resumeState.persistedEvents)
+  if (!initialRetry.pending) return { ...resumeState, retry: initialRetry, checkpoint: null }
+  const initialCheckpoint = await deps.runtimeCore.checkpoint.load(scope)
+  if (!ownsRetryCheckpoint(initialCheckpoint, scope)
+    || initialCheckpoint.eventSequence <= replayTailSequence(resumeState.persistedEvents)) {
+    return { ...resumeState, retry: initialRetry, checkpoint: initialCheckpoint }
+  }
+
+  // The checkpoint row and its event move atomically, but were read in
+  // different snapshots. Refresh once instead of treating that normal race
+  // as a permanently invalid retry or scheduling with a stale sequence.
+  const refresh = await refreshRetryCheckpointSnapshot(runtime, input, resumeState)
+  if (refresh.terminal) return refresh
+  const { retry, checkpoint, persistedEvents } = refresh
+  const activeRetryStillBound = retry.pending && retry.latestFailedRetry.id === initialRetry.latestFailedRetry.id
+    && retry.latestFailedRetry.sequence === initialRetry.latestFailedRetry.sequence
+    && isValidFailedRetryAttemptRecord(persistedEvents, retry.latestFailedRetry)
+  if (!activeRetryStillBound) throw invalidFailedRetryAttempt(persistedEvents)
+  // The same bounds apply to interruptions that arrived during the refresh.
+  const checked = await blockExhaustedModelRecovery(runtime, input, refresh)
+  if (checked.terminal) return checked
+  if (ownsRetryCheckpoint(checkpoint, scope) && (checked.persistedEvents !== persistedEvents
+    || Math.max(checkpoint.eventSequence, checked.last.sequence) > replayTailSequence(persistedEvents))) {
+    return { result: await activeRetrySnapshotGap(runtime, input, checked) }
+  }
+  return { ...checked, retry, checkpoint }
+}
+
+function invalidFailedRetryAttempt(persistedEvents) {
+  const error = new TurnEngineError(
+    'TURN_FAILED_RETRY_ATTEMPT_INVALID',
+    'the persisted failed Turn retry is not bound to its failure and checkpoint',
+    409,
+  )
+  error.retryable = false
+  return attachPersistedRecoveryEvidence(error, persistedEvents)
+}
+
 async function scheduleTurnResume(runtime, input, resumeState) {
   const { deps, active, createEmitter, schedule, getTurn, assertCurrentDirectoryGrant } = runtime
   const { userId, resolution } = input
-  const { scope, key, started, modelBinding, persistedEvents } = resumeState
-  let last = resumeState.last
-  const retry = failedRetryState(deps, scope, persistedEvents)
-  let failedRetryActive = false
-  if (retry.pending) {
-    const checkpoint = await deps.runtimeCore.checkpoint.load(scope)
-    failedRetryActive = isValidActiveFailedRetryAttempt(persistedEvents, retry.latestFailedRetry, checkpoint)
-    if (!failedRetryActive) {
-      const error = new TurnEngineError(
-        'TURN_FAILED_RETRY_ATTEMPT_INVALID',
-        'the persisted failed Turn retry is not bound to its failure and checkpoint',
-        409,
-      )
-      error.retryable = false
-      throw attachPersistedRecoveryEvidence(error, persistedEvents)
-    }
-  }
+  const snapshot = await readFailedRetryResumeSnapshot(runtime, input, resumeState)
+  if (snapshot.result) return snapshot.result
+  const { scope, key, started, modelBinding, persistedEvents, retry, checkpoint } = snapshot
+  let last = snapshot.last
+  const failedRetryActive = retry.pending
+    && isValidActiveFailedRetryAttempt(persistedEvents, retry.latestFailedRetry, checkpoint, scope)
+  if (retry.pending && !failedRetryActive) throw invalidFailedRetryAttempt(persistedEvents)
   const manualFailedRetryActive = failedRetryActive && retry.latestFailedRetry.payload?.manualRetry === true
   const pause = pauseState(persistedEvents)
   const rawResolution = resolution == null
@@ -543,6 +543,9 @@ async function scheduleTurnResume(runtime, input, resumeState) {
       || recoveredDirectory?.projectDirectory || null,
     failedRetryActive,
     manualFailedRetryActive,
+    privateDraftRestart: manualFailedRetryActive && checkpoint.eventSequence === retry.latestFailedRetry.payload.checkpointSequence
+      && hasOnlyPrivateDraftWork(checkpoint.state, persistedEvents, scope),
+    failedRetryStartCheckpoint: failedRetryActive ? retry.latestFailedRetry.payload.checkpointSequence : null,
     resumeContext,
     emitter,
   })

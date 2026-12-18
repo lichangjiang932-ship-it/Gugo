@@ -1,3 +1,6 @@
+import { deliverySource } from './deliverySource.js'
+import { isLocalMutationCall } from './heuristics/mutationClassification.js'
+import { blockedExistingCopy, observeExistingHtml } from './existingHtmlDelivery.js'
 import { TOOL_OUTSIDE_ALLOWLIST } from '../../../shared/turnToolAllowlist.js'
 import { existingFileEditPolicyActive } from '../../core/existingFileEditPolicy.js'
 import { usesScopedReadReference } from './scopedEditVersionReference.js'
@@ -149,6 +152,7 @@ function authorizedToolInput({
     }) : state.subagentApprovalContext
   return {
     name: toolName, args: executionArgs,
+    ...(toolName==='create_html_app' && executionArgs?.html?.startsWith?.('@source(') ? {deliverySource:deliverySource(state)} : {}),
     job: state.activeArtifactOutputPrompt ? { ...state.job, userPrompt: state.activeArtifactOutputPrompt } : state.job,
     step: state.step, signal, budget: state.budget, skillId: state.explicitSkillId || null,
     toolCallId: call.id, idempotencyKey: call.idempotencyKey, idempotentResume: preparedSideEffect.resumedExecuting === true,
@@ -180,6 +184,10 @@ export async function executeAuthorizedTool({
   const sideEffectInput = preparedSideEffect.input
   rememberApprovedSubagentCall(state.subagentApprovalContext, toolName, executionArgs, gate)
   const executionMetadata = getToolMetadata(toolName, { args: executionArgs, userId: state.job?.userId || null })
+  // Use the approved arguments and include the snapshot in the executing checkpoint.
+  if (state.captureWorkspaceBaseline && isLocalMutationCall({ name: toolName, args: executionArgs }, state.executionScope)) {
+    state.captureWorkspaceBaseline()
+  }
   const abortScope = createToolAbortScope(state.signal, executionMetadata.interruptBehavior)
   await markDurableToolExecuting({ durableExecution, iteration, call, gate, checkpointPolicyProvenance, executionArgs, executionMetadata })
 
@@ -210,7 +218,7 @@ export async function executeAuthorizedTool({
           authorizationBlocked = true
           return preparedSideEffect.resumedExecuting ? blockedResumedOutcome(sideEffectExecution, executionArgs, planBlocked) : planBlocked
         }
-        const verificationBlocked = finalVerificationCheck?.()
+        const verificationBlocked = finalVerificationCheck?.() || blockedExistingCopy(state, toolName, executionArgs)
         if (verificationBlocked) { authorizationBlocked = true; return verificationBlocked }
         if (sideEffectInput && !preparedSideEffect.resumedExecuting) sideEffectExecution.markExecuting(sideEffectInput)
         if (sideEffectInput) sideEffectStarted = true
@@ -231,6 +239,10 @@ export async function executeAuthorizedTool({
   }
 
   if (gate.authorization && result && typeof result === 'object') result = { ...result, approvalAuthorization: gate.authorization }
+  if (toolName === 'read_file' && toolReturned && !authorizationBlocked && !expectedDynamicRegistrationId
+    && executionMetadata.origin === 'builtin' && state.context?.tools && state.context.tools.execute === undefined) {
+    observeExistingHtml(state, executionArgs, result)
+  }
   const artifactId = result?.artifactId || null
   const artifactIds = normalizeArtifactIdList(result?.artifactIds)
   if (artifactIds.length === 0 && artifactId) artifactIds.push(String(artifactId))
@@ -258,5 +270,5 @@ export async function finalizeToolCallOutcome({
   } else if (!auditTerminalStage) {
     auditStage('filtered', { auditArgs: executionArgs, auditResult: result, status: auditOutcomeStatus(result) })
   }
-  return { call, executionArgs, result, artifactId, artifactIds, clarification, budgetExceeded, noProgressReason }
+  return { call, executionArgs, result, artifactId, artifactIds, clarification, budgetExceeded, noProgressReason, toolExecutionAttempted }
 }

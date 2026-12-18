@@ -73,3 +73,20 @@ test('unknown outcomes direct users to verify before continuing instead of sugge
     }
   }
 })
+
+test('upstream errors after tool argument generation are not described as idle timeouts', () => {
+  for (const lang of ['zh', 'en']) {
+    const upstream = { code: diagnostic.code, upstreamCode: 'MODEL_UPSTREAM_ERROR', transportPhase: 'response' }
+    const old = modelRequestFailureCopy({ modelRequestDiagnostics: upstream }, t(lang))
+    assert.equal(old.specific, true)
+    assert.match(old.reason, lang === 'zh' ? /上游模型.*错误.*核对/ : /provider reported an error.*Verify/i)
+    assert.doesNotMatch(old.reason, lang === 'zh' ? /超时|断开/ : /timeout|closed/i)
+    assert.doesNotMatch(old.reason, lang === 'zh' ? /没有执行该工具/ : /did not run that tool/)
+
+    const current = modelRequestFailureCopy({
+      modelRequestDiagnostics: { ...upstream, toolArgumentsChars: 1289 },
+    }, t(lang))
+    assert.match(current.reason, lang === 'zh' ? /没有执行该工具操作/ : /did not run that tool/)
+    assert.match(current.reason, lang === 'zh' ? /核对/ : /verify/i)
+  }
+})

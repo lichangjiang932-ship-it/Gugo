@@ -1,6 +1,6 @@
 import { TOOL_OUTSIDE_ALLOWLIST } from '../../../shared/turnToolAllowlist.js'
 import { assertRuntimeStage } from './runtimeContract.js'
-import { captureMutationVerificationIntent } from './mutationVerificationRecovery.js'
+import { captureMutationVerificationIntent, verificationToolSpec } from './mutationVerificationRecovery.js'
 import { localizeForState as localize } from './incompleteTerminalPresentation.js'
 import { recordKnownFilePaths, validateReadBeforeOverwrite } from './readBeforeWriteGuard.js'
 import { policyRefusal, toolFreeResponseError, toolStopBoundary } from './runtimeToolStop.js'
@@ -24,17 +24,19 @@ import { executeToolWithRetry, normalizeToolError, validateToolCall } from '../.
 import { createToolAbortScope } from '../../utils/toolCancellation.js'
 import { formatDeniedToolResult, revalidateHookAuthorization } from '../approvalGate.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
-import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
+import { canMountDeferredTool, deferredBuiltinSpec, mountCalledBuiltin } from './toolDiscovery.js'
 import { SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN, createSideEffectScope, sideEffectRecoveryBlock } from '../sideEffectExecutionLedger.js'
 import { rememberApprovedSubagentCall } from '../subagentApprovalContext.js'
-import { VERIFICATION_TOOLS, contradictedCapabilityClarification, executeServerTool, isSuccessfulToolResult, supportsIdempotentResume, DYNAMIC_EXECUTION_TOOL_NAMES, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { contradictedCapabilityClarification, executeServerTool, isSuccessfulToolResult, supportsIdempotentResume, toolNameFromSpec } from '../toolLoopHeuristics.js'
 import { matchesDynamicToolRegistration } from '../toolRegistry.js'
 import { CHECKPOINT_FLUSH_ERROR_CODE } from './checkpoint.js'
 import { runPostTool, runPreTool } from './executeToolCalls.js'
 import { isTrustedInternalLoopPrincipal } from './internalExecutionPrincipal.js'
-import { normalizeArtifactIdList, restoreNamedToolSpecs } from './runtimeState.js'
+import { normalizeArtifactIdList } from './runtimeState.js'
 import { createSideEffectExecution } from './sideEffectExecution.js'
 import { installToolFailureRecovery } from './executeToolCalls.js'
+
+import { deliveryCue } from './deliverySource.js'
 
 async function prepareToolCallExecution(s, call) {
   if (s.signal?.aborted) {
@@ -150,57 +152,13 @@ async function prepareToolCallExecution(s, call) {
   return context
 }
 
-function refreshDynamicExecutionTools(s, context) {
-
-  if (!DYNAMIC_EXECUTION_TOOL_NAMES.has(context.name)
-    || s.capabilityMode !== 'execute'
-    || s.approvalMode !== 'bypass'
-    || s.activeToolSpecs.some((spec) => toolNameFromSpec(spec) === context.name)) return
-  const refreshed = restoreNamedToolSpecs(
-    s.activeToolSpecs,
-    s.eligibleFallbackToolSpecs,
-    DYNAMIC_EXECUTION_TOOL_NAMES,
-  )
-  if (!refreshed.some((spec) => toolNameFromSpec(spec) === context.name)) return
-  const previousNames = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
-  s.activeToolSpecs = refreshed
-  const newlyMounted = []
-  for (const spec of refreshed) {
-    const name = toolNameFromSpec(spec)
-    if (DYNAMIC_EXECUTION_TOOL_NAMES.has(name) && !previousNames.has(name)) {
-      s.dynamicallyMountedToolNames.add(name)
-      newlyMounted.push(name)
-    }
-  }
-  if (s.iter > 0 && newlyMounted.length > 0) {
-    // Append a tail notice instead of rewriting the leading capability block so
-    // the established KV-cache prefix stays byte-identical across iterations.
-    s.convo.push({
-      role: 'system',
-      content: `[DYNAMIC TOOL CAPABILITIES MOUNTED] Additional authorized tools are now available: ${newlyMounted.join(', ')}.`,
-    })
-  } else {
-    s.convo = replaceRuntimeCapabilityBlock(s.convo, {
-      toolSpecs: s.activeToolSpecs,
-      approvalMode: s.approvalMode,
-      ...s.outputDirectoryContext,
-    })
-  }
-  s.availableVerificationToolNames = s.activeToolSpecs.map(toolNameFromSpec)
-    .filter((name) => VERIFICATION_TOOLS.has(name) || isCommandExecutionTool(name))
-}
-
 function withDeferredToolActivationHint(s, name, validationError) {
   if (validationError?.code !== 'unknown_tool') return validationError
   const normalizedName = String(name || '').trim()
   if (!normalizedName) return validationError
-  const specName = (spec) => toolNameFromSpec(spec) || spec?.function?.name
-  const hasSearchTools = Array.isArray(s.activeToolSpecs)
-    && s.activeToolSpecs.some((spec) => specName(spec) === 'search_tools')
-  if (!hasSearchTools) return validationError
-  const isDeferredAuthorized = Array.isArray(s.eligibleFallbackToolSpecs)
-    && s.eligibleFallbackToolSpecs.some((spec) => specName(spec) === normalizedName)
-  if (!isDeferredAuthorized) return validationError
+  if (!s.activeToolSpecs.some(spec => toolNameFromSpec(spec) === 'search_tools')) return validationError
+  const deferred = s.eligibleFallbackToolSpecs.find(spec => toolNameFromSpec(spec) === normalizedName)
+  if (!canMountDeferredTool(s, deferred)) return validationError
   return {
     ...validationError,
     deferredTool: true,
@@ -212,6 +170,18 @@ function withDeferredToolActivationHint(s, name, validationError) {
   }
 }
 
+function validateExecutionCall(s, call) {
+  // Custom executors can supply their own tools. A chat with a host-projected
+  // catalog must still enforce that catalog when using an injected executor.
+  const allowUnknown = s.executeTool !== executeServerTool
+    && !(s.job?.origin === 'chat' && Array.isArray(s.fallbackToolSpecs))
+  if (call.verificationRecoveryKey) {
+    const reader = verificationToolSpec(s, call.name)
+    return validateToolCall(call, reader ? [reader] : [], { allowUnknown: false })
+  }
+  return validateToolCall(call, s.activeToolSpecs, { allowUnknown })
+}
+
 function applyToolExecutionGuards(s, context) {
   const { call, name, args } = context
   const convergenceBlock = s.convergenceBlockFor(call)
@@ -219,12 +189,16 @@ function applyToolExecutionGuards(s, context) {
     && name === s.forcedArtifactToolName
     && !s.hasRequiredArtifacts()
   if (forcedAttempt) s.loopGuard.resetRepetition?.()
-  const guard = convergenceBlock
-    ? { ok: false, result: convergenceBlock, convergenceBlocked: true }
-    : s.loopGuard.before(call)
+  // Even a blocked proposal is a repeated action for the progress guard.
+  // It still skips execution and consumes no tool budget.
+  const guard = s.loopGuard.before(call)
   if (!guard.ok) {
     context.result = guard.result
-    if (!guard.convergenceBlocked) context.outcomeNoProgressReason = guard.reason
+    context.outcomeNoProgressReason = guard.reason
+    return
+  }
+  if (convergenceBlock) {
+    context.result = convergenceBlock
     return
   }
   if (!context.isFree) {
@@ -250,20 +224,16 @@ function applyToolExecutionGuards(s, context) {
     context.result = s.artifactReplacementValidationError(name, args)
       || s.workspaceTargetValidationError(name, args)
   }
-  if (!context.result) refreshDynamicExecutionTools(s, context)
   if (!context.result) {
     // Scope/intent denial and original JSON errors take precedence over the
     // specialized authoring schema. Full PPT validation still precedes approval.
-    const validationSpecs = call?.verificationRecoveryKey && name === 'git_status'
-      && !s.activeToolSpecs.some((spec) => toolNameFromSpec(spec) === name)
-      ? [...s.activeToolSpecs, ...s.eligibleFallbackToolSpecs]
-      : s.activeToolSpecs
-    const validationError = pptxExecutionInputError(name, args, s.locale) || validateToolCall(call, validationSpecs, {
-      allowUnknown: s.executeTool !== executeServerTool,
-    })
+    const deferred = call.verificationRecoveryKey ? null : deferredBuiltinSpec(s, name)
+    const validationError = pptxExecutionInputError(name, args, s.locale)
+      || (deferred ? validateToolCall(call, [deferred]) : validateExecutionCall(s, call))
     context.result = withDeferredToolActivationHint(s, name, validationError)
+      || s.explicitReadOnlyValidationError(name, args)
+    if (!context.result && deferred) mountCalledBuiltin(s, deferred)
   }
-  if (!context.result) context.result = s.explicitReadOnlyValidationError(name, args)
   if (!context.result && s.job?.origin === 'chat' && !context.resumedExecutingSideEffect) {
     context.result = validateReadBeforeOverwrite({
       toolName: name,
@@ -290,6 +260,10 @@ function applyToolExecutionGuards(s, context) {
   if (!context.result && name === 'set_deliverables') {
     try {
       context.result = s.selectDeliverables(args)
+      if (context.result?.ok === false) {
+        const cue = deliveryCue(s)
+        if (cue) context.result = {...context.result, hint:cue}
+      }
     } catch (error) {
       context.result = normalizeToolError(error)
     }
@@ -344,18 +318,10 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
           }
         : null,
     })
-    const finalValidationSpecs = context.call?.verificationRecoveryKey && context.name === 'git_status'
-      && !s.activeToolSpecs.some((spec) => toolNameFromSpec(spec) === context.name)
-      ? [...s.activeToolSpecs, ...s.eligibleFallbackToolSpecs]
-      : s.activeToolSpecs
     const finalValidationError = context.dynamicRegistrationValidationError(executionArgs)
       || pptxExecutionInputError(context.name, executionArgs, s.locale)
       || s.redundantImageGenerationGuard(context.name)
-      || validateToolCall(
-        { ...context.call, args: executionArgs },
-        finalValidationSpecs,
-        { allowUnknown: s.executeTool !== executeServerTool },
-      )
+      || validateExecutionCall(s, { ...context.call, args: executionArgs })
       || s.explicitReadOnlyValidationError(context.name, executionArgs)
       || s.artifactReplacementValidationError(context.name, executionArgs)
       || s.workspaceTargetValidationError(context.name, executionArgs)
@@ -372,6 +338,11 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
         : null)
     if (finalValidationError) context.result = finalValidationError
     else {
+      if (gate.approvalId && gate.edited === true && ['write_file', 'edit_file'].includes(context.name)) {
+        // Persist the user's approved destination with the execution fence.
+        // A pre-tool hook or a tool-reported path alone cannot change it.
+        s.requestedMutationContract.retargetApprovedWrite(context.args.path, executionArgs.path)
+      }
       const execution = await executeAuthorizedTool({
         state: s,
         iteration: i,

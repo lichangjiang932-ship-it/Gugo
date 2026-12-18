@@ -14,6 +14,7 @@
 
 import { isLocalEndpoint } from '../utils/endpointProfile.js'
 import { fetchSafeOutbound } from '../utils/outboundNetworkGuard.js'
+import { applyLegacyOutputLimit } from './modelWireBudget.js'
 
 const DEFAULT_PROMPT = '请用一段简洁的中文描述这张图片，包括主体、场景、文字、配色和明显细节，便于纯文本模型理解。'
 
@@ -102,17 +103,16 @@ async function describeOneImage({ imagePart, config, secret, fetchImpl, lookup, 
     const response = await fetchSafeOutbound(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
+      body: JSON.stringify(applyLegacyOutputLimit({
         model: config.modelName,
         temperature: 0.2,
-        max_tokens: 600,
         messages: [
           { role: 'user', content: [
             { type: 'text', text: prompt },
             normalizedImagePart,
           ] },
         ],
-      }),
+      }, undefined, 'vision-assist')),
       signal: controller.signal,
     }, {
       fetchImpl,

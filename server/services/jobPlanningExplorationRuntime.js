@@ -46,8 +46,10 @@ export async function runPlanningExploration({
   modelName,
   modelEnv = null,
   signal,
-  runModelWithTools = ({ messages: modelMessages, tools, signal: modelSignal, modelName: selectedModel }) =>
+  runModelWithTools = ({ messages: modelMessages, tools, signal: modelSignal, modelName: selectedModel,
+    budgetScope, budgetRetry, modelRequestId, onProviderAttempt, toolChoice, maxTokens }) =>
     callBackgroundModelWithTools({
+      budgetScope, budgetRetry, modelRequestId, onProviderAttempt, toolChoice, maxTokens,
       messages: modelMessages,
       tools,
       signal: modelSignal,
@@ -103,7 +105,8 @@ export async function runPlanningExploration({
       job: planningJob,
       step: { id: newPlanningId(`planning-${role.id}`), kind: 'execute' },
       messages: roleMessages,
-      runModel: (request) => runModelWithTools({ ...request, userId, modelName: selectedModel }),
+      runModel: (request) => runModelWithTools({ ...request, userId, modelName: selectedModel,
+        budgetScope: { userId, sessionId: planningJob.id } }),
       signal,
       maxIters: PLANNING_EXPLORER_MAX_ITERS,
       toolSpecs,

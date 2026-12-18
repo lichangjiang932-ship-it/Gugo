@@ -25,6 +25,7 @@ import { USAGE_REPORT_LIMITS } from '../../shared/usageReportLimits.js'
 import { computeCacheWaste, createRateResolver } from '../../shared/modelCacheStats.js'
 import { normalizeOptionalUsageNumber } from '../../shared/modelUsage.js'
 import { createUsageCoverage, observeUsageCoverage, summarizeUsageCoverage } from '../../shared/modelUsageCoverage.js'
+import { modelQuality } from './modelQuality.js'
 import { latestUsageBoundaries, physicalUsageKey, usageModelIdentity, USAGE_TOTAL_FIELDS as USAGE_FIELDS } from './usageLedger.js'
 
 const { DEFAULT_EVENTS, MAX_EVENTS, MAX_MODELS, MAX_SESSIONS } = USAGE_REPORT_LIMITS
@@ -49,7 +50,7 @@ function listTurnUsageEvents({ userId, sessionId = '', since = null, limit = DEF
   const safeLimit = Math.min(MAX_EVENTS, Math.max(1, Math.floor(Number(limit) || DEFAULT_EVENTS)))
   const clauses = [
     'user_id = ?',
-    "type IN ('model.phase', 'turn.completed', 'turn.failed', 'turn.blocked', 'turn.cancelled', 'turn.paused', 'turn.interrupted')",
+    "type IN ('turn.started', 'model.phase', 'turn.completed', 'turn.failed', 'turn.blocked', 'turn.cancelled', 'turn.paused', 'turn.interrupted')",
   ]
   const params = [userId]
   if (sessionId) {
@@ -62,7 +63,8 @@ function listTurnUsageEvents({ userId, sessionId = '', since = null, limit = DEF
     params.push(Math.floor(sinceValue))
   }
   params.push(safeLimit)
-  return getDb().prepare(`SELECT * FROM turn_events
+  return getDb().prepare(`SELECT id, session_id, turn_id, sequence, created_at, type,
+    CASE WHEN type = 'turn.started' THEN '{}' ELSE payload_json END AS payload_json FROM turn_events
     WHERE ${clauses.join(' AND ')}
     ORDER BY created_at DESC, sequence DESC LIMIT ?`).all(...params)
     .map(mapPersistedTurnEventRow)
@@ -121,6 +123,7 @@ export function summarizeUsageEvents(events = [], { truncated = false, env = pro
   // Cache continuity is per conversation — the same prefix in another session is
   // a different prefix — so waste is measured within a session, never across.
   const phasesBySession = new Map()
+  const quality = modelQuality(orderedEvents)
 
   const sessionEntry = (sessionId) => {
     const key = String(sessionId || '(none)')
@@ -226,7 +229,8 @@ export function summarizeUsageEvents(events = [], { truncated = false, env = pro
     cacheHitRatePercent: cacheHitRatePercent(totals),
     cacheWaste,
     cacheCoverage: summarizeUsageCoverage(coverage),
-    byModel: boundedEntries(models, MAX_MODELS),
+    qualityCoverage: quality.coverage,
+    byModel: boundedEntries(models, MAX_MODELS).map(row => ({ ...row, quality: quality.forRoute(row.key) })),
     bySession: boundedEntries(sessions, MAX_SESSIONS),
     perModelPhases,
   }

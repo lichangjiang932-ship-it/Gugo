@@ -1,3 +1,6 @@
+import { DIRECTORY_REVIEW_GUARD_MARKER } from './heuristics/directoryReview.js'
+import { modelAssistantHistoryMessage } from './runtimeState.js'
+
 const CONTENT_READ_TOOL_NAMES = new Set([
   'read_file',
   'grep_code',
@@ -138,4 +141,88 @@ export function buildLocalReadEvidencePrompt(targets = [], locale = 'zh') {
     return `The user asked about local files (${list}), but no content-reading tool has succeeded yet. Listing directories or running shell commands is not file-content evidence. Call read_file or grep_code now to inspect the actual content before answering. Do not guess or fabricate contents; if a file does not exist or cannot be read, report the actual tool error.`
   }
   return `用户询问了本地文件或项目内容（${list}），但本轮尚未通过内容读取工具获取真实文件内容（仅列目录或跑命令不算读文件内容）。请先调用 read_file 或 grep_code 读取真实内容后再作答，切勿猜测或编造；如文件不存在或读取失败，请如实报告工具错误。`
+}
+
+async function requireNativeRepresentativeRead(s, i, returnedToolCalls) {
+  if (!(i.modelResult?.nativeContent || i.modelResult?.providerReplay)
+    || !s.requiresRepresentativeRead || s.hasSuccessfulRepresentativeRead || returnedToolCalls.length > 0) return null
+  if (i.modelResult.content) s.convo.push(modelAssistantHistoryMessage(i.modelResult.content, i.modelResult))
+  s.modelInvocation = null
+  s.restoredModelInvocation = null
+  if (s.iter + 1 >= s.maxIters) {
+    const result = await s.finishIncomplete({
+      text: s.locale === 'zh' ? '项目审查尚未完成：还没有成功读取代表性文件。' : 'Project review is incomplete: representative files have not been read successfully.',
+      reason: 'directory_review_evidence_missing', code: 'DIRECTORY_REVIEW_EVIDENCE_MISSING',
+      missingRequirements: ['representative_file_read'], steeringLeaseId: i.steeringLeaseId,
+    })
+    return result.deferredForSteering ? { kind: 'continue' } : { kind: 'return', value: result }
+  }
+  s.representativeReadsInjected = true
+  s.convo.push({ role: 'system', content: [
+    DIRECTORY_REVIEW_GUARD_MARKER,
+    'A directory listing is discovery evidence only; no representative file has been read successfully.',
+    'Use a real native read_file function call before completing this review. Do not claim completion from the listing.',
+    `Representative read arguments (data): ${JSON.stringify(s.representativeReadCalls.map((call) => call.function?.arguments || '{}'))}`,
+  ].join(' ') })
+  await s.persistTurn({ boundary: 'native-directory-review-evidence' })
+  await s.steeringController.acknowledge(i.steeringLeaseId)
+  i.steeringLeaseId = null
+  return { kind: 'continue' }
+}
+
+async function enforceLocalReadEvidenceGate(s, i, returnedToolCalls) {
+  if (!s.requiresLocalReadEvidence
+    || returnedToolCalls.length > 0
+    || hasLocalReadEvidenceInConversation(s.convo)) {
+    return null
+  }
+  s.modelInvocation = null
+  s.restoredModelInvocation = null
+  const retries = Number(s.localReadEvidenceRetries || 0)
+  if (s.iter + 1 >= s.maxIters || retries >= MAX_LOCAL_READ_EVIDENCE_RETRIES) {
+    const result = await s.finishIncomplete({
+      text: s.locale === 'en'
+        ? 'Could not answer reliably: no referenced local file content was read.'
+        : '尚未读取所提及的本地文件真实内容，已拒绝基于猜测作答。',
+      reason: 'local_read_evidence_missing',
+      code: 'LOCAL_READ_EVIDENCE_MISSING',
+      missingRequirements: ['local_file_read'],
+      steeringLeaseId: i.steeringLeaseId,
+    })
+    return result.deferredForSteering ? { kind: 'continue' } : { kind: 'return', value: result }
+  }
+  s.localReadEvidenceRetries = retries + 1
+  s.convo.push({
+    role: 'system',
+    content: buildLocalReadEvidencePrompt(s.localReadEvidenceTargets, s.locale),
+  })
+  await s.persistTurn({ boundary: 'local-read-evidence-required' })
+  await s.steeringController.acknowledge(i.steeringLeaseId)
+  i.steeringLeaseId = null
+  return { kind: 'continue' }
+}
+
+export async function applyReadEvidenceGuards(s, i, returnedToolCalls) {
+  const representativeRead = await requireNativeRepresentativeRead(s, i, returnedToolCalls)
+  if (representativeRead) return representativeRead
+  const localReadGate = await enforceLocalReadEvidenceGate(s, i, returnedToolCalls)
+  if (localReadGate) return localReadGate
+  if (s.requiresRepresentativeRead
+    && !s.hasSuccessfulRepresentativeRead
+    && !s.representativeReadsInjected
+    && returnedToolCalls.length === 0
+    && s.iter + 1 < s.maxIters) {
+    s.representativeReadsInjected = true
+    s.convo.push({
+      role: 'system',
+      content: [
+        DIRECTORY_REVIEW_GUARD_MARKER,
+        'The previous answer tried to finish from a directory listing alone, so it was discarded.',
+        'The runtime is now reading representative documentation, configuration, and entrypoint files through the authorized read_file tool.',
+        'Base the next answer on the returned file contents and report any concrete read errors truthfully.',
+      ].join(' '),
+    })
+    i.modelResult = { ...i.modelResult, content: '', toolCalls: s.representativeReadCalls }
+  }
+  return null
 }

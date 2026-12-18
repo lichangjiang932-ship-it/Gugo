@@ -8,5 +8,6 @@ export function subagentTaskType(task = {}) {
 }
 
 export function isReadOnlySubagentRequest(request = {}) {
+  if (request?.workflow === 'delivery_cycle') return false
   return subagentTasks(request).every((task) => ['explore', 'plan'].includes(subagentTaskType(task)))
 }

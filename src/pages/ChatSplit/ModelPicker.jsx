@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from 'react'
+import { isRoutingGroup } from '../../lib/modelRoutingGroup.js'
 import { ChevronDown, RefreshCw } from 'lucide-react'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import ModelPickerPanel from './modelPicker/ModelPickerPanel.jsx'
+import ModelEffortHover from './modelPicker/ModelEffortHover.jsx'
 import PopoverPortal from '../../components/ui/PopoverPortal.jsx'
 import { isCompositionEvent } from '../../lib/compositionEvent.js'
 import { modelTriggerLabel } from './modelPicker/modelPickerState.js'
@@ -16,6 +18,7 @@ export default function ModelPicker({
   open,
   modelOptions = [],
   modelReadiness,
+  effortPicker,
   selectedModel,
   selectedModelProviderId = '',
   onOpen,
@@ -67,6 +70,12 @@ export default function ModelPicker({
     selectedModelProviderId,
   })
 
+  const effort = readiness.canSend ? effortPicker : null
+  const loadEffort = useEffectEvent(() => effort?.load())
+  useEffect(() => {
+    if (open && effort?.scope) loadEffort()
+  }, [open, effort?.scope])
+
   const closePicker = useCallback(() => {
     setPanelView('settings')
     onClose?.()
@@ -100,7 +109,7 @@ export default function ModelPicker({
     if (!open || typeof window === 'undefined') return undefined
     const focusTimer = window.setTimeout(() => {
       if (panelView === 'settings') {
-        modelRowRef.current?.focus()
+        if (!panelRef.current?.contains(document.activeElement)) modelRowRef.current?.focus()
         return
       }
       const options = selectableOptions(listboxRef)
@@ -111,7 +120,7 @@ export default function ModelPicker({
       ;(selectedOption || options[0])?.focus()
     }, 0)
     return () => window.clearTimeout(focusTimer)
-  }, [modelOptions, open, panelView, selectedModel, selectedModelProviderId])
+  }, [modelOptions, open, panelView, selectedModel, selectedModelProviderId, effort?.levels?.length])
 
   const handleTriggerKeyDown = (event) => {
     if (open || !['ArrowDown', 'ArrowUp'].includes(event.key)) return
@@ -145,11 +154,13 @@ export default function ModelPicker({
 
   const handleSelectModel = (model) => {
     onSelect?.(model.name, model.provider || '')
-    closePicker()
+    if (effortPicker) setPanelView('settings')
+    else closePicker()
   }
 
   return (
-    <div ref={pickerRef} className="relative flex min-w-0 max-w-full flex-col-reverse items-end gap-1">
+    <ModelEffortHover pickerRef={pickerRef} anchorRef={triggerRef} model={triggerModelLabel}
+      picker={open ? null : effort}>
       <button
         ref={triggerRef}
         type="button"
@@ -159,10 +170,11 @@ export default function ModelPicker({
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         className={`inline-flex h-7 max-w-full items-center gap-1 rounded-control border border-transparent px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30 sm:max-w-[17rem] ${open ? 'bg-ink/[0.06] text-ink' : readiness.kind === 'loading' ? 'text-ink-fade hover:bg-ink/[0.045] hover:text-ink-soft' : readiness.canSend ? 'text-ink-soft hover:bg-ink/[0.045] hover:text-ink' : 'text-danger hover:bg-danger/5'}`}
-        title={triggerModelLabel || t('chat.modelPicker.open')}
+        title={isRoutingGroup(selectedModel) ? triggerModelLabel + ' · ' + t('chatMessages.routeHint') : triggerModelLabel || t('chat.modelPicker.open')}
         data-testid="model-picker-trigger"
       >
         {readiness.kind === 'loading' && <RefreshCw className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />}
+        {isRoutingGroup(selectedModel) && <span className="shrink-0 rounded bg-accent/10 px-1 text-[10px] text-accent-ink">{t('chatMessages.routeGroup')}</span>}
         {/* The model is what the reader picked; the provider is context. Split
             at the last "/" so the model keeps its room and the provider is the
             part that gives way — capped with a concrete width rather than a
@@ -181,6 +193,7 @@ export default function ModelPicker({
       {open && (
         <PopoverPortal anchorRef={triggerRef} ref={panelRef} onDismiss={closePicker}>
         <ModelPickerPanel
+          effortPicker={effort}
           catalogUnavailable={catalogUnavailable}
           closePicker={closePicker}
           handleListboxKeyDown={handleListboxKeyDown}
@@ -206,6 +219,6 @@ export default function ModelPicker({
         />
         </PopoverPortal>
       )}
-    </div>
+    </ModelEffortHover>
   )
 }

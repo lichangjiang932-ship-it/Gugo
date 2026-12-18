@@ -6,12 +6,74 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { clearVerifiedDeletionTargets } from '../server/services/loop/heuristics/mutationVerification.js'
+import { recoverCleanupTargets } from '../server/services/loop/runtimeState.js'
+import { canVerifyCleanup, forgetVerifiedCleanup } from '../server/services/loop/mutationCleanup.js'
 import { targetIsWithinDirectory } from '../server/services/loop/heuristics/mutationClassification.js'
 import { verifyLightModePendingMutations } from '../server/services/loop/lightMutationDiskVerifier.js'
 import { createRequestedMutationContract } from '../server/services/loop/requestedMutationContract.js'
 import { runToolsLoop } from '../server/services/jobTools.js'
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
+
+test('old checkpoints recover only named cleanup hints after the last write and require the actual parent listing', () => {
+  const root = path.join(os.tmpdir(), 'tree-project')
+  const scope = { projectDirectory: root }
+  const pending = new Set(['index.html', '_debug.html', '_other.html', '_check.js'])
+  const pair = (id, name, args, result) => [
+    { role: 'assistant', tool_calls: [{ id, function: { name, arguments: JSON.stringify(args) } }] },
+    { role: 'tool', name, tool_call_id: id, content: JSON.stringify(result) },
+  ]
+  const cleanup = pair('clean', 'bash_exec', {
+    command: 'node -e "console.log(1)" && del /q index.html _debug.html _check.js 2>nul & dir /b *.html',
+  }, { ok: true, exitCode: 0, cwd: root })
+  const written = pair('write', 'write_file', { path: '_check.js' }, { ok: true, path: path.join(root, '_check.js') })
+  let nextId = 0
+  const nodeCleanup = (script, exitCode = 0) => pair('node-' + ++nextId, 'bash_exec', {
+    command: `cd /d "${root}" && node -e "const fs=require('fs');${script}" && dir /b *.html`,
+  }, { ok: exitCode === 0, exitCode, cwd: root })
+  const batch = "const rm=['_debug.html','index.html'];for(const f of rm){try{fs.rmSync(f)}catch(e){}}fs.rmSync('_profile',{recursive:true});"
+  const targets = new Set([...pending, '_profile'])
+  const second = "for(const f of ['_check.js']){fs.unlinkSync(f)};fs.readFileSync('_other.html')"
+  assert.deepEqual([...recoverCleanupTargets([...nodeCleanup(batch), ...nodeCleanup(second)], targets, scope)],
+    ['_debug.html', '_profile', '_check.js'])
+  assert.deepEqual([...recoverCleanupTargets([...nodeCleanup(batch, 1), ...nodeCleanup(second), ...written], targets, scope)], [])
+  assert.deepEqual([...recoverCleanupTargets(nodeCleanup("console.log('fs.rmSync(123)');process.chdir('sub');fs.rmSync('_check.js')"), targets, scope)], [])
+  assert.deepEqual([...recoverCleanupTargets([...written, ...cleanup], pending, scope)], ['_debug.html', '_check.js'])
+  const candidates = recoverCleanupTargets([...cleanup, ...written], pending, scope)
+  assert.deepEqual([...candidates], ['_debug.html'])
+  const listing = { name: 'list_directory', args: { path: root } }
+  const complete = { ok: true, path: root, entries: [], truncated: false }
+  for (const invalid of [
+    { path: root + '-other' }, { truncated: true }, { entries: [{ name: '_debug.html' }] },
+    { ok: false }, { total: 20 }, { denied: true }, { entries: [{}] },
+  ]) {
+    assert.equal(clearVerifiedDeletionTargets(candidates, listing, { ...complete, ...invalid }, scope), false)
+  }
+  assert.equal(clearVerifiedDeletionTargets(candidates, listing, complete, scope), true)
+  assert.equal(candidates.size, 0)
+})
+
+test('required, protected and sole pages survive cleanup while obsolete HTML aliases are retired together', () => {
+  const root = path.join(os.tmpdir(), 'tree-project')
+  const full = path.join(root, '_debug.html')
+  const state = {
+    executionScope: { projectDirectory: root },
+    pendingCleanupTargets: new Set([full]), pendingMutationTargets: new Set([full, '_debug.html']),
+    localHtmlReadSources: new Map([[full, 'old']]), localHtmlDeliveryTargets: new Set(['_debug.html']),
+  }
+  assert.equal(canVerifyCleanup(state, full), false)
+  assert.equal(canVerifyCleanup({ ...state, deliveredArtifactTools: new Set(['create_html_app']) }, full), true)
+  state.localHtmlDeliveryTargets.add('index.html')
+  assert.equal(canVerifyCleanup({ ...state, exactWorkspaceTargetPaths: ['_debug.html'] }, full), false)
+  for (const key of ['required', 'protectedPaths']) {
+    const requestedMutationContract = { snapshot: () => ({ [key]: ['_debug.html'] }) }
+    assert.equal(canVerifyCleanup({ ...state, requestedMutationContract }, full), false)
+  }
+  assert.equal(canVerifyCleanup(state, full), true)
+  forgetVerifiedCleanup(state, full)
+  assert.deepEqual([...state.localHtmlDeliveryTargets], ['index.html'])
+  assert.equal(state.localHtmlReadSources.size + state.pendingMutationTargets.size + state.pendingCleanupTargets.size, 0)
+})
 
 test('targetIsWithinDirectory and clearVerifiedDeletionTargets clear descendants of deleted subdirectories', () => {
   const root = path.join(os.tmpdir(), 'gugo-ancestor-del-test')
@@ -204,7 +266,7 @@ test('runToolsLoop completes without post_mutation_verification_missing when a b
       }
       if (name === 'bash_exec' && args.command.includes('rmdir')) {
         fs.rmSync(scratchDir, { recursive: true, force: true })
-        return { ok: true, exitCode: 0, stdout: 'M app.js\n' }
+        return { ok: true, exitCode: 0, cwd: dir, stdout: 'M app.js\n' }
       }
       if (name === 'run_project_check') {
         return { ok: true, exitCode: 0, stdout: 'all tests passed', passed: true, verificationVerdict: 'passed' }

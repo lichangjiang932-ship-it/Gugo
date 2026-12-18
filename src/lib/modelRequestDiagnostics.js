@@ -29,10 +29,21 @@ export function modelRequestFailureCopy(failure, t) {
     specific = true
     title = t('modelRequestRecovery.connectionTitle')
     reason = t('modelRequestRecovery.connectionInterrupted')
+  } else if (diagnostic?.upstreamCode === 'MODEL_STREAM_SHORT_STEP_UNCONFIRMED') {
+    specific = true
+    title = t('modelRequestRecovery.connectionTitle')
+    reason = t('modelRequestRecovery.unconfirmedShortStep')
   } else if (['MODEL_STREAM_TRUNCATED', 'MODEL_STREAM_MALFORMED_FRAME'].includes(diagnostic?.upstreamCode)) {
     specific = true
     title = t('modelRequestRecovery.connectionTitle')
     reason = t('modelRequestRecovery.incompleteStream')
+  } else if (diagnostic?.upstreamCode === 'MODEL_UPSTREAM_ERROR' && diagnostic.transportPhase === 'response') {
+    specific = true
+    title = t('modelRequestRecovery.upstreamStreamErrorTitle')
+    reason = t('modelRequestRecovery.upstreamStreamError')
+  }
+  if (diagnostic?.toolArgumentsChars > 0) {
+    reason = [reason, t('modelRequestRecovery.toolProposalNotRun')].join(' ')
   }
   const retained = diagnostic?.contentRetained ? t('modelRequestRecovery.partialTextRetained') : ''
   return { title, reason, specific, detail: [reason, retained].filter(Boolean).join(' ') }

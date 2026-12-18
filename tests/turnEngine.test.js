@@ -438,6 +438,12 @@ function readOnlyDirectoryAccessStatus(id, rootPath = tempDir) {
   }
 }
 
+function writableTestDirectory(id) {
+  const status = readOnlyDirectoryAccessStatus(id)
+  status.grants[0].accessMode = 'read_write'
+  return status
+}
+
 test('TurnEngine rejects an ambiguous model name and accepts an explicit Provider UUID', async () => {
   const modelName = `turn-ambiguous-model-${Date.now()}`
   const providers = ['turn-ambiguous-a', 'turn-ambiguous-b'].map((key) => upsertModelProvider({
@@ -3698,6 +3704,7 @@ test('TurnEngine runs a multi-round tool call and records its lifecycle', async 
   let modelCalls = 0
   let executions = 0
   const engine = createTestEngine({
+    readFileAccessStatus: () => readOnlyDirectoryAccessStatus('lifecycle-read'),
     runModel: async () => {
       modelCalls += 1
       if (modelCalls === 1) {
@@ -3805,6 +3812,7 @@ test('TurnEngine preserves completed tools across a retryable model interruption
   let executions = 0
   let resumedModelMessages = null
   const engine = createTestEngine({
+    readFileAccessStatus: () => readOnlyDirectoryAccessStatus('resume-read'),
     runModel: async ({ messages } = {}) => {
       modelCalls += 1
       if (modelCalls === 1) {
@@ -3904,6 +3912,7 @@ test('TurnEngine pauses at approval and resumes after the persisted decision', a
   let modelCalls = 0
   const executions = []
   const engine = createTestEngine({
+    readFileAccessStatus: () => writableTestDirectory('approval-write'),
     readApprovalMode: () => 'all',
     runModel: async () => {
       modelCalls += 1
@@ -3945,7 +3954,7 @@ test('TurnEngine pauses at approval and resumes after the persisted decision', a
 
   assert.deepEqual(executions, [
     { name: 'write_file', args: editedArgs },
-    { name: 'read_file', args: { path: 'safe-note.txt' } },
+    { name: 'read_file', args: { path: 'safe-note.txt', limit: 0, offset: 0 } },
   ])
   const turnEvents = events('turn-approval')
   assert.deepEqual(
@@ -4519,7 +4528,7 @@ test('TurnEngine continues a conclusively stopped reasoning request only on expl
       const executions = []
       const specs = SERVER_TOOL_SPECS.filter((spec) => ['write_file', 'read_file'].includes(spec.function?.name))
       const engine = createTestEngine({
-        ...checkpointEnvironmentEngineOptions(specs),
+        ...checkpointEnvironmentEngineOptions(specs, writableTestDirectory('runaway-write')),
         readApprovalMode: () => 'bypass',
         autoRecoverModelStreamTimeouts: mode === 'historical' ? 0 : 2,
         autoRecoverModelStreamRetryDelayMs: 0,

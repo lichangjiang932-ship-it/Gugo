@@ -1,6 +1,12 @@
 import { shouldInheritExecutionIntent } from '../chatToolSelection.js'
 import { cloneProviderReplay, geminiReplayParts } from '../../adapters/providerReplayState.js'
 import { STATUS_INQUIRY_PROMPT } from '../../utils/executionIntent.js'
+import { LIVE_STEERING_GUARD_MARKER } from './heuristics/directoryReview.js'
+import { cleanupHints } from './heuristics/deletionTargets.js'
+import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
+import { temporaryHtmlPath } from './existingHtmlDelivery.js'
+import { matchesCleanupHint } from './mutationCleanup.js'
+import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import {
   extractMutationTargets,
   isLocalMutationCall,
@@ -37,6 +43,19 @@ const INTERNAL_TERMINAL_FAILURE_PATTERNS = [
   /(?:已保留|保存当前)[^\n]*(?:残缺|文件|进展|工具结果)/,
   /(?:上面的工具结果|当前工具结果)[^\n]*(?:部分进展|已包含)/,
 ]
+
+// Live user guidance is part of the current turn. Only honor the host's
+// steering marker when the checkpoint records that guidance was applied.
+export function currentTurnMessageStart(messages, { steeringCount = 0 } = {}) {
+  if (!Array.isArray(messages)) return 0
+  const steering = steeringCount > 0 ? messages.findLastIndex(message => message?.role === 'system'
+    && typeof message.content === 'string' && message.content.startsWith(LIVE_STEERING_GUARD_MARKER)) : -1
+  const before = steering < 0 ? messages.length : steering
+  for (let index = before - 1; index >= 0; index--) {
+    if (messages[index]?.role === 'user') return index + 1
+  }
+  return 0
+}
 
 export function latestPriorTurnOutcome(messages = []) {
   const history = Array.isArray(messages) ? messages : []
@@ -118,7 +137,10 @@ export function sourceHandoffViolation(text) {
   if (!value) return null
 
   if (/```[^\n]*\n[\s\S]*?```/.test(value)) return 'fenced_code'
-  if (/<(?:!doctype\s+html|html\b|head\b|body\b|script\b|style\b)/i.test(value)) return 'document_source'
+  // A quoted tag name in a structural report is not a document. Keep raw
+  // markup, attributes and inline snippets subject to the handoff guard.
+  const markup = value.replace(/`<(?:html|head|body|script|style)>`/giu, '')
+  if (/<(?:!doctype\s+html|html\b|head\b|body\b|script\b|style\b)/i.test(markup)) return 'document_source'
 
   const manualHandoff = [
     /\b(?:copy|paste)\b[\s\S]{0,80}\b(?:this|the following|code|source|snippet)\b/i,
@@ -192,7 +214,14 @@ export function normalizeRepeatedUserRequest(value) {
 
 export function isExplicitLocalMutationRetryRequest(value) {
   const text = normalizeRepeatedUserRequest(value)
+  if (isTaskContinuation(text)) return true
   return /^(?:(?:继续|接着)(?:$|[\s,，:：。.!！?？]|刚才|之前|上次|原来|未完成|修改|处理|修复|完成|执行|做|这个|那个|上述)|continue(?:$|\s+(?:the|that|this|previous|unfinished|same|work|task|change|edit|fix))|go\s+ahead|proceed)(?:[\s\S]{0,80})$/i.test(text)
+}
+
+// Only a continuation with no new work directive can carry a previous
+// objective verbatim. New edits and cancellations have their own contracts.
+export function isTaskContinuation(text) {
+  return /^(?:(?:继续|接着)(?:执行|完成|处理)?(?:上次的?|之前的?|刚才的?|未完成的?)?(?:任务|工作)?(?:[，,。\s]*(?:执行)?失败(?:了)?(?:就|请)?说明原因)?|continue|resume|proceed|keep going|continue (?:the|this|previous) task)[吧啊！。.!\s]*$/iu.test(text)
 }
 
 export function isLocalMutationContinuationRequest(value, previousValue = '', { intentMode = 'auto' } = {}) {
@@ -285,7 +314,75 @@ export function shouldRepairLegacyWorkspaceMutationCheckpoint(messages, checkpoi
   return legacyReadObserved
 }
 
-export function recoverPriorLocalMutationTargets(messages, currentUserMessage, { intentMode = 'auto', userId = null } = {}) {
+// A visual check can generate only disposable frames of a page that already
+// existed. A paired prior read can nominate the source for fresh verification,
+// never for automatic publication or as proof of a new edit.
+export function trackInspectedHtmlSource(s, messages, candidates) {
+  const root = s.executionScope.projectDirectory
+  const frames = [...candidates].filter(target => s.isLocalHtmlTarget(target))
+  const ordinaryPage = target => !temporaryHtmlPath(normalizeMutationTarget(target).split('/').at(-1))
+  if (!root || !frames.length || s.requiresPersistedArtifact
+    || [...s.localHtmlDeliveryTargets].some(ordinaryPage)) return
+  const matchesFrame = value => frames.some(frame => targetsMatch(frame, value, s.executionScope))
+  const generated = new Set()
+  let source = null
+  let inspected = false
+  for (const { call, result } of pairedHistoricalToolCalls(messages)) {
+    if (!result.ok || result.denied || result.cancelled || result.dryRun || result.executed === false
+      || result.requiresUserVerification || call.id.startsWith('host_verify_')) continue
+    if (call.name === 'read_file' && !generated.size) {
+      const file = normalizeMutationTarget(result.absolutePath)
+      if (!s.isLocalHtmlTarget(file) || !ordinaryPage(file) || !/^[a-f0-9]{64}$/u.test(result.sha256)
+        || !['workspace', 'grant', 'bypass'].includes(result.scope)
+        || !targetsMatch(call.args.path, file, s.executionScope)
+        || !targetsMatch(file.slice(0, file.lastIndexOf('/')), root, s.executionScope)) continue
+      if (source && (!targetsMatch(source.file, file, s.executionScope) || source.sha256 !== result.sha256)) return
+      source = { file, sha256: result.sha256 }
+    } else if (call.name === 'inspect_visual_artifact') {
+      if ([...generated].some(file => targetsMatch(file, result.path, s.executionScope)
+        && targetsMatch(file, call.args.path, s.executionScope))) inspected = true
+    } else if (Array.isArray(call.args.expected_outputs) && Array.isArray(result.verifiedOutputs)) {
+      for (const output of result.verifiedOutputs) {
+        if (output?.type === 'file' && matchesFrame(output.path)
+          && call.args.expected_outputs.includes(output.declaredPath)) generated.add(output.path)
+      }
+    }
+  }
+  if (!source || !inspected || s.mutationContentBinding.expectedDigest(source.file)) return
+  s.localHtmlDeliveryTargets.add(source.file)
+  s.localHtmlDeliveryValidationPending = true
+  s.pendingMutationTargets.add(source.file)
+  s.mutationContentBinding.observe([source.file], source, s.executionScope)
+}
+
+export function recoverCleanupTargets(messages, pending, scope) {
+  return cleanupTargetsFromReceipts(pairedHistoricalToolCalls(messages), pending, scope)
+}
+
+export function cleanupTargetsFromReceipts(receipts, pending, scope) {
+  const candidates = new Set()
+  for (const { call, result } of receipts) {
+    if (!isLocalMutationCall(call, scope)) continue
+    const hints = cleanupHints(call, result)
+    if (hints.length) {
+      for (const target of pending) {
+        if (hints.some(hint => matchesCleanupHint(target, hint, scope))) candidates.add(target)
+      }
+    }
+    if (!candidates.size) continue
+    // A later rewrite, including one with a partial result, supersedes cleanup.
+    for (const written of extractMutationTargets(call, result)) {
+      for (const candidate of candidates) {
+        if (targetsMatch(candidate, written, scope)) candidates.delete(candidate)
+      }
+    }
+  }
+  return candidates
+}
+
+export function recoverPriorLocalMutationTargets(messages, currentUserMessage, {
+  intentMode = 'auto', userId = null, previousUserMessage = null,
+} = {}) {
   const history = Array.isArray(messages) ? messages : []
   const currentUserIndex = history.lastIndexOf(currentUserMessage)
   if (currentUserIndex <= 0) return { mutationTargets: [], deletionTargets: [] }
@@ -297,6 +394,14 @@ export function recoverPriorLocalMutationTargets(messages, currentUserMessage, {
     }
   }
   const currentRequest = normalizeRepeatedUserRequest(currentUserMessage?.content)
+  const original = history.lastIndexOf(previousUserMessage, currentUserIndex - 1)
+  if (original >= 0 && original < priorUserIndex && isTaskContinuation(currentRequest)) {
+    const followUps = history.slice(original + 1, currentUserIndex).filter(message => message?.role === 'user')
+    if (followUps.every(message => {
+      const text = normalizeRepeatedUserRequest(message.content)
+      return STATUS_INQUIRY_PROMPT.test(text) || isTaskContinuation(text)
+    })) priorUserIndex = original
+  }
   const previousRequest = normalizeRepeatedUserRequest(history[priorUserIndex]?.content)
   if (priorUserIndex < 0
     || !currentRequest
@@ -307,6 +412,8 @@ export function recoverPriorLocalMutationTargets(messages, currentUserMessage, {
 
   const mutationTargets = new Set()
   const deletionTargets = new Set()
+  const workspaceCommandRoots = new Set()
+  const digests = new Map()
   for (const { call, result } of pairedHistoricalToolCalls(
     history.slice(priorUserIndex + 1, currentUserIndex),
   )) {
@@ -318,12 +425,30 @@ export function recoverPriorLocalMutationTargets(messages, currentUserMessage, {
       ? staticDeletionTargets(call, result)
       : null
     if (deleted?.size) {
-      for (const target of deleted) deletionTargets.add(target)
+      for (const target of deleted) {
+        mutationTargets.delete(target)
+        digests.delete(target)
+        deletionTargets.add(target)
+      }
     } else {
-      for (const target of extractMutationTargets(call, result)) mutationTargets.add(target)
+      const targets = extractMutationTargets(call, result)
+      if (targets.has(PROJECT_SCOPE_TARGET)) {
+        workspaceCommandRoots.add(result.executionCwd || result.cwd || call.args?.cwd || '')
+      }
+      for (const target of targets) {
+        deletionTargets.delete(target)
+        mutationTargets.add(target)
+        digests.delete(target)
+        if (targets.size === 1 && /^[a-f0-9]{64}$/u.test(result.sha256 || '')) digests.set(target, result.sha256)
+      }
     }
   }
-  return { mutationTargets: [...mutationTargets], deletionTargets: [...deletionTargets] }
+  return {
+    mutationTargets: [...mutationTargets], deletionTargets: [...deletionTargets],
+    workspaceCommandRoots: [...workspaceCommandRoots],
+    digests: Object.fromEntries(digests),
+    objective: isTaskContinuation(currentRequest) ? userMessageText(history[priorUserIndex].content) : '',
+  }
 }
 
 export function normalizeCompactionRecovery(value) {

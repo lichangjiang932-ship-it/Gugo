@@ -6,13 +6,17 @@ import {
   createGoalPlanApi,
   listGoalPlansApi,
   pickActivePlan,
-  setGoalStepStatusApi,
+  readGoalFlow,
   showGoalPlanApi,
 } from '../../lib/goalPlanClient.js'
 import { getSlashActionCopy } from '../../lib/slashCoreCommands.js'
 import { isCompositionEvent } from '../../lib/compositionEvent.js'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import ChatStatusCard from './ChatStatusCard.jsx'
+import GoalDesigner from './goals/GoalDesigner.jsx'
+import { GoalFlowSummary } from './goals/GoalFlow.jsx'
+import GoalStepControls from './goals/GoalStepControls.jsx'
+import { announceGoalPlanChanged, subscribeGoalPlanChanged } from '../../lib/goalPlanSignals.js'
 
 function PanelShell({ testId, icon: Icon, title, closeLabel, onClose, children }) {
   return (
@@ -128,15 +132,6 @@ function updateGoalDone(goal, done) {
   return { ...goal, done }
 }
 
-const STEP_ICON = { done: Check, in_progress: RefreshCw, blocked: X, skipped: X, pending: Circle }
-const STEP_LABEL_KEY = {
-  pending: 'statusPending',
-  in_progress: 'statusInProgress',
-  done: 'statusDone',
-  blocked: 'statusBlocked',
-  skipped: 'statusSkipped',
-}
-
 /**
  * The panel reads and writes the host-persisted plan, not a client checklist.
  *
@@ -145,6 +140,7 @@ const STEP_LABEL_KEY = {
  * cite. The only completion path is the agent calling `goal_step_update`.
  */
 function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
+  const { t } = useT()
   const [value, setValue] = useState('')
   const [state, setState] = useState({ loadedFor: '', plan: null, error: '', busy: false })
   const [refreshToken, setRefreshToken] = useState(0)
@@ -153,6 +149,10 @@ function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
   // the effect below never sets state during its synchronous phase.
   const loading = Boolean(sessionId) && state.loadedFor !== sessionId && !state.error
   const plan = state.plan
+  const flow = readGoalFlow(plan)
+  const active = ['approved', 'awaiting_approval'].includes(plan?.status)
+  const editable = plan?.status === 'approved' && flow && !state.busy
+  useEffect(() => subscribeGoalPlanChanged(() => setRefreshToken(token => token + 1)), [])
 
   useEffect(() => {
     if (!sessionId) return undefined
@@ -181,7 +181,7 @@ function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
     setState((current) => ({ ...current, busy: true, error: '' }))
     try {
       await work()
-      reload()
+      announceGoalPlanChanged({ sessionId })
       setState((current) => ({ ...current, busy: false, error: '' }))
     } catch (error) {
       setState((current) => ({ ...current, busy: false, error: error?.message || copy.loadFailed }))
@@ -190,10 +190,10 @@ function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
 
   const createPlan = () => {
     const objective = value.trim()
-    if (!objective) return
-    setValue('')
+    if (!objective || state.busy || active || loading) return
     return run(async () => {
       const created = await createGoalPlanApi({ objective, steps: [{ title: objective }], sessionId: sessionId || null })
+      setValue('')
       if (!sessionId && created?.plan) {
         setState((current) => ({ ...current, plan: created.plan }))
       }
@@ -202,7 +202,8 @@ function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
 
   return (
     <PanelShell testId="slash-goals-panel" icon={Target} title={copy.title} closeLabel={copy.close} onClose={onClose}>
-      <div className="mt-3 flex gap-2"><input autoFocus value={value} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !isCompositionEvent(event)) { event.preventDefault(); createPlan() } }} placeholder={copy.placeholder} className="h-9 min-w-0 flex-1 rounded-control border border-ink/[0.12] bg-paper-2/60 px-3 text-[0.8125rem] text-ink outline-none placeholder:text-ink-fade focus:border-ink/25" /><button type="button" onClick={createPlan} disabled={!value.trim() || state.busy} className="rounded-control bg-ink px-3 text-xs text-paper hover:bg-ink/85 disabled:opacity-35">{copy.add}</button></div>
+      {!loading && !state.error && (!plan || flow) && <GoalDesigner sessionId={sessionId} plan={plan} disabled={state.busy} />}
+      {!active && !loading && <div className="mt-3 flex gap-2"><input autoFocus value={value} onChange={(event) => setValue(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && !isCompositionEvent(event)) { event.preventDefault(); createPlan() } }} placeholder={copy.placeholder} className="h-9 min-w-0 flex-1 rounded-control border border-ink/[0.12] bg-paper-2/60 px-3 text-[0.8125rem] text-ink outline-none placeholder:text-ink-fade focus:border-ink/25" /><button type="button" onClick={createPlan} disabled={!value.trim() || state.busy} className="rounded-control bg-ink px-3 text-xs text-paper hover:bg-ink/85 disabled:opacity-35">{copy.add}</button></div>}
       {state.error ? <p data-testid="slash-goals-error" className="mt-3 text-xs text-danger">{state.error}</p> : null}
       {loading ? <p className="mt-3 text-xs text-ink-fade">{copy.loading}</p> : null}
       {!loading && !plan && !legacy.length ? <div className="mt-3 rounded-card bg-ink/[0.035] px-3 py-4 text-center text-xs text-ink-fade">{copy.empty}</div> : null}
@@ -218,27 +219,14 @@ function GoalsPanel({ copy, todos, sessionId, onClose, onChange }) {
               {plan.status === 'awaiting_approval' ? copy.awaitingApproval : copy[plan.status] || plan.status}
             </span>
           </div>
-          {plan.status === 'awaiting_approval' ? (
+          <GoalFlowSummary flow={flow} status={plan.status} t={t} />
+          {plan.status === 'awaiting_approval' && flow ? (
             <button type="button" disabled={state.busy} onClick={() => run(() => approveGoalPlanApi({ planId: plan.id, expectedVersion: plan.version }))} className="mt-2 rounded-control bg-ink px-3 py-1.5 text-xs text-paper hover:bg-ink/85 disabled:opacity-35">{state.busy ? copy.approving : copy.approve}</button>
           ) : null}
           <div className="mt-2 max-h-60 space-y-1 overflow-y-auto">
-            {(plan.steps || []).map((step) => {
-              const Icon = STEP_ICON[step.status] || Circle
-              const verified = step.evidenceVerified === true
-              const canReopen = step.status === 'done'
-              const canStart = step.status === 'pending' || step.status === 'blocked' || step.status === 'skipped'
-              return (
-                <div key={step.id} data-testid={`slash-goals-step-${step.ordinal}`} className="flex items-center gap-2 rounded-card px-2 py-2 hover:bg-ink/[0.035]">
-                  <Icon className={`h-4 w-4 shrink-0 ${verified ? 'text-success' : 'text-ink-fade'}`} strokeWidth={1.8} />
-                  <span className={`min-w-0 flex-1 truncate text-[0.8125rem] ${step.status === 'done' ? 'text-ink-soft' : 'text-ink'}`} title={verified ? copy.verified : undefined}>{step.ordinal + 1}. {step.title}</span>
-                  <span className="text-xs text-ink-fade">{copy[STEP_LABEL_KEY[step.status]] || step.status}</span>
-                  {canStart ? <button type="button" disabled={state.busy} onClick={() => run(() => setGoalStepStatusApi({ planId: plan.id, stepId: step.id, status: 'in_progress', expectedVersion: plan.version }))} title={copy.start} aria-label={copy.start} className="flex h-6 w-6 items-center justify-center rounded-control text-ink-fade hover:bg-ink/[0.045] hover:text-ink disabled:opacity-35"><RefreshCw className="h-3.5 w-3.5" /></button> : null}
-                  {canReopen ? <button type="button" disabled={state.busy} onClick={() => run(() => setGoalStepStatusApi({ planId: plan.id, stepId: step.id, status: 'in_progress', expectedVersion: plan.version }))} title={copy.reopen} aria-label={copy.reopen} className="flex h-6 w-6 items-center justify-center rounded-control text-ink-fade hover:bg-ink/[0.045] hover:text-ink disabled:opacity-35"><RefreshCw className="h-3.5 w-3.5" /></button> : null}
-                  {step.status !== 'blocked' && step.status !== 'done' ? <button type="button" disabled={state.busy} onClick={() => run(() => setGoalStepStatusApi({ planId: plan.id, stepId: step.id, status: 'blocked', expectedVersion: plan.version }))} title={copy.block} aria-label={copy.block} className="flex h-6 w-6 items-center justify-center rounded-control text-ink-fade hover:bg-ink/[0.045] hover:text-danger disabled:opacity-35"><X className="h-3.5 w-3.5" /></button> : null}
-                  {step.status !== 'skipped' && step.status !== 'done' ? <button type="button" disabled={state.busy} onClick={() => run(() => setGoalStepStatusApi({ planId: plan.id, stepId: step.id, status: 'skipped', expectedVersion: plan.version }))} title={copy.skip} aria-label={copy.skip} className="flex h-6 w-6 items-center justify-center rounded-control text-ink-fade hover:bg-ink/[0.045] hover:text-ink disabled:opacity-35"><Trash2 className="h-3.5 w-3.5" /></button> : null}
-                </div>
-              )
-            })}
+            {(flow?.entries || []).map(entry => (
+              <GoalStepControls key={entry.step.id} entry={entry} plan={plan} editable={editable} copy={copy} run={run} />
+            ))}
           </div>
           <p className="mt-2 text-xs text-ink-fade">{copy.doneNeedsEvidence}</p>
           <button type="button" onClick={reload} className="mt-2 text-xs text-ink-fade underline hover:text-ink">{copy.refresh || copy.title}</button>
@@ -267,6 +255,6 @@ export default function SlashInlinePanelHost({ panel, onClose, statusProps, todo
   if (panel === 'status') content = <ChatStatusCard {...statusProps} onClose={onClose} />
   if (panel === 'mcp') content = <McpStatusPanel copy={copy.mcpPanel} onClose={onClose} onManage={onManageMcp} />
   if (panel === 'feedback') content = <FeedbackPanel copy={copy.feedbackPanel} onClose={onClose} onSubmit={onSubmitFeedback} />
-  if (panel === 'goals') content = <GoalsPanel copy={copy.goalsPanel} todos={todos} sessionId={sessionId} onClose={onClose} onChange={onGoalsChange} />
+  if (panel === 'goals') content = <GoalsPanel key={sessionId} copy={copy.goalsPanel} todos={todos} sessionId={sessionId} onClose={onClose} onChange={onGoalsChange} />
   return content ? <div className="mx-auto w-full max-w-[780px] px-4 pb-2 sm:px-6">{content}</div> : null
 }

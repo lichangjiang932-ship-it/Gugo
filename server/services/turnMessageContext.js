@@ -20,6 +20,7 @@ import {
   normalizeCall,
   resolveStoredMessagesAfterCompaction,
   selectStoredMessagesAfterCompaction,
+  splitStoredToolTrace,
   storedMessageSourceId,
   tagStoredMessageSource,
 } from './turnMessageHistoryTrace.js'
@@ -209,9 +210,9 @@ function priorTurnFailureChecks(errorValue) {
     .filter((check) => String(check?.status || '').trim().toLowerCase() !== 'passed')
     .slice(0, 6)
     .map((check) => ({
-      name: String(check?.name || check?.label || check?.command || '').slice(0, 120),
+      name: String(check?.name || check?.label || check?.command || check?.commandScope || check?.kind || '').slice(0, 120),
       status: String(check?.status || 'failed').slice(0, 32),
-      ...(check?.summary ? { summary: String(check.summary).slice(0, 200) } : {}),
+      ...(check?.summary || check?.diagnostic ? { summary: String(check.summary || check.diagnostic).slice(0, 200) } : {}),
     }))
     .filter((check) => check.name)
 }
@@ -372,21 +373,34 @@ export async function materializeManagedAttachmentMessages(messages, {
 }
 
 export function expandStoredMessages(messages) {
-  const includeTraceAt = new Set()
+  const traces = new Map()
   let retainedChars = 0
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const trace = messages[index]?.modelContext?.toolTrace
     if (!Array.isArray(trace) || trace.length === 0) continue
-    const size = jsonLength(trace)
+    const { primary, readbacks } = splitStoredToolTrace(trace)
+    const size = primary.length ? jsonLength(primary) : 0
     if (retainedChars + size > MAX_SESSION_TOOL_CONTEXT_CHARS) continue
     retainedChars += size
-    includeTraceAt.add(index)
+    traces.set(index, { primary, readbacks })
+  }
+
+  // Spend only the remaining session budget on automatic reads. Inserting
+  // newest first preserves the original offsets, including adjacent batches.
+  for (const { primary, readbacks } of traces.values()) {
+    for (const { offset, messages: group } of readbacks) {
+      const size = jsonLength(group)
+      if (retainedChars + size > MAX_SESSION_TOOL_CONTEXT_CHARS) continue
+      primary.splice(offset, 0, ...group)
+      retainedChars += size
+    }
   }
 
   const expanded = []
   messages.forEach((message, index) => {
-    if (includeTraceAt.has(index)) {
-      expanded.push(...message.modelContext.toolTrace.map((item) => (
+    const trace = traces.get(index)
+    if (trace) {
+      expanded.push(...trace.primary.map((item) => (
         tagStoredMessageSource({ ...item }, message.id)
       )))
     }

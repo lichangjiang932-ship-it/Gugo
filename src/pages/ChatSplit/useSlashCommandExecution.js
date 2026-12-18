@@ -20,6 +20,7 @@ export default function useSlashCommandExecution({
   onModelUnavailable,
   onOpenModelPicker,
   onSelectModel,
+  runBudgetCommand,
   setDesktopPetVisible,
   setInput,
   setShowContextUsage,
@@ -74,6 +75,7 @@ export default function useSlashCommandExecution({
         openMcp: () => setSlashInlinePanel('mcp'),
         openFeedback: () => setSlashInlinePanel('feedback'),
         openGoals: () => setSlashInlinePanel('goals'),
+        runBudgetCommand,
         compactSession: (options) => compressSession({
           ...options,
           modelName,
@@ -112,6 +114,6 @@ export default function useSlashCommandExecution({
     changeApprovalMode, dispatch, isGenerating, lang, modelConfigRevision, modelName, modelOptions,
     modelProviderId, modelReadiness, navigate, onModelUnavailable, onOpenModelPicker, onSelectModel,
     setDesktopPetVisible, setInput, setShowContextUsage, showContextUsage, setSlashInlinePanel, setWorkbenchMessage,
-    slashRegistry, stateRef, triggerSendFlow, workspacePath,
+    runBudgetCommand, slashRegistry, stateRef, triggerSendFlow, workspacePath,
   ])
 }

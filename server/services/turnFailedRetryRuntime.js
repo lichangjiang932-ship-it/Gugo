@@ -14,6 +14,8 @@ import {
 } from './turnRecoveryProjection.js'
 import {
   canRetryReasoningRunawayCheckpoint,
+  isDraftBudgetFailure,
+  validDraftBudgetCheckpoint,
   failureSupportsFailedRetry,
   isReasoningRunawayFailure,
   MAX_FAILED_TURN_RETRIES,
@@ -181,7 +183,7 @@ async function resolveExistingFailedRetryState({
 }) {
   if (last?.type === 'turn.attempt' && last.payload?.reason === 'failed_retry') {
     const checkpoint = await deps.runtimeCore.checkpoint.load(scope)
-    if (!isValidActiveFailedRetryAttempt(persistedEvents, last, checkpoint)) {
+    if (!isValidActiveFailedRetryAttempt(persistedEvents, last, checkpoint, scope)) {
       await loadExistingMessage()
       throw permanentFailedRetryError({
         code: 'TURN_FAILED_RETRY_ATTEMPT_INVALID',
@@ -234,6 +236,9 @@ async function prepareFailedRetryAttempt({ deps, scope, last, persistedEvents, r
     )) }
   }
   const checkpoint = await deps.runtimeCore.checkpoint.load(scope)
+  if (isDraftBudgetFailure(last.payload) && !validDraftBudgetCheckpoint(checkpoint, last.sequence, scope)) {
+    return { rejected: await rejectFailedRetry({ code: 'TURN_FAILED_RETRY_NOT_ALLOWED', status: 409 }) }
+  }
   if (reasoningRunaway && !canRetryReasoningRunawayCheckpoint(checkpoint, last.sequence)) {
     return { rejected: await rejectFailedRetry({ code: 'TURN_FAILED_RETRY_NOT_ALLOWED', status: 409 }) }
   }

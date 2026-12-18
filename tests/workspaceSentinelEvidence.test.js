@@ -26,6 +26,20 @@ const diff = (file) => ({
   diff: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-a\n+b\n`,
 })
 
+test('real a and b folders retain their identity across file reads and Git diff headers', () => {
+  for (const prefix of ['a', 'b']) {
+    const target = prefix + '/app.js'
+    for (const [name, result] of [
+      ['read_file', { ok: true, path: target, content: 'updated' }],
+      ['git_diff', diff(target)],
+    ]) {
+      const pending = new Set(['app.js', target])
+      assert.equal(clearVerifiedMutationTargets(pending, { name, args: {} }, result, { projectDirectory: root }), true)
+      assert.deepEqual([...pending], ['app.js'])
+    }
+  }
+})
+
 test('a diff of some tracked file clears that file but never the workspace sentinel', () => {
   const pending = new Set([PROJECT_SCOPE_TARGET, 'src/app.js'])
   assert.equal(clearVerifiedMutationTargets(pending, { name: 'git_diff', args: {} }, diff('src/app.js'), { projectDirectory: root }), true)
@@ -45,6 +59,42 @@ test('git status names what changed: the sentinel becomes those files, each stil
     normalizeMutationTarget(path.join(root, 'out.html')),
     normalizeMutationTarget(path.join(root, 'src/app.js')),
   ].sort())
+})
+
+test('nested Git inventory scopes readback and sends removed targets to absence verification', () => {
+  const projectDirectory = path.join(root, 'site')
+  const pending = new Set([PROJECT_SCOPE_TARGET])
+  const pendingDeletionTargets = new Set()
+  const status = { ok: true, root, files: [
+    { status: ' M', path: 'site/index.html' },
+    { status: ' D', path: 'site/obsolete.html' },
+    { status: '??', path: 'other/private.txt' },
+  ] }
+  assert.equal(clearVerifiedMutationTargets(pending, { name: 'git_status' }, status, {
+    projectDirectory, pendingDeletionTargets,
+  }), true)
+  assert.deepEqual([...pending], [normalizeMutationTarget(path.join(projectDirectory, 'index.html'))])
+  assert.deepEqual([...pendingDeletionTargets], [normalizeMutationTarget(path.join(projectDirectory, 'obsolete.html'))])
+})
+
+test('a subproject status matches the repository baseline and leaves explicit write evidence pending', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-nested-git-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  execFileSync('git', ['init', '-q'], { cwd: dir, windowsHide: true })
+  const projectDirectory = path.join(dir, 'app')
+  fs.mkdirSync(projectDirectory)
+  fs.writeFileSync(path.join(projectDirectory, 'before.txt'), 'before')
+  const workspaceGitBaseline = captureWorkspaceGitBaseline(projectDirectory)
+  const pending = new Set([PROJECT_SCOPE_TARGET, 'required.js'])
+  const pendingDeletionTargets = new Set()
+  const status = { ok: true, root: projectDirectory, files: [
+    { status: '??', path: 'before.txt' }, { status: ' D', path: 'required.js' },
+  ] }
+  clearVerifiedMutationTargets(pending, { name: 'git_status' }, status, {
+    projectDirectory, workspaceGitBaseline, pendingDeletionTargets,
+  })
+  assert.deepEqual([...pending], ['required.js'])
+  assert.equal(pendingDeletionTargets.size, 0)
 })
 
 test('a clean git status leaves nothing open; another repository proves nothing', () => {

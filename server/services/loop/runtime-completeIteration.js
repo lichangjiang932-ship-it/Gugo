@@ -4,6 +4,7 @@ import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
 import { localizedTerminalModelText, budgetExceededCopy } from './incompleteTerminalPresentation.js'
 import { absorbRefusedToolStop, finishToolStop } from './runtimeToolStop.js'
 import { rethrowUnsettledSummaryFailure } from './steering.js'
+import { existingHtmlOffer } from './existingHtmlDelivery.js'
 
 const HAN_TEXT = /[\u3400-\u9fff]/u
 
@@ -215,7 +216,7 @@ async function finishBudgetExceeded(s) {
   return terminal ? { kind: 'return', value: terminal } : { kind: 'continue' }
 }
 
-export async function finishClarification(s, question = null) {
+export async function finishClarification(s, question = null, offer = null) {
   const i = s.iteration
   const clarification = s.protectClarification(question ? { question } : i.pausedByClarification)
   const copy = terminalCopy(s.locale)
@@ -230,7 +231,7 @@ export async function finishClarification(s, question = null) {
     recovery: s.recovery,
   }, {
     steeringLeaseId: i.steeringLeaseId,
-    finalMetadata: { paused: true, clarification },
+    finalMetadata: { paused: true, clarification, ...(offer ? { existingHtmlOffer: offer } : {}) },
   })
   return terminal ? { kind: 'return', value: terminal } : { kind: 'continue' }
 }
@@ -308,7 +309,13 @@ export async function completeIteration(s) {
     })
     return terminal?.deferredForSteering ? { kind: 'continue' } : { kind: 'return', value: terminal }
   }
-  updateArtifactRecovery(s)
+  // A verified existing source is a user decision, not a failed generator
+  // attempt. Keep all budget and retry counters, and never replay this batch.
+  const offer = !i.batchSupersededBySteering && !i.budgetExceeded && !i.pausedByClarification
+    && !i.incompleteReason && !i.noProgressReason && !s.taskWork?.exhausted()
+    && existingHtmlOffer(s, { calls: i.toolCalls })
+  if (offer) s.clearArtifactRecovery()
+  else updateArtifactRecovery(s)
   s.checkpointCalls = null
   await s.persistTurn()
   await s.emitToolProgress('batch_completed')
@@ -317,6 +324,7 @@ export async function completeIteration(s) {
   if (guardOutcome) return guardOutcome
   if (i.budgetExceeded) return finishBudgetExceeded(s)
   if (i.pausedByClarification) return finishClarification(s)
+  if (offer) return finishClarification(s, offer.question, offer)
   // `incompleteReason` is the narrower stop: a specific, already-understood
   // reason to finish early that is not the generic no-progress one.
   if (i.noProgressReason || i.incompleteReason) return finishNoProgress(s)

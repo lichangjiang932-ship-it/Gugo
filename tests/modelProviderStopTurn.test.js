@@ -57,7 +57,11 @@ for (const hasPriorTool of [false, true]) {
       scheduleMemoryExtraction: () => assert.fail('a rejected turn must not call a memory model'),
       runModel: (request) => callBackgroundModelWithTools({
         ...request, env, userId: null,
-        fetchImpl: async (_url, init) => {
+        fetchImpl: async (url, init) => {
+          if (url === env.MODEL_BASE_URL + '/models') {
+            assert.equal(init.body, undefined)
+            return Response.json({ data: [{ id: env.MODEL_NAME, context_length: 128000, max_output_tokens: 8192 }] })
+          }
           providerCalls += 1
           assert.equal(JSON.parse(init.body).stream, false)
           const data = hasPriorTool && providerCalls === 1

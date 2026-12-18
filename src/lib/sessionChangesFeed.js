@@ -40,6 +40,9 @@ export function publishSessionChanges({ files = [], diffs = {} } = {}) {
   state = Object.freeze({
     files: nextFiles,
     diffs: nextDiffs,
+    // The file list and the bytes under the same counts can change independently.
+    contentRevision: (state.contentRevision || 0) + (unchanged && Object.keys(nextDiffs)
+      .every(path => nextDiffs[path] === state.diffs[path]) ? 0 : 1),
     revision: unchanged ? state.revision : state.revision + 1,
   })
   for (const listener of listeners) listener(state)

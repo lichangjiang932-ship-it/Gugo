@@ -1,3 +1,4 @@
+import { missingCheckStop, missingRequestedCheckRequirement } from './requestedProjectCheck.js'
 import { mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
 import { hasUnverifiedExternalAppLaunch } from './runtime-recordMutationEvidence.js'
 import { localizedTerminalModelText, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
@@ -26,7 +27,8 @@ export async function finishUnsatisfiedTerminalGate(s, { steeringLeaseId = null 
       missingRequirements: ['external_application_window'], steeringLeaseId,
     })
   }
-  if (!s.hasRequiredExecutionEvidence()) {
+  const missingCheck = missingRequestedCheckRequirement(s)
+  if (!s.hasRequiredExecutionEvidence() && !missingCheck?.checkOnly) {
     return s.finishIncomplete({
       reason: 'execution_evidence_missing',
       steeringLeaseId,
@@ -34,6 +36,10 @@ export async function finishUnsatisfiedTerminalGate(s, { steeringLeaseId = null 
   }
   const verificationStop = s.taskWork?.verificationStop(steeringLeaseId)
   if (verificationStop) return s.finishIncomplete(verificationStop)
+  if (missingCheck) return s.finishIncomplete(missingCheckStop(steeringLeaseId, missingCheck))
+  if (s.taskWork?.acceptance?.reviewPending()) {
+    return s.finishIncomplete(s.taskWork.acceptance.stop(steeringLeaseId))
+  }
   if (s.loopPolicyMode === 'light' && !s.hasPendingTaskVerificationRepair?.()) {
     await verifyLightModePendingMutations(s)
   }
@@ -174,6 +180,8 @@ export async function finalizeRuntime(s) {
     text: s.finalText,
     artifactIds: s.artifactIds,
     ...s.deliverySelectionFields(),
+    ...(s.job?.origin === 'chat' && !s.toolsConfig?.allowed && s.taskWork?.verifiedRepair?.()
+      ? { verifiedRepair: s.taskWork.verifiedRepair() } : {}),
     ...(s.hostVerifiedLocalPaths?.size > 0 ? { hostVerifiedLocalPaths: [...s.hostVerifiedLocalPaths] } : {}),
     ...(Array.isArray(s.finalAnswerToolEvidence) && s.finalAnswerToolEvidence.length > 0 ? { toolEvidence: s.finalAnswerToolEvidence } : {}),
     iterations: Math.min(s.iter + 1, s.maxIters),

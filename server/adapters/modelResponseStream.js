@@ -28,7 +28,7 @@ const READ_BATCH_END = Symbol('model response read batch end')
  * Decode a model SSE body into complete lines. The final buffered data field is
  * emitted even when a lightweight local server closes without a trailing LF.
  */
-export async function* readModelSseLines(reader, { onFirstByte, onChunk, includeReadBatchBoundaries = false } = {}) {
+export async function* readModelSseLines(reader, { onFirstByte, onChunk, includeReadBatchBoundaries = false, readChunk } = {}) {
   const decoder = new TextDecoder()
   let buffer = ''
   let sawFirstChunk = false
@@ -36,7 +36,7 @@ export async function* readModelSseLines(reader, { onFirstByte, onChunk, include
 
   try {
     while (true) {
-      const { done, value } = await reader.read()
+      const { done, value } = await (readChunk ? readChunk() : reader.read())
       if (done) {
         reachedEof = true
         buffer += decoder.decode()

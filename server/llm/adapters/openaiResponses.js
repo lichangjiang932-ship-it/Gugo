@@ -1,6 +1,7 @@
 import { MODEL_PROVIDER_STOP_REASON_ERROR_CODE } from '../../../shared/modelProviderStopDiagnostic.js'
 import { normalizeCacheReadUsage } from '../../../shared/modelUsage.js'
 import { registerModelProviderAdapter } from '../../adapters/modelProviderRegistry.js'
+import { applyLegacyOutputLimit } from '../../adapters/modelWireBudget.js'
 import { normalizeCompatibleFinishReason } from '../../adapters/modelProviderResponse.js'
 
 /**
@@ -73,16 +74,16 @@ export function toResponsesInput(messages = []) {
   return { instructions: instructionLines.join('\n\n'), input }
 }
 
-export function buildOpenAIResponsesRequest({ config = {}, messages = [], stream = false, tools = [], toolChoice, profile = {} } = {}) {
+export function buildOpenAIResponsesRequest({ config = {}, messages = [], stream = false, tools = [], toolChoice, profile = {}, budgetContext } = {}) {
   const { instructions, input } = toResponsesInput(messages)
   const headers = { 'Content-Type': 'application/json', ...(config.headers || {}) }
   if (config.apiKey && !headers.Authorization && !headers.authorization) headers.authorization = `Bearer ${config.apiKey}`
   const body = {
     model: config.modelName,
     input,
-    max_output_tokens: Number(config.maxTokens) > 0 ? Number(config.maxTokens) : 8192,
     stream: !!stream,
   }
+  if (!budgetContext) applyLegacyOutputLimit(body, config.maxTokens, 'openai-responses')
   if (instructions) body.instructions = instructions
   if (Number.isFinite(config.temperature)) body.temperature = config.temperature
   if (Array.isArray(tools) && tools.length > 0 && profile.supportsTools) {

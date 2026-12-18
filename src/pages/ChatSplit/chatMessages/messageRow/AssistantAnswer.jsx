@@ -16,7 +16,6 @@ import {
 } from '../../../../lib/chatFlowGuards.js'
 import { ArtifactReferenceLinks } from '../ArtifactCards.jsx'
 import ActivityStream from '../ActivityStream.jsx'
-import TaskProgressTable from './TaskProgressTable.jsx'
 import {
   ExecutionDisclosure,
   TimelineSegments,
@@ -26,9 +25,10 @@ import {
   RuntimeRecoveryCard,
 } from './FailureCards.jsx'
 import { failurePresentation } from './failurePresentation.js'
-import { incompleteCardExplainsStop, savedIncompleteSummary } from './incompleteTaskPresentation.js'
+import { incompleteCardExplainsStop, isBudgetStop, savedDiagnosticSummary, savedIncompleteSummary } from './incompleteTaskPresentation.js'
 import { buildAgentRounds, toAgentRoundList } from '../../../../lib/agentRounds.js'
 import AgentRoundList from './AgentRoundList.jsx'
+import AnswerNavigator from './AnswerNavigator.jsx'
 
 export default function AssistantAnswer({
   artifactPreview,
@@ -39,6 +39,7 @@ export default function AssistantAnswer({
   deliveryArtifacts,
   execution,
   hideCancelledFallback = false,
+  failureDiagnostic = null,
   isCurrentStreamingMessage,
   isMessageComplete,
   msg,
@@ -87,10 +88,14 @@ export default function AssistantAnswer({
   //   markers, no report -> the model wrote only steps, so the steps *are* the
   //     answer: keep them open instead of showing raw `【Thought】` as prose.
   //   no markers        -> unchanged legacy rendering (the whole answer).
-  const reportText = hasReport
-    ? sections.report
-    : (sections.hasMarkers ? '' : presentation.answer)
-  const keepStepsOpen = sections.hasMarkers ? !hasReport : presentation.hasPublicNarration
+  const report = hasReport ? sections.report : (sections.hasMarkers ? '' : presentation.answer)
+  // Some snapshots store a client status as the whole message. Let the card
+  // localize that status, but never discard authored text that quotes it.
+  const noticeDiagnostic = hideCancelledFallback && failureDiagnostic
+  const budgetNotice = hideCancelledFallback && isBudgetStop(msg.meta?.serverFailure)
+  const reportText = budgetNotice || (failureDiagnostic && savedDiagnosticSummary(report, failureDiagnostic)) ? '' : report
+  const keepStepsOpen = sections.trajectory.length ? !hasReport : presentation.hasPublicNarration
+    || msg.meta?.toolCalls?.some(call => call.name === 'manage_todos' && call.status === 'success')
   // The process is presented as the loop it describes — one-line steps, each
   // opening onto its own body — with every real call inside the round that asked
   // for it, and calls the narrative never mentioned following at the end. Only a
@@ -101,7 +106,7 @@ export default function AssistantAnswer({
     .flatMap((segment) => (Array.isArray(segment.calls) ? segment.calls : []))
   const pairsNarrative = buildAgentRounds({ trajectory: sections.trajectory, toolCalls: recordedCalls })
   const rounds = pairsNarrative ? toAgentRoundList(pairsNarrative.steps, pairsNarrative.leftoverCalls) : null
-  const legacySummary = !isCurrentStreamingMessage && !recoveryBlocked
+  const legacySummary = !noticeDiagnostic && !isCurrentStreamingMessage && !recoveryBlocked
     && !msg.meta?.paused && !msg.meta?.cancelled && !msg.meta?.interrupted
     && (!msg.meta?.serverFailure || hasIncompleteFailure)
     ? savedIncompleteSummary(msg.content) : ''
@@ -119,7 +124,7 @@ export default function AssistantAnswer({
     ? (failedRetryRejectionDetail && !reportText.includes(failedRetryRejectionDetail)
         ? `${reportText}\n\n${failedRetryRejectionDetail}`
         : reportText)
-    : '')
+    : failedRetryRejectionDetail)
     || (msg.meta?.paused === true
       ? getVisibleTurnClarification(msg.meta?.serverClarification, t)
       : '')
@@ -127,6 +132,8 @@ export default function AssistantAnswer({
       ? t('chat.serverTurn.cancelled')
       : ((!recoveryBlocked && (msg.meta?.failed === true || msg.meta?.interrupted === true)) || genericRecoveryBlocked)
         && hasStructuredFailure
+        && !noticeDiagnostic
+        && !budgetNotice
         && !incompleteCardExplainsStop(msg.meta.serverFailure)
         && String(msg.meta.serverFailure?.incompleteReason || '').trim().toLowerCase() !== 'model_request_outcome_unknown'
         ? getVisibleModelErrorMessage(msg, t)
@@ -144,6 +151,7 @@ export default function AssistantAnswer({
   // like it lost the reply. When there *are* steps, they are shown instead and
   // this notice stays out of the way.
   const emptyAnswerNotice = !visibleAnswer && !hasExecution && isMessageComplete
+    && !recoveryBlocked && !hasStructuredFailure
     && !modelSetupFailure && !runtimeRestartRequired && !preExecutionFailure && !hideCancelledFallback
     ? t('chat.serverTurn.emptyAnswer')
     : ''
@@ -181,11 +189,11 @@ export default function AssistantAnswer({
               />
             )}
             {isCurrentStreamingMessage && <ActivityStream msg={msg} />}
-            {isCurrentStreamingMessage && <TaskProgressTable progress={msg.meta?.progress} />}
           </ExecutionDisclosure>
         )}
         {showAnswer && (
           <div className="chat-assistant-answer">
+            {!isCurrentStreamingMessage && /^#{1,3}\s/mu.test(visibleAnswer) && <AnswerNavigator t={t} />}
             <MarkdownRenderer
               artifactReferences={inlineFileReferences}
               streaming={isCurrentStreamingMessage}
@@ -198,7 +206,7 @@ export default function AssistantAnswer({
         {runtimeRestartRequired ? (
           <RuntimeRecoveryCard msg={msg} t={t} />
         ) : modelSetupFailure ? (
-          <ModelSetupFailureCard msg={msg} onManageModels={onManageModels} t={t} />
+          <ModelSetupFailureCard msg={msg} summary={completionSummary} onManageModels={onManageModels} t={t} />
         ) : (
           <>
             {incompleteSummary ? (

@@ -55,6 +55,7 @@ export default function SettingsView() {
   const { t, lang, setLang, languages } = useT()
   const contributedSettings = useUiContributions('settings-section')
   const closeButtonRef = useRef(null)
+  const diagnosticsRequestRef = useRef(0)
   const [storageTick, setStorageTick] = useState(0)
   const [storageEstimate, setStorageEstimate] = useState(() => ({ usage: getLocalStorageBytes(), quota: null }))
   const [diagnostics, setDiagnostics] = useState(null)
@@ -97,15 +98,21 @@ export default function SettingsView() {
   }, [state.sessions.length, state.history.length, storageTick])
 
   const refreshDiagnostics = useCallback(async ({ check = false } = {}) => {
+    const request = ++diagnosticsRequestRef.current
     setDiagnosticsLoading(true)
     setDiagnosticsMessage(check ? t('settings.diagnosticsChecking') : '')
     try {
-      setDiagnostics(await getSystemDiagnostics({ check }))
+      const snapshot = await getSystemDiagnostics({ check })
+      if (request !== diagnosticsRequestRef.current) return
+      setDiagnostics(snapshot)
       setDiagnosticsMessage(t(check ? 'settings.diagnosticsChecked' : 'settings.diagnosticsRefreshed'))
     } catch (error) {
+      if (request !== diagnosticsRequestRef.current) return
+      // Do not label the previous process's identity as live after a failed refresh.
+      setDiagnostics(null)
       setDiagnosticsMessage(error.message)
     } finally {
-      setDiagnosticsLoading(false)
+      if (request === diagnosticsRequestRef.current) setDiagnosticsLoading(false)
     }
   }, [t])
 
@@ -123,7 +130,12 @@ export default function SettingsView() {
   }, [t])
 
   useEffect(() => {
-    Promise.resolve().then(() => refreshDiagnostics())
+    let mounted = true
+    Promise.resolve().then(() => { if (mounted) return refreshDiagnostics() })
+    return () => {
+      mounted = false
+      diagnosticsRequestRef.current += 1
+    }
   }, [refreshDiagnostics])
 
   const enabledPermCount = useMemo(

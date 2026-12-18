@@ -56,6 +56,8 @@ const CORE_ICONS = {
   model: Cpu,
   mode: Shield,
   context: Layers,
+  budget: Gauge,
+  effort: Lightbulb,
   copy: Copy,
 }
 

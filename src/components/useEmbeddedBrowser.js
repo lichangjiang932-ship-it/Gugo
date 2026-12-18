@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { getDesktopBrowserHost } from '../lib/desktopBrowserClient.js'
-import { isLocalWorkbenchPath, resolveBrowserInput } from '../lib/browserUrlPolicy.js'
+import { isLocalWorkbenchPath, normalizeBrowserUrl, resolveBrowserInput } from '../lib/browserUrlPolicy.js'
 
 const EMPTY_STATUS = Object.freeze({
   canGoBack: false,
@@ -12,10 +12,18 @@ const EMPTY_STATUS = Object.freeze({
 const RECENT_KEY = 'yma:workbench-browser-recent'
 const RECENT_LIMIT = 6
 
+function recentAddress(url) {
+  if (!/^https?:\/\//iu.test(url) || url.length > 1800 || !normalizeBrowserUrl(url)) return ''
+  const value = new URL(url)
+  // Do not persist searches, URL credentials, fragments or query parameters.
+  if (value.search || value.hash || (value.hostname === 'www.bing.com' && value.pathname.startsWith('/search'))) return ''
+  return value.href
+}
+
 function readRecent() {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(RECENT_KEY) || '[]')
-    return Array.isArray(parsed) ? parsed.filter((entry) => typeof entry === 'string').slice(0, RECENT_LIMIT) : []
+    return Array.isArray(parsed) ? [...new Set(parsed.slice(0, 30).filter(entry => typeof entry === 'string').map(recentAddress).filter(Boolean))].slice(0, RECENT_LIMIT) : []
   } catch {
     return []
   }
@@ -23,7 +31,7 @@ function readRecent() {
 
 function rememberRecent(list, url) {
   // Searches are not places worth returning to; addresses are.
-  if (!url || url.startsWith('https://www.bing.com/search')) return list
+  if (!recentAddress(url)) return list
   const next = [url, ...list.filter((entry) => entry !== url)].slice(0, RECENT_LIMIT)
   try { window.localStorage.setItem(RECENT_KEY, JSON.stringify(next)) } catch { /* storage is optional */ }
   return next
@@ -48,11 +56,17 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
   const [host] = useState(getDesktopBrowserHost)
 
   const [input, setInput] = useState('')
+  const editing = useRef(false)
   const [url, setUrl] = useState('')
   const [error, setError] = useState('')
   const [status, setStatus] = useState(EMPTY_STATUS)
   const [reloadKey, setReloadKey] = useState(0)
   const [recent, setRecent] = useState(readRecent)
+
+  const clearRecent = useCallback(() => {
+    setRecent([])
+    try { window.localStorage.removeItem(RECENT_KEY) } catch { /* storage is optional */ }
+  }, [])
 
   const applyStatus = useCallback((next) => {
     if (!next || typeof next !== 'object') return
@@ -66,7 +80,7 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
     // follow the real location, not the last thing that was typed into it.
     if (typeof next.url === 'string' && next.url) {
       setUrl((current) => (current === next.url ? current : next.url))
-      setInput(next.url)
+      if (!editing.current) setInput(next.url)
     }
   }, [])
 
@@ -100,7 +114,7 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
     let frame = 0
     const sync = () => {
       const rect = element.getBoundingClientRect()
-      const usable = active && url && rect.width >= 1 && rect.height >= 1
+      const usable = active && url && rect.width >= 1 && rect.height >= 1 && !document.querySelector('.modal-overlay')
       if (!usable) {
         host.setBounds(null)
         return
@@ -118,10 +132,14 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
     }
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
     observer?.observe(element)
+    // The native view is above DOM z-index, so leave space for modal readers.
+    const layers = typeof MutationObserver === 'function' ? new MutationObserver(schedule) : null
+    layers?.observe(document.body, { childList: true })
     window.addEventListener('resize', schedule)
     schedule()
     return () => {
       observer?.disconnect()
+      layers?.disconnect()
       window.removeEventListener('resize', schedule)
       if (frame) cancelAnimationFrame(frame)
     }
@@ -138,6 +156,7 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
     }
     const nextUrl = resolved.url
     setError('')
+    editing.current = false
     setInput(nextUrl)
     setUrl(nextUrl)
     setRecent((list) => rememberRecent(list, nextUrl))
@@ -179,9 +198,11 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
     input,
     navigate,
     recent,
+    clearRecent,
     reload,
     reloadKey,
-    setInput,
+    setInput: value => { editing.current = true; setInput(value) },
+    restoreInput: () => { editing.current = false; setError(''); setInput(url) },
     status,
     stop,
     submit,

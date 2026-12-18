@@ -12,7 +12,8 @@ import {
 } from 'lucide-react'
 import { getClipboardFiles } from '../../lib/chatAttachmentFiles.js'
 import { attachmentSendState } from '../../lib/chatAttachmentUpload.js'
-import { isCompositionEvent } from '../../lib/compositionEvent.js'
+import { subtractAcceptedAttachments } from './chatAcceptedDraft.js'
+import { composerKeyIsComposing, initialComposerComposition, releaseComposerKey } from './chatComposerKeyGuard.js'
 import { buildAttachmentPreviewArtifact } from '../../lib/attachmentPreview.js'
 import { resolveSlashMenuKey } from '../../lib/slashMenuNavigation.js'
 import { splitLeadingSkillCommand } from './chatComposer/skillCommand.js'
@@ -20,10 +21,10 @@ import { splitLeadingSkillCommand } from './chatComposer/skillCommand.js'
 const COMPOSER_INTERACTIVE_SELECTOR = 'button, input, textarea, select, option, a, label, [role="button"], [role="menuitem"], [role="option"], [contenteditable="true"]'
 
 export default function ChatComposer({
-  input,
+  input: draftInput,
   setInput,
   onSend,
-  attachments,
+  attachments: draftAttachments = [],
   setAttachments,
   contextPanelOpen,
   contextUsage,
@@ -31,6 +32,7 @@ export default function ChatComposer({
   modelOptions,
   modelReadiness,
   selectedModel,
+  effortPicker,
   selectedModelProviderId,
   isGenerating,
   onPause,
@@ -59,9 +61,53 @@ export default function ChatComposer({
   toolApprovalOpen = false,
   sessions = [],
   activeSessionId = null,
+  sendScope = activeSessionId,
   messages = [],
 }) {
   const { t } = useT()
+  // Keep the original draft recoverable until ACK. Only the next draft belongs
+  // in the editor and action bar, even when the local run registers early.
+  const pendingSendRef = useRef(new Map())
+  const [pendingSessions, setPendingSessions] = useState(() => new Map())
+  const submitted = pendingSessions.get(sendScope)
+  const sending = Boolean(submitted)
+  const input = submitted && submitted.input === draftInput ? '' : draftInput
+  const attachments = submitted?.attachments.length
+    ? subtractAcceptedAttachments(draftAttachments, submitted.attachments).remaining
+    : draftAttachments
+  const markDraftEdited = () => {
+    const token = pendingSendRef.current.get(sendScope)
+    if (!token || token.edited) return
+    // Pasting the same text into the newly empty editor is still a new draft.
+    token.edited = true
+    setPendingSessions(current => new Map(current).set(sendScope, { ...current.get(sendScope), input: null }))
+  }
+  const requestSend = () => {
+    const pending = pendingSendRef.current
+    if (pending.has(sendScope)) return
+    const token = { edited: false }
+    pending.set(sendScope, token)
+    // Steering submits text only. Files remain in the next draft.
+    setPendingSessions(current => new Map(current).set(sendScope, { input, attachments: isGenerating ? [] : attachments }))
+    const settle = () => {
+      if (pending.get(sendScope) !== token) return
+      pending.delete(sendScope)
+      setPendingSessions(current => {
+        const next = new Map(current)
+        next.delete(sendScope)
+        return next
+      })
+    }
+    try {
+      const result = onSend?.({ onReceipt: settle, isDraftEdited: () => token.edited })
+      if (typeof result?.then === 'function') result.then(settle, settle)
+      else settle()
+    } catch (error) {
+      settle()
+      throw error
+    }
+  }
+  const compositionRef = useRef(initialComposerComposition())
   const textareaRef = useRef(null)
   const fileInputRef = useRef(null)
   const composerSurfaceRef = useRef(null)
@@ -260,7 +306,7 @@ export default function ChatComposer({
         >
           <ComposerAttachments
             attachments={attachments}
-            onClear={() => setAttachments([])}
+            onClear={() => setAttachments(current => current.filter(item => !attachments.includes(item)))}
             onOpen={(attachment) => {
               const artifact = buildAttachmentPreviewArtifact(attachment)
               if (artifact) onOpenAttachment?.(artifact)
@@ -281,6 +327,7 @@ export default function ChatComposer({
               ref={textareaRef}
               value={skillCommand.command ? skillCommand.body : input}
               onChange={(e) => {
+                markDraftEdited()
                 setSlashMenuDismissed(false)
                 setSlashSelectedIndex(0)
                 const prefixOffset = skillCommand.command ? skillCommand.command.length + 1 : 0
@@ -296,12 +343,17 @@ export default function ChatComposer({
                 const prefixOffset = skillCommand.command ? skillCommand.command.length + 1 : 0
                 mention.syncCaret((e.target.selectionStart ?? e.target.value.length) + prefixOffset)
               }}
+              onCompositionStart={() => { compositionRef.current = { ...initialComposerComposition(), active: true } }}
+              onCompositionEnd={() => {
+                compositionRef.current.active = false
+                compositionRef.current.ended = true
+              }}
+              onKeyUp={(e) => releaseComposerKey(e, compositionRef.current)}
+              onBlur={() => { compositionRef.current = initialComposerComposition() }}
               onKeyDown={(e) => {
-                // Composition confirms a candidate, it does not choose a slash
-                // command, send, or interrupt a turn. The shared helper also
-                // catches keyCode 229, which some IMEs report instead of
-                // isComposing.
-                if (isCompositionEvent(e)) return
+                if (composerKeyIsComposing(e, compositionRef.current) || e.defaultPrevented) return
+                // Shift+Enter is a line break even with suggestions open.
+                if (e.key === 'Enter' && e.shiftKey) return
                 if (slashMenuOpen) {
                   const action = resolveSlashMenuKey(e.key, safeSlashIndex, slashCommands.length)
                   if (action.handled) {
@@ -333,7 +385,12 @@ export default function ChatComposer({
                   onPause?.()
                   return
                 }
-                handleKeyDown(e)
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  if (!e.repeat) requestSend()
+                  return
+                }
+                if (handleKeyDown) handleKeyDown(e)
               }}
               onPaste={(e) => {
                 const files = getClipboardFiles(e.clipboardData)
@@ -371,11 +428,13 @@ export default function ChatComposer({
             onModelChange={onModelChange}
             onModelRetry={onModelRetry}
             onOpenModelPicker={onOpenModelPicker}
-            onSend={onSend}
+            onSend={requestSend}
+            sending={sending}
             onToggleContext={onToggleContext}
-            sendBlockedReason={sendBlockedReason}
+            sendBlockedReason={sending ? t('chatComposer.sending') : sendBlockedReason}
             sendDisabled={sendDisabled}
             selectedModel={selectedModel}
+            effortPicker={effortPicker}
             selectedModelProviderId={selectedModelProviderId}
             t={t}
           />

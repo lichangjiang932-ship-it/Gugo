@@ -5,6 +5,7 @@
  * validation, persistence, publication, or receipt boundaries directly.
  */
 export const HOST_MANAGED_ARTIFACT_TOOL_NAMES = Object.freeze([
+  'draft_text',
   'read_artifact_source',
   'generate_image',
   'render_pdf_pages',

@@ -14,12 +14,16 @@ export default function FeedbackComposer({ comments = [], onReviewCode, onSend, 
       </span>
       <button
         type="button"
-        data-testid="diff-review-code"
+        data-testid="diff-review-code" disabled={sending}
         onClick={() => onReviewCode?.()}
         className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-control border border-ink/15 bg-paper px-2.5 text-xs text-ink-soft transition-colors hover:text-ink"
       >
         <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
         {t('diffReview.reviewCode')}
+      </button>
+      <button type="button" disabled={sending} data-testid="diff-team-review" title={t('diffReview.teamHint')}
+        onClick={() => onReviewCode?.(true)} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-control bg-accent/10 px-2.5 text-xs font-medium text-accent-ink hover:bg-accent/15 disabled:opacity-40">
+        {t('diffReview.team')}
       </button>
       <button
         type="button"

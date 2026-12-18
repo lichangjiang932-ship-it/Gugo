@@ -145,6 +145,7 @@ export async function handleGoalRequest(req, res) {
         stepId: body?.stepId,
         status: body?.status,
         evidence: body?.evidence || null,
+        blockedReason: body?.blockedReason,
         expectedVersion: optionalVersion(body?.expectedVersion),
       })
       return sendJson(res, 200, { ok: true, plan })

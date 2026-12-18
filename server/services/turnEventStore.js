@@ -27,6 +27,19 @@ export {
   recordTurnEventWriteFailure,
 } from './turnEventWriteFailureStore.js'
 
+import {
+  TurnAlreadyTerminalError,
+  TurnEventSequenceGapError,
+  boundedNumber,
+  subscriptionKey,
+  turnCheckpointIdentityConflict,
+  turnEventSequenceConflict,
+  turnEventSequenceInvalid,
+  turnEventTransactionRequired,
+} from './turnEventStoreSupport.js'
+
+export { TurnAlreadyTerminalError, TurnEventSequenceGapError }
+
 const subscribers = new Map()
 const DAY_MS = 86_400_000
 export const DEFAULT_TURN_EVENT_RETENTION_DAYS = 30
@@ -34,73 +47,9 @@ export const DEFAULT_TURN_EVENT_MAX_TERMINAL_TURNS_PER_USER = 1_000
 export const DEFAULT_TURN_EVENT_CLEANUP_INTERVAL_MS = 300_000
 let lastCleanupAt = 0
 
-export class TurnEventSequenceGapError extends Error {
-  constructor({ userId, sessionId, turnId, expectedSequence, actualSequence } = {}) {
-    super(`turn event sequence gap: expected ${expectedSequence}, received ${actualSequence}`)
-    this.name = 'TurnEventSequenceGapError'
-    this.code = 'TURN_EVENT_SEQUENCE_GAP'
-    this.status = 409
-    this.userId = userId || null
-    this.sessionId = sessionId || null
-    this.turnId = turnId || null
-    this.expectedSequence = expectedSequence
-    this.actualSequence = actualSequence
-  }
-}
-
-export class TurnAlreadyTerminalError extends Error {
-  constructor({ userId, sessionId, turnId, terminalType, terminalSequence } = {}) {
-    super(`turn is already terminal at sequence ${terminalSequence}`)
-    this.name = 'TurnAlreadyTerminalError'
-    this.code = 'TURN_ALREADY_TERMINAL'
-    this.status = 409
-    this.userId = userId || null
-    this.sessionId = sessionId || null
-    this.turnId = turnId || null
-    this.terminalType = terminalType || null
-    this.terminalSequence = terminalSequence
-  }
-}
-
-function turnEventSequenceConflict() {
-  const error = new Error('turn event sequence conflict')
-  error.code = 'TURN_EVENT_SEQUENCE_CONFLICT'
-  error.status = 409
-  return error
-}
-
-function turnCheckpointIdentityConflict() {
-  const error = new Error('turn checkpoint identity conflict')
-  error.code = 'TURN_CHECKPOINT_IDENTITY_CONFLICT'
-  error.status = 409
-  return error
-}
-
-function turnEventTransactionRequired() {
-  const error = new Error('caller-owned turn event transaction is required')
-  error.code = 'TURN_EVENT_TRANSACTION_REQUIRED'
-  error.status = 500
-  error.retryable = false
-  return error
-}
-
-function turnEventSequenceInvalid() {
-  const error = new Error('turn.started must be sequence 0 and all other events must follow it')
-  error.code = 'TURN_EVENT_SEQUENCE_INVALID'
-  error.status = 409
-  error.retryable = false
-  return error
-}
-
 // Keep pure validation independent from transaction and publication orchestration.
 // This store now owns persistence concerns only.
 // The helpers remain synchronous so transaction behavior is unchanged.
-
-function boundedNumber(value, fallback, { min, max }) {
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed) || parsed < min) return fallback
-  return Math.min(max, parsed)
-}
 
 export function resolveTurnEventRetentionConfig(env = process.env) {
   const retentionDays = boundedNumber(
@@ -121,10 +70,6 @@ export function resolveTurnEventRetentionConfig(env = process.env) {
       { min: 1_000, max: DAY_MS },
     )),
   }
-}
-
-function subscriptionKey(userId, sessionId, turnId) {
-  return `${userId}\u0000${sessionId}\u0000${turnId}`
 }
 
 function publishTurnEvent(userId, event) {
@@ -541,6 +486,25 @@ export function resolveTurnSession({ userId, turnId } = {}) {
     : ''
   if (!sessionId) throw new TypeError('resolved turn session id must be a non-empty string')
   return Object.freeze({ status: 'found', sessionId })
+}
+
+// A compacted model transcript may omit an earlier scratch cleanup. Only
+// replay a complete set of receipts belonging to this exact checkpoint.
+export function checkpointToolReceipts({ userId, sessionId, id }, completedIds) {
+  if (!userId || !sessionId || !id || !Array.isArray(completedIds)
+    || !completedIds.length || completedIds.length > 500) return []
+  const remaining = new Set(completedIds)
+  const rows = getDb().prepare(`SELECT payload_json FROM turn_events
+    WHERE user_id = ? AND session_id = ? AND turn_id = ? AND type = 'tool.completed'
+    ORDER BY sequence LIMIT ?`).all(userId, sessionId, id, completedIds.length + 1)
+  if (rows.length !== completedIds.length) return []
+  const receipts = []
+  for (const row of rows) {
+    const { toolCallId, name, args, result } = JSON.parse(row.payload_json)
+    if (!remaining.delete(toolCallId) || !name || !args || !result) return []
+    receipts.push({ call: { id: toolCallId, name, args }, result })
+  }
+  return receipts
 }
 
 export function listTurnEvents({ userId, sessionId, turnId, after = -1, limit = 500 }) {

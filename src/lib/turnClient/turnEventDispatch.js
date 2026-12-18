@@ -8,9 +8,12 @@ import { modelWireDiagnosticsSchema } from '../../../shared/modelWireDiagnostics
 import { promptCompilerDiagnosticsSchema } from '../../../shared/promptCompilerDiagnostics.js'
 import { modelContextUsageSchema } from '../../../shared/modelContextUsage.js'
 import { projectTurnEventForClient } from '../../../shared/turnEventProjection.js'
+import { acceptanceReportFields } from '../../../shared/acceptanceReport.js'
 import { announceGoalPlanChanged, inspectGoalPlanSignal } from '../goalPlanSignals.js'
 import { manageTodosFromToolResult } from '../sessionTodos.js'
 import { createToolOutputBuffer } from './toolOutputBuffer.js'
+import { dispatchToolOutput, dispatchTurnActivity } from './turnActivityDispatch.js'
+export { dispatchTurnActivity } from './turnActivityDispatch.js'
 import { modelActivityFromPhase } from './modelActivityProgress.js'
 import {
   CLEARED_SERVER_FAILURE_META,
@@ -69,6 +72,7 @@ function preparedModelDiagnostics(payload) {
     .safeParse(context ? payload.contextDiagnostics : payload.wireDiagnostics)
   return {
     ...(context ? CLEARED_MODEL_DIAGNOSTICS : { modelUsage: null, modelTiming: null }),
+    ...(!context && payload.budgetSummary ? { budgetSummary: payload.budgetSummary } : {}),
     [context ? 'modelContextDiagnostics' : 'modelWireDiagnostics']: parsed.success ? parsed.data : null,
     ...(context || payload.contextUsage ? { modelContextUsage: modelContextUsageSchema.safeParse(payload.contextUsage).success ? payload.contextUsage : null } : {}),
     ...(context ? { modelCompilerDiagnostics: promptCompilerDiagnosticsSchema.safeParse(payload.compilerDiagnostics).success ? payload.compilerDiagnostics : null } : {}),
@@ -76,48 +80,6 @@ function preparedModelDiagnostics(payload) {
       ? payload.modelRequestId : null,
     modelPhysicalAttempt: Number.isSafeInteger(payload.physicalAttempt) && payload.physicalAttempt > 0 ? payload.physicalAttempt : null,
   }
-}
-
-function dispatchToolOutput(activity, { dispatch, messageTarget } = {}) {
-  if (!activity?.toolCallId || typeof activity.chunk !== 'string' || !activity.chunk) return false
-  dispatch?.({
-    type: 'APPEND_TOOL_CALL_OUTPUT',
-    payload: {
-      id: activity.toolCallId,
-      name: activity.toolName,
-      chunk: activity.chunk,
-      stream: activity.stream || 'stdout',
-    },
-    transientTurnActivity: true,
-    serverTurnId: activity.turnId || undefined,
-    ...(messageTarget || {}),
-  })
-  return true
-}
-
-export function dispatchTurnActivity(activity, { dispatch, taskId, messageTarget } = {}) {
-  if (activity?.kind === 'tool_output_delta') return dispatchToolOutput(activity, { dispatch, messageTarget })
-  if (activity?.kind !== 'tool_call_ready') return false
-  dispatch?.({
-    type: 'UPDATE_TASK',
-    payload: {
-      id: taskId,
-      updates: { stepLabel: `Tool call ready: ${activity.toolName || 'tool'}` },
-    },
-  })
-  dispatch?.({
-    type: 'UPDATE_LAST_MESSAGE_META',
-    payload: {
-      modelActivity: {
-        kind: 'tool_call_ready',
-        toolName: activity.toolName,
-      },
-    },
-    transientTurnActivity: true,
-    serverTurnId: activity.turnId || undefined,
-    ...(messageTarget || {}),
-  })
-  return true
 }
 
 export function createBufferedTurnActivityDispatcher(options = {}) {
@@ -472,6 +434,7 @@ export async function dispatchTurnEvent(sourceEvent, {
         ...(verifiedLocalFiles !== undefined ? { verifiedLocalFiles } : {}),
         ...(retainedLocalFiles !== undefined ? { retainedLocalFiles } : {}),
         ...(referencedLocalFiles !== undefined ? { referencedLocalFiles } : {}),
+        ...acceptanceReportFields(payload.acceptanceReport),
         ...(modelUsage ? {
           modelUsage,
           actualPromptTokens: modelUsage.promptTokens,
@@ -549,7 +512,10 @@ export async function dispatchTurnEvent(sourceEvent, {
         ...(event.type === 'turn.interrupted' || blocked ? { latency: null } : {}),
         modelActivity: null,
         progress: null,
-        ...(event.type === 'turn.failed' ? { serverConnectionState: null } : {}),
+        ...(event.type === 'turn.failed' ? {
+          serverConnectionState: null,
+          ...acceptanceReportFields(payload.acceptanceReport),
+        } : {}),
         ...(failure.partialText ? { serverPartialText: failure.partialText } : {}),
         ...(failure.artifactIds?.length > 0 ? { serverArtifactIds: failure.artifactIds } : {}),
         ...(failure.deliveryArtifactIds?.length > 0

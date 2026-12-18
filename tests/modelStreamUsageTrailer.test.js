@@ -57,6 +57,20 @@ async function controlledCall(t, { requested = true } = {}) {
   }
 }
 
+test('endpoint-reported model stays separate from billing identity and conflicting labels are suppressed', async t => {
+  const call = await controlledCall(t)
+  await call.send({ ...frame({ content: 'Complete.' }), model: 'served-v1' }, { ...frame({}, 'stop'), usage })
+  const { result } = await call.completion
+  assert.equal(result.modelName, 'fixture-model')
+  assert.equal(result.reportedModel, 'served-v1')
+})
+
+test('a stream cannot mix reported model names into a single route', async t => {
+  const call = await controlledCall(t)
+  await call.send({ ...frame({ content: 'OK' }), model: 'a' }, { ...frame({}, 'stop'), model: 'b', usage })
+  assert.equal((await call.completion).result.reportedModel, undefined)
+})
+
 test('Chat Completions usage after finish_reason reaches the canonical result without inventing cache hits', async (t) => {
   const call = await controlledCall(t)
   await call.send(frame({ content: 'Complete.' }), frame({}, 'stop'), { choices: [], usage }, 'data: [DONE]\n\n')

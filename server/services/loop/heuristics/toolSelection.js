@@ -186,7 +186,7 @@ export function persistLocalToolArtifacts({ call, result, job, step }) {
   return persisted
 }
 
-export async function persistLocalToolArtifactsAsync({ call, result, job, step, toolCallId = '' }) {
+export async function persistLocalToolArtifactsAsync({ call, result, job, step, toolCallId = '', includeOutput }) {
   if (result?.ok !== true || !LOCAL_ARTIFACT_TOOL_NAMES.has(call?.name)) return attachLocalArtifactMetadata([], [], [])
   const persisted = []
   const publicationFailures = []
@@ -195,6 +195,7 @@ export async function persistLocalToolArtifactsAsync({ call, result, job, step, 
   const candidates = localArtifactCandidates(call, result)
   for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
     const candidate = candidates[candidateIndex]
+    if (includeOutput && !includeOutput(candidate)) continue
     let artifact = null
     let sourcePath = ''
     try {

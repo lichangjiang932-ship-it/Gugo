@@ -1,3 +1,4 @@
+import { deliveryAcceptanceHint, restoreBatchSummary, restoreDeliveryAcceptance, summarizeBatch } from '../../shared/subagentOutcome.js'
 import { safeStringify } from './toolCallPrimitives.js'
 import { splitMcpToolImages } from './toolResultImages.js'
 
@@ -212,13 +213,87 @@ function truncatedToolResultMetadata(value, limit) {
   return Object.keys(metadata).length > 1 ? metadata : null
 }
 
-/** 始终返回合法 JSON；超长结果变为带长度和预览的说明对象。 */
-export function serializeToolResult(value, { maxChars = DEFAULT_TOOL_OUTPUT_CHARS } = {}) {
+const WORKTREE_STATES = new Set(['retained_patch', 'retained_worktree', 'no_changes', 'unavailable'])
+
+export function worktreeDisposition(worktree) {
+  const status = worktree?.delivery?.status
+  if (worktree?.isolated !== true || worktree.delivery?.applied !== false || !WORKTREE_STATES.has(status)) return null
+  return { isolated: true, delivery: { status, applied: false } }
+}
+
+function compactMember(run, status) {
+  const worktree = worktreeDisposition(run?.worktree)
+  const base = run?.worktree?.base
+  if (worktree && base?.kind === 'committed_head') {
+    worktree.base = { kind: 'committed_head', parentDirty: typeof base.parentDirty === 'boolean' ? base.parentDirty : null }
+  }
+  return {
+    status,
+    ...(['explore', 'plan', 'general'].includes(run?.type) ? { type: run.type } : {}),
+    ...(run?.synthesis === true ? { synthesis: true } : {}),
+    ...(worktree ? { worktree } : {}),
+  }
+}
+
+// Both the model window and persisted history can impose a smaller limit.
+// Keep typed outcomes first. Never splice a raw patch or recovery path into a preview.
+function compactAgentResult(value, limit) {
+  const batch = summarizeBatch(value?.runs) || restoreBatchSummary(value?.batchOutcome)
+  const acceptance = restoreDeliveryAcceptance(value?.deliveryAcceptance)
+  const verification = batch?.needsVerification || value?.requiresUserVerification === true
+  const ok = value?.ok === true && Boolean(batch) && batch.completed === batch.total && !verification
+    && !value.deniedByUser && !value.cancelled
+  const receipt = {
+    ok, truncated: true, _truncated: true,
+    ...(typeof value?.parallel === 'boolean' ? { parallel: value.parallel } : {}),
+    ...(typeof value?.code === 'string' && /^[A-Za-z0-9_]{1,64}$/u.test(value.code) ? { code: value.code } : {}),
+    ...(value?.cancelled === true ? { cancelled: true } : {}),
+    ...(value?.deniedByUser === true ? { deniedByUser: true } : {}),
+    ...(value?.retryable === false ? { retryable: false } : {}),
+    ...(verification ? { requiresUserVerification: true } : {}),
+    ...(batch ? { batchOutcome: batch } : {}),
+    ...(acceptance ? { deliveryAcceptance: acceptance, hint: deliveryAcceptanceHint(acceptance) } : {}),
+  }
+  let summary = JSON.stringify(receipt)
+  if (summary.length > limit) {
+    delete receipt.hint
+    summary = JSON.stringify(receipt)
+  }
+  if (summary.length > limit) {
+    delete receipt.batchOutcome
+    return JSON.stringify(receipt)
+  }
+  if (!batch || !Array.isArray(value.runs) || batch.total !== batch.states.length) return summary
+
+  const runs = batch.states.map((status, index) => compactMember(value.runs[index], status))
+  const structured = JSON.stringify({ ...receipt, runs })
+  if (structured.length > limit) return summary
+  // Measure escaped JSON, including quotation marks and control characters.
+  const share = Math.floor((limit - structured.length) / runs.length)
+  for (const [index, member] of runs.entries()) {
+    const report = value.runs[index]?.result
+    if (typeof report !== 'string' || !report || share < 32) continue
+    let size = share - 16
+    let excerpt = truncateHeadAndTailByChars(report, size)
+    while (JSON.stringify({ result: excerpt }).length > share) {
+      size = Math.floor(size / 2)
+      excerpt = truncateHeadAndTailByChars(report, size)
+    }
+    member.result = excerpt
+  }
+  return JSON.stringify({ ...receipt, runs })
+}
+
+/** 始终返回合法 JSON，优先保留子代理的结构化结果和交付状态。 */
+export function serializeToolResult(value, { maxChars = DEFAULT_TOOL_OUTPUT_CHARS, toolName } = {}) {
   const limit = Math.max(MIN_TOOL_OUTPUT_CHARS, Number(maxChars) || DEFAULT_TOOL_OUTPUT_CHARS)
   const json = safeStringify(value) ?? 'null'
   if (json.length <= limit) return json
+  if (toolName === 'Agent' || (!toolName && value?.batchOutcome)) return compactAgentResult(value, limit)
 
   const metadata = truncatedToolResultMetadata(value, limit)
+  const deliveryAcceptance = restoreDeliveryAcceptance(value?.deliveryAcceptance)
+  const acceptanceFields = deliveryAcceptance ? { deliveryAcceptance } : {}
   const nextOffset = Number.isInteger(value?.offset) && Number.isInteger(value?.returnedLines)
     && Number.isInteger(value?.totalLines) && value.offset + value.returnedLines < value.totalLines
     ? value.offset + value.returnedLines
@@ -233,7 +308,8 @@ export function serializeToolResult(value, { maxChars = DEFAULT_TOOL_OUTPUT_CHAR
     originalChars: json.length,
     _originalChars: json.length,
     ...(metadata ? { [TRUNCATED_TOOL_RESULT_METADATA_KEY]: metadata } : {}),
-    hint,
+    ...acceptanceFields,
+    hint: deliveryAcceptance ? deliveryAcceptanceHint(deliveryAcceptance) : hint,
   }
   const baseChars = (safeStringify({ ...base, preview: '' }) || '').length
   const maxPreviewChars = Math.max(0, limit - baseChars - 8)
@@ -271,6 +347,7 @@ export function serializeToolResult(value, { maxChars = DEFAULT_TOOL_OUTPUT_CHAR
     originalChars: json.length,
     _originalChars: json.length,
     ...(metadata ? { [TRUNCATED_TOOL_RESULT_METADATA_KEY]: metadata } : {}),
+    ...acceptanceFields,
   })
   return fallback.length <= limit
     ? fallback
@@ -279,6 +356,7 @@ export function serializeToolResult(value, { maxChars = DEFAULT_TOOL_OUTPUT_CHAR
         _truncated: true,
         originalChars: json.length,
         _originalChars: json.length,
+        ...acceptanceFields,
       })
 }
 
@@ -287,7 +365,7 @@ export function buildToolResultMessage(call, result, options) {
     role: 'tool',
     tool_call_id: call.id,
     name: call.name || undefined,
-    content: serializeToolResult(result, options),
+    content: serializeToolResult(result, { ...options, toolName: call.name }),
   }
 }
 

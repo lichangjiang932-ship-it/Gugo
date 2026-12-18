@@ -4,10 +4,21 @@ import test from 'node:test'
 import {
   FALSE_SUCCESS_STATUS,
   MUTATION_VERIFICATION_CHECKPOINT_VERSION,
+  sourceHandoffViolation,
   shouldRepairLegacyWorkspaceMutationCheckpoint,
 } from '../server/services/loop/runtimeState.js'
 
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
+
+test('a delivered HTML report can count inline tag names without handing off document source', () => {
+  const summary = '成品包含 1 个 `<style>`、1 个 `<script>` 和 0 个外部引用，文件以 `</html>` 完整收尾。'
+  assert.equal(sourceHandoffViolation(summary), null)
+  assert.equal(sourceHandoffViolation(summary + ' 请复制代码并保存。'), 'manual_handoff')
+  assert.equal(sourceHandoffViolation('Here is the page: <!doctype html><html></html>'), 'document_source')
+  assert.equal(sourceHandoffViolation('`<script>render()</script>`'), 'document_source')
+  assert.equal(sourceHandoffViolation('`<script src="app.js">`'), 'document_source')
+  assert.equal(sourceHandoffViolation('```html\n<style></style>\n```'), 'fenced_code')
+})
 
 function historicalToolPair(id, name, args, result) {
   return [

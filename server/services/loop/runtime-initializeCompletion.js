@@ -1,11 +1,14 @@
 import path from 'node:path'
-import { buildFinalAnswerEvidenceReviewPrompt, buildFinalAnswerEvidenceSnapshot, collectFinalAnswerToolEvidence, FINAL_ANSWER_EVIDENCE_REVIEW_MARKER, finalAnswerEvidenceDigest, normalizeFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
+import { buildFinalAnswerEvidenceReviewPrompt, buildFinalAnswerEvidenceSnapshot, collectFinalAnswerToolEvidence, FINAL_ANSWER_EVIDENCE_REVIEW_MARKER, finalAnswerEvidenceDigest, restoreFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
 import { normalizeExternalAppLaunches } from './runtime-recordMutationEvidence.js'
 import { createMutationContentBinding } from './runtime-recordMutationEvidence.js'
 import { ARTIFACT_DELIVERY_INCOMPLETE_REASON } from '../turnTerminalProjection.js'
 import { restoreCompletionPolicyState } from './completionPolicy.js'
 import { restoreMutationVerificationRecovery } from './mutationVerificationRecovery.js'
 import { createRequestedMutationContract } from './requestedMutationContract.js'
+import { isRequiredRequestedTarget } from './mutationCleanup.js'
+import { checkpointToolReceipts } from '../turnEventStore.js'
+import { cleanupTargetsFromReceipts } from './runtimeState.js'
 import { restoreExecutionShortStepContinuation } from './executionShortStep.js'
 import { initializePdfLayoutCompletion } from './runtime-initializeTerminalCompletion.js'
 import { getTodoStatuses } from '../todoTracker.js'
@@ -22,8 +25,9 @@ import { getProjectDirectory } from '../localFileAccessService.js'
 import { validateLocalHtmlDelivery } from '../localHtmlDeliveryValidation.js'
 import { ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, FILE_WRITE_TOOL_NAMES, GENERATED_ARTIFACT_TYPE, MANAGED_ATTACHMENT_EXECUTION_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PROJECT_SCOPE_TARGET, buildPdfLayoutExecutionContract, executeServerTool, hasSuccessfulLocalPreflightRead, normalizeMutationTarget, restoreExecutionConvergence, shellTargetWithCwd, targetsMatch, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
 import { priorOutcomeStatusCopy } from './incompleteTerminalPresentation.js'
-import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, shouldRepairLegacyWorkspaceMutationCheckpoint } from './runtimeState.js'
+import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, isTaskContinuation, MUTATION_VERIFICATION_CHECKPOINT_VERSION, recoverCleanupTargets, shouldRepairLegacyWorkspaceMutationCheckpoint, trackInspectedHtmlSource } from './runtimeState.js'
 import { createTaskWork } from './taskWork.js'
+import { createAcceptanceGate } from './acceptanceGate.js'
 
 /** Restored completion-policy counters, memoized on the loop state when present. */
 function completionPolicyCounters(s) {
@@ -31,27 +35,8 @@ function completionPolicyCounters(s) {
     || restoreCompletionPolicyState(s.restoredState?.completionGuards).counters
 }
 
-const MISSING_ARTIFACT_BLOCKER = Object.freeze({ reason: ARTIFACT_DELIVERY_INCOMPLETE_REASON })
-const ARTIFACT_REQUIREMENT_BY_TOOL = Object.freeze({
-  create_pptx: 'deliverable_pptx',
-  create_docx: 'deliverable_docx',
-  create_xlsx: 'deliverable_xlsx',
-  create_html_app: 'deliverable_html',
-  create_pdf: 'deliverable_pdf',
-  generate_image: 'deliverable_image',
-  render_pdf_pages: 'deliverable_image',
-})
-
-export function missingArtifactBlocker(missingArtifactTools = []) {
-  const missingRequirements = [...new Set(
-    (Array.isArray(missingArtifactTools) ? missingArtifactTools : [])
-      .map((toolName) => ARTIFACT_REQUIREMENT_BY_TOOL[String(toolName || '').trim()])
-      .filter(Boolean),
-  )]
-  return missingRequirements.length > 0
-    ? { ...MISSING_ARTIFACT_BLOCKER, missingRequirements }
-    : MISSING_ARTIFACT_BLOCKER
-}
+import { missingArtifactBlocker } from './artifactBlockers.js'
+export { missingArtifactBlocker } from './artifactBlockers.js'
 
 function initializeArtifactCompletionState(s) {
 
@@ -168,16 +153,24 @@ function initializeMutationVerification(s) {
     && shouldRepairLegacyWorkspaceMutationCheckpoint(s.restoredState?.messages, s.restoredState, s.executionScope)
   s.restoredMutationTargets = repairedLegacyDebt ? [] : rawTargets
   s.recoveredHistoricalTargets = s.recoveredPriorLocalTargets
+  const guards = s.restoredState?.completionGuards
+  const restorePending = guards?.mutationVerificationVersion === MUTATION_VERIFICATION_CHECKPOINT_VERSION
+    && Array.isArray(guards.pendingMutationTargets) && Array.isArray(guards.pendingDeletionTargets)
+  const inheritTargets = !s.inheritedFreshLocalMutationRevision && !restorePending
   s.pendingMutationTargets = new Set([
     ...s.restoredMutationTargets,
-    ...(s.inheritedFreshLocalMutationRevision ? [] : s.recoveredHistoricalTargets.mutationTargets),
+    ...(inheritTargets ? s.recoveredHistoricalTargets.mutationTargets : []),
   ].map(normalizeMutationTarget).filter(Boolean))
   s.hostVerifiedLocalPaths = new Set()
+  const cleanupTargets = s.restoredState?.completionGuards?.pendingCleanupTargets
+  s.pendingCleanupTargets = new Set(Array.isArray(cleanupTargets)
+    ? cleanupTargets.filter(target => target !== PROJECT_SCOPE_TARGET && s.pendingMutationTargets.has(target))
+    : [])
   s.pendingDeletionTargets = new Set([
     ...(Array.isArray(s.restoredState?.completionGuards?.pendingDeletionTargets)
       ? s.restoredState.completionGuards.pendingDeletionTargets
       : []),
-    ...(s.inheritedFreshLocalMutationRevision ? [] : s.recoveredHistoricalTargets.deletionTargets),
+    ...(inheritTargets ? s.recoveredHistoricalTargets.deletionTargets : []),
   ].map(normalizeMutationTarget).filter(Boolean))
   s.auxiliaryMutationTargets = new Set(
     (Array.isArray(s.restoredState?.completionGuards?.auxiliaryMutationTargets)
@@ -185,7 +178,10 @@ function initializeMutationVerification(s) {
       : []).map(normalizeMutationTarget).filter(Boolean),
   )
   // The bytes each write reported; a read-back clears its debt only on a match.
-  s.mutationContentBinding = createMutationContentBinding(s.restoredState?.completionGuards?.mutationContentDigests)
+  s.mutationContentBinding = createMutationContentBinding(
+    guards?.mutationContentDigests ?? (inheritTargets ? s.recoveredHistoricalTargets.digests : undefined),
+    guards?.mutationContentMismatches,
+  )
   // Probe-named scripts this turn wrote with file-writing code: running one is not exempt from debt.
   s.mutatingProbeScripts = new Set(
     (Array.isArray(s.restoredState?.completionGuards?.mutatingProbeScripts)
@@ -201,25 +197,32 @@ function initializeMutationVerification(s) {
   s.mutationVerificationRecovery = restoreMutationVerificationRecovery(
     s.restoredState?.completionGuards?.mutationVerificationRecovery,
   )
-  const baselineProjectRoot = s.verificationProjectDirectory
-    || s.executionScope?.projectDirectory
-    || s.outputDirectoryContext?.projectDirectory
-    || ''
-  const shouldCaptureWorkspaceBaseline = s.executeTool === executeServerTool
-    && (s.mutationExecutionRequested || s.requiresExecutionEvidence)
-  s.workspaceGitBaseline = Object.hasOwn(s.restoredState?.completionGuards || {}, 'workspaceGitBaseline')
-    ? restoreWorkspaceGitBaseline(s.restoredState.completionGuards.workspaceGitBaseline)
-    // The baseline only matters for turns using the real server executor that
-    // may mutate the workspace; skip synchronous git scans for chat/Q&A,
-    // read-only turns, and injected-executor offline evals.
-    : shouldCaptureWorkspaceBaseline
-      ? captureWorkspaceGitBaseline(baselineProjectRoot)
-      : null
-  s.workspaceFsBaseline = Object.hasOwn(s.restoredState?.completionGuards || {}, 'workspaceFsBaseline')
-    ? restoreWorkspaceFsBaseline(s.restoredState.completionGuards.workspaceFsBaseline)
-    : (shouldCaptureWorkspaceBaseline && !s.workspaceGitBaseline)
-      ? captureWorkspaceFsBaseline(baselineProjectRoot)
-      : null
+  s.workspaceGitBaseline = restoreWorkspaceGitBaseline(guards?.workspaceGitBaseline)
+  s.workspaceFsBaseline = restoreWorkspaceFsBaseline(guards?.workspaceFsBaseline)
+  // Only an explicit pending marker proves a resumed turn has not reached its
+  // first local write. Legacy checkpoints may already contain completed writes.
+  const canCapture = !s.restoredState || guards?.workspaceBaselinePending === true
+  const executionRequested = s.mutationExecutionRequested || s.requiresExecutionEvidence
+  const chatWithTools = s.job?.origin === 'chat'
+    && (s.eligibleFallbackToolSpecs.length > 0 || (s.toolSpecs ?? s.activeToolSpecs).length > 0)
+  if (canCapture && !s.workspaceGitBaseline && !s.workspaceFsBaseline
+    && s.executeTool === executeServerTool && s.enforceExecutionIntent
+    && !s.explicitToolFree && !s.explicitReadOnlyConstraint && s.approvalMode !== 'plan'
+    && (executionRequested || chatWithTools)) {
+    s.captureWorkspaceBaseline = () => {
+      // Claim the synchronous scan before probing. A failed probe must not
+      // trigger another snapshot after a concurrent call or retry has written.
+      if (!s.captureWorkspaceBaseline) return
+      s.captureWorkspaceBaseline = null
+      const root = s.verificationProjectDirectory || s.executionScope?.projectDirectory
+        || s.outputDirectoryContext?.projectDirectory
+      s.workspaceGitBaseline = captureWorkspaceGitBaseline(root)
+      if (!s.workspaceGitBaseline) s.workspaceFsBaseline = captureWorkspaceFsBaseline(root)
+    }
+    // Generating a managed artifact counts as a mutation even without local execution.
+    const managedArtifactOnly = s.requiresPersistedArtifact && !s.directExecutionRequested
+    if (executionRequested && !managedArtifactOnly) s.captureWorkspaceBaseline()
+  }
   initializePdfLayoutCompletion(s)
   s.pdfLayoutVerificationRetries = restoredPolicies.pdfLayoutVerificationRetries || 0
 }
@@ -237,6 +240,7 @@ function installLocalHtmlVerification(s) {
       ? s.restoredState.completionGuards.localHtmlDeliveryTargets
       : []),
     ...(s.mutationExecutionObserved ? s.exactWorkspaceTargetPaths : []),
+    ...(s.mutationExecutionObserved || isTaskContinuation(s.artifactAuthorizationText) ? s.pendingMutationTargets : []),
   ].map(normalizeMutationTarget).filter(s.isLocalHtmlTarget))
   s.localHtmlReadSources = new Map()
   s.localHtmlDeliveryValidationPending = s.localHtmlDeliveryTargets.size > 0
@@ -311,6 +315,9 @@ function installTaskVerification(s) {
     return [...references].some((candidate) => targetsMatch(candidate, target, s.executionScope))
   }
   const work = createTaskWork({
+    acceptance: createAcceptanceGate(s),
+    job:s.job,
+    userId: s.job?.userId,
     guards: s.restoredState?.completionGuards,
     workspaceRoot: s.verificationProjectDirectory || s.outputDirectoryContext?.projectDirectory || '',
     maxFailures: s.loopPolicyMode === 'light' ? 6 : undefined,
@@ -385,11 +392,25 @@ function installCompletionPrompts(s) {
   }
   if ((s.requiresExecutionEvidence || s.requiresPersistedArtifact)
     && !s.hasRuntimeMarker(DIRECT_EXECUTION_REQUIRED_MARKER)) {
-    s.convo.push({ role: 'system', content: `${DIRECT_EXECUTION_REQUIRED_MARKER} The user asked for concrete work, not instructions for doing it later. Use the available tools now, follow the supplied steps, create or modify the requested deliverable, and verify the result before answering. Do not merely print a script or tell the user to run commands. If execution is genuinely blocked, report the concise blocker; full source is allowed only when the artifact source-delivery policy confirms that the user explicitly requested a code snippet. Keep internal deliberation brief; report the completed result or one concise, specific blocker.` })
+    s.convo.push({ role: 'system', content: `${DIRECT_EXECUTION_REQUIRED_MARKER} The user asked for concrete work, not instructions for doing it later. For nontrivial tasks, establish the approach and dependencies first. Use tools to gather context, act, and verify; adapt to what each result shows. Execute the work, not just the plan. Do not merely print a script or tell the user to run commands. If execution is genuinely blocked, report the concise blocker; full source is allowed only when the artifact source-delivery policy confirms that the user explicitly requested a code snippet. Keep internal deliberation brief; report the completed result or one concise, specific blocker.` })
   }
   if (s.requiresPdfLayoutVerification && !s.hasRuntimeMarker(PDF_LAYOUT_EXECUTION_CONTRACT_MARKER)) {
     s.convo.push({ role: 'system', content: buildPdfLayoutExecutionContract(s.executionIntentText) })
   }
+}
+
+function isWorkspaceFileRequirement(s, file, action) {
+  // A bare requested name of an expressly managed output belongs to the
+  // artifact contract. Do not demand a second workspace copy or suppress a
+  // different local source edit in a mixed edit-and-deliver task.
+  if (!action.creation || !s.requiresPersistedArtifact || /[\\/]/u.test(file)
+    || s.exactWorkspaceTargetPaths?.some(target => targetsMatch(target, file, s.executionScope))) return true
+  const extension = path.extname(file).slice(1).toLowerCase()
+  return ![...s.expectedArtifactTools].some(tool => {
+    const type = GENERATED_ARTIFACT_TYPE[tool]
+    return type === extension || (type === 'image' && /^(?:png|jpe?g|gif|webp|bmp|svg)$/u.test(extension))
+      || (type === 'html' && extension === 'htm')
+  })
 }
 
 function installFinalAnswerEvidence(s) {
@@ -398,8 +419,35 @@ function installFinalAnswerEvidence(s) {
     scope: s.executionScope,
     enabled: s.job?.origin === 'chat' && s.mutationExecutionRequested
       && !s.explicitReadOnlyConstraint && !s.generatedWorkflowStep,
+    enforceScope: s.job?.origin === 'chat' && !s.generatedWorkflowStep,
+    workspaceOutput: (file, action) => isWorkspaceFileRequirement(s, file, action),
     restored: s.restoredState?.completionGuards?.requestedMutationContract,
   })
+  // Older checkpoints omitted cleanup candidates for inherited helpers and
+  // temporary HTML. Recover hints only. Verification still needs a fresh listing.
+  const history = s.restoredState?.messages || s.messages
+  if (s.pendingMutationTargets.size && Array.isArray(history)) {
+    const start = s.inheritedLocalMutationContinuation ? history.indexOf(s.previousUserMessage) : -1
+    const fallback = history.findLastIndex(message => message?.role === 'user')
+    const relevant = history.slice((start >= 0 ? start : fallback) + 1)
+    const compacted = s.restoredState && history.some(message => message.meta?.compaction)
+    const receipts = compacted && !s.pendingCleanupTargets.size
+      ? checkpointToolReceipts(s.job, s.restoredState.progress?.completedCallIds) : []
+    const candidates = receipts.length
+      ? cleanupTargetsFromReceipts(receipts, s.pendingMutationTargets, s.executionScope)
+      : recoverCleanupTargets(relevant, s.pendingMutationTargets, s.executionScope)
+    trackInspectedHtmlSource(s, relevant, candidates)
+    for (const candidate of candidates) {
+      if (!isRequiredRequestedTarget(s, candidate)) s.pendingCleanupTargets.add(candidate)
+    }
+  }
+  if (s.inheritedLocalMutationContinuation && s.recoveredHistoricalTargets.objective
+    && !s.restoredState?.completionGuards?.requestedMutationContract
+    && !s.requestedMutationContract.requiresConcreteMutationEvidence) {
+    // Paired writes count toward the original target list. They remain in
+    // pendingMutationTargets until fresh readback verifies their contents.
+    s.requestedMutationContract.record(s.recoveredHistoricalTargets.mutationTargets)
+  }
   s.missingArtifactTools = () => {
     s.recomputeDeliveredArtifactTools()
     return [...s.expectedArtifactTools].filter((name) => !s.deliveredArtifactTools.has(name))
@@ -450,9 +498,10 @@ function installFinalAnswerEvidence(s) {
   s.externalAppLaunchOverflow = s.restoredState?.completionGuards?.externalAppLaunchOverflow === true
   const restoredReview = s.restoredState?.completionGuards?.finalAnswerEvidenceReview
   const restoredEvidence = s.restoredState?.completionGuards?.finalAnswerToolEvidence
+  const scope = { steeringCount: s.restoredState?.appliedSteeringIds?.length || 0 }
   s.finalAnswerToolEvidence = Array.isArray(restoredEvidence)
-    ? normalizeFinalAnswerToolEvidence(restoredEvidence)
-    : collectFinalAnswerToolEvidence(s.convo)
+    ? restoreFinalAnswerToolEvidence(restoredEvidence, s.convo, scope)
+    : collectFinalAnswerToolEvidence(s.convo, scope)
   s.finalAnswerClaimAuditRetries = Math.max(0, Math.floor(Number(s.restoredState?.completionGuards?.finalAnswerClaimAuditRetries) || 0))
   s.executionShortStepContinuation = restoreExecutionShortStepContinuation(s.restoredState?.completionGuards?.executionShortStepContinuation)
   s.reasoningRunawayRetries = Math.max(s.executionShortStepContinuation ? 1 : 0,
@@ -465,6 +514,7 @@ function installFinalAnswerEvidence(s) {
       || (s.hasCurrentDeliverableSelection() && s.deliveryArtifactIds.length > 0))
   s.finalAnswerEvidenceSnapshot = () => buildFinalAnswerEvidenceSnapshot({
     objective: s.artifactAuthorizationText || s.job?.prompt || '',
+    workspaceRoot: s.verificationProjectDirectory,
     requiredArtifactTools: [...s.expectedArtifactTools],
     artifacts: s.artifactIds.map((id) => {
       const provenance = s.artifactProvenance.get(id)

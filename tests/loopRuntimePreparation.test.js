@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
 import test from 'node:test'
 
 import { createUser } from '../server/db.js'
 import { upsertSession } from '../server/services/sessionStore.js'
 import { appendTurnArtifact } from '../server/services/turnArtifactStore.js'
 import { createLoopContext } from '../server/services/loop/context.js'
+import { grantLocalPath, withTurnProjectDirectory } from '../server/services/localFileAccessService.js'
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopHeuristics.js'
 import {
   consumePreparedToolsLoopTerminalOutcome,
@@ -38,6 +42,249 @@ function hasCode(code) {
     return true
   }
 }
+
+function workspaceContext({
+  prompt = 'What happened in this project?', userId = 'workspace-baseline-user', hasManagedAttachments = false, ...options
+} = {}) {
+  return runtimeContext('unused', {
+    job: { id: 'workspace-baseline', origin: 'chat', userId, prompt, userPrompt: prompt, hasManagedAttachments },
+    messages: [{ role: 'user', content: prompt }],
+    toolSpecs: SERVER_TOOL_SPECS.filter(spec => spec.function.name === 'search_tools'),
+    fallbackToolSpecs: SERVER_TOOL_SPECS.filter(spec => ['bash_exec', 'write_file'].includes(spec.function.name)),
+    ...options,
+  })
+}
+
+function workspaceCheckpoint(projectDirectory, options) {
+  const context = workspaceContext(options)
+  return withTurnProjectDirectory({ userId: context.input.job.userId, projectDirectory }, async () => {
+    const prepared = await prepareToolsLoopRuntime(context)
+    const checkpoint = usePreparedToolsLoopRuntime(prepared, state => state.buildCheckpointState())
+    return JSON.parse(JSON.stringify(checkpoint))
+  })
+}
+
+function temporaryWorkspace(t) {
+  const root = fs.mkdtempSync(path.join(process.env.APP_DATA_DIR, 'workspace-baseline-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.writeFileSync(path.join(root, 'before.txt'), 'existing')
+  return root
+}
+
+test('chat with attachments or deferred tools does no workspace scan at initialization', async (t) => {
+  const root = temporaryWorkspace(t)
+  const readDirectory = t.mock.method(fs, 'readdirSync')
+  for (const hasManagedAttachments of [false, true]) {
+    const initial = await workspaceCheckpoint(root, { hasManagedAttachments })
+    assert.equal(initial.capabilityDecision.capabilityMode, 'answer')
+    assert.deepEqual(initial.capabilityDecision.requiredCapabilities, [])
+    assert.ok(initial.capabilityDecision.selectedTools.includes('search_tools'))
+    assert.ok(!initial.capabilityDecision.selectedTools.includes('bash_exec'))
+    assert.equal(initial.completionGuards.workspaceGitBaseline, undefined)
+    assert.equal(initial.completionGuards.workspaceFsBaseline, undefined)
+    assert.equal(initial.completionGuards.workspaceBaselinePending, true)
+  }
+  assert.equal(readDirectory.mock.calls.filter(call => call.arguments[0] === root).length, 0)
+})
+
+test('standalone managed HTML defers the workspace scan while a requested local edit captures immediately', async (t) => {
+  const root = temporaryWorkspace(t)
+  const readDirectory = t.mock.method(fs, 'readdirSync')
+  const managed = await workspaceCheckpoint(root, {
+    prompt: '请用 SVG 绘制一个星空 HTML 页面', toolSpecs: SERVER_TOOL_SPECS,
+  })
+  assert.ok(managed.capabilityDecision.selectedTools.includes('create_html_app'))
+  assert.ok(managed.capabilityDecision.requiredCapabilities.includes('artifact_generation'))
+  assert.ok(!managed.capabilityDecision.requiredCapabilities.includes('execution_evidence'))
+  assert.equal(managed.completionGuards.workspaceFsBaseline, undefined)
+  assert.equal(managed.completionGuards.workspaceGitBaseline, undefined)
+  assert.equal(managed.completionGuards.workspaceBaselinePending, true)
+  assert.equal(readDirectory.mock.calls.filter(call => call.arguments[0] === root).length, 0)
+
+  const mixed = await workspaceCheckpoint(root, {
+    prompt: 'Create an HTML app and edit src/index.js in this project.', toolSpecs: SERVER_TOOL_SPECS,
+  })
+  assert.ok(mixed.capabilityDecision.requiredCapabilities.includes('artifact_generation'))
+  assert.ok(mixed.capabilityDecision.requiredCapabilities.includes('execution_evidence'))
+  assert.deepEqual(Object.keys(mixed.completionGuards.workspaceFsBaseline.files), ['before.txt'])
+  assert.equal(mixed.completionGuards.workspaceBaselinePending, undefined)
+})
+
+test('a resumed chat captures Git after discovery and before the first write checkpoint', async (t) => {
+  const root = temporaryWorkspace(t)
+  execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true })
+  const userId = 'workspace-baseline-user'
+  createUser({ id: userId, email: 'workspace-baseline@example.invalid' })
+  grantLocalPath({ userId, rootPath: root, accessMode: 'read_write' })
+  const initial = await workspaceCheckpoint(root)
+  assert.equal(initial.completionGuards.workspaceGitBaseline, undefined)
+  fs.writeFileSync(path.join(root, 'before-write.txt'), 'during discovery')
+  const target = path.join(root, 'during.txt')
+  const calls = [
+    ['search_tools', { query: 'select:write_file,bash_exec' }],
+    ['write_file', { path: target, content: 'new' }],
+    ['bash_exec', { command: 'node generate.js', cwd: root }],
+  ]
+  const executing = new Map()
+  const context = workspaceContext({
+    maxIters: 6, enableToolHooks: false,
+    loadCheckpoint: async () => initial,
+    requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'baseline-fixture' }),
+    runModel: async () => {
+      if (!calls.length) return { content: 'Finished.', toolCalls: [] }
+      const [name, args] = calls.shift()
+      return { content: '', toolCalls: [{ id: name, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }
+    },
+    saveCheckpoint: async (state) => {
+      const call = state.toolCalls.find(item => item.checkpointStatus === 'executing')
+      if (!call || executing.has(call.name)) return true
+      executing.set(call.name, { guards: structuredClone(state.completionGuards), written: fs.existsSync(target) })
+      return call.name !== 'bash_exec'
+    },
+  })
+  await assert.rejects(withTurnProjectDirectory({ userId, projectDirectory: root }, () => runToolsLoopCore(context)),
+    { code: 'CHECKPOINT_FLUSH_FAILED' })
+  assert.equal(executing.get('search_tools').guards.workspaceBaselinePending, true)
+  const { guards, written } = executing.get('write_file')
+  assert.equal(written, false)
+  assert.equal(guards.workspaceBaselinePending, undefined)
+  assert.deepEqual(Object.keys(guards.workspaceGitBaseline.files).sort(), ['before-write.txt', 'before.txt'])
+  assert.equal(executing.get('bash_exec').written, true)
+  assert.deepEqual(executing.get('bash_exec').guards.workspaceGitBaseline, guards.workspaceGitBaseline)
+  const resumed = await workspaceCheckpoint(root, { loadCheckpoint: async () => ({ ...initial, completionGuards: guards }) })
+  assert.deepEqual(resumed.completionGuards.workspaceGitBaseline, guards.workspaceGitBaseline)
+})
+
+test('a deferred shell mutation captures the filesystem before the executing checkpoint', async (t) => {
+  const root = temporaryWorkspace(t)
+  const userId = 'workspace-shell-baseline'
+  createUser({ id: userId, email: 'workspace-shell-baseline@example.invalid' })
+  grantLocalPath({ userId, rootPath: root, accessMode: 'read_write' })
+  let checkpoint
+  const context = workspaceContext({
+    userId, maxIters: 3, enableToolHooks: false,
+    requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'shell-fixture' }),
+    runModel: async () => ({
+      content: '',
+      toolCalls: [{ id: 'generate', type: 'function', function: {
+        name: 'bash_exec', arguments: JSON.stringify({ command: 'node generate.js', cwd: root }),
+      } }],
+    }),
+    saveCheckpoint: async state => {
+      if (!state.toolCalls.some(call => call.checkpointStatus === 'executing')) return true
+      checkpoint = structuredClone(state)
+      return false
+    },
+  })
+  await assert.rejects(withTurnProjectDirectory({ userId, projectDirectory: root }, () => runToolsLoopCore(context)),
+    { code: 'CHECKPOINT_FLUSH_FAILED' })
+  assert.equal(checkpoint.completionGuards.workspaceBaselinePending, undefined)
+  assert.deepEqual(Object.keys(checkpoint.completionGuards.workspaceFsBaseline.files), ['before.txt'])
+})
+
+test('concurrent first mutations share one filesystem scan per turn', async (t) => {
+  const root = temporaryWorkspace(t)
+  const readDirectory = t.mock.method(fs, 'readdirSync')
+  const prepared = await withTurnProjectDirectory({ userId: 'workspace-baseline-user', projectDirectory: root },
+    () => prepareToolsLoopRuntime(workspaceContext()))
+  const capture = usePreparedToolsLoopRuntime(prepared, state => state.captureWorkspaceBaseline)
+  assert.equal(typeof capture, 'function')
+  const results = await Promise.allSettled([Promise.resolve().then(capture), Promise.resolve().then(capture)])
+  assert.deepEqual(results.map(result => result.status), ['fulfilled', 'fulfilled'])
+  const saved = usePreparedToolsLoopRuntime(prepared, state => state.buildCheckpointState())
+  assert.equal(readDirectory.mock.calls.filter(call => call.arguments[0] === root).length, 1)
+  assert.deepEqual(Object.keys(saved.completionGuards.workspaceFsBaseline.files), ['before.txt'])
+  assert.equal(saved.completionGuards.workspaceBaselinePending, undefined)
+})
+
+test('a failed capture cannot be retried after a write or on restart', async (t) => {
+  const root = temporaryWorkspace(t)
+  // A Git marker without a repository makes both capture methods unavailable.
+  fs.mkdirSync(path.join(root, '.git'))
+  const prepared = await withTurnProjectDirectory({ userId: 'workspace-baseline-user', projectDirectory: root },
+    () => prepareToolsLoopRuntime(workspaceContext()))
+  const capture = usePreparedToolsLoopRuntime(prepared, state => state.captureWorkspaceBaseline)
+  capture()
+  execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true })
+  fs.writeFileSync(path.join(root, 'during.txt'), 'new')
+  capture()
+  const saved = usePreparedToolsLoopRuntime(prepared, state => state.buildCheckpointState())
+  assert.equal(saved.completionGuards.workspaceBaselinePending, undefined)
+  assert.equal(saved.completionGuards.workspaceGitBaseline, undefined)
+  assert.equal(saved.completionGuards.workspaceFsBaseline, undefined)
+  const resumed = await workspaceCheckpoint(root, {
+    prompt: 'Edit during.txt and verify the result.',
+    loadCheckpoint: async () => saved,
+  })
+  assert.equal(resumed.completionGuards.workspaceGitBaseline, undefined)
+})
+
+test('resuming without a baseline never treats earlier writes as pre-existing', async (t) => {
+  const root = temporaryWorkspace(t)
+  fs.writeFileSync(path.join(root, 'during.txt'), 'new')
+  const checkpoint = {
+    iterations: 2, toolCalls: [],
+    completionGuards: { mutationExecutionObserved: true, pendingMutationTargets: ['during.txt'] },
+  }
+  const options = { prompt: 'Edit during.txt and verify the result.', loadCheckpoint: async () => checkpoint }
+  const plain = await workspaceCheckpoint(root, options)
+  assert.equal(plain.completionGuards.workspaceBaselinePending, undefined)
+  assert.equal(plain.completionGuards.workspaceFsBaseline, undefined)
+  execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true })
+  const git = await workspaceCheckpoint(root, options)
+  assert.equal(git.completionGuards.workspaceGitBaseline, undefined)
+})
+
+test('capture respects executor and read-only boundaries and preserves the original filesystem snapshot', async (t) => {
+  const root = temporaryWorkspace(t)
+  const toolSpecs = SERVER_TOOL_SPECS.filter(spec => spec.function.name === 'bash_exec')
+  for (const options of [
+    { executeTool: async () => ({ ok: true }) },
+    { prompt: 'Read only. Do not modify any files.' },
+    { approvalMode: 'plan' },
+    { toolSpecs: [], fallbackToolSpecs: [] },
+  ]) {
+    const saved = await workspaceCheckpoint(root, { toolSpecs, ...options })
+    assert.equal(saved.completionGuards.workspaceFsBaseline, undefined)
+    assert.equal(saved.completionGuards.workspaceBaselinePending, undefined)
+  }
+  const initial = await workspaceCheckpoint(root, { toolSpecs, prompt: 'Edit before.txt and verify the result.' })
+  const baseline = initial.completionGuards.workspaceFsBaseline
+  assert.ok(baseline)
+  assert.deepEqual(Object.keys(baseline.files), ['before.txt'])
+  execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true })
+  const resumed = await workspaceCheckpoint(root, { toolSpecs, loadCheckpoint: async () => initial })
+  assert.deepEqual(resumed.completionGuards.workspaceFsBaseline, baseline)
+  assert.equal(resumed.completionGuards.workspaceGitBaseline, undefined)
+})
+
+test('continuing after a status inquiry retains outstanding files, the check and written bytes', async () => {
+  const request = 'Edit src/a.js and src/b.js. Run npm test.'
+  const prompt = '继续任务，执行失败就说明原因'
+  const digest = 'a'.repeat(64)
+  const messages = [
+    { role: 'user', content: request },
+    { role: 'assistant', tool_calls: [{ id: 'first', function: { name: 'write_file', arguments: '{"path":"src/a.js","content":"a"}' } }] },
+    { role: 'tool', name: 'write_file', tool_call_id: 'first', content: JSON.stringify({ ok: true, path: 'src/a.js', sha256: digest }) },
+    { role: 'system', content: '[PRIOR TURN OUTCOME]\n{"state":"failed","error":{"incompleteReason":"task_verification_repair_pending"}}' },
+    { role: 'user', content: '现在什么进度？' },
+    { role: 'assistant', content: 'A was written. B and the project check are outstanding.' },
+    { role: 'user', content: prompt },
+  ]
+  const context = runtimeContext('unused', {
+    job: { id: 'continue-partial', origin: 'chat', prompt, userPrompt: prompt },
+    messages, intentMode: 'execute', toolSpecs: SERVER_TOOL_SPECS,
+  })
+  const prepared = await prepareToolsLoopRuntime(context)
+  usePreparedToolsLoopRuntime(prepared, state => {
+    assert.deepEqual([...state.pendingMutationTargets], ['src/a.js'])
+    assert.deepEqual(state.requestedMutationContract.missing(), ['src/b.js'])
+    assert.equal(state.mutationContentBinding.readMatches('src/a.js', { sha256: 'b'.repeat(64) }), false)
+    assert.match(state.executionIntentText, /Run npm test/)
+    assert.equal(state.hasRequiredExecutionEvidence(), false)
+    assert.deepEqual(state.finalAnswerToolEvidence, [])
+  })
+})
 
 test('prepared Tools Loop runtime is opaque and executes the initialized state once', async () => {
   const context = runtimeContext()

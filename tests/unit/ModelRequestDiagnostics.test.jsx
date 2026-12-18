@@ -39,9 +39,22 @@ test('a model interruption without local file evidence shows one diagnostic noti
     assert.ok(notice)
     assert.match(notice.textContent, /等待模型输出超时/)
     assert.match(notice.textContent, /180 秒/)
+    assert.equal(container.querySelectorAll('[data-testid="assistant-empty-answer"]').length, 0)
     assert.equal(container.querySelector('[data-testid="incomplete-task-notice"]'), null)
     assert.doesNotMatch(container.textContent, /SECRET_INTERNAL_DETAILS|确认上一次模型请求或写入操作/)
     assert.match(notice.querySelector('a').getAttribute('href'), /modelRequestId=mr_interrupted/)
+  })
+})
+
+test('an unconfirmed short step shows the cause and the exact recovery action without an empty answer', async () => {
+  const failure = { ...message.meta.serverFailure, modelRequestDiagnostics: {
+    code: 'MODEL_REQUEST_OUTCOME_UNKNOWN', upstreamCode: 'MODEL_STREAM_SHORT_STEP_UNCONFIRMED', transportPhase: 'response',
+  } }
+  await inspect({ ...message, meta: { ...message.meta, serverFailure: failure } }, container => {
+    assert.match(container.textContent, /单步推理保护/)
+    assert.doesNotMatch(container.textContent, /没有可显示的正文/)
+    const link = container.querySelector('[data-testid="model-request-recovery-blocked"] a')
+    assert.match(link.getAttribute('href'), /modelRequestId=mr_interrupted/)
   })
 })
 

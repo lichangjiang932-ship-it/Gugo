@@ -7,7 +7,7 @@ import {
   parseLmStudioCatalog,
 } from '../server/adapters/lmStudioNative.js'
 import { buildProviderOverrides, normalizeReadinessEntry } from '../server/services/modelProviderConfig.js'
-import { getModelContextWindow } from '../server/adapters/modelRuntimeCatalog.js'
+import { getModelContextWindow, getTurnContextWindow } from '../server/adapters/modelRuntimeCatalog.js'
 import { resolveEndpointProfile } from '../server/utils/endpointProfile.js'
 
 const CATALOG = {
@@ -17,6 +17,144 @@ const CATALOG = {
     { id: 'broken-model', state: 'loaded', max_context_length: null, loaded_context_length: null },
   ],
 }
+
+const modelNameForProbe = 'group/isolated'
+const probeEnv = { MODEL_NAME: modelNameForProbe, MODEL_BASE_URL: 'http://127.0.0.1:3425/v1' }
+const probeInput = { modelName: modelNameForProbe, env: probeEnv, userId: 'owner', modelConfigRevision: 1 }
+
+function catalogResponse(modelName = modelNameForProbe) {
+  return Response.json({ data: [{
+    id: modelName, magpie_label: 'Test', context_length: 32768, max_input_tokens: 16384,
+    tool_call: true, supported_parameters: ['reasoning'], reasoning_levels: ['none'],
+  }] })
+}
+
+test('concurrent local discovery shares only catalog facts and respects each caller’s action policy', async () => {
+  let calls = 0
+  const fetchImpl = async () => { calls += 1; return catalogResponse() }
+  const actions = []
+  const input = { ...probeInput, onActionProfile: value => actions.push(value) }
+  const values = await Promise.all([
+    getTurnContextWindow(input, fetchImpl),
+    getTurnContextWindow({ ...input, env: { ...probeEnv, MODEL_REASONING_EFFORT: 'high' } }, fetchImpl),
+  ])
+  assert.deepEqual(values, [16384, 16384])
+  assert.equal(calls, 1)
+  assert.deepEqual(actions, [{ model: modelNameForProbe, baseUrl: probeEnv.MODEL_BASE_URL, effort: 'none' }])
+  assert.equal(await getTurnContextWindow(input, fetchImpl), 16384)
+  assert.equal(actions.length, 2)
+  assert.equal(await getTurnContextWindow({ ...input, env: { ...probeEnv, MODEL_CONTEXT_WINDOW: '4096' } }, fetchImpl), 4096)
+  assert.equal(calls, 1)
+  for (const change of [
+    { userId: 'other' }, { modelConfigRevision: 2 }, { modelName: 'group/other' },
+    { userId: null, catalogUserId: 'bound-owner', catalogProviderId: 'one' },
+    { userId: null, catalogUserId: 'bound-owner', catalogProviderId: 'two' },
+    { env: { ...probeEnv, MODEL_BASE_URL: 'http://localhost:3425/v1' } },
+  ]) await getTurnContextWindow({ ...probeInput, ...change }, fetchImpl)
+  assert.equal(calls, 7)
+  assert.equal(await getTurnContextWindow(input, async () => Response.json({ data: [] })), 8192)
+})
+
+test('local discovery backs off after failure and expires successful catalog evidence', async (t) => {
+  let now = 100000
+  t.mock.method(Date, 'now', () => now)
+  let calls = 0
+  const fetchImpl = async () => {
+    calls += 1
+    if (calls === 1) throw new Error('unavailable')
+    return calls === 2 ? catalogResponse() : Response.json({ data: [] })
+  }
+  const read = () => getTurnContextWindow(probeInput, fetchImpl)
+  assert.equal(await read(), 8192)
+  assert.equal(await read(), 8192)
+  assert.equal(calls, 1)
+  now += 5000
+  assert.equal(await read(), 16384)
+  assert.equal(await read(), 16384)
+  assert.equal(calls, 2)
+  now += 30000
+  assert.equal(await read(), 8192)
+  assert.equal(calls, 3)
+})
+
+test('cancelling one waiter leaves its sibling live and last-waiter cancellation allows immediate retry', async () => {
+  const signals = []
+  const responses = []
+  const fetchImpl = (_url, { signal }) => new Promise((resolve, reject) => {
+    signals.push(signal)
+    responses.push(resolve)
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+  })
+  const first = new AbortController()
+  const second = new AbortController()
+  const read = signal => getTurnContextWindow({ ...probeInput, signal }, fetchImpl)
+  const cancelled = read(first.signal)
+  const survivor = read(second.signal)
+  await Promise.resolve()
+  assert.equal(signals.length, 1)
+  first.abort()
+  assert.equal(await cancelled, 8192)
+  assert.equal(signals[0].aborted, false)
+  second.abort()
+  assert.equal(await survivor, 8192)
+  assert.equal(signals[0].aborted, true)
+  assert.equal(await read(first.signal), 8192)
+  const third = new AbortController()
+  const leaving = read(third.signal)
+  const retry = read()
+  await Promise.resolve()
+  assert.equal(signals.length, 2)
+  third.abort()
+  assert.equal(await leaving, 8192)
+  assert.equal(signals[1].aborted, false)
+  responses[1](catalogResponse())
+  assert.equal(await retry, 16384)
+})
+
+test('loopback Magpie groups use exact bounded catalog evidence, without exposing configured credentials', async () => {
+  const modelName = 'group/test-fresh'
+  const env = { MODEL_NAME: modelName, MODEL_BASE_URL: 'http://127.0.0.1:3425/v1', MODEL_API_KEY: 'test-only' }
+  const calls = []
+  const fetchImpl = async (url, options) => {
+    calls.push([url, options])
+    return Response.json({ data: [{ id: 'other', context_window: 2048 }, { id: modelName, context_window: 1048576, magpie_label: 'Test' }] })
+  }
+  const profile = resolveEndpointProfile({ baseUrl: env.MODEL_BASE_URL, modelName, env })
+  assert.equal(profile.isLocal, true)
+  assert.equal(profile.failoverEligible, false)
+  assert.equal(profile.loopPolicyMode, 'light')
+  assert.equal(profile.supportsStreamUsage, true)
+  assert.equal(await getTurnContextWindow({ modelName, env }, fetchImpl), 65536)
+  assert.equal(calls[0][0], 'http://127.0.0.1:3425/v1/models')
+  assert.equal(calls[0][1].redirect, 'error')
+  assert.ok(!calls[0][1].headers)
+  assert.equal(await getTurnContextWindow({ modelName, env: { ...env, MODEL_CONTEXT_WINDOW: '4096' } }, fetchImpl), 4096)
+  assert.equal(await getTurnContextWindow({ modelName, env: { ...env, MODEL_BASE_URL: 'http://127.0.0.1:3456/v1' } }, fetchImpl), 8192)
+  assert.equal(calls.length, 1)
+  for (const response of [Response.json({ data: [{ id: 'other', context_window: 100000 }] }),
+    Response.json({ data: [{ id: modelName, context_window: 40000 }] }), new Response('x'.repeat(600000))]) {
+    assert.equal(await getTurnContextWindow({ modelName, env }, async () => response), 8192)
+  }
+})
+
+test('Magpie direct DeepSeek Flash matches group evaluation conditions without enabling provider fallback', async () => {
+  const baseUrl = 'http://127.0.0.1:3425/v1'
+  const modelName = 'workbuddy-ai/deepseek-v4.1-flash'
+  const env = { MODEL_NAME: modelName, MODEL_BASE_URL: baseUrl }
+  const profile = resolveEndpointProfile({ baseUrl, modelName, env })
+  assert.equal(profile.isLocal, true)
+  assert.equal(profile.loopPolicyMode, 'light')
+  assert.equal(profile.failoverEligible, false)
+  assert.equal(profile.supportsStreamUsage, true)
+  const lookup = async () => Response.json({ data: [{ id: modelName, context_window: 1000000, magpie_label: 'Flash' }] })
+  assert.equal(await getTurnContextWindow({ modelName, env }, lookup), 65536)
+  const explicit = resolveEndpointProfile({ baseUrl, modelName, env, overrides: { loopPolicyMode: 'guided', supportsStreamUsage: false } })
+  assert.equal(explicit.loopPolicyMode, 'guided')
+  assert.equal(explicit.supportsStreamUsage, false)
+  for (const other of ['workbuddy-ai/deepseek-v4.1-flash-custom', 'other/deepseek-v4.1-flash']) {
+    assert.equal(resolveEndpointProfile({ baseUrl, modelName: other, env: {} }).loopPolicyMode, 'guided')
+  }
+})
 
 test('the served window wins over the ceiling, and a missing window is no answer', () => {
   const parsed = parseLmStudioCatalog(CATALOG)

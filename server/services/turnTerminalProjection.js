@@ -28,6 +28,7 @@ const INCOMPLETE_REASON_REQUIREMENTS = Object.freeze({
   directory_resume_not_converged: ['authorized_directory'],
   empty_model_response: ['model_response'],
   execution_evidence_missing: ['execution_evidence'],
+  plan_response_invalid: ['scoped_tool_response'],
   external_application_window: ['external_app_verification'],
   final_answer_evidence_contradiction: ['grounded_verification_evidence'],
   final_answer_evidence_review_missing: ['final_answer_consistency_review'],
@@ -40,6 +41,7 @@ const INCOMPLETE_REASON_REQUIREMENTS = Object.freeze({
   post_mutation_verification_missing: ['mutation_readback', 'diff_or_project_check'],
   recovery_blocked: ['execution_environment_repair', 'explicit_recovery_retry'],
   reasoning_runaway: ['bounded_model_response'],
+  reasoning_exhausted: ['bounded_model_response'],
   side_effect_outcome_unknown: ['operation_outcome_verification'],
   task_verification_repair_exhausted: [
     'verification_failure_repair',

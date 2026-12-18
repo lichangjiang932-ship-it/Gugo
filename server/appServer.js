@@ -59,7 +59,8 @@ import {
 } from './appServerHttpSurface.js'
 import { RUNTIME_KERNEL_REVISION } from '../shared/runtimeCapabilities.js'
 import { enforceLocalRequestBoundary } from './utils/localRequestPolicy.js'
-import { warmCredentialVaultKey } from './utils/credentialVault.js'
+import { pendingCredentialVaultWarmup, warmCredentialVaultKey } from './utils/credentialVault.js'
+import { warmBuiltinToolRevision } from './services/toolImplementationRevision.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const rootDir = path.resolve(__dirname, '..')
@@ -75,6 +76,18 @@ export {
   isLoopbackBindAddress,
   resolveEffectiveExposureAddress,
 } from './appServerHttpSurface.js'
+
+function dispatchReadyRequest(req, res, handler, runtimeReadiness, env) {
+  if (req.method !== 'POST' || req.url?.split('?', 1)[0] !== '/api/turns/run') return handler(req, res)
+  const pending = pendingCredentialVaultWarmup(env)
+  if (!pending) return handler(req, res)
+  // The regular binding path still validates credentials if warmup failed.
+  return pending.then(() => {
+    if (res.destroyed || res.writableEnded) return
+    if (!runtimeReadiness.isReady()) return sendRuntimeNotReady(res, runtimeReadiness)
+    return handler(req, res)
+  })
+}
 
 function applyMiddlewares(handler, apiRateLimitMiddleware, runtimeReadiness, env) {
   return (req, res) => {
@@ -96,7 +109,9 @@ function applyMiddlewares(handler, apiRateLimitMiddleware, runtimeReadiness, env
             return
           }
           apiRateLimitMiddleware(req, res, () => {
-            errorBoundary(req, res, () => withLogContext({ requestId }, () => handler(req, res)))
+            errorBoundary(req, res, () => withLogContext({ requestId }, () => (
+              dispatchReadyRequest(req, res, handler, runtimeReadiness, env)
+            )))
           })
         })
       })
@@ -358,6 +373,19 @@ export async function completeRuntimeStartup({
   return result
 }
 
+function releasePreparedCompactionArchive(controller, startupError) {
+  try {
+    controller?.release()
+  } catch (releaseError) {
+    throw new AggregateError(
+      [startupError, releaseError],
+      'application startup failed and the compaction archive recovery port could not be released',
+      { cause: releaseError },
+    )
+  }
+  throw startupError
+}
+
 export function startAppServer({
   turnPersistenceAdapter, managedAttachmentRuntimeAdapter, subagentRunPersistenceAdapter,
   compactionArchiveAdapter, toolLoopAdapter,
@@ -414,18 +442,6 @@ export function startAppServer({
   // 先绑定 capability host，恢复中的 runtime plugin 才能原子恢复路由贡献。
   // Listener failure (for example EADDRINUSE) must happen before runtime
   // restoration can create plugin or recovery side effects.
-  const releasePreparedCompactionArchive = (controller, startupError) => {
-    try {
-      controller?.release()
-    } catch (releaseError) {
-      throw new AggregateError(
-        [startupError, releaseError],
-        'application startup failed and the compaction archive recovery port could not be released',
-        { cause: releaseError },
-      )
-    }
-    throw startupError
-  }
   const runtimePluginStartupReady = createRuntimePluginStartupReady({
     listeningReady,
     startupAbortGuard,
@@ -448,6 +464,8 @@ export function startAppServer({
   })
   const runtimeStartupReady = runtimePluginStartupReady.then(async (pluginStartup) => {
     try {
+      // Run alongside bootstrap. An unsuccessful warmup can be retried by the first turn.
+      void warmBuiltinToolRevision().catch(() => {})
       const capabilitySnapshot = await prepareRuntimeCapabilitySnapshot({ env: runtimeEnv, cwd })
       const loopLifecycleInput = toolLoopAdapter
         ? { toolLoopAdapter }
@@ -490,7 +508,12 @@ export function startAppServer({
       startupAbortGuard,
       runtimeReadiness,
       startBackgroundRuntimes,
-    }).then((readyResult) => { void warmCredentialVaultKey(runtimeEnv).catch(() => {}); return readyResult })),
+    }).then((readyResult) => {
+      void warmCredentialVaultKey(runtimeEnv).catch(() => {})
+      void import('./adapters/agentBudgetRuntime.js').then(({ warmBudgetCatalog }) => warmBudgetCatalog(runtimeEnv))
+        .catch(() => {})
+      return readyResult
+    })),
     { server, runtimeReadiness, startupAbortGuard },
   )
   Object.defineProperty(server, 'startupReady', {

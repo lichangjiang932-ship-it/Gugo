@@ -127,7 +127,7 @@ async function smokeTestDesktopEntry({ executablePath, appOutDir, smokeRoot, tim
   // backend check uses it. This launch wants the opposite: the whole point is that
   // Electron loads the packaged desktop entry, so that switch has to come off.
   const { ELECTRON_RUN_AS_NODE: _ignored, ...appEnv } = env
-  const child = spawn(executablePath, [], {
+  const child = spawn(executablePath, [`--user-data-dir=${appDataDir}`], {
     cwd: appOutDir,
     // The desktop entry picks its port from GUGO_DESKTOP_PORT, while the backend it
     // spawns reads SERVER_PORT: both have to name this run's free port.

@@ -1,10 +1,11 @@
-import { Activity, useState } from 'react'
+import { Activity, useRef, useState } from 'react'
 import AppLayout from '../../components/AppLayout.jsx'
 import DirectoryApprovalModal from '../../components/DirectoryApprovalModal.jsx'
 import ToolApprovalCard from '../../components/ToolApprovalCard.jsx'
 import ApprovalDecisionNotice from '../../components/ApprovalDecisionNotice.jsx'
 import PermissionRequestCard from './chatMessages/PermissionRequestCard.jsx'
 import ChatComposer from './ChatComposer'
+import { chatSendScope } from './chatSendScope.js'
 import ChatPrimaryView from './chatSplitView/ChatPrimaryView.jsx'
 import ChatDesktopPetHost from './chatSplitView/ChatDesktopPetHost.jsx'
 import PlanCard from './chatSplitView/PlanCard.jsx'
@@ -20,7 +21,9 @@ export { ChatRightPanels }
 export default function ChatSplitView({
   activeSession,
   activeSessionId,
+  agentBudget,
   recoveryOwnerScope,
+  projectHistory,
   onSideEffectResolved,
   approvalMode,
   attachments,
@@ -113,6 +116,7 @@ export default function ChatSplitView({
     recoveryOwnerScope, activeSessionId, input, attachments, selectedModel, selectedModelProviderId, selectedConfigRevision,
   })
   const [viewTabState, setViewTabState] = useState({ sessionKey: '', tab: 'chat' })
+  const revealMessage = useRef(null)
   const sessionTabKey = `${recoveryOwnerScope || ''}:${activeSessionId || '__draft__'}`
   const viewTab = viewTabState.sessionKey === sessionTabKey ? viewTabState.tab : 'chat'
   const setViewTab = (nextTab) => setViewTabState({ sessionKey: sessionTabKey, tab: nextTab })
@@ -130,6 +134,8 @@ export default function ChatSplitView({
     <AppLayout className="flex h-screen min-w-0 overflow-hidden bg-paper" mainAs="main" mainClassName="relative flex min-w-0 flex-1 overflow-hidden" mainProps={{ 'data-chat-main-area': true }}>
       <div className="chat-main-pane relative flex min-w-0 flex-[1_1_640px] flex-col overflow-hidden">
         <ChatSessionHeaderBar
+          transcript={{ messages, sessionId: activeSessionId, ownerScope: recoveryOwnerScope,
+            onOpenArtifact, onReveal: index => revealMessage.current?.(index) }}
           activeSession={activeSession} hasMessages={messages.length > 0} hasWorkspace={hasWorkspace} workspacePath={selectedWorkspacePath || activeSession?.workspacePath || ''}
           onClosePlan={onClosePlan} onOpenPlan={onOpenPlan}
           onOpenPreview={onOpenPreview} onWorkbenchToggle={onWorkbenchToggle}
@@ -139,6 +145,7 @@ export default function ChatSplitView({
           workbenchOpen={workbenchOpen}
         />
         <ChatPrimaryView
+          revealMessage={revealMessage}
           activeSession={activeSession} activeSessionId={activeSessionId}
           forkingMessageId={forkingMessageId}
           isGenerating={isGenerating} messageRouteHash={messageRouteHash} messages={messages}
@@ -149,6 +156,7 @@ export default function ChatSplitView({
           onRejectDirectoryRequest={onRejectDirectoryRequest} onRetryModelFailure={onRetryModelFailure}
           onSideEffectResolved={onSideEffectResolved} recoveryOwnerScope={recoveryOwnerScope}
           selectedWorkspacePath={selectedWorkspacePath} onPromptSelect={setInput} t={t}
+          projectHistory={projectHistory} welcomeDraft={messages.length ? '' : input} draftVersion={state.newDraftVersion}
           viewTab={viewTab} workbenchMessage={workbenchMessage}
         />
         <SlashInlinePanelHost
@@ -198,7 +206,21 @@ export default function ChatSplitView({
           t={t}
         />
         <Activity mode={viewTab === 'chat' ? 'visible' : 'hidden'}>
+          {(agentBudget?.summary || agentBudget?.detail) && (
+            <div className="mx-auto w-full min-w-0 max-w-[780px] shrink-0 px-4 py-1 text-xs text-ink-soft sm:px-6">
+              {agentBudget.summary && (
+                <div className="overflow-x-auto whitespace-pre font-mono" title={agentBudget.summary}>{agentBudget.summary}</div>
+              )}
+              {agentBudget.detail && (
+                <div className="flex items-start gap-2 py-1">
+                  <span role="status" className="min-w-0 flex-1 break-words">{agentBudget.detail}</span>
+                  <button type="button" onClick={agentBudget.dismiss} aria-label={t('common.close')}>×</button>
+                </div>
+              )}
+            </div>
+          )}
           <ChatComposer
+            sendScope={chatSendScope(state)}
             input={input}
             setInput={setInput}
             onSend={onSend}
@@ -207,6 +229,7 @@ export default function ChatSplitView({
             contextPanelOpen={showContextPanel}
             contextUsage={contextUsage}
             modelPickerOpen={showModelPicker}
+            effortPicker={agentBudget?.effortPicker}
             modelOptions={modelOptions}
             modelReadiness={modelReadiness}
             selectedModel={selectedModel}
@@ -261,6 +284,7 @@ export default function ChatSplitView({
       </div>
 
       <ChatRightPanels
+        ownerScope={recoveryOwnerScope}
         onInsertText={(text) => setInput((current) => (current ? `${current} ${text}` : text))}
         workbenchOpen={workbenchOpen}
         sessionId={activeSessionId}

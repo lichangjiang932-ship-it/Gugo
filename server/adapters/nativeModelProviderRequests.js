@@ -1,5 +1,6 @@
 import { anthropicCacheHeaders, anthropicPromptCacheControl, canonicalizeModelToolSet } from './modelRequestCache.js'
 import { geminiReplayParts, providerReplayContext } from './providerReplayState.js'
+import { applyLegacyOutputLimit } from './modelWireBudget.js'
 
 function json(value, fallback = {}) {
   if (value && typeof value === 'object') return value
@@ -209,7 +210,7 @@ function applyAnthropicCacheControl(body, converted, cacheControl, lastBaseToolI
   return applied
 }
 
-function buildAnthropicRequest({ config, messages, stream, tools, toolChoice, profile, env, lastBaseToolIndex }) {
+function buildAnthropicRequest({ config, messages, stream, tools, toolChoice, profile, env, lastBaseToolIndex, budgetContext }) {
   const cacheControl = anthropicPromptCacheControl(env)
   const converted = anthropicMessages(messages, { trackCacheTargets: !!cacheControl })
   const headers = {
@@ -221,10 +222,10 @@ function buildAnthropicRequest({ config, messages, stream, tools, toolChoice, pr
   const body = {
     model: config.modelName,
     messages: converted.messages,
-    max_tokens: Number(config.maxTokens) > 0 ? Number(config.maxTokens) : 8192,
     temperature: config.temperature ?? 0.7,
     stream: !!stream,
   }
+  if (!budgetContext) applyLegacyOutputLimit(body, config.maxTokens, 'anthropic')
   if (converted.system) body.system = converted.system
   if (Array.isArray(tools) && tools.length && profile.supportsTools && toolChoice !== 'none') {
     body.tools = tools.map((tool) => ({
@@ -311,7 +312,7 @@ function geminiToolMode(toolChoice) {
   return 'AUTO'
 }
 
-function buildGeminiRequest({ config, messages, stream, tools, toolChoice, profile }) {
+function buildGeminiRequest({ config, messages, stream, tools, toolChoice, profile, budgetContext }) {
   const converted = geminiMessages(messages, providerReplayContext({ config, profile }))
   const headers = { 'Content-Type': 'application/json', ...(config?.headers || {}) }
   if (config?.apiKey && !headers['x-goog-api-key'] && !headers.Authorization) headers['x-goog-api-key'] = config.apiKey
@@ -320,7 +321,7 @@ function buildGeminiRequest({ config, messages, stream, tools, toolChoice, profi
     generationConfig: { temperature: config.temperature ?? 0.7 },
   }
   if (converted.systemInstruction) body.systemInstruction = converted.systemInstruction
-  if (Number(config.maxTokens) > 0) body.generationConfig.maxOutputTokens = Number(config.maxTokens)
+  if (!budgetContext) applyLegacyOutputLimit(body, config.maxTokens, 'gemini')
   if (Array.isArray(tools) && tools.length && profile.supportsTools) {
     body.tools = [{ functionDeclarations: tools.map((tool) => ({
       name: tool.function.name,

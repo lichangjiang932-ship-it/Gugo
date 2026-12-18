@@ -13,7 +13,7 @@ import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.j
 import { sourceHandoffViolation } from './runtimeState.js'
 import { missingRequirementsForIncompleteReason, normalizeIncompleteReason } from '../turnTerminalProjection.js'
 import { completionPolicyDiagnostics } from './completionPolicy.js'
-import { MAX_LOCAL_HTML_DELIVERY_RETRIES, isSuccessfulPdfLayoutVerification, requestedPdfSectionLabel } from '../toolLoopHeuristics.js'
+import { MAX_LOCAL_HTML_DELIVERY_RETRIES, PROJECT_SCOPE_TARGET, isSuccessfulPdfLayoutVerification, requestedPdfSectionLabel } from '../toolLoopHeuristics.js'
 
 /** Structured completion-policy diagnostics for an incomplete terminal. */
 function completionPolicyMetadata(s) {
@@ -41,6 +41,17 @@ async function reportFinalClaimRejection(s, code, suppliedCodes) {
   } catch { /* Diagnostics do not replace the existing terminal rejection. */ }
 }
 
+function pendingMutationRequirements(s) {
+  const requirements = new Set()
+  for (const target of s.pendingMutationTargets) {
+    if (target === PROJECT_SCOPE_TARGET) requirements.add('diff_or_project_check')
+    else if (s.pendingCleanupTargets.has(target)) requirements.add('deletion_verification')
+    else requirements.add('mutation_readback')
+  }
+  if (s.pendingDeletionTargets.size) requirements.add('deletion_verification')
+  return requirements.size ? [...requirements] : null
+}
+
 function createFinishIncomplete(s, formatIncompleteTerminalText) {
   return async ({
     text,
@@ -48,6 +59,7 @@ function createFinishIncomplete(s, formatIncompleteTerminalText) {
     code = null,
     missingRequirements = null,
     finalAnswerAuditCodes = null,
+    auditedPartialText = '',
     hostHandoffIssue = null,
     retryable,
     manualRetryable,
@@ -56,23 +68,37 @@ function createFinishIncomplete(s, formatIncompleteTerminalText) {
     sourceHandoffFiltered = false,
   }) => {
     const incompleteReason = normalizeIncompleteReason(reason)
+    const pending = incompleteReason === 'post_mutation_verification_missing' && !missingRequirements
+      ? pendingMutationRequirements(s) : null
+    const requirements = normalizedRequirements(incompleteReason, missingRequirements ?? pending)
+    if (code === FINAL_ANSWER_EVIDENCE_CONTRADICTION && Array.isArray(finalAnswerAuditCodes)) {
+      // Use the existing public structured channel. Never send the rejected
+      // draft, private tool output, or arbitrary diagnostics to the client.
+      requirements.push(...finalAnswerAuditCodes.filter(isFinalAnswerAuditCode))
+    }
+    // Only the non-contradictory, explicit failure-report path can retain
+    // model prose. Keep the incomplete state and the normal handoff filters.
+    const partialText = incompleteReason === 'task_verification_repair_pending' && auditedPartialText
+      ? s.protectTerminalText(auditedPartialText, { incomplete: true }) : ''
     const terminalMetadata = {
+      ...(partialText ? { partialText } : {}),
       ...(code ? { code: String(code) } : {}),
-      missingRequirements: normalizedRequirements(incompleteReason, missingRequirements),
+      missingRequirements: [...new Set(requirements)],
       ...(typeof retryable === 'boolean' ? { retryable } : {}),
       ...(typeof manualRetryable === 'boolean' ? { manualRetryable } : {}),
       ...(taskVerification ? { taskVerification } : {}),
       ...completionPolicyMetadata(s),
     }
-    const localizedText = sourceHandoffFiltered
+    const localizedText = partialText || (sourceHandoffFiltered
       ? s.protectTerminalText(text, { incomplete: true })
       : formatIncompleteTerminalText(incompleteReason, {
           locale: s.locale,
           fallbackText: text,
+          missingRequirements: terminalMetadata.missingRequirements,
           hasVerificationTools: s.availableVerificationToolNames?.length > 0,
           maxIterations: s.maxIters,
           preserveFallbackText: incompleteReason === 'iteration_limit_reached',
-        })
+        }))
     const safePartialResult = s.partialResultFallback.apply({
       text: localizedText,
       incomplete: true,
@@ -162,6 +188,7 @@ function createFinishTerminalResult(s, { formatIncompleteTerminalText, sourceHan
       ? s.protectTerminalText(result?.text, { incomplete: true })
       : ''
     const preserveFallbackText = sourceHandoffFiltered
+      || result?.code === 'AGENT_BUDGET_EXHAUSTED'
       || result?.budgetExceeded === true
       || result?.noProgress === true
     let incompleteMetadata = {}

@@ -138,6 +138,8 @@ const REQUIRED_TABLE_COLUMNS = Object.freeze({
     'ordinal',
     'title',
     'acceptance_json',
+    'depends_on_json',
+    'blocked_reason',
     'status',
     'evidence_json',
     'evidence_verified',

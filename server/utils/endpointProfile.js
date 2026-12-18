@@ -32,6 +32,13 @@ export const ENDPOINT_KINDS = ['ollama', 'lmstudio', 'llamacpp', 'vllm', 'anthro
 export const LOOP_POLICY_MODES = ['light', 'guided']
 const LOOP_POLICY_MODE_SET = new Set(LOOP_POLICY_MODES)
 
+// This is still a local transport (no automatic provider failover). Its
+// recognized routes are tool-capable gateways, not 8k local inference servers.
+export function isMagpieToolRoute(baseUrl, modelName) {
+  return /^http:\/\/(?:127\.0\.0\.1|localhost):3425\/v1\/?$/iu.test(String(baseUrl))
+    && /^(?:group\/[a-z0-9_.-]+|workbuddy(?:-ai)?\/deepseek-v4\.1-flash(?:-sg)?)$/iu.test(String(modelName))
+}
+
 export function resolveLoopPolicyMode({ isLocal = false, supportsTools = true, env = {}, overrides = {} } = {}) {
   const fromOverride = String(overrides?.loopPolicyMode ?? '').trim().toLowerCase()
   if (LOOP_POLICY_MODE_SET.has(fromOverride)) return fromOverride
@@ -479,6 +486,8 @@ export function resolveEndpointProfile({
   }
   supportsParallelTools = supportsTools && supportsParallelTools
   const protocolCapabilities = resolveProtocolCapabilities({ kind, caps, overrides: effectiveOverrides, supportsTools })
+  const gatewayRoute = kind === 'openai-compatible' && isMagpieToolRoute(baseUrl, selectedModel)
+  if (gatewayRoute) protocolCapabilities.supportsStreamUsage ??= true
 
   // ---- failover ----
   // ★ 本地端点默认永不 failover。原来「本地慢 → 超时 → 伪装成 504 →
@@ -513,7 +522,7 @@ export function resolveEndpointProfile({
     supportsPdf,
     supportsParallelTools,
     ...protocolCapabilities,
-    loopPolicyMode: resolveLoopPolicyMode({ isLocal, supportsTools, env: safeEnv, overrides: effectiveOverrides }),
+    loopPolicyMode: resolveLoopPolicyMode({ isLocal: isLocal && !gatewayRoute, supportsTools, env: safeEnv, overrides: effectiveOverrides }),
     failoverEligible,
     keepAlive,
   }

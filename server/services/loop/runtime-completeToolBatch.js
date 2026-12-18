@@ -1,7 +1,9 @@
 import { assertRuntimeStage } from './runtimeContract.js'
+import { synchronizeCheckpointToolCallMessages } from './runtimeState.js'
+import { resolveBatchDraft } from './textDraft.js'
 import { publishContextUsage } from './runtimeContextDiagnostics.js'
 import { reconcileRepairAdvice } from './taskVerificationRepairPresentation.js'
-import { buildToolResultMessage, mapWithConcurrency, resolveToolResultMaxChars } from '../../utils/toolCallHarness.js'
+import { buildToolResultMessage, isSubstantiveToolCall, mapWithConcurrency, resolveToolResultMaxChars } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
 import { EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD, EXECUTION_CONVERGENCE_MARKER, EXECUTION_CONVERGENCE_ROUND_THRESHOLD, JOB_READ_CONCURRENCY, REPEAT_CALL_GUARD_MARKER, TOOL_FAILURE_STRATEGY_MARKER, isCommandExecutionTool } from '../toolLoopHeuristics.js'
 
@@ -30,6 +32,7 @@ async function initializeToolBatch(s, i) {
     ...i.toolCalls.map((call) => String(call?.id || '').trim()),
   ].join('\u0000').slice(0, 2_000)
   i.isParallelReadCall = (call) => {
+    if (call.draftDependencies) return false
     // Parallel reads do not checkpoint dispatch. A recovered approval can
     // replace the original read args, so let the durable path validate and
     // persist the effective args before execution or recovery.
@@ -173,6 +176,32 @@ function collectBatchAdvisories(s, i) {
   }
 }
 
+// Failure streaks can be reset by a later successful read in the same segment.
+// Defer only those verdicts so the recorder can still flag a repeated observation.
+async function recordParallelOutcomes(i, outcomes) {
+  const failures = new Map()
+  for (const outcome of outcomes) {
+    await i.recordOutcome(outcome, { persist: false })
+    if (outcome.result?.ok === true && isSubstantiveToolCall(outcome.call)) {
+      failures.delete(null)
+      failures.delete(outcome.call.name)
+    }
+    if (i.noProgressCode !== 'tool_error_streak' && i.noProgressCode !== 'tool_no_progress_hard_limit') continue
+    const key = i.noProgressCode === 'tool_error_streak' ? null : outcome.call.name
+    if (!failures.has(key)) {
+      failures.set(key, {
+        noProgressReason: i.noProgressReason,
+        noProgressCode: i.noProgressCode,
+        noProgressFailure: i.noProgressFailure,
+      })
+    }
+    i.noProgressReason = null
+    i.noProgressCode = null
+    i.noProgressFailure = null
+  }
+  if (!i.noProgressReason && failures.size) Object.assign(i, failures.values().next().value)
+}
+
 export async function completeToolBatch(s) {
   assertRuntimeStage(s, 'complete-tool-batch')
   const i = s.iteration
@@ -219,22 +248,21 @@ export async function completeToolBatch(s) {
           ).catch((error) => { batchFailed = true; batchError = error })
           const outcomes = completed.filter((outcome) => outcome !== undefined)
           const hardNoProgressOutcome = outcomes.find((outcome) => outcome.noProgressReason) || null
-          for (const outcome of outcomes) await i.recordOutcome(outcome, { persist: false })
+          await recordParallelOutcomes(i, outcomes)
           if (outcomes.length > 0) await s.persistTurn()
           if (batchFailed) throw batchError
-          // A success in this segment zeroes the guard's consecutive-failure
-          // count, so the verdict follows it; a fuse decided before the calls ran
-          // is a different thing and stands.
+          // Pre-dispatch stops take precedence over decisions made from receipts.
           if (hardNoProgressOutcome) {
             i.noProgressReason = hardNoProgressOutcome.noProgressReason
             i.noProgressCode = hardNoProgressOutcome.result?.code || 'tool_no_progress'
-          } else if (outcomes.some(({ result }) => result?.ok === true)) {
-            i.noProgressReason = null
-            i.noProgressCode = null
-            i.noProgressFailure = null
           }
           i.callIndex = segmentEnd
         } else {
+          if (call.draftDependencies) {
+            resolveBatchDraft(s, call, i.toolCalls)
+            const index = s.convo.findLastIndex(message => message.role === 'assistant' && message.tool_calls?.length)
+            if (index >= 0) s.convo[index] = synchronizeCheckpointToolCallMessages([s.convo[index]], [call])[0]
+          }
           const outcome = await i.executeOne(call)
           await i.recordOutcome(outcome)
           i.callIndex += 1

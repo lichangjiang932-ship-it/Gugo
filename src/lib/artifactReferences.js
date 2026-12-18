@@ -15,6 +15,7 @@ const PREVIEW_TYPE_ALIASES = Object.freeze({
 const FILE_ARTIFACT_TYPES = new Set(['html', 'pptx', 'docx', 'xlsx'])
 
 export function resolveDeliveryArtifacts(meta = {}) {
+  if (meta?.cancelled === true || meta?.serverConnectionState === 'blocked' || meta?.serverRecoveryBlocked === true) return []
   const artifacts = Array.isArray(meta?.serverArtifacts) ? meta.serverArtifacts : []
   if (!meta || typeof meta !== 'object' || !Object.hasOwn(meta, 'serverDeliveryArtifactIds')) {
     // A server turn can persist drafts, previews, and validation helpers beside

@@ -1,0 +1,133 @@
+{
+  "tasks": [
+    {
+      "id": "starter-counter-repair",
+      "prompt": "Fix the defect in src/counter.js so the documented completed-item count is correct for mixed and empty inputs. Preserve the exported API. Only use read_file and edit_file. The host will run the independent checks; do not claim they passed.",
+      "workspace": "./fixtures/counter-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 210000,
+      "verify": [
+        {
+          "script": "./verifiers/counter-repair.mjs",
+          "category": "behavior"
+        }
+      ],
+      "editExistingPaths": [
+        "src/counter.js"
+      ]
+    },
+    {
+      "id": "starter-report-repair",
+      "prompt": "Repair src/report.js so it returns the correct total, arithmetic mean, and highest record without mutating its input. Keep the current return shape. Only use read_file and edit_file. The host will run the independent checks; do not claim they passed.",
+      "workspace": "./fixtures/report-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 210000,
+      "verify": [
+        {
+          "script": "./verifiers/report-repair.mjs",
+          "category": "behavior"
+        }
+      ],
+      "editExistingPaths": [
+        "src/report.js"
+      ]
+    },
+    {
+      "id": "desktop-cancellation-repair",
+      "prompt": "Fix src/worker.js so runTask honors an already-aborted AbortSignal before calling work, aborts while awaiting work, ignores late work results, and removes its abort listener when settled. Preserve runTask({signal, work}) and ordinary successful work. Only use read_file and edit_file. The host will run the independent checks; do not claim they passed.",
+      "workspace": "./fixtures/cancellation-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 210000,
+      "verify": [
+        {
+          "script": "./verifiers/cancellation-repair.mjs",
+          "category": "behavior"
+        }
+      ],
+      "editExistingPaths": [
+        "src/worker.js"
+      ]
+    },
+    {
+      "id": "desktop-project-path-repair",
+      "prompt": "Repair src/paths.js. resolveTarget(projectRoot, target) must resolve paths using the explicitly selected project, support POSIX and Windows roots, normalize dot segments, accept and normalize absolute targets that stay inside projectRoot (for example, /projects/a/src/main.js when projectRoot is /projects/a), and reject non-string, empty, drive-relative or escaping targets (including absolute targets outside projectRoot). It must never substitute process.cwd() for projectRoot. Preserve the exported API. Only use read_file and edit_file. The host will run the independent checks; do not claim they passed.",
+      "workspace": "./fixtures/project-path-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 210000,
+      "verify": [
+        {
+          "script": "./verifiers/project-path-repair.mjs",
+          "category": "behavior"
+        }
+      ],
+      "editExistingPaths": [
+        "src/paths.js"
+      ]
+    },
+    {
+      "id": "spec-template-format-repair",
+      "prompt": "Repair src/template.js. formatMessage(template, values) must replace {key} with String(values[key]) when present, leave a {key} with no value unchanged instead of throwing, render {{ as a literal { and }} as a literal }, and insert substituted values literally without re-scanning them for placeholders. Do not mutate template or values. Only use read_file and edit_file. The host will run the independent checks; do not claim they passed.",
+      "workspace": "./fixtures/template-format-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 210000,
+      "verify": [
+        {
+          "script": "./verifiers/template-format-repair.mjs",
+          "category": "behavior"
+        }
+      ],
+      "editExistingPaths": [
+        "src/template.js"
+      ]
+    },
+    {
+      "id": "spec-dedupe-merge-repair",
+      "prompt": "Repair the shared record merging used by src/records.js and src/summary.js. mergeById(left, right) must return records with unique ids, with a record from right winning when an id appears in both, ordered by first appearance in left then new right ids. summarize(left, right) must report {count, total} over the merged unique records, summing amount (missing or non-numeric counts as 0). Do not mutate the inputs. Only use read_file and edit_file. The host will run the independent checks; do not claim they passed.",
+      "workspace": "./fixtures/dedupe-merge-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 210000,
+      "verify": [
+        {
+          "script": "./verifiers/dedupe-merge-repair.mjs",
+          "category": "behavior"
+        }
+      ],
+      "editExistingPaths": [
+        "src/records.js",
+        "src/summary.js"
+      ]
+    },
+    {
+      "id": "spec-state-machine-repair",
+      "prompt": "Repair src/machine.js. nextStatus(status, event) returns the destination for a valid transition; an invalid event for a live status returns null (not the same status); a terminal status (delivered, cancelled, refunded) returns null for any event; an unknown status returns null. Preserve the exported function name. Only use read_file and edit_file. The host will run the independent checks; do not claim they passed.",
+      "workspace": "./fixtures/state-machine-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 210000,
+      "verify": [
+        {
+          "script": "./verifiers/state-machine-repair.mjs",
+          "category": "behavior"
+        }
+      ],
+      "editExistingPaths": [
+        "src/machine.js"
+      ]
+    },
+    {
+      "id": "spec-interval-overlap-repair",
+      "prompt": "Repair src/interval.js. overlaps(a, b) for closed intervals [start, end] returns true when they share any point, so touching at an endpoint counts as overlap. Overlap and containment are true; disjoint is false. A malformed interval (non-numeric, or start > end) throws. Preserve the exported function name. Only use read_file and edit_file. The host will run the independent checks; do not claim they passed.",
+      "workspace": "./fixtures/interval-overlap-repair",
+      "mode": "acceptEdits",
+      "timeoutMs": 210000,
+      "verify": [
+        {
+          "script": "./verifiers/interval-overlap-repair.mjs",
+          "category": "behavior"
+        }
+      ],
+      "editExistingPaths": [
+        "src/interval.js"
+      ]
+    }
+  ]
+}

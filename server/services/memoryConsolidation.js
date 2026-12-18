@@ -17,6 +17,8 @@
  * it would do and changes nothing until asked.
  */
 import { getDb } from '../db.js'
+import { projectWorkspaceKey } from '../../shared/projectWorkspaceKey.js'
+import { row2memory } from './memoryRowMapper.js'
 
 function normalizeBody(body) {
   return String(body || '').normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
@@ -61,10 +63,15 @@ export function consolidateMemoryPass({ userId, dryRun = true } = {}) {
     return { total: 0, merged: [], contradictions: [], removed: [], skippedLinked: [] }
   }
 
-  // 1. exact-duplicate groups by (type, normalized body)
+  // A duplicate in another project or agent is independent, not redundant.
+  const scopes = new Map(rows.map(row => {
+    const workspace = projectWorkspaceKey(row2memory(row).frontmatter?.workspace)
+    return [row.id, [row.agent_id, workspace ?? { invalid: row.id }]]
+  }))
+  // 1. exact-duplicate groups by scope, type and normalized body
   const byBody = new Map()
   for (const row of rows) {
-    const key = `${row.type}\u0000${normalizeBody(row.body)}`
+    const key = JSON.stringify([scopes.get(row.id), row.type, normalizeBody(row.body)])
     if (!byBody.has(key)) byBody.set(key, [])
     byBody.get(key).push(row)
   }
@@ -89,16 +96,17 @@ export function consolidateMemoryPass({ userId, dryRun = true } = {}) {
   // 2. contradictions: one title, materially different bodies
   const byTitle = new Map()
   for (const row of rows) {
-    const key = normalizeTitle(row.title)
-    if (!key) continue
+    const title = normalizeTitle(row.title)
+    if (!title) continue
+    const key = JSON.stringify([scopes.get(row.id), title])
     if (!byTitle.has(key)) byTitle.set(key, [])
     byTitle.get(key).push(row)
   }
   const contradictions = []
-  for (const [title, group] of byTitle) {
+  for (const group of byTitle.values()) {
     const distinct = new Set(group.map((row) => normalizeBody(row.body)))
     if (group.length > 1 && distinct.size > 1) {
-      contradictions.push({ title, entries: group })
+      contradictions.push({ title: normalizeTitle(group[0].title), entries: group })
     }
   }
 

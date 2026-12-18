@@ -4,20 +4,21 @@ import { recordMutationVerificationRecoveryOutcome } from './mutationVerificatio
 import { recordPdfLayoutMutation, recordVerificationObservations } from './runtime-initializeTerminalCompletion.js'
 import { observedPatchPaths, recordMutationEvidence } from './runtime-recordMutationEvidence.js'
 import { recordExternalAppEvidence } from './runtime-recordMutationEvidence.js'
-import { artifactPreviewIdentity } from '../artifactPreviewIdentity.js'
+import { publishLocalArtifacts, reconcileRemovedPreviewArtifacts } from './localArtifactPublication.js'
 import { trackPolicyBlockedArtifactRejection } from './artifactIntent.js'
 import { resolveArtifactToolForSkillId } from '../../../shared/artifactIntent.js'
 import { toolStopBoundary } from './runtimeToolStop.js'
 import { activateSearchedTools } from './toolDiscovery.js'
 import { targetIsWithinDirectory } from './heuristics/mutationClassification.js'
-import { extractPatchDeletionTargets } from './heuristics/deletionTargets.js'
+import { cleanupHints, extractPatchDeletionTargets } from './heuristics/deletionTargets.js'
+import { canVerifyCleanup, forgetVerifiedCleanup, isRequiredRequestedTarget, matchesCleanupHint } from './mutationCleanup.js'
 import { buildToolResultMessageBundle, isSubstantiveToolCall, normalizeToolResult } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
 import { MAX_DYNAMIC_SKILLS_PER_TURN, prepareRuntimeSkillActivation } from '../runtimeSkillActivation.js'
-import { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES, PROJECT_SCOPE_TARGET, SCHEDULED_WAIT_INTENT, VERIFICATION_TOOLS, clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets, hasCommandExecutionTool, installAttemptSignature, isExplorationOnlyCall, isLocalMutationCall, isProductiveExecutionOutcome, isSuccessfulToolResult, isVerificationCall, looksLikeDeletionCommand, normalizeMutationTarget, persistLocalToolArtifactsAsync, progressChangesFor, shouldRequirePdfLayoutVerification, staticDeletionTargets, targetsMatch, toolNameFromSpec, isCommandExecutionTool, DYNAMIC_MUTATION_TOOL_NAMES, PATCH_WRITE_TOOL_NAMES, extractMutationTargets } from '../toolLoopHeuristics.js'
+import { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES, PROJECT_SCOPE_TARGET, SCHEDULED_WAIT_INTENT, VERIFICATION_TOOLS, clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets, hasCommandExecutionTool, installAttemptSignature, isExplorationOnlyCall, isLocalMutationCall, isProductiveExecutionOutcome, isSuccessfulToolResult, isVerificationCall, looksLikeDeletionCommand, normalizeMutationTarget, progressChangesFor, shouldRequirePdfLayoutVerification, staticDeletionTargets, targetsMatch, toolNameFromSpec, isCommandExecutionTool, DYNAMIC_MUTATION_TOOL_NAMES, PATCH_WRITE_TOOL_NAMES, extractMutationTargets } from '../toolLoopHeuristics.js'
 import { appendFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
-import { normalizeArtifactIdList } from './runtimeState.js'
+import { currentTurnMessageStart, normalizeArtifactIdList, trackInspectedHtmlSource } from './runtimeState.js'
 
 function activateRequestedSkill(s, outcome, executedCall) {
   if (executedCall?.name !== 'load_skill' || outcome.result?.ok !== true) return
@@ -96,86 +97,6 @@ function activateRequestedSkill(s, outcome, executedCall) {
   })
 }
 
-const WRITE_FILE_STANDALONE_DELIVERABLE_EXTS = new Set([
-  '.html', '.htm', '.docx', '.pptx', '.xlsx', '.pdf',
-  '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg',
-  '.csv', '.md', '.txt', '.xml', '.zip',
-])
-
-function writeFileEligibleForLocalArtifactPublication(s, executedCall, outcome) {
-  if (executedCall?.name !== 'write_file' || s.requiresPersistedArtifact) return true
-  const rawPath = String(outcome.result?.path || executedCall?.args?.path || '').trim()
-  const baseName = rawPath ? rawPath.replaceAll('\\', '/').split('/').at(-1) || '' : ''
-  if (baseName.startsWith('_') && !isRequiredRequestedTarget(s, rawPath)) return false
-  const ext = rawPath ? rawPath.slice(rawPath.lastIndexOf('.')).toLowerCase() : ''
-  return WRITE_FILE_STANDALONE_DELIVERABLE_EXTS.has(ext)
-}
-
-async function publishLocalArtifacts(s, outcome, executedCall, succeeded) {
-
-  const declaredOutput = isCommandExecutionTool(executedCall?.name)
-    && Array.isArray(outcome.result?.verifiedOutputs)
-    && outcome.result.verifiedOutputs.some((output) => (
-      output?.type === 'file' && Boolean(String(output?.declaredPath || '').trim())
-    ))
-  if (!succeeded || outcome.artifactId || (!s.localArtifactPublicationAllowed
-    && !(s.requiresPersistedArtifact && declaredOutput))) return
-  if (!writeFileEligibleForLocalArtifactPublication(s, executedCall, outcome)) return
-  const localArtifacts = await persistLocalToolArtifactsAsync({
-    call: executedCall,
-    result: outcome.result,
-    job: s.job,
-    step: s.step,
-    toolCallId: outcome.call?.id,
-  })
-  const failures = Array.isArray(localArtifacts.publicationFailures)
-    ? localArtifacts.publicationFailures
-    : []
-  const receipts = Array.isArray(localArtifacts.verificationReceipts)
-    ? localArtifacts.verificationReceipts
-    : []
-  outcome.artifactValidationReceipts = receipts
-  if (localArtifacts.length > 0) {
-    outcome.artifactId = localArtifacts[0].id
-    outcome.artifactIds = localArtifacts.map((artifact) => artifact.id)
-    outcome.artifacts = localArtifacts.map(({ id, filename, type, url }) => ({
-      id, filename, type, url,
-      ...artifactPreviewIdentity({ filename, type }),
-    }))
-    outcome.result = {
-      ...outcome.result,
-      artifactId: localArtifacts[0].id,
-      filename: localArtifacts[0].filename,
-      url: localArtifacts[0].url,
-      artifacts: outcome.artifacts,
-      ...(receipts.length > 0
-        ? { artifactValidation: { ok: true, receipts } }
-        : {}),
-    }
-  }
-  if (failures.length > 0) {
-    const validationOnly = failures.every((failure) => failure.code === 'artifact_validation_failed')
-    outcome.result = {
-      ...outcome.result,
-      artifactPublication: {
-        ok: false,
-        code: validationOnly ? 'artifact_validation_failed' : 'artifact_publication_failed',
-        status: localArtifacts.length > 0 ? 'partial' : 'failed',
-        retryable: failures.some((failure) => failure.retryable === true),
-        message: validationOnly
-          ? 'The local output was created, but its binary structure is invalid.'
-          : localArtifacts.length > 0
-            ? 'Some local outputs could not be added to the managed artifact store.'
-            : 'The local output was created, but no downloadable artifact could be published.',
-        guidance: validationOnly
-          ? 'Regenerate the exact invalid output with a new producing tool call before delivery.'
-          : 'Do not rerun the source tool automatically; verify its real side effects first.',
-        failures,
-      },
-    }
-  }
-}
-
 function recordExecutionProgress(s, outcome, executedCall, succeeded) {
   const i = s.iteration
   s.partialResultFallback.record(executedCall, outcome.result)
@@ -231,20 +152,13 @@ function recordDynamicFailureRecovery(s, outcome, executedCall, succeeded) {
   })
 }
 
-function isRequiredRequestedTarget(s, target) {
-  const required = [
-    ...(s.requestedMutationContract?.snapshot?.()?.required || []),
-    ...(s.exactWorkspaceTargetPaths || []),
-  ]
-  return required.some((candidate) => targetsMatch(target, candidate, s.executionScope))
-}
-
 function applyStaticDeletionTargets(s, deletions) {
   const matchesOrInside = (pending, target) => (
     targetsMatch(pending, target, s.executionScope)
     || targetIsWithinDirectory(pending, target, s.executionScope)
   )
   for (const target of deletions) {
+    s.requestedMutationContract.invalidateDeleted(target)
     let matchedAuxiliary = false
     for (const auxiliary of [...s.auxiliaryMutationTargets]) {
       if (matchesOrInside(auxiliary, target)) {
@@ -270,16 +184,17 @@ function applyStaticDeletionTargets(s, deletions) {
 }
 
 function clearAbsentDeletedMutationTargets(s, executedCall, result) {
-  if (!s.unattributedDeletionObserved || !s.pendingMutationTargets.size) return false
-  const candidates = new Set([...s.pendingMutationTargets].filter((target) => (
-    target !== PROJECT_SCOPE_TARGET && !isRequiredRequestedTarget(s, target)
+  if (!s.pendingCleanupTargets.size || executedCall.name !== 'list_directory') return false
+  const candidates = new Set([...s.pendingCleanupTargets].filter((target) => (
+    s.pendingMutationTargets.has(target) && canVerifyCleanup(s, target)
   )))
   if (!candidates.size) return false
   const before = new Set(candidates)
   const cleared = clearVerifiedDeletionTargets(candidates, executedCall, result, s.executionScope)
   if (!cleared) return false
   for (const target of before) {
-    if (!candidates.has(target)) s.pendingMutationTargets.delete(target)
+    if (candidates.has(target)) continue
+    forgetVerifiedCleanup(s, target)
   }
   return true
 }
@@ -318,12 +233,6 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
       result: outcome.result,
       onMessage: (content) => s.iteration.deferredPostBatchMessages.push({ role: 'system', content }),
     })
-    const repair = s.taskWork.mutation(currentTargets)
-    if (repair.changed) {
-      s.iteration.deferredPostBatchMessages.push({
-        role: 'system', content: s.taskWork.repairPrompt(),
-      })
-    }
     const commandText = executedCall?.args?.command || executedCall?.args?.cmd
     const commandIsDeletion = looksLikeDeletionCommand(commandText)
     const patchDeletions = patch ? new Set(patch.removed.map(normalizeMutationTarget))
@@ -331,11 +240,40 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
     const deletions = commandIsDeletion
       ? staticDeletionTargets(executedCall, outcome.result)
       : null
+    // A move changes both paths in one epoch. Only surviving writes need readback.
+    const affectedTargets = new Set([...currentTargets, ...patchDeletions, ...(deletions || [])])
+    const repair = s.taskWork.mutation(affectedTargets)
+    if (repair.changed) {
+      s.iteration.deferredPostBatchMessages.push({
+        role: 'system', content: s.taskWork.repairPrompt(),
+      })
+    }
     if (patchDeletions.size > 0) applyStaticDeletionTargets(s, patchDeletions)
     if (deletions?.size) {
       applyStaticDeletionTargets(s, deletions)
     } else if (currentTargets.size > 0 || patchDeletions.size === 0) {
-      if (commandIsDeletion) s.unattributedDeletionObserved = true
+      if (commandIsDeletion && succeeded) {
+        const hints = cleanupHints(executedCall, outcome.result)
+        const candidates = [...new Set([...s.pendingMutationTargets, ...s.localHtmlDeliveryTargets])]
+          .filter(target => hints.some(hint => matchesCleanupHint(target, hint, s.executionScope)))
+        const start = currentTurnMessageStart(s.convo, { steeringCount: s.appliedSteeringIds?.size })
+        trackInspectedHtmlSource(s, s.convo.slice(start), candidates)
+        for (const pending of candidates) {
+          // A verified managed page may arrive after its previews are removed.
+          // Save the hint across compaction, check eligibility at verification.
+          if (!isRequiredRequestedTarget(s, pending)) {
+            s.pendingMutationTargets.add(pending)
+            s.pendingCleanupTargets.add(pending)
+          }
+        }
+      }
+      // A later write requires a fresh readback even if an earlier cleanup
+      // targeted the same directory.
+      for (const pending of s.pendingCleanupTargets) {
+        if ([...currentTargets].some(target => targetsMatch(pending, target, s.executionScope))) {
+          s.pendingCleanupTargets.delete(pending)
+        }
+      }
       s.mutationContentBinding.observe([...currentTargets].filter((target) => target !== PROJECT_SCOPE_TARGET), outcome.result, s.executionScope)
       for (const target of currentTargets) {
         s.pendingMutationTargets.add(target)
@@ -345,7 +283,7 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
           if (targetsMatch(deleted, target, s.executionScope)) s.pendingDeletionTargets.delete(deleted)
         }
       }
-      for (const target of s.exactWorkspaceTargetPaths) {
+      for (const target of [...s.exactWorkspaceTargetPaths, ...s.pendingMutationTargets]) {
         if (s.isLocalHtmlTarget(target)) s.localHtmlDeliveryTargets.add(normalizeMutationTarget(target))
       }
     }
@@ -390,15 +328,19 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
           || s.outputDirectoryContext?.projectDirectory || '',
         projectDirectories: s.verificationProjectDirectories,
         contentBinding: s.mutationContentBinding,
+        pendingDeletionTargets: s.pendingDeletionTargets,
         workspaceGitBaseline: s.workspaceGitBaseline || null,
         workspaceFsBaseline: s.workspaceFsBaseline || null,
+        turnStartedAt: s.inheritedLocalMutationContinuation ? null : s.job?.turnStartedAt,
       },
     )
     const clearedDeletion = clearVerifiedDeletionTargets(
       s.pendingDeletionTargets, executedCall, outcome.result,
       s.executionScope,
-    ) || clearAbsentDeletedMutationTargets(s, executedCall, outcome.result)
-    if (clearedMutation || clearedDeletion) {
+    )
+    const clearedCleanup = clearAbsentDeletedMutationTargets(s, executedCall, outcome.result)
+    if (clearedCleanup || clearedDeletion) reconcileRemovedPreviewArtifacts(s, executedCall, outcome.result)
+    if (clearedMutation || clearedDeletion || clearedCleanup) {
       s.loopGuard.markProgress?.()
       if (!s.pendingMutationTargets.has(PROJECT_SCOPE_TARGET)) s.mutationVerificationRetries = 0
       if (s.recoveredMutationVerificationPending && !s.hasPendingMutationVerification()) {
@@ -435,6 +377,12 @@ function recordArtifactOutcome(s, outcome, succeeded) {
     })
   }
   s.recomputeDeliveredArtifactTools()
+  // Only select a unique authorized publication after all existing gates pass.
+  if (artifactVerified && (outcome.result?.publishedFromEdit === true || outcome.result?.publishedFromExisting === true) && ids.length===1
+    && s.expectedArtifactTools.size===1 && s.deliveryContractReadyForSelection()) {
+    const approved=s.safeFallbackDeliverableIds()
+    if (approved.length===1 && approved[0]===ids[0]) s.selectDeliverables({artifact_ids:ids})
+  }
   const verifiedIds = normalizeArtifactIdList(ids)
   const contractTools = new Set()
   for (const id of verifiedIds) {
@@ -450,6 +398,9 @@ function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
   const i = s.iteration
 
   if (executedCall?.name === 'read_file' && succeeded) s.hasSuccessfulRepresentativeRead = true
+  s.finalAnswerToolEvidence = appendFinalAnswerToolEvidence(
+    s.finalAnswerToolEvidence, executedCall, outcome.result,
+  )
   const visibleResult = withProviderExecutionArguments(s.convo, executedCall, outcome.result)
   const bundle = buildToolResultMessageBundle(outcome.call, visibleResult, {
     maxChars: i.toolResultMaxChars,
@@ -460,9 +411,6 @@ function appendToolOutcomeMessages(s, outcome, executedCall, succeeded) {
     delete compactImage.data
     outcome.result = { ...outcome.result, image: { ...compactImage, captured: true } }
   }
-  s.finalAnswerToolEvidence = appendFinalAnswerToolEvidence(
-    s.finalAnswerToolEvidence, executedCall, outcome.result,
-  )
   s.convo.push(...bundle.durableMessages)
   i.deferredEphemeralToolMessages.push(...bundle.ephemeralMessages)
   if (executedCall?.name !== 'request_directory' || !succeeded
@@ -573,8 +521,9 @@ async function recordOutcome(s, outcome, { persist = true } = {}) {
   }
   recordMutationExecution(s, outcome, executedCall, succeeded, execution)
   recordVerificationObservations(s, outcome, executedCall, succeeded)
-  s.taskWork.observe(executedCall, outcome.result)
+  s.taskWork.observe(executedCall, outcome.result, { iteration:s.iter, executed:outcome.toolExecutionAttempted === true })
   recordArtifactOutcome(s, outcome, succeeded)
+  s.taskWork.acceptance?.observe(executedCall, outcome)
   recordMutationVerificationRecoveryOutcome(s, executedCall, outcome.result)
   appendToolOutcomeMessages(s, outcome, executedCall, succeeded)
   recordNoProgressAndSignals(s, outcome, executedCall)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { MIN_CHAT_WIDTH, MIN_REGION_WIDTH, useRegionOpen } from '../../lib/chatLayoutBudget.js'
 
 /**
@@ -18,6 +18,12 @@ export const MAX_RAIL_WIDTH = 480
 
 export function viewportWidth() {
   return typeof window === 'undefined' ? 1440 : window.innerWidth
+}
+
+function subscribeViewportWidth(onResize) {
+  const target = globalThis.window
+  target?.addEventListener?.('resize', onResize, { passive: true })
+  return () => target?.removeEventListener?.('resize', onResize)
 }
 
 /** The width the rail picks for itself when nobody has chosen one. */
@@ -59,9 +65,11 @@ export function useLeftRailWidth() {
   const [preferred, setPreferred] = useState(readStoredRailWidth)
   const [resizing, setResizing] = useState(false)
   const regionOpen = useRegionOpen()
+  const viewport = useSyncExternalStore(subscribeViewportWidth, viewportWidth, () => 1440)
   // Clamped on the way out rather than on the way in: the preference is what the
   // reader asked for, the width is what this window can give it.
-  const width = clampRailWidth(preferred || adaptiveRailWidth(), viewportWidth(), { regionOpen })
+  const maxWidth = railMaxWidth(viewport, { regionOpen })
+  const width = clampRailWidth(preferred, viewport, { regionOpen })
 
   useEffect(() => {
     if (!preferred) return
@@ -104,14 +112,16 @@ export function useLeftRailWidth() {
 
   const resizeWithKeyboard = useCallback((event) => {
     const step = 24
-    if (event.key === 'ArrowRight') setPreferred((value) => Math.min(MAX_RAIL_WIDTH, (value || width) + step))
-    else if (event.key === 'ArrowLeft') setPreferred((value) => Math.max(MIN_RAIL_WIDTH, (value || width) - step))
-    else if (event.key === 'Home') clearWidth()
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      const delta = event.key === 'ArrowRight' ? step : -step
+      const next = Math.max(MIN_RAIL_WIDTH, Math.min(maxWidth, width + delta))
+      if (next !== width) setPreferred(next)
+    } else if (event.key === 'Home') clearWidth()
     else return
     event.preventDefault()
-  }, [clearWidth, width])
+  }, [clearWidth, maxWidth, width])
 
-  return { beginResize, clearWidth, hasCustomWidth: preferred > 0, resizeWithKeyboard, resizing, width }
+  return { beginResize, clearWidth, hasCustomWidth: preferred > 0, maxWidth, resizeWithKeyboard, resizing, width }
 }
 
 export default useLeftRailWidth

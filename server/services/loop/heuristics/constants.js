@@ -77,7 +77,7 @@ export const DYNAMIC_MUTATION_TOOL_NAMES = new Set([
 ])
 export const PATCH_WRITE_TOOL_NAMES = new Set(BUILTIN_FILE_EDIT_TOOL_NAMES)
 export const CAPABILITY_CONTROL_TOOL_NAMES = new Set([
-  'load_skill', 'search_tools', 'Agent', 'manage_todos', 'reflect',
+  'load_skill', 'search_tools', 'Agent', 'manage_todos', 'draft_text', 'reflect',
   'request_clarification', 'request_directory', 'set_deliverables', 'sleep_until',
 ])
 export const DIRECTORY_AUTHORIZATION_WAIT_CLAIM = /(?:please\s+(?:choose|select|authorize|grant)[\s\S]{0,100}(?:directory|folder)|(?:i(?:'m| am)?\s+)?wait(?:ing)?[\s\S]{0,100}(?:authori[sz]ation|permission|directory|folder)|(?:directory|folder)[\s\S]{0,100}(?:authorization|permission)[\s\S]{0,100}(?:required|pending|choose|select|grant)|\u8bf7[\s\S]{0,40}(?:\u9009\u62e9|\u6388\u6743)[\s\S]{0,40}(?:\u76ee\u5f55|\u6587\u4ef6\u5939)|(?:\u76ee\u5f55|\u6587\u4ef6\u5939)[\s\S]{0,40}(?:\u6388\u6743|\u6743\u9650)[\s\S]{0,40}(?:\u8bf7\u6c42|\u7b49\u5f85|\u9009\u62e9|\u786e\u8ba4|\u9700\u8981|\u672a\u6388\u6743)|\u7b49\u5f85[\s\S]{0,40}(?:\u9009\u62e9|\u6388\u6743|\u76ee\u5f55|\u6587\u4ef6\u5939))/i

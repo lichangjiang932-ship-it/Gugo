@@ -6,6 +6,12 @@
  * evidence behind it rather than a client-side checkbox.
  */
 import { getAuthToken } from './accountClient.js'
+import { scheduleGoalSteps } from '../../shared/goalSchedule.js'
+
+export function readGoalFlow(plan) {
+  if (!Array.isArray(plan?.steps) || !plan.steps.length) return null
+  try { return scheduleGoalSteps(plan.steps, plan.status) } catch { return null }
+}
 
 function authHeaders() {
   const token = getAuthToken?.()
@@ -58,8 +64,8 @@ export function approveGoalPlanApi({ planId, expectedVersion }) {
   return post('/api/goals/approve', { planId, expectedVersion })
 }
 
-export function setGoalStepStatusApi({ planId, stepId, status, evidence, expectedVersion }) {
-  return post('/api/goals/step', { planId, stepId, status, evidence, expectedVersion })
+export function setGoalStepStatusApi({ planId, stepId, status, evidence, blockedReason, expectedVersion }) {
+  return post('/api/goals/step', { planId, stepId, status, evidence, blockedReason, expectedVersion })
 }
 
 export function rewriteGoalPlanApi({ planId, objective, steps, requireApproval = true, expectedVersion }) {

@@ -55,6 +55,9 @@ export function createTurnModelRequestRunner({
   turnId,
   modelName = null,
   modelProviderId = null,
+  modelConfigRevision = null,
+  streamSnapshot = null,
+  onBudgetUsage = null,
   modelRuntimeEnv = null,
   modelMode = 'agent',
   env = process.env,
@@ -162,8 +165,10 @@ export function createTurnModelRequestRunner({
 
     onPromptTokenEstimate?.(estimateContextTokens(providerMessages, modelRequest.tools))
     const inheritedToolCallReady = modelRequest.onToolCallReady
-    return runModel({
+    const before = streamSnapshot?.()
+    const response = await runModel({
       ...modelRequest,
+      budgetScope: { userId, sessionId, turnId, modelProviderId, revision: modelConfigRevision },
       messages: providerMessages,
       userId: modelRuntimeEnv ? null : userId,
       usageOwnerId: userId,
@@ -192,5 +197,16 @@ export function createTurnModelRequestRunner({
       onFailover: async (payload) => emitEvent('model.failover', payload),
       onRetry: async (payload) => emitEvent('model.failover', payload),
     })
+    if (response?.budgetFailure) {
+      onBudgetUsage?.(response.usage)
+      if (inlineAttachmentIds.length) shouldInlineManagedAttachments = true
+    }
+    if (before && response?.budgetFailure) {
+      const reset = { ...before, reason: 'budget_retry', resetStreaming: true, reasoningText: '',
+        previousStreamSequence: streamSnapshot().previousStreamSequence, attempt: response.budgetFailure.attempt + 2 }
+      onRecoveryAttempt?.(reset)
+      await emitEvent('turn.attempt', reset)
+    }
+    return response
   }
 }

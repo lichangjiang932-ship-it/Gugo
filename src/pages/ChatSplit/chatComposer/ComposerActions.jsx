@@ -1,4 +1,4 @@
-import { ArrowUp, Paperclip, Pause } from 'lucide-react'
+import { ArrowUp, LoaderCircle, Paperclip, Pause } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef } from 'react'
 import PopoverPortal from '../../../components/ui/PopoverPortal.jsx'
 import { isCompositionEvent } from '../../../lib/compositionEvent.js'
@@ -63,7 +63,9 @@ export default function ComposerActions({
   onToggleContext,
   sendBlockedReason = '',
   sendDisabled,
+  sending = false,
   selectedModel,
+  effortPicker,
   selectedModelProviderId,
   t,
 }) {
@@ -157,6 +159,7 @@ export default function ComposerActions({
           modelOptions={modelOptions}
           modelReadiness={modelReadiness}
           selectedModel={selectedModel}
+          effortPicker={effortPicker}
           selectedModelProviderId={selectedModelProviderId}
           onOpen={onOpenModelPicker}
           onClose={onCloseModelPicker}
@@ -218,13 +221,16 @@ export default function ComposerActions({
           data-primary-action={primaryActionPausesTurn ? 'pause' : 'send'}
           onClick={primaryActionPausesTurn ? requestPause : onSend}
           disabled={primaryDisabled}
+          aria-busy={(sending && !primaryActionPausesTurn) || undefined}
           title={primaryTitle}
           aria-label={primaryTitle}
           className={`chat-composer-primary-action flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-[background-color,color,box-shadow,opacity] ${primaryActionPausesTurn ? 'border-ink/15 bg-paper-2 text-ink-soft hover:bg-ink/[0.045]' : 'border-ink-soft/20 bg-ink-soft text-paper shadow-[0_1px_2px_rgb(var(--color-shadow-rgb)/0.16)] hover:bg-ink'} disabled:cursor-not-allowed disabled:border-ink/10 disabled:bg-ink/10 disabled:text-ink-fade disabled:opacity-100 disabled:shadow-none`}
         >
           {primaryActionPausesTurn
             ? <Pause className="h-3.5 w-3.5" />
-            : <ArrowUp className="h-4 w-4" strokeWidth={2.1} />}
+            : sending
+              ? <LoaderCircle aria-hidden="true" className="h-4 w-4 motion-safe:animate-spin" />
+              : <ArrowUp className="h-4 w-4" strokeWidth={2.1} />}
         </button>
       </div>
     </div>

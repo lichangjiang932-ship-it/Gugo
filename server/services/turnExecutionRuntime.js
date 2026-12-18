@@ -35,6 +35,7 @@ import { isToolFreeResponseRequest } from '../utils/executionIntent.js'
 import { createTurnPublicTimeline } from './turnPublicTimeline.js'
 import { createBoundBackgroundModelCaller } from '../adapters/modelInvocationRuntime.js'
 import { runLoopWithStreamTimeoutRecovery } from './turnStreamTimeoutRecovery.js'
+import { resolveToolImplementationRevisions, warmBuiltinToolRevision } from './toolImplementationRevision.js'
 
 export function checkpointStateForFailedRetry(state, { manualRetry = false } = {}) {
   if (!state || typeof state !== 'object') return state || null
@@ -45,7 +46,7 @@ export function checkpointStateForFailedRetry(state, { manualRetry = false } = {
 async function loadTurnExecutionRecovery(runtime, input) {
   const { deps } = runtime
   const { userId, sessionId, turnId, content, failedRetryActive, manualFailedRetryActive,
-    resumeContext } = input
+    failedRetryStartCheckpoint, resumeContext } = input
   const scope = { userId, sessionId, turnId }
   const effectiveTurnStartedAt = Number.isFinite(Number(input.turnStartedAt))
     ? Math.max(0, Number(input.turnStartedAt))
@@ -53,7 +54,12 @@ async function loadTurnExecutionRecovery(runtime, input) {
   const storedCheckpoint = storedCheckpointEvent(await deps.runtimeCore.checkpoint.load(scope))
   const checkpoint = storedCheckpoint || await latestLegacyCheckpoint(deps.replayEvents, scope)
   const resolved = checkpointStateForResolution(checkpoint?.payload?.state, resumeContext)
-  const retryState = failedRetryActive
+  // The user's retry opens a fresh window from the original failure only.
+  // Reopening the same retry after committed progress keeps its spent budget,
+  // completed checks, and final checkpoint, rather than starting it again.
+  const atFailedRetryStart = failedRetryActive
+    && (failedRetryStartCheckpoint == null || checkpoint?.sequence === failedRetryStartCheckpoint)
+  const retryState = atFailedRetryStart
     ? checkpointStateForFailedRetry(resolved, { manualRetry: manualFailedRetryActive })
     : resolved
   let fileAccessStatus
@@ -364,9 +370,15 @@ async function executePreparedTurn(runtime, input, recovery, prepared, signal) {
     readState: execution.readTerminalState,
     replayEvents: deps.replayEvents,
   })
-  let contextWindow
+  let contextWindow, actionProfile
   try {
-    contextWindow = deps.getContextWindow({
+    contextWindow = await deps.getContextWindow({
+      signal, onActionProfile: profile => { actionProfile = profile },
+      // Bound environments suppress provider re-resolution, but discovery
+      // must still be scoped to the owner and exact binding generation.
+      catalogUserId: input.userId,
+      catalogProviderId: input.modelProviderId,
+      modelConfigRevision: input.modelConfigRevision,
       userId: input.modelRuntimeEnv ? null : input.userId,
       modelName: input.modelName || undefined,
       modelProviderId: input.modelRuntimeEnv ? undefined : (input.modelProviderId || undefined),
@@ -376,6 +388,9 @@ async function executePreparedTurn(runtime, input, recovery, prepared, signal) {
     logWarn('turn.context_window_discovery', error, recovery.scope)
   }
   try {
+    if (deps.resolveToolImplementationRevisions === resolveToolImplementationRevisions) {
+      await warmBuiltinToolRevision()
+    }
     const fileAccess = prepared.toolContext.modelToolFileAccessStatus ?? recovery.fileAccessStatus
     const runtimePlugins = deps.readRuntimePlugins()
     let runtimePluginStates
@@ -414,7 +429,11 @@ async function executePreparedTurn(runtime, input, recovery, prepared, signal) {
       approvalMode: prepared.toolContext.effectiveApprovalMode,
     })
     if (recovery.restoredCheckpointState) {
-      const options = { directoryAuthorization: input.resumeContext?.resolution }
+      const options = {
+        directoryAuthorization: input.resumeContext?.resolution,
+        privateDraftRestart: input.privateDraftRestart === true && input.manualFailedRetryActive === true
+          && recovery.checkpoint?.sequence === input.failedRetryStartCheckpoint,
+      }
       assertTurnExecutionEnvironmentCompatible(
         recovery.restoredCheckpointState.executionEnvironment,
         observed,
@@ -432,6 +451,7 @@ async function executePreparedTurn(runtime, input, recovery, prepared, signal) {
         scope: recovery.scope,
         signal,
         contextWindow,
+        ...(actionProfile ? { actionProfile } : {}),
         attachmentIdsForFirstModelRequest: prepared.attachmentIdsForFirstModelRequest,
         pendingRecoveryAttempt,
         promptContextSnapshot: prepared.promptContextSnapshot,

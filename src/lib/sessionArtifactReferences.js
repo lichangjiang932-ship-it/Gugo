@@ -1,8 +1,8 @@
 import {
   EMPTY_TRUSTED_SESSION_REFERENCES,
   createTrustedSessionFileIndex,
-  extractDeletedLocalPathsFromMessage,
   referenceCanonicalLocalPath,
+  withoutInvalidatedPriorFileReferences,
 } from './trustedSessionFileIndex.js'
 
 export const EMPTY_SESSION_ARTIFACT_REFERENCES = EMPTY_TRUSTED_SESSION_REFERENCES
@@ -46,8 +46,8 @@ function deduplicateOrderedReferences(ordered) {
  * Combine current-turn and earlier-turn trusted references for inline Markdown
  * hyperlinks only. Verified/delivered files always take precedence over
  * read-only `referencedLocalFile` entries for the same canonical path, and
- * newer turns take precedence over older turns. Any path authoritatively
- * deleted in the current turn is excluded from inherited prior references.
+ * newer turns take precedence over older turns. Paths authoritatively deleted,
+ * moved or replaced in the current turn are excluded from inherited references.
  */
 export function mergeInlineArtifactReferences({
   currentReferences = [],
@@ -57,13 +57,7 @@ export function mergeInlineArtifactReferences({
 } = {}) {
   const current = Array.isArray(currentReferences) ? currentReferences : []
   const rawPrior = Array.isArray(priorReferences) ? priorReferences : []
-  const deletedInCurrent = currentMessage ? extractDeletedLocalPathsFromMessage(currentMessage) : null
-  const prior = deletedInCurrent && deletedInCurrent.size > 0
-    ? rawPrior.filter((reference) => {
-        const localPath = referenceCanonicalLocalPath(reference)
-        return !localPath || !deletedInCurrent.has(localPath)
-      })
-    : rawPrior
+  const prior = currentMessage ? withoutInvalidatedPriorFileReferences(rawPrior, currentMessage) : rawPrior
   const currentReferenced = Array.isArray(referencedLocalFileReferences) ? referencedLocalFileReferences : []
   if (prior.length === 0 && currentReferenced.length === 0) return current
   const priorDelivered = prior.filter((reference) => reference?.referencedLocalFile !== true)

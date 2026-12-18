@@ -202,6 +202,8 @@ test('a run turns the journal into knowledge, proposals and an archive', async (
   assert.equal(knowledge.frontmatter.source, 'experience_abstraction')
   assert.deepEqual(knowledge.frontmatter.experienceSources, [ids[0], ids[1]])
   assert.equal(memories.find((memory) => memory.title === 'PPT 校验').type, 'project')
+  assert.equal(memories.find(memory => memory.title === 'PPT 校验').frontmatter.workspace, workspace)
+  assert.equal(knowledge.frontmatter.workspace, undefined)
   const proposal = memories.find((memory) => memory.title === 'pptx-readback')
   assert.equal(proposal.type, 'reference')
   assert.equal(proposal.frontmatter.proposal, 'skill')

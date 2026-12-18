@@ -296,6 +296,7 @@ export async function runSubagentToolLoop({ messages, tools, signal, maxIters = 
     },
     runModel: (request) => callModel({
       ...request,
+      budgetScope: { userId, sessionId: sessionId || loopJob.id, modelProviderId, revision: modelConfigRevision },
       userId: modelRuntimeEnv ? null : userId,
       usageOwnerId: userId,
       modelName: selectedModel,

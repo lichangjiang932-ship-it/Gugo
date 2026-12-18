@@ -16,6 +16,8 @@ import { TOOL_GLYPHS } from './workbenchToolGlyphs.js'
  *
  * The conversation diff is a panel tab. Repository-wide Git stays on its page.
  */
+const DETAILS = { files: 'entryFiles', browser: 'entryBrowser', terminal: 'entryTerminal', diff: 'entryDiff' }
+
 export default function WorkbenchEntry({ contributedTabs = [], onTabChange, t }) {
   // Every tool is a tab of this panel. The browser and the terminal used to be
   // handed to the dock instead, which meant the same two surfaces existed twice
@@ -23,6 +25,10 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, t })
   // panel they had just opened.
   return (
     <section className="flex min-h-0 flex-1 flex-col justify-center gap-1 px-4" data-testid="workbench-entry">
+      <div className="studio-entry-heading">
+        <h3>{t('workbench.entryHeading')}</h3>
+        <p>{t('workbench.entrySubtitle')}</p>
+      </div>
       {WORKBENCH_TOOLS.map((tool) => {
         const Icon = TOOL_GLYPHS[tool.id]
         const shortcut = shortcutLabelFor(tool)
@@ -36,7 +42,9 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, t })
             className="group flex items-center gap-3 rounded-card px-3 py-3 text-left text-sm text-ink-soft transition-colors hover:bg-ink/[0.05] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
           >
             <ToolIconTile icon={Icon} toolId={tool.id} />
-            <span className="min-w-0 flex-1 truncate">{t(tool.labelKey)}</span>
+            <span className="min-w-0 flex-1 truncate">{t(tool.labelKey)}
+              <small className="studio-entry-detail">{t('workbench.' + DETAILS[tool.id])}</small>
+            </span>
             {shortcut && (
               <kbd className="workbench-entry-key shrink-0 rounded-md border border-ink/10 bg-paper-2/70 px-1.5 py-0.5 font-mono text-xs text-ink-fade shadow-sm" data-testid="workbench-entry-shortcut">
                 {shortcut}

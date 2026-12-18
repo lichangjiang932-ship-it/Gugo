@@ -85,6 +85,23 @@ test('git_status requires WORKSPACE_GIT_ENABLED', async () => {
   })
 })
 
+test('git_status returns only paths relative to the selected subproject, including Unicode names', async () => {
+  const repo = withTempRepo()
+  const cwd = path.join(repo, '站点')
+  fs.mkdirSync(cwd)
+  fs.appendFileSync(path.join(repo, 'README.md'), 'outside change\n')
+  fs.writeFileSync(path.join(repo, 'unrelated.txt'), 'other project')
+  fs.writeFileSync(path.join(cwd, '首页.html'), '<main>hello</main>')
+  await withEnv({ WORKSPACE_ROOT: cwd, WORKSPACE_GIT_ENABLED: '1' }, async () => {
+    const status = await gitStatusTool({ cwd })
+    assert.equal(status.root, cwd)
+    assert.deepEqual(status.files, [{ status: '??', path: '首页.html' }])
+    assert.equal(status.porcelain, '?? 首页.html')
+    assert.equal((await gitDiffTool({ cwd })).diff, '')
+    assert.deepEqual((await gitStatusTool({ cwd, base: 'HEAD' })).files, [])
+  })
+})
+
 test('git_status and git_diff report workspace changes', async () => {
   const cwd = withTempRepo()
   fs.writeFileSync(path.join(cwd, 'README.md'), 'hello\nchanged\n', 'utf8')

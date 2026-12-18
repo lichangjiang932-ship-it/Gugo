@@ -58,12 +58,12 @@ export function SideEffectRecoveryCard({ modelRequest = false, msg, sessionId = 
   />
 }
 
-export function ModelSetupFailureCard({ msg, onManageModels, t }) {
+export function ModelSetupFailureCard({ msg, onManageModels, summary, t }) {
   const actionCopy = String(t('errors.modelConfigurationAction') || '').trim()
   const content = String(stripChoices(msg.content) || '').trim()
   const title = String(t('errors.modelConfigurationFailure') || '').trim()
   const fallbackDetail = String(getVisibleModelErrorMessage(msg, t) || '').trim()
-  const rawDetail = content || fallbackDetail
+  const rawDetail = summary || (msg.meta?.serverFailure?.code ? fallbackDetail : content || fallbackDetail)
   const detail = actionCopy ? rawDetail.replace(actionCopy, '').trim() : rawDetail
   return <FailureLine
     testId="model-setup-error-card"

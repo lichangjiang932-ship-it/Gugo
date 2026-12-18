@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import ReviewNavigator from './ReviewNavigator.jsx'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { buildFileDiff } from '../../../../lib/diffRows.js'
 import { compareLabel, diffTextFromPayload, filesFromStatusPayload, WIRED_COMPARE_MODES } from '../../../../lib/diffReviewModel.js'
 import { subscribeSessionChanges } from '../../../../lib/sessionChangesFeed.js'
@@ -50,10 +51,12 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
   const [diffs, setDiffs] = useState({})
   const [comments, setComments] = useState([])
   const [sending, setSending] = useState(false)
+  const [sendFailed, setSendFailed] = useState(false)
   const [feed, setFeed] = useState({ files: [], diffs: {}, revision: 0 })
   const [draftActive, setDraftActive] = useState(false)
   const [pendingRefresh, setPendingRefresh] = useState(false)
   const seenRevision = useRef(0)
+  const locked = draftActive || comments.length > 0
   // Declared before the effects: a dependency array is evaluated during render,
   // so reading this below its declaration would throw before the panel mounts.
   const isSession = target.mode === 'session'
@@ -67,14 +70,16 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
   useEffect(() => {
     let unsubscribe = null
     const timer = setTimeout(() => { unsubscribe = subscribeSessionChanges((next) => {
+      const revision = next.contentRevision ?? next.revision
+      if (revision === seenRevision.current) return
+      if (locked) { setPendingRefresh(true); return }
+      seenRevision.current = revision
       setFeed(next)
-      if (next.revision === seenRevision.current) return
-      seenRevision.current = next.revision
-      if (draftActive) setPendingRefresh(true)
-      else setRefreshToken((token) => token + 1)
+      setPendingRefresh(false)
+      if (!isSession) { setDiffs({}); setRefreshToken(token => token + 1) }
     }) }, 0)
     return () => { clearTimeout(timer); unsubscribe?.() }
-  }, [draftActive])
+  }, [locked, isSession])
 
   useEffect(() => {
     if (isSession) return undefined
@@ -131,14 +136,14 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
     if (typeof window === 'undefined') return undefined
     const onOpen = (event) => {
       const mode = event?.detail?.mode
-      if (!WIRED_COMPARE_MODES.includes(mode)) return
+      if (locked || !WIRED_COMPARE_MODES.includes(mode)) return
       setTarget((current) => ({ ...current, mode }))
       setDiffs({})
       setPendingRefresh(false)
     }
     window.addEventListener('chat-workbench:open-diff', onOpen)
     return () => window.removeEventListener('chat-workbench:open-diff', onOpen)
-  }, [])
+  }, [locked])
 
   const source = isSession ? feed.files : files
   // Land on a file rather than on an empty pane. The review is opened to read a
@@ -153,70 +158,80 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
     if (!source.some((file) => file.path === selected)) setSelected(String(source[0]?.path || ''))
   }
   const activeFile = source.find((file) => file.path === selected) || null
-  const diff = selected
+  const recorded = isSession && selected ? feed.diffs[selected] : null
+  const diff = useMemo(() => selected
     ? isSession
-      ? { status: 'ready', ...buildFileDiff(feed.diffs[selected] || '') }
+      ? { status: 'ready', ...buildFileDiff(recorded || '') }
       : diffs[selected] || { status: 'loading', rows: [], additions: 0, deletions: 0 }
-    : null
+    : null, [diffs, isSession, recorded, selected])
   const label = compareLabel(target, t)
   const initialCollapsed = view.collapseToken > view.expandToken
 
-  const send = (text) => {
-    if (!text) return
+  const send = async text => {
+    if (!text || sending || draftActive) return false
     setSending(true)
+    setSendFailed(false)
     try {
-      onSendMessage?.(text)
+      const accepted = typeof onSendMessage === 'function' && await onSendMessage(text) === true
+      setSendFailed(!accepted)
+      return accepted
+    } catch {
+      setSendFailed(true)
+      return false
     } finally {
       setSending(false)
     }
   }
-  const sendFeedback = () => {
+  const sendFeedback = async () => {
     if (comments.length === 0) return
     const lines = [t('diffReview.feedbackHeader', { label })]
     comments.forEach((entry, index) => {
       lines.push(t('diffReview.feedbackLine', { index: index + 1, path: entry.path, line: entry.line, text: entry.text }))
       if (entry.codeLine?.trim()) lines.push(t('diffReview.feedbackCode', { code: entry.codeLine.trim() }))
     })
-    send(lines.join('\n'))
-    setComments([])
+    if (await send(lines.join('\n'))) {
+      const sent = new Set(comments.map(comment => comment.id))
+      setComments(current => current.filter(comment => !sent.has(comment.id)))
+    }
   }
-  const reviewCode = () => {
-    send(t('diffReview.reviewPrompt', { label, files: source.map((file) => file.path).slice(0, 20).join(', ') || '—' }))
+  const reviewCode = (team = false) => {
+    send(t(team === true ? 'diffReview.teamPrompt' : 'diffReview.reviewPrompt', { label, files: source.map((file) => file.path).slice(0, 20).join(', ') || '—' }))
   }
 
   return (
     <section className="relative flex min-h-0 flex-1 flex-col" data-testid="diff-review-panel" data-target-mode={target.mode} data-status={status}>
       <DiffToolbar
         compact={!panelExpanded}
+        label={label}
         fileListOpen={fileListOpen}
         onClose={onClose}
         onExpandToggle={onExpandToggle}
-        onRefresh={() => { setDiffs({}); setRefreshToken((token) => token + 1) }}
+        onRefresh={() => { if (locked) return; setDiffs({}); setRefreshToken((token) => token + 1) }}
         onReviewCode={reviewCode}
-        onToggleFileList={() => setFileListOpen((open) => !open)}
-        onViewChange={setView}
+        onToggleFileList={() => { if (!draftActive) setFileListOpen(open => !open) }}
+        onViewChange={next => { if (!draftActive) setView(next) }}
+        draftActive={draftActive}
+        locked={locked}
         target={target}
-        onTargetChange={next => { setTarget(next); setFiles([]); setStatus('loading'); setSelected(''); setDiffs({}); setPendingRefresh(false) }}
+        onTargetChange={next => { if (locked) return; setTarget(next); setFiles([]); setStatus('loading'); setSelected(''); setDiffs({}); setPendingRefresh(false) }}
         t={t}
         view={view}
       />
       {!isSession && status === 'error' && <p role="alert" className="px-3 py-2 text-xs text-danger">{t('diffReview.failed')}</p>}
-      {pendingRefresh && (
-        <button
-          type="button"
-          data-testid="diff-new-changes"
-          onClick={() => { setPendingRefresh(false); setDiffs({}); setRefreshToken((token) => token + 1) }}
-          className="absolute inset-x-0 top-10 z-20 mx-auto w-fit rounded-pill bg-ink px-3 py-1 text-xs text-paper"
-        >
-          {t('diffReview.newChanges')}
-        </button>
-      )}
+      {sendFailed && <p role="alert" className="px-3 py-1.5 text-xs text-danger">{t('diffReview.sendFailed')}</p>}
+      {(locked || pendingRefresh) && <p role="status" data-testid={pendingRefresh ? 'diff-new-changes' : undefined}
+        className="shrink-0 bg-warning/10 px-3 py-1.5 text-xs leading-5 text-warning">
+        {t(pendingRefresh ? 'diffReview.keepDraft' : draftActive ? 'diffReview.lockDraft' : 'diffReview.lockedReview')}
+      </p>}
+      <ReviewNavigator key={JSON.stringify([workspacePath, target.mode, base])} files={source} selected={selected}
+        onSelect={setSelected} locked={draftActive} versions={isSession ? feed.diffs : diffs}
+        ready={diff?.status === 'ready' && diff.rows.length > 0} t={t} />
       {/* Changes has one reading surface. The ≡ lists only this comparison
           set and selecting a path opens its diff, not another content mode. */}
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <DiffViewerPane
-              key={`${selected}:${view.collapseToken}:${view.expandToken}`}
+              key={JSON.stringify([selected, target.mode, base, view.collapseToken, view.expandToken])}
               comments={comments}
               diff={diff}
               file={activeFile}
@@ -227,7 +242,7 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
               t={t}
               view={view}
             />
-          <FeedbackComposer comments={comments} onReviewCode={reviewCode} onSend={sendFeedback} sending={sending} t={t} />
+          <FeedbackComposer comments={comments} onReviewCode={reviewCode} onSend={sendFeedback} sending={sending || draftActive} t={t} />
         </div>
         {fileListOpen && (
           <FileListOverlay

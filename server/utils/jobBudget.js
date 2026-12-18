@@ -275,6 +275,7 @@ export function createJobBudget(options = {}) {
   } = normalizeJobBudgetOptions(options)
   let used = Math.max(0, Number(initialUsed) || 0)
   const modelWaitClock = createModelWaitClock({ now, initialElapsedMs, initialModelMs })
+  const countCachedInput = options.countCachedInput === true
   let modelCalls = Math.max(0, Number(initialModelCalls) || 0)
   let modelTokens = Math.max(0, Number(initialModelTokens) || 0)
   const restoredCostUsd = normalizeOptionalUsageNumber(initialCostUsd)
@@ -354,7 +355,7 @@ export function createJobBudget(options = {}) {
         promptTokens,
         Math.max(0, Number(usage?.cacheHitTokens) || 0),
       )
-      modelTokens += Math.max(0, promptTokens - cacheHitTokens) + completionTokens
+      modelTokens += (countCachedInput ? promptTokens : Math.max(0, promptTokens - cacheHitTokens)) + completionTokens
       const nextCost = normalizeOptionalUsageNumber(reportedCostUsd)
       if (nextCost === null) costEvidenceComplete = false
       else costUsd += nextCost

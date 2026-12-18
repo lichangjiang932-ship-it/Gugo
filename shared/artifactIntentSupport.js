@@ -229,3 +229,17 @@ export function isExistingAssetPlacement(text = '') {
   }
   return false
 }
+
+// Shared format/negation cues used by the artifact intent and single-file HTML classifiers.
+const DIRECT_NEGATION = /(?:不要|不再|别再?|禁止|避免|无需|不用|不需要|不可|不能|不应|不想要|勿|拒绝|防止|阻止|确保不会|没有要求|没要求|没有让|没让|没有叫你|没叫你|未要求|不是(?:让|要|要求|叫|需要|用来|来|想|打算|为了|指)|并非(?:让|要|要求|叫|需要)?|(?:没有|没|未)(?:有)?说(?:过)?(?:要)?|without|do\s+not|don't|dont|never|avoid|prevent|stop|must\s+not|should\s+not|no\s+need\s+to)[^，,；;。！？!?\n]{0,28}$/i
+
+const STRONG_ARTIFACT_FORMAT = Object.freeze({
+  pptx: /\bpptx?\b|\.pptx?\b|power\s*point|slide\s*deck|\bpresentation\b|\bdeck\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f|\u8bfe\u4ef6/i,
+  docx: /\bdocx?\b|\.docx?\b|\bword\b|word\s*document|\u0057\u006f\u0072\u0064\s*\u6587\u6863|\u6587\u6863/i,
+  xlsx: /\bxlsx?\b|\.xlsx?\b|\bexcel\b|spread\s*sheet|\bworkbook\b|\u5de5\u4f5c\u7c3f|\u7535\u5b50\u8868\u683c/i,
+  html: /\bhtml?\b|\.html?\b|\bweb\s*page\b|\bwebsite\b|\blanding\s*page\b|\u7f51\u9875|\u7f51\u7ad9|\u843d\u5730\u9875/i,
+  pdf: /\bpdf\b|\.pdf\b|\u4fbf\u643a\u5f0f\u6587\u6863/i,
+  image: /\bimages?\b|\bpictures?\b|\bphotos?\b|\billustrations?\b|\bposters?\b|\u56fe\u7247|\u56fe\u50cf|\u63d2\u56fe|\u914d\u56fe|\u6d77\u62a5|\u5c01\u9762\u56fe/i,
+})
+
+export { DIRECT_NEGATION, STRONG_ARTIFACT_FORMAT }

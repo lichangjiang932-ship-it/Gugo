@@ -179,10 +179,13 @@ export function buildStreamTimeoutRecoveryGuidance(failureOrResult) {
   const timeoutPhase = normalizedTimeoutPhase(failureOrResult)
 
   if (code === 'REASONING_RUNAWAY' || reason === 'reasoning_runaway') {
+    const hardLimit = [failureOrResult?.missingRequirements, failureOrResult?.error?.missingRequirements]
+      .some(items => Array.isArray(items) && items.includes('reasoning_hard_budget'))
     return [
       MODEL_STREAM_TIMEOUT_RECOVERY_MARKER,
-      'The previous model response was stopped after unproductive reasoning; no tool call from that response was executed.',
-      'Keep reasoning brief. Use the saved tool results and do not repeat already completed tool calls. Take the next necessary action, or answer directly if the evidence is sufficient.',
+      hardLimit ? 'The prior model response reached the configured hard reasoning limit before completing. This was not a transport timeout.'
+        : 'The prior model response stopped during reasoning before completing.',
+      'No tool call from that stopped request was executed. Use saved receipts and do not repeat completed tool calls. Continue with the next necessary action. Ask for a missing fact only if it blocks progress.',
     ].join(' ')
   }
   if (code === 'MODEL_OUTPUT_TRUNCATED' || reason === 'model_output_truncated') {

@@ -1,7 +1,8 @@
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { FINAL_ANSWER_EVIDENCE_CONTRADICTION } from '../../shared/finalAnswerAuditCodes.js'
 import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
-import { failureAllowsFailedRetry, isReasoningRunawayFailure } from './turnFailedRetryPolicy.js'
+import { failureAllowsFailedRetry, isDraftBudgetFailure, isReasoningRunawayFailure } from './turnFailedRetryPolicy.js'
 import { TurnEngineError } from './turnResolutionRuntime.js'
 import {
   normalizeArtifactIds,
@@ -130,22 +131,27 @@ export function failedRetryAttemptPayload(events, failureEvent, checkpoint) {
   const previousStream = ordered
     .filter((event) => STREAM_DELTA_TYPES.has(event.type) && event.sequence < failureSequence)
     .at(-1)
-  const streamed = confirmedStreamPrefix(ordered, failureSequence)
-  const partialText = String(failureEvent.payload?.partialText || '')
+  // A rejected answer invalidates the public draft, including older failures
+  // that copied it into partialText before the terminal filter was added.
+  const rejected = [failureEvent.payload, failureEvent.payload?.error].some(payload =>
+    payload?.code === FINAL_ANSWER_EVIDENCE_CONTRADICTION
+    || payload?.incompleteReason === 'final_answer_evidence_contradiction')
+  const draftRetry = isDraftBudgetFailure(failureEvent.payload)
+  const streamed = rejected || draftRetry ? null : confirmedStreamPrefix(ordered, failureSequence)
   return {
     attempt: Number.isInteger(previousAttemptNumber) && previousAttemptNumber > 0
       ? previousAttemptNumber + 1
       : 2,
     reason: 'failed_retry',
-    ...(failureEvent.payload?.error?.manualRetryable === true || isReasoningRunawayFailure(failureEvent.payload)
+    ...(draftRetry || failureEvent.payload?.error?.manualRetryable === true || isReasoningRunawayFailure(failureEvent.payload)
       ? { manualRetry: true } : {}),
     resetStreaming: true,
     checkpointSequence: Number.isInteger(checkpoint?.eventSequence)
       ? checkpoint.eventSequence
       : null,
     previousStreamSequence: previousStream?.sequence ?? failureSequence,
-    assistantText: partialText || streamed.assistantText,
-    reasoningText: streamed.reasoningText,
+    assistantText: streamed ? String(failureEvent.payload?.partialText || streamed.assistantText) : '',
+    reasoningText: streamed?.reasoningText || '',
   }
 }
 
@@ -179,17 +185,34 @@ export function isValidFailedRetryAttemptRecord(events, attemptEvent) {
   return !!expected && isDeepStrictEqual(attemptEvent.payload, expected)
 }
 
-/** Re-prove an active marker and its still-current checkpoint before restore. */
-export function isValidActiveFailedRetryAttempt(events, attemptEvent, checkpoint) {
-  return !!checkpoint?.state
-    && Number.isInteger(checkpoint.eventSequence)
-    && attemptEvent?.payload?.checkpointSequence === checkpoint.eventSequence
-    && isValidFailedRetryAttemptRecord(events, attemptEvent)
-    && !(Array.isArray(events) ? events : []).some((event) => (
-      Number.isInteger(event?.sequence)
-      && event.sequence > attemptEvent.sequence
-      && isTerminalRecoveryEvent(event)
-    ))
+/** Re-prove the retry's original boundary or its latest atomic checkpoint. */
+export function isValidActiveFailedRetryAttempt(events, attemptEvent, checkpoint, scope = {}) {
+  if (!isRecord(checkpoint?.state) || !Number.isSafeInteger(checkpoint.eventSequence)
+    || !isValidFailedRetryAttemptRecord(events, attemptEvent)) return false
+  const { sessionId, turnId, sequence } = attemptEvent
+  const retryStartCheckpoint = attemptEvent.payload.checkpointSequence
+  if (retryStartCheckpoint >= sequence
+    || (scope.sessionId && scope.sessionId !== sessionId) || (scope.turnId && scope.turnId !== turnId)
+    || (checkpoint.sessionId && checkpoint.sessionId !== sessionId) || (checkpoint.turnId && checkpoint.turnId !== turnId)
+    || (scope.userId && checkpoint.userId && checkpoint.userId !== scope.userId)) return false
+
+  const later = events.filter(event => Number.isSafeInteger(event?.sequence) && event.sequence > sequence)
+  if (later.some(event => isTerminalRecoveryEvent(event)
+    || (event.type === 'turn.attempt' && event.payload?.reason === 'failed_retry'))) return false
+  const checkpointEvents = later.filter(event => event.type === 'turn.checkpoint')
+  if (checkpoint.eventSequence === retryStartCheckpoint) return checkpointEvents.length === 0
+
+  // New checkpoints belong to the active attempt only when the owner-scoped
+  // store contains the exact row committed by its latest durable checkpoint
+  // event. Advancing the number alone is not proof (old/foreign/missing rows).
+  if (checkpoint.eventSequence <= sequence || !scope.userId || checkpoint.userId !== scope.userId
+    || checkpoint.sessionId !== sessionId || checkpoint.turnId !== turnId
+    || checkpoint.state.checkpointVersion !== 1) return false
+  const durableEvent = checkpointEvents.find(event => event.sequence === checkpoint.eventSequence)
+  if (!durableEvent || checkpointEvents.some(event => event !== durableEvent && event.sequence >= durableEvent.sequence)) return false
+  return durableEvent.sessionId === sessionId && durableEvent.turnId === turnId
+    && durableEvent.payload?.storage === 'turn_checkpoints' && durableEvent.payload?.checkpointVersion === 1
+    && Number.isSafeInteger(durableEvent.createdAt) && checkpoint.updatedAt === durableEvent.createdAt
 }
 
 export async function recoveryAttemptAfterCheckpoint(replayEvents, scope, checkpoint) {
@@ -303,12 +326,18 @@ export function excludeVerifiedLocalFiles(retainedLocalFiles, verifiedLocalFiles
 
 export function storedCheckpointEvent(checkpoint) {
   if (!checkpoint?.state || !Number.isInteger(checkpoint.eventSequence)) return null
+  // An explicit empty retry prefix takes precedence over the pre-retry
+  // timeline. Otherwise turn initialization would restore the discarded text.
+  const { state } = checkpoint
+  const restored = state.retryAssistantText === '' && state.publicTimeline?.text
+    ? { ...state, publicTimeline: { ...state.publicTimeline, text: '', toolAnchors: [] } }
+    : state
   return {
     sessionId: checkpoint.sessionId,
     turnId: checkpoint.turnId,
     sequence: checkpoint.eventSequence,
     type: 'turn.checkpoint',
-    payload: { state: checkpoint.state },
+    payload: { state: restored },
     createdAt: checkpoint.updatedAt,
   }
 }

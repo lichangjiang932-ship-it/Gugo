@@ -371,3 +371,22 @@ test('branch creation and project-enhancement imperatives require execution unle
   assert.equal(shouldRequireExecution({ text: projectPrompt }), true)
   assert.equal(shouldRequireExecution({ text: '不要建立分支，也不要补充修改任何文件，只分析现状。' }), false)
 })
+
+test('explicit package checks execute without a source-change obligation', () => {
+  for (const text of [
+    'Run npm test and npm run build.',
+    'Please run "npm run build" and pnpm test.',
+    '运行 npm test 和 npm run build。',
+    '请执行 pnpm run build。',
+  ]) {
+    assert.equal(shouldRequireExecution({ text }), true, text)
+    assert.equal(hasMutationExecutionIntent(text), false, text)
+  }
+  for (const text of [
+    'Build a new site.',
+    'Build a new site using npm run build.',
+    'Edit src/a.js, then run npm test and npm run build.',
+    '修改 src/a.js，再执行 npm run build。',
+    'Update README.md with the example "npm run build".',
+  ]) assert.equal(hasMutationExecutionIntent(text), true, text)
+})

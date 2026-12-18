@@ -1,3 +1,4 @@
+import { acceptanceReportFields } from '../../../shared/acceptanceReport.js'
 import { normalizeModelUsage } from '../../../shared/modelUsage.js'
 import { publicRequestDiagnostics } from '../../../shared/publicRequestDiagnostics.js'
 import { modelAuthoredTurnEvidenceText } from '../../../shared/turnEvidenceText.js'
@@ -177,7 +178,10 @@ function turnEvidenceMeta(message) {
   const state = context.turnEvidence === true ? String(context.evidenceState || '') : ''
   if (!['blocked', 'cancelled', 'failed', 'incomplete', 'interrupted'].includes(state)) return {}
 
-  const failure = stableSnapshotFailure(context.error)
+  // Older evidence rows can carry the diagnosis directly on modelContext.
+  const legacyIncomplete = (state === 'failed' || state === 'incomplete')
+    && (context.incompleteReason || context.missingRequirements?.length || context.taskVerification?.checks?.length)
+  const failure = stableSnapshotFailure(context.error) || (legacyIncomplete ? { code: 'TURN_INCOMPLETE' } : null)
   if (failure) {
     // Persisted legacy snapshots may contain server-authored/localized copy.
     // Keep only stable diagnostic codes in client state.
@@ -510,6 +514,7 @@ export function normalizeServerSessionSnapshot(snapshot) {
             ...(verifiedLocalFiles !== undefined ? { verifiedLocalFiles } : {}),
             ...(retainedLocalFiles !== undefined ? { retainedLocalFiles } : {}),
             ...(referencedLocalFiles !== undefined ? { referencedLocalFiles } : {}),
+            ...acceptanceReportFields(message.modelContext?.acceptanceReport),
             ...(modelUsage ? {
               modelUsage,
               actualPromptTokens: modelUsage.promptTokens,

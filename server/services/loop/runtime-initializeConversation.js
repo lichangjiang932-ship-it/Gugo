@@ -105,7 +105,7 @@ function initializeConversationContext(s) {
       content: [
         DYNAMIC_EXECUTION_TARGET_MARKER,
         `The previous execution turn established these canonical local targets: ${s.recoveredPriorLocalTargetPaths.map((target) => JSON.stringify(target)).join(', ')}.`,
-        'Continue against those exact formal files in place. Read the exact target before choosing an edit, preserve its path identity, and do not create a copy or substitute another path unless the user explicitly asks for one.',
+        'Read the intended file before editing it in place. The list can include temporary scripts and debug copies. Verify cleanup using a complete parent directory listing and preserve the user-requested deliverables.',
       ].join(' '),
     })
   }
@@ -239,9 +239,10 @@ function initializeDeliverableSelection(s) {
         ? s.restoredSelectionArtifactIds
         : s.artifactIds)
     : []
-  if (s.deliveryArtifactSelectionExplicit
-    && Array.isArray(s.restoredSelectionArtifactIds)
-    && !sameArtifactIdList(s.deliveryArtifactSelectionArtifactIds, s.artifactIds)) {
+  if (s.deliveryArtifactSelectionExplicit && (
+    (s.requiresPersistedArtifact && !s.deliveryArtifactIds.length)
+    || !sameArtifactIdList(s.deliveryArtifactSelectionArtifactIds, s.artifactIds)
+  )) {
     s.deliveryArtifactSelectionExplicit = false
     s.deliveryArtifactIds = []
     s.deliveryArtifactSelectionArtifactIds = []
@@ -316,8 +317,11 @@ function installArtifactRecording(s) {
     && s.deliveryContractReadyForSelection()
     && !s.hasCurrentDeliverableSelection()
   s.suppressTerminalArtifacts = () => {
+    // Withholding output on failure must not certify a selection for retry.
+    // Keep a valid explicit empty choice for tasks with optional deliverables.
+    if (!s.requiresPersistedArtifact && s.hasCurrentDeliverableSelection() && !s.deliveryArtifactIds.length) return
     s.deliveryArtifactIds = []
-    s.deliveryArtifactSelectionArtifactIds = [...s.artifactIds]
+    s.deliveryArtifactSelectionArtifactIds = []
     s.deliveryArtifactSelectionExplicit = true
   }
   s.selectDeliverables = (args = {}) => {

@@ -1,4 +1,5 @@
 import { canonicalizeSkillId } from '../../shared/artifactIntent.js'
+import { turnFailureDiagnostic } from './turnFailureDiagnostics.js'
 import { modelProviderStopDiagnostic } from '../../shared/modelProviderStopDiagnostic.js'
 import {
   PERMANENT_FAILED_RETRY_REJECTION_CODES,
@@ -45,6 +46,7 @@ const MODEL_SETUP_FAILURE_CODES = new Set([
 // server message remains diagnostic data and must never become assistant text.
 const STRUCTURED_EXECUTION_FAILURE_KEYS = new Map([
   ['REASONING_RUNAWAY', 'errors.turnReasoningRunaway'],
+  ['PLAN_RESPONSE_INVALID', 'errors.turnPlanResponseInvalid'],
   ['REPEATED_TOOL_CALL', 'errors.turnRepeatedToolCall'],
   ['REPEATED_TOOL_CALL_WINDOW', 'errors.turnRepeatedToolCall'],
   ['MODEL_CALL_INTERRUPTED', 'errors.turnModelInterrupted'],
@@ -68,17 +70,6 @@ const STRUCTURED_EXECUTION_FAILURE_KEYS = new Map([
   ['TURN_INCOMPLETE', 'errors.turnIncomplete'],
   ['TOOL_ERROR_STREAK', 'errors.turnToolErrorStreak'],
   ['TOOL_NO_PROGRESS_HARD_LIMIT', 'errors.turnNoProgress'],
-  ['TURN_EXECUTION_ENVIRONMENT_MISSING', 'errors.turnExecutionContextChanged'],
-  ['TURN_MODEL_BINDING_DRIFT', 'errors.turnExecutionContextChanged'],
-  ['TURN_PERMISSION_CONTEXT_DRIFT', 'errors.turnExecutionContextChanged'],
-  ['TURN_POLICY_CONTEXT_DRIFT', 'errors.turnExecutionContextChanged'],
-  ['TURN_TOOL_CATALOG_DRIFT', 'errors.turnExecutionContextChanged'],
-  ['TURN_TOOL_IMPLEMENTATION_DRIFT', 'errors.turnExecutionContextChanged'],
-  ['TURN_RUNTIME_PLUGIN_RELEASE_DRIFT', 'errors.turnExecutionContextChanged'],
-  ['TURN_RUNTIME_PLUGIN_RELEASE_UNPINNED', 'errors.turnExecutionContextChanged'],
-  ['TOOL_IMPLEMENTATION_REVISION_UNAVAILABLE', 'errors.turnExecutionContextChanged'],
-  ['PLUGIN_RELEASE_CORRUPT', 'errors.turnExecutionContextChanged'],
-  ['MODEL_REQUEST_CONTEXT_DRIFT', 'errors.turnExecutionContextChanged'],
   ['SIDE_EFFECT_LEDGER_CONFLICT', 'errors.turnRecoveryBlocked'],
   ['SIDE_EFFECT_LEDGER_OUTCOME_INVALID', 'errors.turnRecoveryBlocked'],
   ['SIDE_EFFECT_OUTCOME_UNKNOWN', 'errors.turnRecoveryBlocked'],
@@ -385,6 +376,13 @@ export function getVisibleModelErrorMessage(error, t) {
   const code = failureCode(error)
   const providerFailure = error?.meta?.serverFailure || error?.serverFailure
     || error?.error || error?.payload?.error || error
+  const diagnostic = turnFailureDiagnostic(providerFailure, code)
+  if (diagnostic) {
+    const detail = translated(t, diagnostic.reasonKey)
+    // Older clients can supply a translator with only the general drift key.
+    return diagnostic.kind === 'drift' && detail === diagnostic.reasonKey
+      ? translated(t, 'errors.turnExecutionContextChanged') : detail
+  }
   const providerDiagnostic = modelProviderStopDiagnostic(providerFailure)
   if (providerDiagnostic) return providerDiagnostic
   const status = Number(error?.status)

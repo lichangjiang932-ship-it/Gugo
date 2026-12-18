@@ -339,6 +339,16 @@ test('turn execution environment rejects implementation drift when tool schema i
     },
   })
   assert.deepEqual(expected.toolCatalog, changed.toolCatalog)
+  assert.deepEqual(assertTurnExecutionEnvironmentCompatible(expected, changed, { privateDraftRestart: true }), changed)
+  for (const extra of [
+    { modelName: 'other' }, { approvalMode: 'bypass' }, { toolSpecs: [] },
+    { fileAccess: { projectDirectory: 'D:/other', grants: [] } },
+    { toolsConfig: { disabled: ['read_file'] } },
+  ]) {
+    const incompatible = snapshot({ toolImplementations: changed.toolImplementations, ...extra })
+    assert.throws(() => assertTurnExecutionEnvironmentCompatible(expected, incompatible, { privateDraftRestart: true }),
+      error => error.unsafeToReplay === true)
+  }
   assert.throws(
     () => assertTurnExecutionEnvironmentCompatible(expected, changed),
     (error) => error?.code === TURN_TOOL_IMPLEMENTATION_DRIFT

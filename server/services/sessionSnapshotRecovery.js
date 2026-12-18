@@ -5,6 +5,9 @@ import {
 } from './turnMessageContext.js'
 import { canonicalLocalPath } from './turnMessageLocalFileEvidence.js'
 import {
+  FINAL_ANSWER_CLAIM_REJECTED_PHASE, FINAL_ANSWER_EVIDENCE_CONTRADICTION, isFinalAnswerAuditCode,
+} from '../../shared/finalAnswerAuditCodes.js'
+import {
   missingRequirementsForIncompleteReason,
   normalizeIncompleteReason,
   normalizeTurnFailure,
@@ -212,6 +215,31 @@ const SNAPSHOT_FAILURE_BOUNDARY_TYPES = new Set([
   'turn.cancelled',
 ])
 
+// Older failures stored audit categories only in the phase events immediately
+// before turn.failed. Read that contiguous suffix only, never a prior attempt.
+function recoverAuditCodes(db, row, userId, sessionId) {
+  if (row.type !== 'turn.failed') return row
+  const payload = parseModelContext(row.payload_json)
+  const error = payload?.error
+  if (error?.code !== FINAL_ANSWER_EVIDENCE_CONTRADICTION) return row
+  const existing = error.missingRequirements || payload.missingRequirements || []
+  if (!Array.isArray(existing) || existing.some(isFinalAnswerAuditCode)) return row
+  const events = db.prepare(
+    'SELECT sequence, type, payload_json FROM turn_events WHERE user_id = ? AND session_id = ? '
+    + 'AND turn_id = ? AND sequence < ? ORDER BY sequence DESC LIMIT 8',
+  ).all(userId, sessionId, row.turn_id, row.sequence)
+  const codes = []
+  for (const [index, event] of events.entries()) {
+    if (event.sequence !== row.sequence - index - 1 || event.type !== 'model.phase') break
+    const phase = parseModelContext(event.payload_json)
+    if (phase?.phase !== FINAL_ANSWER_CLAIM_REJECTED_PHASE) break
+    if (isFinalAnswerAuditCode(phase.error)) codes.push(phase.error)
+  }
+  if (!codes.length) return row
+  const missingRequirements = [...new Set([...existing, ...codes.reverse()])]
+  return { ...row, payload_json: JSON.stringify({ ...payload, missingRequirements, error: { ...error, missingRequirements } }) }
+}
+
 export function latestTurnBoundaries(db, { userId, sessionId, turnIds = null }) {
   const scopedTurnIds = Array.isArray(turnIds)
     ? [...new Set(turnIds.map((value) => String(value || '').trim()).filter(Boolean))]
@@ -267,6 +295,7 @@ export function latestTurnBoundaries(db, { userId, sessionId, turnIds = null }) 
       )
   `).all(userId, sessionId, ...(scopedTurnIds || []))
     .filter((row) => SNAPSHOT_BOUNDARY_TYPES.has(row.type))
+    .map(row => recoverAuditCodes(db, row, userId, sessionId))
 }
 
 function eventFailure(payload, type) {

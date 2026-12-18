@@ -56,6 +56,8 @@ export function normalizePublicModelRequestDiagnostics(value) {
     ...Object.fromEntries(['transportPhase', 'timeoutPhase'].flatMap((key) => phase(value[key]) ? [[key, value[key]]] : [])),
     ...(Number.isSafeInteger(value.timeoutMs) && value.timeoutMs > 0 && value.timeoutMs <= 86_400_000
       ? { timeoutMs: value.timeoutMs } : {}),
+    ...(Number.isSafeInteger(value.toolArgumentsChars) && value.toolArgumentsChars > 0 && value.toolArgumentsChars <= 2_000_000
+      ? { toolArgumentsChars: value.toolArgumentsChars } : {}),
     partialContentChars,
     contentRetained: value.contentRetained === true && partialContentChars > 0,
   }

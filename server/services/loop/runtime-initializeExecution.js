@@ -1,4 +1,6 @@
 import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
+import { snapshotDynamicToolSpecRegistrations } from '../toolRegistry.js'
+import { missingRequestedCheck } from './requestedProjectCheck.js'
 import { observeLoopEvent } from './events.js'
 import { hasUnverifiedExternalAppLaunch } from './runtime-recordMutationEvidence.js'
 import { serializeArtifactFormatRejections } from './artifactIntent.js'
@@ -186,6 +188,8 @@ function restoreExecutionProgress(s) {
     })
   }
   s.emitTurnStopping = async (result, phase = 'turn-stopping') => {
+    const report = result.acceptanceReport ?? s.taskWork?.acceptance?.report()
+    if (report?.length) result = { ...result, acceptanceReport: report }
     await observeLoopEvent({
       loopEvents: s.activeLoopEvents,
       event: 'turn-stopping',
@@ -230,6 +234,8 @@ async function restoreTerminalExecution(s) {
     && s.hasRequiredExecutionEvidence()
     && !hasUnverifiedExternalAppLaunch(s)
     && !s.hasPendingMutationVerification()
+    && !missingRequestedCheck(s)
+    && !s.taskWork?.acceptance?.reviewPending()
     && (!s.requiresPdfLayoutVerification || s.pdfLayoutVerificationObserved)
     && !s.needsDeliverableSelection()
     && (!s.requiresFinalAnswerEvidenceReview() || s.hasCurrentFinalAnswerEvidenceReview())
@@ -242,9 +248,12 @@ async function restoreTerminalExecution(s) {
     : formatIncompleteTerminalText(s.restoredState.final.reason, {
         locale: s.locale,
         fallbackText: s.restoredState.final.text,
+        missingRequirements: s.restoredState.final.missingRequirements,
         hasVerificationTools: s.availableVerificationToolNames?.length > 0,
         maxIterations: s.maxIters,
         preserveFallbackText: s.restoredState.final.budgetExceeded === true
+          || s.restoredState.final.code === 'AGENT_BUDGET_EXHAUSTED'
+          || (rawReason === 'task_verification_repair_pending' && Boolean(s.restoredState.final.partialText))
           || s.restoredState.final.noProgress === true
           || !hasStructuredReason,
       })
@@ -295,6 +304,11 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
   const deliverableFinalAnswerIteration = checkpointDeliverableFinalAnswerIteration(s, final)
   const budget = s.budget.snapshot?.() || null
   const priorUsage = s.restoredState?.budget?.priorUsage
+  // A revoked registration may already have been removed from the active catalog.
+  // Do not serialize its leftover name as a static mount.
+  const mountedSpecs = s.activeToolSpecs.filter(spec => s.dynamicallyMountedToolNames.has(spec?.function?.name))
+  const work = s.taskWork.snapshot()
+  const acceptance = s.taskWork.acceptance?.snapshot(work.taskVerificationRepair)
   return {
     ...(Number.isSafeInteger(checkpointWriteSequence) && checkpointWriteSequence > 0
       ? { checkpointWriteSequence }
@@ -320,7 +334,11 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       ? { directoryAuthorizationResolution: s.directoryAuthorizationResolutions }
       : {}),
     completionGuards: {
+      ...(s.restoredState?.completionGuards?.resumeDraft && s.iter === s.restoredState.iterations ? { resumeDraft: true } : {}),
+      ...(acceptance ? { acceptance } : {}),
       completionPolicyVersion: COMPLETION_POLICY_VERSION,
+      ...(s.restoredState?.completionGuards?.existingHtmlDecision
+        ? { existingHtmlDecision: s.restoredState.completionGuards.existingHtmlDecision } : {}),
       partialResultEntries: s.partialResultFallback.snapshot(),
       outputContinuation: { ...s.outputContinuation },
       representativeReadsInjected: s.representativeReadsInjected,
@@ -355,7 +373,8 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
         : {}),
       requestedMutationContract: s.requestedMutationContract.snapshot(),
       priorOutcomeMutationObserved: s.priorOutcomeMutationObserved,
-      dynamicallyMountedToolNames: [...s.dynamicallyMountedToolNames],
+      dynamicallyMountedToolNames: mountedSpecs.map(spec => spec.function.name),
+      mountedToolRegistrationIds: snapshotDynamicToolSpecRegistrations(mountedSpecs),
       dynamicallyLoadedSkillIds: [...s.dynamicallyLoadedSkillIds],
       verifiedRecoveredMutationObserved: s.verifiedRecoveredMutationObserved,
       mutationSteeringPending: s.mutationSteeringPending,
@@ -366,15 +385,18 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
       pendingMutationVerification: s.hasPendingMutationVerification(),
       mutationVerificationVersion: MUTATION_VERIFICATION_CHECKPOINT_VERSION,
       pendingMutationTargets: [...s.pendingMutationTargets],
+      pendingCleanupTargets: [...s.pendingCleanupTargets].filter(target => s.pendingMutationTargets.has(target)),
       pendingDeletionTargets: [...s.pendingDeletionTargets],
       auxiliaryMutationTargets: [...s.auxiliaryMutationTargets],
       mutatingProbeScripts: [...s.mutatingProbeScripts],
       mutationContentDigests: s.mutationContentBinding.serialize(),
+      mutationContentMismatches: s.mutationContentBinding.mismatches(),
       mutationVerificationRetries: s.mutationVerificationRetries,
       mutationVerificationRecovery: structuredClone(s.mutationVerificationRecovery),
+      ...(s.captureWorkspaceBaseline ? { workspaceBaselinePending: true } : {}),
       ...(s.workspaceGitBaseline ? { workspaceGitBaseline: s.workspaceGitBaseline } : {}),
       ...(s.workspaceFsBaseline ? { workspaceFsBaseline: s.workspaceFsBaseline } : {}),
-      ...s.taskWork.snapshot(),
+      ...work,
       ...(s.openTodosReminded ? { openTodosReminded: true } : {}),
       localHtmlDeliveryTargets: [...s.localHtmlDeliveryTargets],
       localHtmlDeliveryRetries: s.localHtmlDeliveryRetries,
@@ -393,7 +415,8 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
         ? { finalAnswerEvidenceReview: { ...s.finalAnswerEvidenceReview } }
         : {}),
     },
-    final,
+    final: final && acceptance?.criteria.length
+      ? { ...final, acceptanceReport: s.taskWork.acceptance.report(acceptance.criteria) } : final,
   }
 }
 

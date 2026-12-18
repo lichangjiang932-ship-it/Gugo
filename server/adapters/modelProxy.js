@@ -54,6 +54,7 @@ export {
 } from './modelProxyResponseCoordinator.js'
 export {
   getModelContextWindow,
+  getTurnContextWindow,
   getModelStatus,
   getSystemDiagnostics,
   getToolMaxRounds,

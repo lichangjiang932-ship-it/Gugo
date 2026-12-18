@@ -13,7 +13,7 @@ const SSE_CHUNK_SCHEMA = z.union([
   z.object({
     done: z.literal(true),
     injectedMemoryIds: z.array(z.string()).optional(),
-    // 'length' = \u88ab max_tokens \u622a\u65ad;'stop' = \u6a21\u578b\u81ea\u5df1\u8bf4\u5b8c\u4e86
+    // 'length' 表示达到长度上限，'stop' 表示正常结束。
     finishReason: z.string().nullable().optional(),
   }),
   z.object({ toolCalls: z.array(z.any()).min(1), finishReason: z.string().optional() }),

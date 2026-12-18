@@ -31,7 +31,6 @@ export default function useChatSendFlow({
   draftWorkspacePath = '',
   effectiveAgentId,
   ensureLocalPathAccess,
-  isGenerating,
   lang,
   modelReadiness,
   modelOptions,
@@ -62,14 +61,15 @@ export default function useChatSendFlow({
   const sendInFlightRef = useRef(new Set())
   const currentStateRef = useRef(state)
   useLayoutEffect(() => { currentStateRef.current = state }, [state])
-  return useCallback(async (content, explicitAttachments = null, historyLimit = null, onAccepted = null) => {
+  return useCallback(async (content, explicitAttachments = null, historyLimit = null, onAccepted = null, allowStart = null, onReceipt = null) => {
     // Read the current store through the ref so streamed token updates do not
     // rebuild this callback (and the listeners that depend on it) every token.
     const state = currentStateRef.current
-    if (isGenerating) {
+    if (hasTurnRun(state.activeSessionId || state.draftSessionId)) {
       onSendBlocked?.('turn-running')
       return false
     }
+    if (allowStart && !allowStart()) return false
     if (directoryApprovalResolveRef.current) {
       onSendBlocked?.('directory-approval')
       return false
@@ -178,6 +178,7 @@ export default function useChatSendFlow({
     const requestedSkillId = parsedSkill.skillId || inferSkillIdFromPrompt(content)
     const requestedSkill = requestedSkillId ? runtimeSkills.find((skill) => skill.id === requestedSkillId && skill.runnable !== false) : null
     const skill = requestedSkill && state.skillConfigs?.[requestedSkill.id]?.enabled !== false ? requestedSkill : null
+    if (allowStart && !allowStart()) return false
     const planExecutionConfirmation = resolvePlanExecutionConfirmation({
       content,
       agentMode: state.agentMode,
@@ -188,7 +189,7 @@ export default function useChatSendFlow({
       changeApprovalMode,
       dispatch,
     })
-    if (!modeTransition.proceed) return false
+    if (!modeTransition.proceed || (allowStart && !allowStart())) return false
     if (workspacePath && typeof activateWorkspaceForTurn === 'function') {
       try {
         const activated = await activateWorkspaceForTurn(workspacePath)
@@ -200,9 +201,11 @@ export default function useChatSendFlow({
       }
     }
     if (!ownsSend()) return rejectStaleOwner()
+    if (allowStart && !allowStart()) return false
     const localPathAccess = await ensureLocalPathAccess(content)
     if (!ownsSend()) return rejectStaleOwner()
     if (!localPathAccess.proceed) return false
+    if (allowStart && !allowStart()) return false
     const effectiveAgentMode = planExecutionConfirmation?.agentMode || state.agentMode
     const intentMode = planExecutionConfirmation?.intentMode || intentModeForAgentMode(effectiveAgentMode)
     const taskId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
@@ -214,6 +217,9 @@ export default function useChatSendFlow({
       // Keep that session in the background; never clear or reactivate the new one.
       if (chatSendOwnerScope(currentStateRef.current) !== chatSendOwnerScope(state)) return
       const activate = chatSendScope(currentStateRef.current) === sendScope
+      // The sending indicator can settle even if an accepted session is now
+      // in the background. Only the existing current-draft callback edits it.
+      try { onReceipt?.({ sessionId, activate }) } catch { /* UI feedback cannot invalidate a durable ACK */ }
       if (activate) onAccepted?.({ sessionId })
       if (!state.activeSessionId) {
         if (activate) abortSessionIdRef.current = sessionId
@@ -278,12 +284,17 @@ export default function useChatSendFlow({
       userPrompt: parsedSkill.skillId && skill ? parsedSkill.userPrompt : content,
       workspacePath,
     }
+    if (hasTurnRun(sessionId)) {
+      onSendBlocked?.('turn-running')
+      return false
+    }
     let turnResult = await runChatTurn(turnRequest)
     if (turnResult?.rejectedBeforeStart && Number(turnResult.error?.status) === 401) {
       const refreshed = typeof refreshAuth === 'function'
         ? await refreshAuth({ retryDelays: [0] })
         : null
       if (refreshed?.authenticated === true && isLoggedInLocally()) {
+        if (allowStart && !allowStart()) return false
         // A 401 is a definitive pre-execution rejection. Reusing the same
         // turnId also makes the retry safe if an intermediary misreported the
         // response: the Turn client recovers TURN_EXISTS instead of creating a
@@ -317,7 +328,7 @@ export default function useChatSendFlow({
   }, [
     abortCtrlRef, abortSessionIdRef, activateWorkspaceForTurn, attachments, approvalMode, changeApprovalMode,
     directoryApprovalResolveRef, dispatch, draftWorkspacePath, effectiveAgentId,
-    ensureLocalPathAccess, isGenerating, lang, modelOptions, modelReadiness, onAuthenticationRequired, onModelCatalogChanged, onModelUnavailable, onSendBlocked, onSendRejected, onTurnResult, onTurnStart, onWorkspaceUnavailable, preflightModelSelection, probeLocalPathAccess, requestServerToolApproval, dismissPendingApprovalForOwner, dismissResolvedApproval,
+    ensureLocalPathAccess, lang, modelOptions, modelReadiness, onAuthenticationRequired, onModelCatalogChanged, onModelUnavailable, onSendBlocked, onSendRejected, onTurnResult, onTurnStart, onWorkspaceUnavailable, preflightModelSelection, probeLocalPathAccess, requestServerToolApproval, dismissPendingApprovalForOwner, dismissResolvedApproval,
     refreshAuth, resolveToolApprovalForOwner, runChatTurn, runtimeSkills, selectedModel, selectedModelProviderId,
     setContextSystemPrompts, clearToolApprovalForOwner,
     t,

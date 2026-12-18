@@ -1,6 +1,7 @@
 import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
 import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
+import { diagnosticPlan, repairGuidance } from './repairProgression.js'
 import { repairAction } from './taskWorkPolicy.js'
 
 export const TASK_VERIFICATION_REPAIR_MARKER = '[TASK VERIFICATION REPAIR REQUIRED]'
@@ -147,9 +148,10 @@ function repairInstruction(entry, limit) {
   const location = entry.locations?.[0]
   const focus = location ? ` First diagnostic location (data): ${JSON.stringify({ path: location.path.slice(0, 300), line: location.line })}.` : ''
   const guidance = action === 'change_hypothesis'
-    ? `The same symptom recurred ${entry.sameFailureCount} times. Test a different hypothesis: compare the caller and assertion with the changed implementation. Avoid repeating the unchanged command until you have new evidence.`
+    ? repairGuidance(entry)
     : 'Read the preceding tool-role result for diagnostics, correct the implementation, and rerun a check that covers this scope.'
-  return `${prefix} ${guidance}${focus}`
+  const plan = diagnosticPlan(entry)
+  return `${prefix} ${guidance}${focus} ${action === 'change_hypothesis' ? '' : plan.diagnosis + ' '}${plan.probe}`
 }
 
 export function buildTaskVerificationRepairPrompt(state) {

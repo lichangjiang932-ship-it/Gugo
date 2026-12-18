@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { readDeliverySource } from '../deliverySource.js'
 import {
   createDocx,
   createHtmlArtifact,
@@ -26,6 +27,7 @@ import {
   xlsxSheetsFromArtifactArgs,
 } from './artifactPublishing.js'
 import {
+  readDeliveryInput,
   resolveHtmlArtifactArgs,
   resolveOfficeArtifactArgs,
 } from './htmlArtifactInput.js'
@@ -192,6 +194,7 @@ export async function executeGeneratedArtifactTool({
   signal,
   requiresLocalArtifactDelivery,
   toolCallId,
+  deliverySource,
 }) {
   if (name === 'generate_image') {
     const generated = await generateImageWithKnownFailure(job.userId, args, signal)
@@ -294,7 +297,8 @@ export async function executeGeneratedArtifactTool({
     let resolvedArgs
     let generatedArtifact
     try {
-      resolvedArgs = await resolveHtmlArtifactArgs(args, {
+      const input = await readDeliverySource(args,deliverySource,job,readDeliveryInput,signal)
+      resolvedArgs = await resolveHtmlArtifactArgs(input, {
         userId: job?.userId || null,
         prompt: job?.userPrompt || job?.prompt || '',
       })
@@ -319,7 +323,10 @@ export async function executeGeneratedArtifactTool({
       args: resolvedArgs,
       job,
       requiresLocalArtifactDelivery,
-      extra: { mediaAssetCount: resolvedArgs._htmlCollectionCount || resolvedArgs._htmlAssetIds.length },
+      extra: { mediaAssetCount: resolvedArgs._htmlCollectionCount || resolvedArgs._htmlAssetIds.length,
+        ...(deliverySource && args.html === deliverySource.token
+          ? deliverySource.existing ? { publishedFromExisting: true } : { publishedFromEdit: true }
+          : {}) },
     })
   }
   throw new Error(`unsupported generated artifact tool: ${name}`)

@@ -1,3 +1,4 @@
+import { deliveryAcceptanceHint, restoreBatchSummary, restoreDeliveryAcceptance, summarizeBatch } from '../../shared/subagentOutcome.js'
 import { DEFAULT_CLOUD_CONTEXT_WINDOW } from '../utils/endpointProfile.js'
 import { compactionDirectionSection } from './contextCompactionDirections.js'
 import {
@@ -191,6 +192,20 @@ export function compactToolResultContent(value, extraFields = null) {
     ...(extraFields && typeof extraFields === 'object' ? extraFields : {}),
   }
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    if (parsed.batchOutcome || (parsed.team?.members && parsed.runs)) {
+      const batch = summarizeBatch(parsed.runs) || restoreBatchSummary(parsed.batchOutcome)
+      if (batch) {
+        summary.batchOutcome = batch
+        if (batch.completed < batch.total) summary.ok = false
+        if (batch.needsVerification) summary.requiresUserVerification = true
+        summary.note = 'Delegated member states are in original task order. Do not replay completed work. Check unresolved outcomes before proceeding.'
+      }
+    }
+    const acceptance = restoreDeliveryAcceptance(parsed.deliveryAcceptance)
+    if (acceptance) {
+      summary.deliveryAcceptance = acceptance
+      summary.note = deliveryAcceptanceHint(acceptance)
+    }
     const preservedKeys = [
       'code', 'artifactId', 'filename', 'path', 'url', 'sha256', 'scope',
       'command', 'cwd', 'exitCode', 'exit_code', 'replacedCount', 'bytes',

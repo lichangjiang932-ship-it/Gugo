@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, promises as fs, readFileSync } from 'node:fs'
 import { dirname, extname, isAbsolute, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -17,6 +17,11 @@ const DYNAMIC_IMPORT_PATTERN = /\bimport\s*\(\s*['"](\.[^'"]+)['"]\s*\)/gu
 const SOURCE_EXTENSIONS = Object.freeze(['.js', '.mjs', '.cjs', '.json'])
 const CONNECTOR_TOOL_NAME_SET = new Set(CONNECTOR_TOOL_NAMES)
 const localRevisionCache = new Map()
+const BUILTIN_ENTRIES = [
+  'server/services/loop/heuristics/toolExecutor.js',
+  'server/utils/toolSchemaCatalog.js',
+]
+let builtinWarmup = null
 
 function revisionError(message) {
   const error = new Error(message)
@@ -39,7 +44,7 @@ function repositoryLabel(filePath) {
   return label
 }
 
-function resolveLocalImport(importerPath, specifier) {
+function importCandidates(importerPath, specifier) {
   const clean = String(specifier || '').split(/[?#]/u, 1)[0]
   const base = resolve(dirname(importerPath), clean)
   const candidates = extname(base)
@@ -48,14 +53,14 @@ function resolveLocalImport(importerPath, specifier) {
         ...SOURCE_EXTENSIONS.map((extension) => `${base}${extension}`),
         ...SOURCE_EXTENSIONS.map((extension) => resolve(base, `index${extension}`)),
       ]
-  return candidates.find((candidate) => {
+  return candidates.filter((candidate) => {
     try {
       repositoryLabel(candidate)
-      return existsSync(candidate)
+      return true
     } catch {
       return false
     }
-  }) || null
+  })
 }
 
 function localImports(source) {
@@ -68,8 +73,12 @@ function localImports(source) {
   return [...imports]
 }
 
+function graphKey(entryLabels) {
+  return [...entryLabels].sort().join('\u0000')
+}
+
 function moduleGraphRevision(entryLabels) {
-  const cacheKey = [...entryLabels].sort().join('\u0000')
+  const cacheKey = graphKey(entryLabels)
   if (localRevisionCache.has(cacheKey)) return localRevisionCache.get(cacheKey)
   const pending = [...entryLabels].map((label) => resolve(REPOSITORY_ROOT, label))
   const sources = new Map()
@@ -85,10 +94,17 @@ function moduleGraphRevision(entryLabels) {
     }
     sources.set(label, source)
     for (const specifier of localImports(source)) {
-      const importedPath = resolveLocalImport(filePath, specifier)
+      const importedPath = importCandidates(filePath, specifier).find(candidate => existsSync(candidate))
       if (importedPath) pending.push(importedPath)
     }
   }
+  return cacheGraphRevision(cacheKey, sources)
+}
+
+function cacheGraphRevision(cacheKey, sources) {
+  // A synchronous caller may have finished first. Never replace a revision
+  // already used by a checkpoint during this process lifetime.
+  if (localRevisionCache.has(cacheKey)) return localRevisionCache.get(cacheKey)
   const hash = createHash('sha256')
   for (const [label, source] of [...sources].sort(([left], [right]) => left.localeCompare(right, 'en'))) {
     hash.update(label)
@@ -101,11 +117,50 @@ function moduleGraphRevision(entryLabels) {
   return revision
 }
 
-function builtinRevision() {
-  return moduleGraphRevision([
-    'server/services/loop/heuristics/toolExecutor.js',
-    'server/utils/toolSchemaCatalog.js',
-  ])
+async function firstExistingImport(filePath, specifier) {
+  for (const candidate of importCandidates(filePath, specifier)) {
+    try {
+      await fs.access(candidate)
+      return candidate
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
+    }
+  }
+  return null
+}
+
+async function readBuiltinGraph(cacheKey) {
+  const pending = BUILTIN_ENTRIES.map(label => resolve(REPOSITORY_ROOT, label))
+  const seen = new Set(pending)
+  const sources = new Map()
+  while (pending.length) {
+    const batch = pending.splice(0, 12)
+    await Promise.all(batch.map(async filePath => {
+      const label = repositoryLabel(filePath)
+      try {
+        const source = await fs.readFile(filePath, 'utf8')
+        sources.set(label, source)
+        for (const specifier of localImports(source)) {
+          const imported = await firstExistingImport(filePath, specifier)
+          if (!imported || seen.has(imported)) continue
+          seen.add(imported)
+          pending.push(imported)
+        }
+      } catch (error) {
+        throw revisionError(`cannot read tool implementation source ${label}: ${error.message}`)
+      }
+    }))
+  }
+  return cacheGraphRevision(cacheKey, sources)
+}
+
+// Only immutable host source is shared. MCP registration and configuration
+// generation are still resolved against the current user on every turn.
+export function warmBuiltinToolRevision() {
+  const key = graphKey(BUILTIN_ENTRIES)
+  if (localRevisionCache.has(key)) return Promise.resolve(localRevisionCache.get(key))
+  builtinWarmup ??= readBuiltinGraph(key).finally(() => { builtinWarmup = null })
+  return builtinWarmup
 }
 
 function connectorRevision() {
@@ -149,7 +204,7 @@ export function resolveToolImplementationRevisions({ userId = null, toolSpecs = 
   const names = normalizedToolNames(toolSpecs)
   const implementations = {
     version: TOOL_IMPLEMENTATION_REVISION_VERSION,
-    builtinRevision: builtinRevision(),
+    builtinRevision: moduleGraphRevision(BUILTIN_ENTRIES),
     connectorRevision: null,
     mcpTools: [],
   }

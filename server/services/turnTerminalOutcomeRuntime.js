@@ -3,6 +3,8 @@ import {
   TURN_TERMINAL_PERSISTENCE_FAILURE_CODE,
 } from './turnEventEmitter.js'
 import { isSuccessfulTurnCompletedEvent } from '../../shared/turnEventProjection.js'
+import { acceptanceReportFields } from '../../shared/acceptanceReport.js'
+import { FINAL_ANSWER_EVIDENCE_CONTRADICTION } from '../../shared/finalAnswerAuditCodes.js'
 import {
   isExplicitTurnCancellation,
   isManualRecoveryBlock,
@@ -179,8 +181,12 @@ async function settleInterruptedResult(runtime, context) {
 
 async function settleIncompleteResult(runtime, context) {
   const { result, state, evidence, recordCanaryTerminal } = context
-  const partialText = publicIncompleteText(result.partialText || state.streamedAssistantText, '')
   const resultCode = String(result.code || '').trim()
+  // A streamed rejected draft is not a publishable partial result. The
+  // allowlisted diagnostic codes below remain available to every client.
+  const partialText = resultCode === FINAL_ANSWER_EVIDENCE_CONTRADICTION
+    || result.reason === 'final_answer_evidence_contradiction'
+    ? '' : publicIncompleteText(result.partialText || state.streamedAssistantText, '')
   const incompleteReason = normalizeIncompleteReason(
     result.budgetExceeded === true
       ? 'execution_budget_exhausted'
@@ -215,11 +221,14 @@ async function settleIncompleteResult(runtime, context) {
   const failedAt = runtime.ports.now()
   const verifiedLocalFiles = evidence.verifiedLocalFilesAt(failedAt)
   const retainedLocalFiles = evidence.retainedLocalFilesAt(failedAt, verifiedLocalFiles)
+  const report = acceptanceReportFields(result.acceptanceReport)
   const evidenceOptions = {
+    ...report,
     state: 'failed', text: partialText, artifactIds, deliveryArtifactIds,
     iterations, error: failure, verifiedLocalFiles, retainedLocalFiles, writtenAt: failedAt,
   }
   await evidence.emitter('turn.failed', {
+    ...report,
     code: failure.code,
     error: failure,
     incompleteReason: failure.incompleteReason,
@@ -305,7 +314,9 @@ async function settleCompletedResult(runtime, context) {
     ? evidence.referencedLocalFilesAt({ assistantText: text, verifiedLocalFiles, retainedLocalFiles })
     : []
   const iterations = result?.iterations || 0
+  const report = acceptanceReportFields(result?.acceptanceReport)
   const message = createCompletedTurnMessage({
+    ...report,
     userId, sessionId, turnId, text,
     checkpointMessages: state.checkpointMessages,
     publicTimeline: state.publicTimeline,
@@ -326,6 +337,7 @@ async function settleCompletedResult(runtime, context) {
     completedAt,
   })
   await evidence.emitter('turn.completed', {
+    ...report,
     text, artifactIds, ...deliveryArtifactFields(deliveryArtifactIds),
     verifiedLocalFiles, retainedLocalFiles,
     ...(referencedLocalFiles.length > 0 ? { referencedLocalFiles } : {}),
@@ -355,6 +367,7 @@ async function settleCompletedResult(runtime, context) {
   }).catch(() => {})
   try {
     runtime.ports.scheduleMemoryExtraction({
+      ...(result.verifiedRepair ? { verifiedRepair: result.verifiedRepair, locale: state.locale } : {}),
       userId,
       sessionId,
       agentId: state.promptContext?.effectiveAgentId || state.agentId || null,

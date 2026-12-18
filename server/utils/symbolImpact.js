@@ -80,23 +80,69 @@ async function collectSources(options) {
   return { sources, skipped: Math.max(0, total - sources.length) }
 }
 
-function analyze(workerData, signal) {
+// A worker is leased exclusively. Never share a live request, a cancellation,
+// or a compiler heap between different principals or different search roots.
+const idle = new Map()
+function discard(key) {
+  const entry = idle.get(key)
+  if (!entry) return
+  idle.delete(key)
+  clearTimeout(entry.timer)
+  void entry.worker.terminate()
+}
+
+function release(key, worker) {
+  discard(key)
+  if (idle.size >= 2) discard(idle.keys().next().value)
+  const unavailable = () => { if (idle.get(key)?.worker === worker) discard(key) }
+  worker.once('error', unavailable)
+  worker.once('exit', unavailable)
+  const timer = setTimeout(() => discard(key), 30000)
+  timer.unref()
+  idle.set(key, { worker, timer, unavailable })
+  worker.unref()
+}
+
+async function analyze(data, { signal, userId, target, anchor }) {
   signal?.throwIfAborted()
-  const worker = new Worker(new URL('./symbolImpactWorker.js', import.meta.url), {
-    workerData, execArgv: [], env: {}, resourceLimits: { maxOldGenerationSizeMb: 192 },
+  const key = typeof userId === 'string' && userId.trim() && JSON.stringify([userId, target, anchor.displayRoot])
+  const entry = key && idle.get(key)
+  if (entry) {
+    idle.delete(key)
+    clearTimeout(entry.timer)
+    entry.worker.off('error', entry.unavailable)
+    entry.worker.off('exit', entry.unavailable)
+  }
+  const worker = entry?.worker || new Worker(new URL('./symbolImpactWorker.js', import.meta.url), {
+    execArgv: [], env: {}, resourceLimits: { maxOldGenerationSizeMb: 192 },
   })
-  const cancel = () => { void worker.terminate() }
-  signal?.addEventListener('abort', cancel, { once: true })
-  let timer = null
+  worker.ref()
+  let cleanup
   return new Promise((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error('analysis_timeout')), 15000)
+    const timeout = setTimeout(() => reject(new Error('analysis_timeout')), 15000)
+    const cancel = () => reject(signal.reason)
+    const closed = () => reject(new Error('analysis_unavailable'))
+    cleanup = () => {
+      clearTimeout(timeout)
+      signal?.removeEventListener('abort', cancel)
+      worker.off('message', resolve)
+      worker.off('error', reject)
+      worker.off('exit', closed)
+    }
     worker.once('message', resolve)
     worker.once('error', reject)
-    worker.once('exit', () => reject(new Error('analysis_unavailable')))
-  }).finally(() => {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', cancel)
-    return worker.terminate()
+    worker.once('exit', closed)
+    signal?.addEventListener('abort', cancel, { once: true })
+    worker.postMessage(data)
+  }).then(result => {
+    cleanup()
+    if (key && !signal?.aborted) release(key, worker)
+    else void worker.terminate()
+    return result
+  }, error => {
+    cleanup?.()
+    void worker.terminate()
+    throw error
   })
 }
 
@@ -110,7 +156,7 @@ export async function traceSymbolImpact(options) {
   try {
     const { sources, skipped } = await collectSources({ ...options, definitions })
     if (!sources.length) return { ...empty, reason: 'no_readable_sources' }
-    const result = await analyze({ sources, definitions, name, limit }, options.signal)
+    const result = await analyze({ sources, definitions, name, limit }, options)
     options.signal?.throwIfAborted()
     return { ...result, filesAnalyzed: sources.length, filesSkipped: skipped, truncated: Boolean(clipped || result.truncated || skipped) }
   } catch (error) {

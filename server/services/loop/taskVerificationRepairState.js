@@ -120,6 +120,11 @@ export function normalizeFailure(value, fallbackKind = '', { maxFailures = MAX_T
     locations,
     failureEpoch: normalizeEpoch(value?.failureEpoch ?? value?.requiredEpoch),
     sameFailureCount: Math.min(failureCap, normalizeEpoch(value?.sameFailureCount ?? defaultFailures)),
+    ...(reason === FAILURE_PENDING_REASON && typeof value?.priorSymptom === 'string'
+      && /^[a-f0-9]{64}$/u.test(value.priorSymptom) ? {
+        priorSymptom: value.priorSymptom,
+        ...(value.alternating === true && Number(value.failures) >= 3 ? { alternating: true } : {}),
+      } : {}),
     mutationTargets: normalizePathList(value?.mutationTargets),
     tool: String(value?.tool || '').slice(0, 120),
     code: String(value?.code || 'task_verification_failed').slice(0, 160),
@@ -270,6 +275,10 @@ export function verificationScopeCovers(attempt, recorded, workspaceRoot = '') {
   if (attempt.kind !== recorded.kind) return false
   if (attempt.verifierFamily !== recorded.verifierFamily) return false
   if (attempt.coverage === 'targeted') return attempt.scope === recorded.scope
+  // A parent package can run an entirely different script with the same name.
+  if (attempt.verifierFamily?.startsWith('package-script:')) {
+    return canonicalScopeCwd(attempt.cwd, workspaceRoot) === canonicalScopeCwd(recorded.cwd, workspaceRoot)
+  }
   return cwdScopeCovers(attempt.cwd, recorded.cwd, workspaceRoot)
 }
 

@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
-import { createRoot } from 'react-dom/client'
 import DiffReviewPanel from '../../src/pages/ChatSplit/rightWorkbench/diffReview/DiffReviewPanel.jsx'
 import { PreviewHeader } from '../../src/pages/ChatSplit/preview/PreviewChrome.jsx'
 import FileIdentity from '../../src/pages/ChatSplit/preview/FileIdentity.jsx'
@@ -12,6 +11,7 @@ const t = key => key
 async function mount(node) {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', { url: 'http://localhost/#/chat' })
   Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, SVGElement: dom.window.SVGElement, CustomEvent: dom.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true })
+  const { createRoot } = await import('react-dom/client')
   const element = document.getElementById('root'), root = createRoot(element)
   await act(async () => root.render(node))
   return { dom, root, element, close: async () => { await act(async () => root.unmount()); dom.window.close() } }

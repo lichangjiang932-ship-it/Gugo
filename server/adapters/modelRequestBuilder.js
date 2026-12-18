@@ -4,6 +4,7 @@ import { prepareOutboundMessages, retainReasoningForEnv } from './outboundMessag
 import { buildNativeProviderRequest, isNativeProviderKind } from './nativeModelProviders.js'
 import { canonicalizeModelTools, promptCacheKeyFor } from './modelRequestCache.js'
 import { attachModelWireDiagnostics } from './modelWireDiagnostics.js'
+import { applyModelWireBudget, applyLegacyOutputLimit } from './modelWireBudget.js'
 import { projectToolsForWire } from './wireToolProjection.js'
 
 export function normalizeOpenAICompatibleUrl(rawUrl = '') {
@@ -122,6 +123,11 @@ export function modelRejectsCustomTemperature(modelName = '') {
   return FIXED_TEMPERATURE_MODEL_RE.test(String(modelName || '').trim())
 }
 
+function usesFixedTemperature(endpoint, model) {
+  return endpoint.supportsTemperature === false
+    || (endpoint.supportsTemperature !== true && modelRejectsCustomTemperature(model))
+}
+
 export function buildOpenAICompatibleRequest({
   config,
   messages,
@@ -131,6 +137,8 @@ export function buildOpenAICompatibleRequest({
   env = process.env,
   profile = null,
   ephemeralContext = '',
+  actionProfile,
+  budgetContext,
   cacheOwnerId = null,
 }) {
   const endpoint = profile || profileForConfig(config || {}, env)
@@ -159,20 +167,14 @@ export function buildOpenAICompatibleRequest({
   })
   if (outboundMessages.length === 0) throw new Error('消息不能为空。')
 
-  const fixedTemperature = endpoint.supportsTemperature === false
-    || (endpoint.supportsTemperature !== true && modelRejectsCustomTemperature(model))
+  const fixedTemperature = usesFixedTemperature(endpoint, model)
   const body = {
     model,
     messages: normalizeMessagesForOpenAI(outboundMessages, endpoint),
     ...(fixedTemperature ? {} : { temperature: config?.temperature ?? 0.7 }),
     stream,
   }
-  // maxTokens 为 0/未设置 = 不限制，不发字段，让端点使用自身上限。
-  const outputCap = Number(config?.maxTokens)
-  if (Number.isFinite(outputCap) && outputCap > 0) {
-    if (fixedTemperature) body.max_completion_tokens = outputCap
-    else body.max_tokens = outputCap
-  }
+  if (!budgetContext) applyLegacyOutputLimit(body, config?.maxTokens, fixedTemperature ? 'completion' : 'chat')
   if (Array.isArray(tools) && tools.length > 0 && endpoint.supportsTools !== true) {
     const error = new Error('当前模型端点未启用 function calling，无法执行需要工具的任务。请启用工具调用支持或选择兼容模型。')
     error.code = 'MODEL_TOOLS_UNSUPPORTED'
@@ -182,9 +184,15 @@ export function buildOpenAICompatibleRequest({
   }
   if (Array.isArray(tools) && tools.length > 0) {
     const selection = compatibleToolSelection(tools, toolChoice, endpoint)
+    if (!budgetContext && actionProfile?.effort === 'none' && actionProfile.model === model && actionProfile.baseUrl === config.baseUrl
+      && endpoint.kind === 'openai-compatible' && !String(env.MODEL_REASONING_EFFORT || '').trim()
+      && env.GUGO_ADAPTIVE_TOOL_EFFORT !== '0') body.reasoning_effort = 'none'
     body.tools = selection.tools
     if (selection.toolChoice) body.tool_choice = selection.toolChoice
-    if (endpoint.supportsParallelTools) body.parallel_tool_calls = true
+    if (endpoint.supportsParallelTools) {
+      // A checklist replaces state; parallel versions cannot apply together.
+      body.parallel_tool_calls = !(selection.tools.length === 1 && selection.tools[0].function?.name === 'manage_todos')
+    }
   }
   if (endpoint.keepAlive) {
     body.keep_alive = endpoint.keepAlive
@@ -211,9 +219,14 @@ export function buildModelProviderRequest(args = {}) {
   const requestArgs = projectedTools === args.tools
     ? { ...args, profile }
     : { ...args, profile, tools: projectedTools }
-  const providerRequest = isNativeProviderKind(profile.kind)
+  const native = isNativeProviderKind(profile.kind)
+  const providerRequest = native
     ? buildNativeProviderRequest(requestArgs)
     : buildOpenAICompatibleRequest(requestArgs)
+  if (args.budgetContext) {
+    const protocol = native ? profile.kind : usesFixedTemperature(profile, args.config.modelName) ? 'completion' : 'chat'
+    applyModelWireBudget(providerRequest, requestArgs, protocol)
+  }
   return attachModelWireDiagnostics(attachModelRequestIdentity(providerRequest, args.modelRequestId), {
     config: args.config, profile, ownerId: args.cacheOwnerId,
   })

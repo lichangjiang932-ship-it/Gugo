@@ -3,13 +3,14 @@ import path from 'node:path'
 import { CliError, CliUsageError } from './errors.js'
 import { resolveLocalUserId } from './localIdentity.js'
 import { assertCommandPositionals, commandOptionValue, commandPositiveInteger } from './commandPreflight.js'
+import { goalDependencies, MAX_GOAL_STEPS } from '../../shared/goalSchedule.js'
 import { normalizeStepAcceptance } from '../../shared/goalStepAcceptance.js'
 
 const SUBCOMMANDS = new Set(['create', 'list', 'show', 'approve', 'rewrite', 'step', 'prune'])
 const STEP_STATUSES = new Set(['pending', 'in_progress', 'done', 'blocked', 'skipped'])
 const PLAN_STATUSES = new Set(['awaiting_approval', 'approved', 'completed', 'blocked', 'cancelled', 'superseded'])
 const MAX_STEPS_BYTES = 1024 * 1024
-const MAX_STEPS = 64
+const MAX_STEPS = MAX_GOAL_STEPS
 export const GOAL_COMMAND_FLAGS = Object.freeze({
   create: Object.freeze(['--steps', '--steps-file', '--objective', '--session-id', '--no-approval']),
   list: Object.freeze(['--status', '--limit', '--session-id']),
@@ -100,6 +101,8 @@ function readStepsFile(filename, cwd) {
 
 function assertStepsShape(steps) {
   if (steps.length > MAX_STEPS) throw new CliUsageError('GOAL_PLAN_INVALID_INPUT', `steps must not exceed ${MAX_STEPS}`)
+  try { goalDependencies(steps) }
+  catch (error) { throw new CliUsageError('GOAL_PLAN_INVALID_INPUT', error.message) }
   for (const [index, step] of steps.entries()) {
     if (!step || typeof step !== 'object' || Array.isArray(step) || typeof step.title !== 'string' || !step.title.trim()) {
       throw new CliUsageError('GOAL_PLAN_INVALID_INPUT', `step ${index} requires a title`)
@@ -256,7 +259,7 @@ async function runSubcommand({ subcommand, options, positional, steps }, service
           }
         : null
       const plan = service.setGoalStepStatus({
-        userId, planId, stepId, status, evidence, expectedVersion: expectedVersionOf(options),
+        userId, planId, stepId, status, evidence, blockedReason: options.note, expectedVersion: expectedVersionOf(options),
       })
       stdout.write(`${JSON.stringify(plan, null, 2)}\n`)
       return 0

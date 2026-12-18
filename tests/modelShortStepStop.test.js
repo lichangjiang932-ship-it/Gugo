@@ -234,7 +234,7 @@ test('a later tool start in a read batch allows its arguments to complete in the
   assertSingleAttempt(observed)
 })
 
-test('an exhausted batch stops before reading again; a known partial frame prevents attestation', async () => {
+test('an exhausted batch stops at a frame boundary and incomplete disconnected frames remain unknown', async () => {
   for (const suffix of ['', 'data: {"choices":', 'data: {"choices":\n']) {
     let reads = 0
     const { completion, observed } = invoke([], {
@@ -245,12 +245,43 @@ test('an exhausted batch stops before reading again; a known partial frame preve
         },
       }, { highWaterMark: 0 }), { headers: sseHeaders }),
     })
-    await assert.rejects(completion, (error) => suffix ? assertUnknown(error) && error.upstreamCode === 'MODEL_STREAM_SHORT_STEP_UNCONFIRMED'
+    await assert.rejects(completion, (error) => suffix ? assertUnknown(error)
       : error.code === 'REASONING_RUNAWAY' && isExecutionShortStepStop(error))
-    assert.equal(reads, 1)
+    assert.equal(reads, suffix ? 2 : 1)
     assert.deepEqual(observed.reasoning, [])
     assertSingleAttempt(observed)
   }
+})
+
+test('a tool split across HTTP chunks survives the soft reasoning limit with a single request', async () => {
+  const tool = { index: 0, id: 'plan', function: { name: 'manage_todos', arguments: '{"todos":[]}' } }
+  const bytes = sse([frame({ reasoning_content: thought }), frame({ tool_calls: [tool] }, 'tool_calls')])
+  const cut = sse([frame({ reasoning_content: thought })]).length + 18
+  const { completion, observed } = invoke([], {
+    makeResponse: () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, cut))
+        controller.enqueue(bytes.slice(cut))
+        controller.close()
+      },
+    }), { headers: sseHeaders }),
+  })
+  const response = await completion
+  assert.equal(response.toolCalls[0].function.name, 'manage_todos')
+  assertSingleAttempt(observed)
+})
+
+test('a stalled partial frame has a bounded grace period and never authorizes replay', async () => {
+  const { completion, observed } = invoke([], {
+    makeResponse: () => new Response(new ReadableStream({
+      start(controller) {
+        const prefix = new TextDecoder().decode(sse([frame({ reasoning_content: thought })]))
+        controller.enqueue(new TextEncoder().encode(prefix + 'data: {'))
+      },
+    }), { headers: sseHeaders }),
+  })
+  await assert.rejects(completion, error => assertUnknown(error) && error.upstreamCode === 'MODEL_STREAM_SHORT_STEP_UNCONFIRMED')
+  assertSingleAttempt(observed)
 })
 
 test('Gemini text and tool content in a later thought frame prevent soft truncation', async () => {
@@ -299,6 +330,31 @@ test('progress in the same read batch commits a response even when buffered reas
 test('an opt-in lower than the hard limit stops first when one reasoning frame crosses both', async () => {
   const { completion, observed } = invoke([frame({ reasoning_content: thought.repeat(4) })])
   await assert.rejects(completion, (error) => error.code === 'REASONING_RUNAWAY' && isExecutionShortStepStop(error))
+  assertSingleAttempt(observed)
+})
+
+test('a repetition signal must not discard a visible answer in the same frame or staged read batch', async () => {
+  const reasoning_content = 'Check the same boundary once more before proceeding to the next step. '.repeat(50)
+  const done = { ...frame({ content: 'Visible.' }, 'stop'), usage }
+  for (const frames of [[{ ...frame({ reasoning_content, content: 'Visible.' }, 'stop'), usage }],
+    [frame({ reasoning_content }), done]]) {
+    const { completion, observed } = invoke(frames, {
+      env: { ...env, MODEL_REASONING_LOOP_DETECTION: '1', MODEL_EXECUTION_REASONING_MAX_CHARS: '96000' },
+      reasoningStepMaxChars: 16000,
+    })
+    assert.equal((await completion).content, 'Visible.')
+    assertSingleAttempt(observed)
+  }
+})
+
+test('an unconfirmed repetition cancellation is never eligible for local continuation', async () => {
+  const reasoning_content = 'Reviewing the same statement again before doing the next task. '.repeat(65)
+  const { completion, observed } = invoke([frame({ reasoning_content })], {
+    env: { ...env, MODEL_REASONING_LOOP_DETECTION: '1', MODEL_EXECUTION_REASONING_MAX_CHARS: '96000' },
+    reasoningStepMaxChars: 16000,
+    cancel: () => Promise.reject(new Error('provider stream cancellation not confirmed')),
+  })
+  await assert.rejects(completion, assertUnknown)
   assertSingleAttempt(observed)
 })
 

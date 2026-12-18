@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { textTokens } from '../../shared/textTokenEstimate.js'
 
 const FILE_MUTATION_TOOLS = new Set([
   'write_file',
   'edit_file',
+  'multi_edit',
   'patch_file',
   'apply_patch',
   'delete_file',
@@ -12,6 +14,9 @@ const COMMAND_TOOLS = new Set(['bash_exec', 'run_command'])
 
 const REPEATABLE_QUERY_TOOLS = new Set([
   'grep_code',
+  'find_symbol',
+  'find_files',
+  'list_imports',
   'list_directory',
   'glob',
   'git_status',
@@ -19,9 +24,11 @@ const REPEATABLE_QUERY_TOOLS = new Set([
 ])
 
 function normalizeTargetPath(value) {
-  const raw = String(value || '').trim().replaceAll('\\', '/')
+  const raw = String(value || '').trim()
   if (!raw) return ''
-  return raw.replace(/^\.\//u, '').replace(/\/{2,}/gu, '/').toLowerCase()
+  const windows = /^[a-z]:[\\/]|^\\\\/iu.test(raw) || (process.platform === 'win32' && !raw.startsWith('/'))
+  const path = windows ? raw.replaceAll('\\', '/').toLowerCase() : raw
+  return path.replace(/^\.\//u, '')
 }
 
 function parseJsonSafe(value) {
@@ -46,8 +53,9 @@ function extractToolCallName(call) {
 }
 
 function isResultSuccess(parsed) {
-  if (!parsed || typeof parsed !== 'object') return true
-  if (parsed.ok === false) return false
+  if (!parsed || parsed.ok !== true || parsed.executed === false || parsed.contextCompacted
+    || parsed.dryRun || parsed.dry_run || parsed.denied || parsed.cancelled || parsed.interrupted
+    || parsed.requiresUserVerification || parsed.timedOut || parsed.truncated || parsed._truncated) return false
   const exitCode = parsed.exitCode ?? parsed.exit_code
   if (Number.isInteger(exitCode) && exitCode !== 0) return false
   return true
@@ -80,32 +88,43 @@ function extractMutationPaths(name, args, parsedResult) {
       for (const entry of parsedResult.changes) {
         add(entry?.path)
         add(entry?.movedFrom)
+        add(entry?.movedTo)
       }
     }
   }
   return [...paths]
 }
 
-function extractReadRange(args, parsedResult) {
-  const rawOffset = Number(args?.offset ?? parsedResult?.offset)
-  const rawLimit = Number(args?.limit ?? parsedResult?.returnedLines)
-  const hasOffset = Number.isFinite(rawOffset) && rawOffset > 0
-  const hasLimit = Number.isFinite(rawLimit) && rawLimit > 0
-  if (!hasOffset && !hasLimit) {
-    return { full: true, start: 1, end: Number.POSITIVE_INFINITY }
-  }
-  const start = hasOffset ? Math.floor(rawOffset) : 1
-  const end = hasLimit ? start + Math.floor(rawLimit) - 1 : Number.POSITIVE_INFINITY
-  const totalLines = Number(parsedResult?.totalLines)
-  const full = start <= 1 && (!hasLimit || (Number.isFinite(totalLines) && end >= totalLines))
-  return { full, start, end }
+// read_file uses zero-based offsets. A requested limit is not evidence of
+// how much was actually returned (large slices can stop on a byte budget).
+function extractReadRange(args, result) {
+  if (typeof result.content !== 'string' || !result.content.length) return null
+  const start = result.offset ?? args.offset ?? 0
+  let lines = 1
+  for (let i = result.content.indexOf('\n'); i >= 0; i = result.content.indexOf('\n', i + 1)) lines++
+  const length = result.returnedLines ?? lines
+  if (!Number.isSafeInteger(start) || start < 0 || length !== lines || !Number.isSafeInteger(start + length)) return null
+  return { start, end: start + length }
 }
 
-function rangeCovers(later, earlier) {
-  if (!later || !earlier) return false
-  if (later.full) return true
-  if (earlier.full) return false
-  return later.start <= earlier.start && later.end >= earlier.end
+// Coalesce adjacent or overlapping windows, but only within the same file
+// version. Legacy full reads may replace full reads, never partial slices.
+function recordCoverage(windows, range) {
+  let { start, end } = range
+  if (windows.some(item => item.start <= start && item.end >= end)) return true
+  for (let i = windows.length - 1; i >= 0; i--) {
+    const other = windows[i]
+    if (other.end < start || other.start > end) continue
+    start = Math.min(start, other.start)
+    end = Math.max(end, other.end)
+    windows.splice(i, 1)
+  }
+  windows.push({ start, end })
+  return false
+}
+
+function digest(text) {
+  return createHash('sha256').update(text).digest('hex')
 }
 
 function commandSignature(args, parsedResult) {
@@ -143,6 +162,7 @@ export function findLatestToolBatchIds(messages = []) {
 export function collapseSupersededToolResults(messages = [], {
   protectedToolCallIds = null,
   compactContent,
+  restoreLegacyFullReads = false,
 } = {}) {
   const source = Array.isArray(messages) ? messages : []
   if (!source.length || typeof compactContent !== 'function') {
@@ -185,9 +205,9 @@ export function collapseSupersededToolResults(messages = [], {
     const { index, message, name, args, parsed } = entry
     const alreadyCompacted = Boolean(parsed && typeof parsed === 'object' && parsed.contextCompacted === true)
     const isProtected = protectedIds.has(message.tool_call_id)
-    const succeeded = isResultSuccess(parsed)
+    const succeeded = isResultSuccess(parsed) && !args?.dryRun && !args?.dry_run
 
-    if (FILE_MUTATION_TOOLS.has(name) && succeeded) {
+    if (FILE_MUTATION_TOOLS.has(name) && succeeded && parsed.changed !== false) {
       for (const target of extractMutationPaths(name, args, parsed)) {
         if (!latestMutationByPath.has(target)) latestMutationByPath.set(target, index)
       }
@@ -195,25 +215,28 @@ export function collapseSupersededToolResults(messages = [], {
     }
 
     if (name === 'read_file') {
-      const target = normalizeTargetPath(args?.path || parsed?.path)
-      if (target) {
-        const range = extractReadRange(args, parsed)
-        if (!isProtected && !alreadyCompacted) {
-          if (latestMutationByPath.has(target)) {
-            supersededReasons.set(index, 'later_file_mutation')
-          } else {
-            const laterRanges = laterReadsByPath.get(target) || []
-            if (laterRanges.some((later) => rangeCovers(later, range))) {
-              supersededReasons.set(index, 'later_read_file')
-            }
-          }
-        }
-        if (succeeded) {
-          const list = laterReadsByPath.get(target) || []
-          list.push(range)
-          laterReadsByPath.set(target, list)
-        }
+      if (!succeeded) continue
+      const target = normalizeTargetPath(parsed.absolutePath || parsed.path || args.path)
+      if (!target) continue
+      if (latestMutationByPath.has(target)) {
+        if (!isProtected) supersededReasons.set(index, 'later_file_mutation')
+        continue
       }
+      const range = extractReadRange(args, parsed)
+      if (!range) continue
+      // Pre-versioned requests grouped full reads by path even across file
+      // versions. Only checkpoint recovery can request that historical view.
+      const legacyFull = (restoreLegacyFullReads || (!parsed.sha256 && parsed.returnedLines == null))
+        && !parsed.hasMore && !parsed.largeFileSlice && !args.limit && range.start === 0
+        && (parsed.totalLines == null || parsed.totalLines <= range.end)
+      const identity = legacyFull ? 'legacy-full'
+        : typeof parsed.sha256 === 'string' && /^[a-f0-9]{64}$/iu.test(parsed.sha256)
+          ? parsed.sha256 : [range.start, range.end, digest(parsed.content)]
+      if (legacyFull) range.end = Infinity
+      const key = JSON.stringify([parsed.scope, target, identity])
+      const windows = laterReadsByPath.get(key) || []
+      if (recordCoverage(windows, range) && !isProtected) supersededReasons.set(index, 'later_read_file')
+      laterReadsByPath.set(key, windows)
       continue
     }
 
@@ -223,17 +246,17 @@ export function collapseSupersededToolResults(messages = [], {
         if (latestCommandSeen.has(sig) && !isProtected && !alreadyCompacted) {
           supersededReasons.set(index, 'later_command_run')
         }
-        latestCommandSeen.add(sig)
+        if (succeeded) latestCommandSeen.add(sig)
       }
       continue
     }
 
-    if (REPEATABLE_QUERY_TOOLS.has(name)) {
-      const sig = stableQuerySignature(name, args)
+    if (REPEATABLE_QUERY_TOOLS.has(name) && succeeded) {
+      const sig = stableQuerySignature(name, args) + '\0' + digest(JSON.stringify(parsed))
       if (latestQuerySeen.has(sig) && !isProtected && !alreadyCompacted) {
         supersededReasons.set(index, 'later_identical_query')
       }
-      if (succeeded) latestQuerySeen.add(sig)
+      latestQuerySeen.add(sig)
     }
   }
 

@@ -24,6 +24,7 @@ export const TOOL_LABEL_KEYS = {
   create_chart: 'chatMessages.toolCreateChart',
   create_svg: 'chatMessages.toolCreateSvg',
   create_html_app: 'chatMessages.toolCreateHtmlApp',
+  draft_text: 'chatMessages.draftText',
   Agent: 'chatMessages.toolAgent',
   read_file: 'chatMessages.toolReadFile',
   read_artifact_source: 'toolActivity.readArtifactSource',
@@ -98,6 +99,7 @@ export function parseToolArgs(argsJson) {
 
 export function summarizeToolArgs(name, args, t) {
   const empty = t('chatMessages.toolEmptyValue')
+  if (name === 'draft_text') return String(args.title || args.key || empty).slice(0,100)
   if (name === 'read_artifact_source') return Number(args.offset) > 0
     ? t('toolActivity.sourceOffset', { offset: Number(args.offset) }) : t('toolActivity.sourceContent')
   if (name === 'load_skill') return args.skill_id || empty

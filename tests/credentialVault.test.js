@@ -12,13 +12,17 @@ delete process.env.CREDENTIAL_ENCRYPTION_KEY
 
 const {
   credentialKeyPath,
+  credentialScopedFingerprint,
   hardenCredentialKeyFile,
   isCredentialEnvelope,
   openCredentialObject,
+  pendingCredentialVaultWarmup,
   requireSafeCredentialKeyPermissions,
   sealCredentialObject,
+  warmCredentialVaultKey,
 } = await import('../server/utils/credentialVault.js')
 const { closeDb, createUser, getDb } = await import('../server/db.js')
+const { withDiagnosticRuntimeScope } = await import('../server/core/diagnosticRuntimeScope.js')
 const {
   getEnabledIntegrationCredentials,
   upsertIntegration,
@@ -39,6 +43,36 @@ const {
 test.after(() => {
   closeDb()
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('turn warmup observation is scoped to an existing file key and never creates or exposes one', async () => {
+  const env = { CREDENTIAL_KEY_PATH: path.join(dir, 'warm.key') }
+  const other = { CREDENTIAL_KEY_PATH: path.join(dir, 'unrelated.key') }
+  assert.equal(pendingCredentialVaultWarmup(env), null)
+  assert.equal(fs.existsSync(env.CREDENTIAL_KEY_PATH), false)
+  const pending = warmCredentialVaultKey(env)
+  assert.equal(pendingCredentialVaultWarmup(env), pending)
+  assert.equal(pendingCredentialVaultWarmup(other), null)
+  withDiagnosticRuntimeScope({ database: { prepare() {} }, env }, () => {
+    assert.equal(pendingCredentialVaultWarmup(env), null)
+  })
+  assert.equal(fs.existsSync(other.CREDENTIAL_KEY_PATH), false)
+  assert.equal(pendingCredentialVaultWarmup({ ...env, CREDENTIAL_ENCRYPTION_KEY: 'ab'.repeat(32) }), null)
+  assert.equal(await pending, true)
+  assert.equal(pendingCredentialVaultWarmup(env), null)
+  const options = { env, purpose: 'test-binding' }
+  const expected = credentialScopedFingerprint('test', options)
+  assert.equal(await warmCredentialVaultKey(env), true)
+  assert.equal(credentialScopedFingerprint('test', options), expected)
+})
+
+test('failed warmup clears the pending entry and leaves invalid keys fail-closed', async () => {
+  const env = { CREDENTIAL_KEY_PATH: path.join(dir, 'invalid-warm.key') }
+  fs.writeFileSync(env.CREDENTIAL_KEY_PATH, 'invalid')
+  assert.equal(await warmCredentialVaultKey(env), false)
+  assert.equal(pendingCredentialVaultWarmup(env), null)
+  assert.throws(() => credentialScopedFingerprint('test', { purpose: 'test-binding', env }),
+    { code: 'CREDENTIAL_VAULT_KEY_INVALID' })
 })
 
 test('Windows credential key ACL is replaced atomically for only the current user without a shell', () => {

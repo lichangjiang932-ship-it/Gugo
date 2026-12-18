@@ -40,7 +40,7 @@ export function buildRuntimeCapabilityBlock({
     'If the user challenges a prior claim that you cannot make an unfinished change, re-check this turn\'s schemas and continue the change when the required tools are present. Do not repeat the prior capability claim from memory.',
     isPlanMode
       ? 'Plan mode is a policy boundary. Only exposed local read tools may be used; file-mutation, command-execution, network, connector, browser-action, and other side-effect schemas are intentionally omitted. If execution is requested, say that plan mode blocks it and ask to switch to acceptEdits or normal.'
-      : 'When the user asks for a concrete change or deliverable and a relevant tool is exposed, call the tool now. Do not substitute copy-paste code, shell commands, or manual instructions for execution.',
+      : 'When the user asks for a concrete change or deliverable and a relevant tool is exposed, make progress with the appropriate tool for the current step. Do not substitute copy-paste code, shell commands, or manual instructions for execution.',
     'If a tool fails, use its code, error, and hint to diagnose the cause, change the arguments or inspect state with another exposed tool, and continue. Do not repeat the identical failed call; ask the user only for a real permission, approval, or indispensable input blocker.',
     'Before claiming completion, verify changed or generated outputs with an exposed read, inspect, probe, diff, or check tool.',
   ]

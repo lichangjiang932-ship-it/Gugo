@@ -22,7 +22,7 @@ import useLeftRailController from './leftRail/useLeftRailController.js'
 import useSessionRename from './leftRail/useSessionRename.js'
 import useSessionDelete from './leftRail/useSessionDelete.js'
 import useLeftRailDisclosure from './leftRail/useLeftRailDisclosure.js'
-import useLeftRailWidth, { MAX_RAIL_WIDTH, MIN_RAIL_WIDTH } from './leftRail/useLeftRailWidth.js'
+import useLeftRailWidth, { MIN_RAIL_WIDTH } from './leftRail/useLeftRailWidth.js'
 import './leftRail/LeftRail.css'
 
 const NARROW_RAIL_QUERY = '(max-width: 959px)'
@@ -175,7 +175,7 @@ export default function LeftRail() {
           aria-orientation="vertical"
           aria-label={t('nav.resizeSidebar')}
           aria-valuemin={MIN_RAIL_WIDTH}
-          aria-valuemax={MAX_RAIL_WIDTH}
+          aria-valuemax={rail.maxWidth}
           aria-valuenow={Math.round(rail.width)}
           title={t('nav.resizeSidebar')}
           onPointerDown={rail.beginResize}
@@ -198,7 +198,7 @@ export default function LeftRail() {
           title={t('nav.newChatShortcut', { shortcut: newChatShortcut })}
           aria-label={t('nav.newChat')}
           aria-keyshortcuts="Alt+n"
-          className={`left-rail-nav-button group flex h-9 w-full items-center rounded-control text-ui transition-colors ${isNewDraftActive ? 'bg-ink/[0.06] font-medium text-ink hover:bg-ink/[0.08]' : 'text-ink-soft hover:bg-ink/[0.045] hover:text-ink'} ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}
+          className={`left-rail-nav-button studio-new-chat group flex h-9 w-full items-center rounded-control text-ui transition-colors ${isNewDraftActive ? 'bg-ink/[0.06] font-medium text-ink hover:bg-ink/[0.08]' : 'text-ink-soft hover:bg-ink/[0.045] hover:text-ink'} ${collapsed ? 'justify-center px-0' : 'gap-2.5 px-2.5'}`}
         >
           <NewChatGlyph variant="compose" className="h-[17px] w-[17px] shrink-0" />
           {!collapsed && <><span className="min-w-0 flex-1 truncate text-left">{t('nav.newChat')}</span><kbd className="left-rail-shortcut" aria-hidden="true">{newChatShortcut}</kbd></>}

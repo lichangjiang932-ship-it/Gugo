@@ -174,6 +174,7 @@ export async function fileDownloadTool({
     return {
       ok: true,
       path: resolved.displayPath,
+      absolutePath: resolved.canonicalPath ?? destination,
       scope: resolved.source,
       bytes,
       sha256: digest,

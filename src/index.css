@@ -1,4 +1,10 @@
 @import "@fontsource-variable/noto-sans-sc";
+@import "./styles/launchpad.css";
+@import "./styles/memory.css";
+@import "./styles/results.css";
+@import "./styles/studio.css";
+@import "./styles/studio-output.css";
+@import "./styles/studio-browser.css";
 
 @tailwind base;
 @tailwind components;
@@ -4129,6 +4135,27 @@ html:has(.pet-window-root) #root {
   animation: chat-subagent-pulse 1.5s ease-in-out infinite;
 }
 
+.team-state-segment {
+  flex: 1 1 0;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--color-warning);
+}
+.team-state-segment[data-member-status='skipped'],
+.team-state-segment[data-member-status='pending'] { background: rgb(var(--color-ink-rgb) / .12); }
+.team-state-segment[data-member-status='running'] { background: var(--color-running); }
+.team-state-segment[data-member-status='failed'] { background: var(--color-danger); }
+.chat-subagent-dot:is([data-member-status='attention'], [data-member-status='paused'], [data-member-status='needs_verification']) {
+  background: var(--color-warning);
+}
+.chat-tool-step.chat-subagent-step .chat-tool-status[data-status='attention'],
+.chat-subagent-lane-status:is([data-member-status='needs_verification'], [data-member-status='paused']) {
+  color: var(--color-warning);
+}
+.chat-subagent-lane[data-member-status='needs_verification'] {
+  border-color: rgb(var(--color-warning-rgb) / .4);
+}
+.team-state-segment[data-member-status='completed'],
 .chat-subagent-dot[data-member-status='completed'] {
   background: rgb(var(--color-success-rgb));
 }
@@ -4213,6 +4240,9 @@ html:has(.pet-window-root) #root {
 
 .chat-subagent-lane-meta {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 0.35rem;
   margin-left: auto;

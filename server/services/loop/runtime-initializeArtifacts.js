@@ -1,10 +1,11 @@
 import { hasMutationExecutionIntent, isExecutionCapabilityChallenge, isTextDeliverableRequest, isToolFreeResponseRequest, normalizeChatTurnIntentMode, shouldRequireExecution } from '../../utils/executionIntent.js'
 import { restoreCompletionPolicyState } from './completionPolicy.js'
+import { canRestoreDeferredTool } from './toolDiscovery.js'
 import { restoreArtifactFormatRejections } from './artifactIntent.js'
 import { userMessageText } from './runtimeState.js'
 import { getSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
 import { allowedArtifactTools, isFileArtifactTool, resolveArtifactDeliveryTargets } from '../artifactIntent.js'
-import { hasEffectiveReadOnlyBoundary, resolveChatCapabilityMode, shouldInheritExecutionIntent } from '../chatToolSelection.js'
+import { hasEffectiveReadOnlyBoundary, isStandaloneWebpageRequest, resolveChatCapabilityMode, shouldInheritExecutionIntent } from '../chatToolSelection.js'
 import { createPartialResultFallback } from '../partialResultFallback.js'
 import { MAX_DYNAMIC_SKILLS_PER_TURN, hasRuntimeSkillActivationBlock } from '../runtimeSkillActivation.js'
 import { EXPLICIT_LOCAL_DIRECTORY_CONTEXT, FILE_WRITE_TOOL_NAMES, PROJECT_SCOPE_TARGET, SERVER_TOOL_SPECS, VERIFICATION_TOOLS, hasCommandExecutionTool, shouldRequirePdfLayoutVerification, toolNameFromSpec, DYNAMIC_EXECUTION_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, CAPABILITY_CONTROL_TOOL_NAMES, MAX_CAPABILITY_TOOL_NAMES, isCommandExecutionTool } from '../toolLoopHeuristics.js'
@@ -127,6 +128,9 @@ function initializeArtifactContracts(s) {
 }
 
 function initializeArtifactToolVisibility(s) {
+  // Directory grants can add tools before the ordinary checkpoint restore.
+  const directoryCatalog = Object.hasOwn(s.toolsConfig || {}, 'allowed')
+    ? s.eligibleFallbackToolSpecs : SERVER_TOOL_SPECS
   s.activeToolSpecs = restoreDirectoryAuthorizationToolSpecs(
     s.selectedToolSpecs.filter((spec) => {
       const name = spec?.function?.name
@@ -135,7 +139,7 @@ function initializeArtifactToolVisibility(s) {
     s.directoryAuthorizationResolutions,
     // A strict turn receives the already host-projected catalog. Never regain
     // static tools here that account-level or Plan policy removed.
-    Object.hasOwn(s.toolsConfig || {}, 'allowed') ? s.eligibleFallbackToolSpecs : SERVER_TOOL_SPECS,
+    s.directoryAuthorizationResolution ? directoryCatalog.filter(spec => canRestoreDeferredTool(s, spec)) : [],
   )
   if (s.artifactDeliveryStep) {
     const activeNames = new Set(
@@ -185,7 +189,7 @@ function initializeExecutionIntent(s) {
   s.recoveredPriorLocalTargets = recoverPriorLocalMutationTargets(
     s.messages,
     s.currentUserMessage,
-    { intentMode: s.intentMode, userId: s.executionScope.userId },
+    { intentMode: s.intentMode, userId: s.executionScope.userId, previousUserMessage: s.previousUserMessage },
   )
   s.recoveredPriorLocalTargetPaths = [...new Set([
     ...s.recoveredPriorLocalTargets.mutationTargets,
@@ -202,6 +206,10 @@ function initializeExecutionIntent(s) {
   s.inheritedFreshLocalMutationRevision = s.inheritedLocalMutationContinuation
     && !isExplicitLocalMutationRetryRequest(s.artifactAuthorizationText)
     && !isExecutionCapabilityChallenge(s.artifactAuthorizationText)
+  if (s.inheritedLocalMutationContinuation && s.recoveredPriorLocalTargets.objective
+    && !s.explicitReadOnlyConstraint && !s.explicitToolFree) {
+    s.executionIntentText = s.recoveredPriorLocalTargets.objective
+  }
   s.inheritedCapabilityChallenge = s.enforceExecutionIntent
     && isExecutionCapabilityChallenge(s.executionIntentText)
     && shouldInheritExecutionIntent(
@@ -219,23 +227,18 @@ function initializeExecutionIntent(s) {
     const inheritedPaths = (Array.isArray(inheritedDelivery?.localFileTargets)
       ? inheritedDelivery.localFileTargets
       : []).map((target) => String(target?.path || '').trim()).filter(Boolean)
-    if (s.exactWorkspaceTargetPaths.length === 0) {
-      s.exactWorkspaceTargetPaths = [...new Set([
-        ...s.recoveredPriorLocalTargetPaths,
-        ...inheritedPaths,
-      ])]
-    }
-    // Prior targets are advisory context for a bare continuation ("继续"): a
-    // multi-file task interrupted after file 1 must still be able to write file
-    // 2. A hard allowlist applies only when the user explicitly demanded an
-    // in-place replacement (s.exactWorkspaceTargetConstraint already true).
+    // Keep observed writes in recoveredPriorLocalTargets for fresh verification.
+    // Only user-specified paths are required outputs, including on "继续".
+    if (!s.exactWorkspaceTargetPaths.length) s.exactWorkspaceTargetPaths = [...new Set(inheritedPaths)]
   }
-  s.workspaceTargetValidationError = createWorkspaceTargetGuard({
+  const workspaceTargetGuard = createWorkspaceTargetGuard({
     enabled: s.exactWorkspaceTargetConstraint,
     exactTargetPaths: s.exactWorkspaceTargetPaths,
     editExistingPaths: s.toolsConfig?.editExistingPaths,
     getExecutionScope: () => s.executionScope,
-  }).validate
+  })
+  s.workspaceTargetValidationError = (name, args) => workspaceTargetGuard.validate(name, args)
+    || s.requestedMutationContract?.validate?.(name, args, s.locale)
   const loopPolicyMode = s.job?.origin === 'chat' ? s.loopPolicyMode : null
   s.directExecutionRequested = s.enforceExecutionIntent && (
     shouldRequireExecution({ intentMode: s.intentMode, text: s.executionIntentText, loopPolicyMode })
@@ -283,9 +286,8 @@ function restoreDynamicExecutionTools(s) {
       && message.tool_calls.some((call) => DYNAMIC_MUTATION_TOOL_NAMES.has(String(
         call?.function?.name || call?.name || '',
       ).trim())))
-  const deferredToolNames = new Set(
-    s.eligibleFallbackToolSpecs.map(toolNameFromSpec).filter(Boolean),
-  )
+  const restorableSpecs = s.eligibleFallbackToolSpecs.filter(spec => canRestoreDeferredTool(s, spec))
+  const deferredToolNames = new Set(restorableSpecs.map(toolNameFromSpec))
   s.restoredDynamicToolNames = new Set(
     (Array.isArray(s.restoredState?.completionGuards?.dynamicallyMountedToolNames)
       ? s.restoredState.completionGuards.dynamicallyMountedToolNames
@@ -297,7 +299,7 @@ function restoreDynamicExecutionTools(s) {
   if (s.restoredDynamicToolNames.size > 0) {
     s.activeToolSpecs = restoreNamedToolSpecs(
       s.activeToolSpecs,
-      s.eligibleFallbackToolSpecs,
+      restorableSpecs,
       s.restoredDynamicToolNames,
     )
   }
@@ -319,11 +321,13 @@ function restoreDynamicExecutionTools(s) {
       || s.restoredDynamicToolNames.size > 0
     ))
   )
-  if (s.shouldRestoreExecutionTools) {
+  const standalonePage = s.requiresPersistedArtifact && s.expectedArtifactTools.has('create_html_app')
+    && !s.hasManagedAttachments && isStandaloneWebpageRequest(s.artifactAuthorizationText)
+  if (s.shouldRestoreExecutionTools && !standalonePage) {
     const activeNames = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
     s.activeToolSpecs = restoreNamedToolSpecs(
       s.activeToolSpecs,
-      s.eligibleFallbackToolSpecs,
+      restorableSpecs,
       DYNAMIC_EXECUTION_TOOL_NAMES,
     )
     for (const spec of s.activeToolSpecs) {

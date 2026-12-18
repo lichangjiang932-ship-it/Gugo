@@ -15,7 +15,7 @@ export function* modelProviderResponseEvents(data, profile, options = {}) {
   }
   const parsed = parseModelProviderResponse(data, profile, options)
   if (parsed.usage) yield { type: 'usage', usage: parsed.usage }
-  if (parsed.reasoning && !parsed.content && parsed.toolCalls.length === 0) {
+  if (parsed.finishReason !== 'length' && parsed.reasoning && !parsed.content && parsed.toolCalls.length === 0) {
     const detector = createReasoningLoopDetector()
     const hit = detector.observe(parsed.reasoning)
     if (hit?.detected) {
@@ -42,7 +42,9 @@ export function* modelProviderResponseEvents(data, profile, options = {}) {
     }
     return
   }
-  yield { type: 'finish', finishReason: parsed.finishReason || 'stop', usage: parsed.usage, ...(parsed.providerReplay ? { providerReplay: parsed.providerReplay } : {}) }
+  yield { type: 'finish', finishReason: parsed.finishReason || 'stop', usage: parsed.usage,
+    ...(parsed.reasoning && parsed.nativeContent ? { hasReasoning: true } : {}),
+    ...(parsed.providerReplay ? { providerReplay: parsed.providerReplay } : {}) }
 }
 
 async function fetchTextWithTimeout(fetchImpl, url, init, {

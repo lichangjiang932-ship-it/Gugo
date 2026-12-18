@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useRef, useState } from 'react'
-import { Check, ChevronDown, Copy, FilePenLine, FileText, Globe, Search, Terminal, Wrench } from 'lucide-react'
+import { Check, ChevronDown, Copy, FilePenLine, FileText, Search, Terminal, Wrench } from 'lucide-react'
 import { findToolCallArtifacts } from '../lib/toolCallArtifacts.js'
 import { parseToolArgs, summarizeToolArgs, toolCallLabel } from '../lib/toolCallPresentation.js'
 import {
@@ -8,6 +8,7 @@ import {
   extractVisualInspectionView,
   extractWriteContentView,
 } from '../lib/toolDetailFormatter.js'
+import { callResult } from '../lib/toolCallMutationEvidence.js'
 import { toolCallChangeStats } from '../lib/localFileReferences.js'
 import { STEP_KIND, stepKindForTool, stepUsesVerbLabel } from '../lib/toolStepKinds.js'
 import { APPROVAL_TOOL_STATE, approvalToolReasonKey, approvalToolStatusKey, effectiveApprovalState } from '../lib/approvalToolState.js'
@@ -77,10 +78,9 @@ function exactSummaryArtifact(name, args, artifacts) {
 function StepKindIcon({ kind }) {
   const props = { className: 'chat-tool-kind-icon', 'aria-hidden': true }
   if (kind === STEP_KIND.COMMAND) return <Terminal {...props} />
-  if (kind === STEP_KIND.READ) return <FileText {...props} />
-  if (kind === STEP_KIND.WRITE) return <FilePenLine {...props} />
+  if (kind === STEP_KIND.CONSULT) return <FileText {...props} />
+  if ([STEP_KIND.WRITE, STEP_KIND.EDIT, STEP_KIND.CREATE].includes(kind)) return <FilePenLine {...props} />
   if (kind === STEP_KIND.SEARCH) return <Search {...props} />
-  if (kind === STEP_KIND.WEB) return <Globe {...props} />
   return <Wrench {...props} />
 }
 
@@ -346,10 +346,14 @@ function ToolCallCard({ call, artifacts = [], onOpenArtifact, expanded, onToggle
   // runtime's tool name; the step number is still handed to plugin contributions
   // by the trace, it is just no longer drawn on the row itself.
   const kind = stepKindForTool(call.name)
-  const label = stepRowLabel(call.name, kind, t)
-  const changeStats = toolCallChangeStats(call, { workspacePath })
   const args = parseToolArgs(call.arguments)
-  const rawSummary = summarizeToolArgs(call.name, args, t)
+  const label = call.name === 'draft_text' && args.line ? t('toolActivity.kindConsult') : stepRowLabel(call.name, kind, t)
+  const changeStats = toolCallChangeStats(call, { workspacePath })
+  const result = call.name === 'read_file' && call.status === 'success' ? callResult(call) : null
+  const range = result?.ok === true && result.executed !== false && Number.isSafeInteger(result.offset) && result.offset >= 0
+    && Number.isSafeInteger(result.returnedLines) && result.returnedLines > 0
+    ? ' · ' + t('chatMessages.readRange',{ start:result.offset+1, end:result.offset+result.returnedLines }) : ''
+  const rawSummary = summarizeToolArgs(call.name, args, t) + range
   const summary = redactSensitiveText(rawSummary === t('chatMessages.toolEmptyValue') ? t('toolActivity.summaryUnavailable') : rawSummary)
   const matchedArtifacts = findToolCallArtifacts(call, artifacts).filter(isManagedArtifact)
   const summaryArtifact = exactSummaryArtifact(call.name, args, matchedArtifacts)

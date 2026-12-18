@@ -141,6 +141,8 @@ export function fingerprintModelRequest(request = {}, {
     messages: Array.isArray(request.messages) ? request.messages : [],
     tools: Array.isArray(request.tools) ? request.tools : [],
     toolChoice: request.toolChoice ?? null,
+    ...(request.actionProfile ? {actionProfile:request.actionProfile} : {}),
+    ...(request.budgetRetry ? { budgetRetry: request.budgetRetry } : {}),
     temperature: request.temperature ?? null,
     maxTokens: request.maxTokens ?? request.max_tokens ?? null,
     responseFormat: request.responseFormat ?? request.response_format ?? null,
@@ -169,6 +171,18 @@ export function normalizeModelInvocation(value) {
     iteration: Math.max(0, Number(value.iteration) || 0),
     attempt: Math.max(1, Number(value.attempt) || 1),
     status,
+  }
+  if (Object.hasOwn(value, 'evalOutputCap')) {
+    if (!Number.isSafeInteger(value.evalOutputCap) || value.evalOutputCap < 1) return null
+    normalized.evalOutputCap = value.evalOutputCap
+  }
+  if (value.budgetRetry) {
+    const { attempt, override, model, provider, revision } = value.budgetRetry
+    if (![1, 2].includes(attempt) || !Number.isSafeInteger(override?.maxTokens) || override.maxTokens < 512
+      || (override.effort != null && typeof override.effort !== 'string')
+      || ![model, provider, revision].every(field => typeof field === 'string')) return null
+    normalized.budgetRetry = { attempt, model, provider, revision, override: { ...override },
+      ...(value.budgetRetry.compactDraft === true ? { compactDraft: true } : {}) }
   }
   if (Object.hasOwn(value, 'callBudgetApplied')) {
     if (typeof value.callBudgetApplied !== 'boolean') return null

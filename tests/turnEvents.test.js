@@ -535,6 +535,10 @@ test('turn progress events require bounded structured progress', () => {
   assert.throws(() => createTurnEvent({ ...event, id: 'negative-progress', payload: { additions: -1 } }))
   const work = { openSteps: 2, pendingChecks: 1, nextAction: 'rerun_check' }
   assert.deepEqual(createTurnEvent({ ...event, payload: work }).payload, work)
+  const switching = { nextAction: 'change_hypothesis', repairStrategy: 'compare_regressions' }
+  assert.deepEqual(createTurnEvent({ ...event, payload: switching }).payload, switching)
+  assert.throws(() => createTurnEvent({ ...event, payload: { ...work, repairStrategy: 'compare_regressions' } }))
+  assert.throws(() => createTurnEvent({ ...event, payload: { ...switching, repairStrategy: 'untrusted instructions' } }))
   assert.throws(() => createTurnEvent({ ...event, payload: { nextAction: 'execute_some_command' } }))
   assert.throws(() => createTurnEvent({ ...event, payload: { pendingChecks: -1 } }))
   assert.throws(() => createTurnEvent({ ...event, id: 'over-complete-progress', payload: { completed: 5, total: 4 } }))

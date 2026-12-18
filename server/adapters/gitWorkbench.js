@@ -66,7 +66,7 @@ function requireMutationEnabled(env = getRuntimeEnv()) {
 }
 
 import { assertSelectedFilesAreCommittable } from './gitCommitPathGuard.js'
-import { normalizeGitBase, parseNumstat } from './gitWorkbenchBase.js'
+import { normalizeGitBase, parseNumstat, parsePorcelainZ } from './gitWorkbenchBase.js'
 
 export async function runGit(args, opts = {}) {
   const list = Array.isArray(args) ? args : []
@@ -108,26 +108,6 @@ export function normalizeRepoPath(rawPath) {
   return p
 }
 
-function parsePorcelainZ(stdout = '') {
-  const records = String(stdout || '').split('\0')
-  const files = []
-  for (let index = 0; index < records.length; index += 1) {
-    const record = records[index]
-    if (!record || record.length < 4) continue
-    const status = record.slice(0, 2)
-    const filePath = record.slice(3)
-    const renamed = status.includes('R') || status.includes('C')
-    const originalPath = renamed ? String(records[index + 1] || '') : ''
-    if (renamed) index += 1
-    files.push({
-      status,
-      path: filePath,
-      ...(originalPath ? { originalPath } : {}),
-    })
-  }
-  return files
-}
-
 async function currentBranch(cwd) {
   const branch = await runGit(['branch', '--show-current'], { cwd, rejectOnError: false })
   const name = branch.stdout.trim()
@@ -141,6 +121,22 @@ async function currentStatusFiles(cwd) {
   // exact regardless of the user's core.quotePath setting.
   const status = await runGit(['status', '--porcelain=v1', '-z', '-uall'], { cwd })
   return parsePorcelainZ(status.stdout)
+}
+
+async function projectStatusFiles(cwd) {
+  // Porcelain v1 always names files relative to the repository, even when
+  // issued inside a package. The public root is the authorized directory.
+  const [status, prefixResult] = await Promise.all([
+    runGit(['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uall', '--', '.'], { cwd }),
+    runGit(['rev-parse', '--show-prefix'], { cwd }),
+  ])
+  const prefix = prefixResult.stdout.replace(/\r?\n$/u, '')
+  return parsePorcelainZ(status.stdout).map(file => {
+    if (!file.path.startsWith(prefix)) throw badReq('Git returned an unexpected project path')
+    const scoped = { status: file.status, path: file.path.slice(prefix.length) }
+    if (file.originalPath?.startsWith(prefix)) scoped.originalPath = file.originalPath.slice(prefix.length)
+    return scoped
+  })
 }
 
 function effectivePermissionToolName(permissionToolName, fallback) {
@@ -179,8 +175,8 @@ export async function gitStatusTool({ cwd: rawCwd, userId = null, base: rawBase 
   if (base) {
     const [branch, numstat, nameStatus] = await Promise.all([
       currentBranch(root),
-      runGit(['diff', '--numstat', base], { cwd: root, rejectOnError: false }),
-      runGit(['diff', '--name-status', base], { cwd: root, rejectOnError: false }),
+      runGit(['diff', '--relative', '--numstat', base, '--', '.'], { cwd: root, rejectOnError: false }),
+      runGit(['diff', '--relative', '--name-status', base, '--', '.'], { cwd: root, rejectOnError: false }),
     ])
     const files = parseNumstat(numstat.stdout, nameStatus.stdout)
     return {
@@ -195,7 +191,7 @@ export async function gitStatusTool({ cwd: rawCwd, userId = null, base: rawBase 
   }
   const [branch, filesResult] = await Promise.all([
     currentBranch(root),
-    currentStatusFiles(root),
+    projectStatusFiles(root),
   ])
   return {
     ok: true,
@@ -216,7 +212,7 @@ export async function gitDiffTool({ path: rawPath, cwd: rawCwd, staged = false, 
   const args = ['diff', '--no-ext-diff', '--no-color']
   if (staged) args.push('--cached')
   if (base) args.push(base)
-  if (repoPath) args.push('--', repoPath)
+  args.push('--', repoPath || '.')
   const diff = await runGit(args, { cwd: root, rejectOnError: false })
   const context = { cwd: root, path: repoPath || null, staged: Boolean(staged), base: base || null }
   if (!diff.ok) {
@@ -229,7 +225,7 @@ export async function gitDiffTool({ path: rawPath, cwd: rawCwd, staged = false, 
   const statArgs = ['diff', '--stat', '--no-ext-diff', '--no-color']
   if (staged) statArgs.push('--cached')
   if (base) statArgs.push(base)
-  if (repoPath) statArgs.push('--', repoPath)
+  statArgs.push('--', repoPath || '.')
   const stat = await runGit(statArgs, { cwd: root, rejectOnError: false })
   if (!stat.ok) return { ...context, ...gitDiffFailure(stat) }
   const repository = await runGit(['rev-parse', '--show-toplevel'], { cwd: root, rejectOnError: false })

@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import path from 'node:path'
 import { projectVerificationFields } from '../../../utils/processExecutionFailure.js'
 import {
@@ -74,9 +75,10 @@ export function addVerificationTarget(targets, value) {
   const rawCandidate = value && typeof value === 'object'
     ? value.path || value.file || value.filePath || value.filename
     : value
-  const candidate = typeof rawCandidate === 'string' ? decodeGitQuotedPath(rawCandidate) : rawCandidate
-  const target = normalizeMutationTarget(candidate)
-  if (target && target !== '/dev/null') targets.add(target.replace(/^(?:a|b)\//, ''))
+  // Only diff headers have synthetic a/ and b/ prefixes. A file tool's
+  // path can legitimately start with either directory.
+  const target = normalizeMutationTarget(rawCandidate)
+  if (target && target !== '/dev/null') targets.add(target)
 }
 
 export function diffVerificationTargets(call, result) {
@@ -91,10 +93,10 @@ export function diffVerificationTargets(call, result) {
     addVerificationTarget(targets, value)
   }
   for (const match of diff.matchAll(/^diff --git\s+(?:"?a\/)?(.+?)"?\s+(?:"?b\/)?(.+?)"?$/gm)) {
-    addVerificationTarget(targets, match[2] || match[1])
+    addVerificationTarget(targets, decodeGitQuotedPath(match[2] || match[1]))
   }
   for (const match of diff.matchAll(/^\+\+\+\s+(?:"?b\/)?(.+?)"?(?:\t.*)?$/gm)) {
-    addVerificationTarget(targets, match[1])
+    addVerificationTarget(targets, decodeGitQuotedPath(match[1]))
   }
   return targets
 }
@@ -166,16 +168,20 @@ export function clearVerifiedDeletionTargets(pendingTargets, call, result, scope
   // Absence is evidence only when the executor explicitly confirms that the
   // parent or ancestor listing is complete. A limited/truncated listing cannot
   // prove that an omitted target was deleted.
-  if (result?.ok !== true || result?.truncated !== false || !Array.isArray(result?.entries)) {
+  if (result?.ok !== true || result.truncated !== false || !Array.isArray(result.entries)
+    || result.denied || result.cancelled || result.executed === false || result.dryRun || result.dry_run
+    || result.requiresUserVerification || (result.total != null && result.total !== result.entries.length)) {
     return false
   }
   const directory = normalizeMutationTarget(result?.path || call?.args?.path)
   if (!directory) return false
+  if (result.entries.some(entry => {
+    const name = typeof entry === 'string' ? entry : entry?.path || entry?.name
+    return typeof name !== 'string' || !name.trim()
+  })) return false
   const listedTargets = listDirectoryVerificationTargets(call, result)
-  const directoryCandidates = new Set([
-    directory,
-    normalizeMutationTarget(call?.args?.path),
-  ].filter(Boolean))
+  // The executor may have resolved a different directory. Only its actual
+  // listing can prove absence, even if the requested path matched a target.
   let cleared = false
   for (const pending of [...pendingTargets]) {
     const normalized = normalizeMutationTarget(pending)
@@ -186,17 +192,13 @@ export function clearVerifiedDeletionTargets(pendingTargets, call, result, scope
       : separator === 0
         ? '/'
         : normalized.slice(0, separator)
-    if ([...directoryCandidates].some((candidate) => targetsMatch(parent, candidate, scope))) {
+    if (targetsMatch(parent, directory, scope)) {
       if ([...listedTargets].some((listed) => targetsMatch(normalized, listed, scope))) continue
       pendingTargets.delete(pending)
       cleared = true
       continue
     }
-    const ancestor = [...directoryCandidates].find((candidate) => (
-      targetIsWithinDirectory(normalized, candidate, scope)
-    ))
-    if (!ancestor) continue
-    const leadingChild = leadingChildUnderAncestor(normalized, ancestor, scope)
+    const leadingChild = leadingChildUnderAncestor(normalized, directory, scope)
     if (!leadingChild) continue
     if ([...listedTargets].some((listed) => targetsMatch(leadingChild, listed, scope))) continue
     pendingTargets.delete(pending)
@@ -234,36 +236,62 @@ function clearGitDiffTargets(pendingTargets, call, result, projectDirectory) {
   })
 }
 
-/**
- * `git status` with untracked files lists everything that differs from the
- * last commit, so it can say what the unattributed command changed: the
- * sentinel becomes those files, each still to be read back or diffed. A clean
- * status, with the command's files committed or ignored, leaves nothing open.
- */
+function predatesTurn(fullPath, status, turnStartedAt) {
+  if (!Number.isSafeInteger(turnStartedAt) || turnStartedAt <= 0 || turnStartedAt > Date.now()
+    || !/^(?:\?\?| M|M |MM)$/u.test(status)) return false
+  try {
+    const stat = fs.lstatSync(fullPath)
+    return stat.isFile() && stat.mtimeMs > 0 && stat.ctimeMs > 0
+      && Math.max(stat.birthtimeMs, stat.mtimeMs, stat.ctimeMs) < turnStartedAt
+  } catch { return false }
+}
+
+// Replace an unknown workspace effect with the paths still requiring readback.
 function resolveWorkspaceSentinelFromStatus(
   pendingTargets,
   result,
   projectDirectory,
-  { workspaceGitBaseline = null } = {},
+  { workspaceGitBaseline = null, turnStartedAt = null, pendingDeletionTargets = null } = {},
 ) {
-  if (!pendingTargets.has(PROJECT_SCOPE_TARGET) || result?.ok !== true || !Array.isArray(result?.files)) return false
+  if (!pendingTargets.has(PROJECT_SCOPE_TARGET) || result?.ok !== true || !Array.isArray(result?.files)
+    || result.truncated === true || result.base) return false
   const root = typeof result.root === 'string' && path.isAbsolute(result.root) ? result.root : ''
   if (!root || (projectDirectory && !targetsMatch(root, projectDirectory) && !targetIsWithinDirectory(projectDirectory, root))) return false
+  if (result.files.some(file => typeof file?.path !== 'string' || !file.path.trim()
+    || path.isAbsolute(file.path) || file.path.split(/[\\/]/u).includes('..'))) return false
   pendingTargets.delete(PROJECT_SCOPE_TARGET)
   const hasMatchingBaseline = Boolean(
     workspaceGitBaseline?.version === 1
       && workspaceGitBaseline.root
-      && targetsMatch(root, workspaceGitBaseline.root),
+      && (targetsMatch(root, workspaceGitBaseline.root) || targetIsWithinDirectory(root, workspaceGitBaseline.root)),
   )
+  // Only existing relative targets need alias checks. The full paths returned
+  // by this status call already deduplicate in the target set.
+  const relativeTargets = [...pendingTargets].filter(target => !path.isAbsolute(target))
   for (const file of result.files) {
     const relative = String(file?.path || '').trim()
     if (!relative) continue
     const fullPath = path.join(root, relative)
-    if (hasMatchingBaseline && isUnchangedFromWorkspaceGitBaseline(relative, file?.status, fullPath, workspaceGitBaseline)) {
+    if (projectDirectory && !targetIsWithinDirectory(fullPath, projectDirectory)) continue
+    // Legacy turns may lack an inventory. A pre-existing Git modification
+    // predating the entire turn is not a reason to read its contents. Never
+    // remove an explicit pending target based on timestamps.
+    if (!workspaceGitBaseline && predatesTurn(fullPath, file.status, turnStartedAt)) continue
+    if (hasMatchingBaseline && isUnchangedFromWorkspaceGitBaseline(
+      path.relative(workspaceGitBaseline.root, fullPath), file.status, fullPath, workspaceGitBaseline,
+    )) {
       continue
     }
     const target = normalizeMutationTarget(fullPath)
-    if (target) pendingTargets.add(target)
+    if (!target || pendingTargets.has(target)
+      || relativeTargets.some(pending => targetsMatch(pending, target, { projectDirectory }))) continue
+    // A removed path needs confirmation from its parent, never a read of the
+    // vanished file. A separately required write must still be satisfied.
+    if (pendingDeletionTargets && /^(?: D|D |MD|AD|RD|CD)$/u.test(file.status)) {
+      pendingDeletionTargets.add(target)
+    } else {
+      pendingTargets.add(target)
+    }
   }
   return true
 }
@@ -340,7 +368,25 @@ function resolveWorkspaceSentinelFromNonGitListing(
   return true
 }
 
-export function clearVerifiedMutationTargets(
+export function clearVerifiedMutationTargets(pendingTargets, call, result, options = {}) {
+  if (!pendingTargets.size || result?.ok !== true || result.denied || result.executed === false
+    || result.cancelled || result.dry_run || result.dryRun || result.requiresUserVerification) return false
+  const conflicts = options.contentBinding?.mismatches?.() || []
+  if (!conflicts.length || call?.name === 'read_file') {
+    return applyVerificationEvidence(pendingTargets, call, result, options)
+  }
+  // A different readback digest is stronger evidence than a path in a diff,
+  // a file listing, or a test that may never exercise this file.
+  const eligible = new Set([...pendingTargets].filter(target =>
+    !conflicts.some(file => targetsMatch(file, target, options))))
+  const remaining = new Set(eligible)
+  if (!applyVerificationEvidence(remaining, call, result, options)) return false
+  for (const file of eligible) if (!remaining.has(file)) pendingTargets.delete(file)
+  for (const file of remaining) pendingTargets.add(file)
+  return true
+}
+
+function applyVerificationEvidence(
   pendingTargets,
   call,
   result,
@@ -350,17 +396,30 @@ export function clearVerifiedMutationTargets(
     contentBinding = null,
     workspaceGitBaseline = null,
     workspaceFsBaseline = null,
+    turnStartedAt = null,
+    pendingDeletionTargets = null,
   } = {},
 ) {
   if (!pendingTargets.size) return false
   if (call?.name === 'list_directory') {
-    const evidence = listDirectoryVerificationTargets(call, result)
+    // Automatic cleanup inventories verify absence only. Keep the existing
+    // listing contract for explicit inventory checks (archives, renames, etc.).
+    const evidence = call.verificationRecoveryKey ? new Set() : listDirectoryVerificationTargets(call, result)
     if (result?.ok === true) {
       addVerificationTarget(evidence, result?.path || call?.args?.path)
+    }
+    // A name in a directory cannot prove which bytes were saved. Compare
+    // aliases in the project scope, including relative write receipts.
+    for (const target of pendingTargets) {
+      if (!contentBinding?.expectedDigest?.(target)) continue
+      for (const listed of evidence) {
+        if (targetsMatch(target, listed, { projectDirectory })) evidence.delete(listed)
+      }
     }
     const clearedExplicit = clearExplicitTargetsMatchingEvidence(
       pendingTargets,
       evidence,
+      { projectDirectory },
     )
     const canResolveSentinel = !workspaceGitBaseline
       && Boolean(workspaceFsBaseline)
@@ -376,7 +435,7 @@ export function clearVerifiedMutationTargets(
     // Status can identify files, but cannot supply a missing committed digest.
     if (contentBinding && !contentBinding.readMatches(PROJECT_SCOPE_TARGET, {})) return false
     return resolveWorkspaceSentinelFromStatus(pendingTargets, result, projectDirectory, {
-      workspaceGitBaseline,
+      workspaceGitBaseline, turnStartedAt, pendingDeletionTargets,
     })
   }
   const projectVerdict = projectVerificationFields(result)
@@ -432,13 +491,11 @@ export function clearVerifiedMutationTargets(
     }
   }
   if (call?.name === 'read_file') {
-    if (!readResultCanVerifyMutation(result, call)) return false
     const evidence = new Set()
     if (typeof result.absolutePath === 'string' && path.isAbsolute(result.absolutePath)) {
       addVerificationTarget(evidence, result.absolutePath)
     } else {
-      addVerificationTarget(evidence, result?.path)
-      addVerificationTarget(evidence, call?.args?.path)
+      addVerificationTarget(evidence, result?.path || call?.args?.path)
     }
     // Compare using the pending target's own digest, not a spelling from the
     // read call that might not exist as a key in the write receipt.
@@ -446,6 +503,8 @@ export function clearVerifiedMutationTargets(
     let cleared = false
     for (const pending of [...pendingTargets]) {
       if (pending === PROJECT_SCOPE_TARGET || ![...evidence].some(value => targetsMatch(pending, value, scope))) continue
+      contentBinding?.observeRead?.(pending, result, scope)
+      if (!readResultCanVerifyMutation(result, call)) continue
       if (contentBinding && (!contentBinding.readMatches(pending, result)
         || [...evidence].some(value => !contentBinding.readMatches(value, result)))) continue
       pendingTargets.delete(pending)

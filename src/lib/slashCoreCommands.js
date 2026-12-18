@@ -200,6 +200,8 @@ export function buildUtilitySlashCommands(_t, lang = 'en') {
       if (ok === false) return copy.notices.planFailed
       return copy.notices.modeChanged.replace('{mode}', copy.statusPanel[normalized] || normalized)
     }, { hint: '<normal|acceptEdits|plan|bypass>' }),
+    command('effort', copy, (args, ctx) => ctx.runBudgetCommand('effort', textArg(args)), { hint: '[level]' }),
+    command('budget', copy, (_args, ctx) => ctx.runBudgetCommand('budget')),
     command('context', copy, async (args, ctx = {}) => {
       const value = textArg(args).toLowerCase()
       if (['hide', 'off', 'close', '\u9690\u85cf'].includes(value)) {

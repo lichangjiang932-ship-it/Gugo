@@ -63,6 +63,8 @@ test('NSIS package includes server runtime dependencies and updater metadata', (
   const packageJson = JSON.parse(read('package.json'))
   assert.match(config, /target:\s*nsis/)
   assert.match(config, /productName:\s*Gugo/)
+  const files = config.match(/^files:\r?\n((?: {2}.*\r?\n)+)/m)?.[1] ?? ''
+  assert.match(files, /^ {2}- config\/models\.capabilities\.json$/m)
   assert.match(config, /src\/data\.js/)
   assert.match(config, /^\s*-\s+src\/data\/\*\*\/\*\s*$/m)
   assert.equal(fs.existsSync(new URL('../src/data/skillCatalog.js', import.meta.url)), true)
@@ -183,6 +185,9 @@ test('desktop ASAR verifier normalizes package paths and covers the backend entr
     'server/services/desktopParentGuard.js',
     'server/services/desktopFileTargetService.js',
     'server/services/runtimeServerStartup.js',
+    'server/services/subagentRoleModels.js',
+    'server/utils/symbolImpactWorker.js',
+    'server/adapters/modelShortStepStop.js',
     'server/services/pptxMarkdownCompatibility.js',
     'server/services/pptxMarkdownSource.js',
     'server/services/pptxMarkdownChart.js',
@@ -240,9 +245,25 @@ test('desktop ASAR verification catches each missing bridge, process guard, skil
     fs.mkdirSync(path.dirname(target), { recursive: true })
     fs.copyFileSync(new URL(`../${file}`, import.meta.url), target)
   }
+  fs.writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({ dependencies: { ajv: '1' } }))
+  const manifests = name => path.join(fixture, 'node_modules', name, 'package.json')
+  fs.mkdirSync(path.dirname(manifests('ajv')), { recursive: true })
+  fs.writeFileSync(manifests('ajv'), JSON.stringify({ dependencies: { 'fast-deep-equal': '1' } }))
+  const broken = path.join(rootDir, 'broken.asar')
+  await createPackage(fixture, broken)
+  assert.throws(() => verifyDesktopAsar(broken), /fast-deep-equal/)
+  fs.mkdirSync(path.dirname(manifests('ajv/node_modules/fast-deep-equal')), { recursive: true })
+  fs.writeFileSync(manifests('ajv/node_modules/fast-deep-equal'), '{}')
   const complete = path.join(rootDir, 'complete.asar')
   await createPackage(fixture, complete)
   assert.deepEqual(verifyDesktopAsar(complete).checkedFiles, [...REQUIRED_DESKTOP_ASAR_FILES])
+  const damaged = path.join(rootDir, 'damaged.asar')
+  const buffer = fs.readFileSync(complete)
+  const position = buffer.indexOf(fs.readFileSync(path.join(fixture, 'server/start.js')))
+  assert.ok(position > 0)
+  buffer[position] ^= 1
+  fs.writeFileSync(damaged, buffer)
+  assert.throws(() => verifyDesktopAsar(damaged), /integrity.*server\/start\.js/)
   const missingCandidates = [
     'desktop/fileActionSetup.js',
     'desktop/fileActions.js',

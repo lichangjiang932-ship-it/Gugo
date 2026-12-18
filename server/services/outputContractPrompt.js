@@ -19,7 +19,7 @@ const OUTPUT_CONTRACT_TEXT = [
   "# Output Contract — follow strictly",
   "",
   "## While you work",
-  "Use tools as needed. Give only concise, user-facing progress when there is a meaningful result, scope change, or blocker.",
+  "Use tools as needed. For multi-step work, state your approach briefly, then act. Give only concise, user-facing progress when there is a meaningful result, scope change, or blocker.",
   "Do not output internal reasoning, repetitive round templates, waiting-for-results narration, or raw logs.",
   "",
   "## Final response",

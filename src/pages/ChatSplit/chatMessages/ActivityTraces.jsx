@@ -76,7 +76,7 @@ export function ToolStepRow({
   )
 }
 
-export function ToolCallTrace({ calls = [], stepOffset = 0, artifacts = [], onOpenArtifact, workspacePath = '' }) {
+export function ToolCallTrace({ calls = [], flat = false, stepOffset = 0, artifacts = [], onOpenArtifact, workspacePath = '' }) {
   const { t } = useT()
   const normalizedCalls = Array.isArray(calls) ? calls : []
   const contributedToolViews = useUiContributions('tool-view')
@@ -164,7 +164,7 @@ export function ToolCallTrace({ calls = [], stepOffset = 0, artifacts = [], onOp
           result details simply pushes the following content down, like the
           deepseek-harness tool display. */}
       <div className="chat-tool-list" role="list">
-        {visibleGroups.map((group) => {
+        {flat ? visibleEntries.map(renderCall) : visibleGroups.map((group) => {
           const first = group.members[0]
           if (group.members.length === 1) return renderCall(first)
           const groupKey = `${first.index}:${group.family}`

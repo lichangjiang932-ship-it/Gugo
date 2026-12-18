@@ -9,13 +9,13 @@ import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
 import { requestApproval } from '../approvalGate.js'
 import { applyServerToolsConfig } from '../turnToolSpecs.js'
 import { allowedArtifactTools, findAdjacentDeliveredArtifacts, findContinuableArtifactTargets, findExplicitlyReferencedDeliveredArtifacts, isArtifactRevisionRequest, isExplicitCodeSnippetRequest, isFileArtifactTool, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets, resolveArtifactRevisionMode } from '../artifactIntent.js'
-import { hasEffectiveReadOnlyBoundary } from '../chatToolSelection.js'
+import { hasEffectiveReadOnlyBoundary, isStandaloneWebpageRequest } from '../chatToolSelection.js'
 import { DEFAULT_MODEL_PHASE_HEARTBEAT_MS } from '../modelPhaseHeartbeat.js'
 import { getSideEffectExecutionLedger, resolveSideEffectExecutionLedger } from '../sideEffectExecutionLedger.js'
 import { MANAGED_ATTACHMENT_MARKER, SERVER_TOOL_SPECS, executeServerTool, normalizeLoopPolicyMode, selectJobToolSpecs } from '../toolLoopHeuristics.js'
 import { createLoopEvents } from './events.js'
 import { createArtifactReplacementGuard } from './guards.js'
-import { STATUS_INQUIRY_PROMPT, latestPriorTurnOutcome } from './runtimeState.js'
+import { STATUS_INQUIRY_PROMPT, isTaskContinuation, latestPriorTurnOutcome } from './runtimeState.js'
 
 const CONTINUATION_FOLLOWUP_PROMPT = /^(?:继续|重试|接着|再来|继续完成|继续做|重新生成|continue|resume|retry|go\s+on|keep\s+going|try\s+again)(?:[。！!？?,.，、\s]*(?:吧|呢|啊|一下|刚才的|上面的|上一个|未完成的|please)?)?[。！!？?,.，、\s]*$/iu
 
@@ -134,7 +134,7 @@ function resolveSubstantivePreviousUserPrompt(messages, currentUserIndex, status
   if (priorUsers.length === 0) return { message: null, text: '' }
   const transparentFollowUp = /^(?:继续(?:执行|处理|修改|完成|做|下去)?|接着做|重来|重写|不够好|不行|再改一?下|再改改|continue|resume|proceed|try\s+again)[.!?\u3002\uff01\uff1f\s]*$/iu
   for (const candidate of priorUsers) {
-    if (!statusInquiryPrompt.test(candidate.text) && !transparentFollowUp.test(candidate.text)) {
+    if (!statusInquiryPrompt.test(candidate.text) && !transparentFollowUp.test(candidate.text) && !isTaskContinuation(candidate.text)) {
       return candidate
     }
   }
@@ -252,6 +252,12 @@ export async function initializeInputs(s) {
         || isArtifactRevisionRequest(s.artifactAuthorizationText, { hasPriorArtifact: true }))
   s.artifactDeliveryStep = !['plan', 'verify', 'finalize'].includes(String(s.step?.kind || ''))
   s.stepArtifactTools = s.artifactDeliveryStep ? s.authorizedArtifactTools : new Set()
+  selectInitialTools(s, { explicitAllowlist, explicitReadOnlyBoundary })
+  s.restored = typeof s.loadCheckpoint === 'function' ? await s.loadCheckpoint() : null
+  return { kind: 'next' }
+}
+
+function selectInitialTools(s, { explicitAllowlist, explicitReadOnlyBoundary }) {
   s.chatToolSelectionDecision = null
   const toolCatalog = Array.isArray(s.toolSpecs) ? s.toolSpecs : SERVER_TOOL_SPECS
   const disclosureScope = { userId: s.job?.userId || null, sessionId: s.job?.sessionId || null }
@@ -276,7 +282,10 @@ export async function initializeInputs(s) {
     })
   s.selectedToolSpecs = applyDisclosedToolUnion({
     selectedToolSpecs: s.selectedToolSpecs,
-    toolCatalog,
+    // Keep prior disclosures for future work without reattaching the previous
+    // project's file tools to a self-contained page generation request.
+    toolCatalog: !s.hasManagedAttachments && s.explicitArtifactTools.has('create_html_app')
+      && isStandaloneWebpageRequest(s.artifactAuthorizationText) ? s.selectedToolSpecs : toolCatalog,
     scope: disclosureScope,
     isFileArtifactTool,
     readOnly: s.intentMode === 'answer'
@@ -286,6 +295,4 @@ export async function initializeInputs(s) {
     getToolMetadata: s.d.getToolMetadata,
   })
   if (explicitAllowlist) s.selectedToolSpecs = applyServerToolsConfig(s.selectedToolSpecs, s.toolsConfig)
-  s.restored = typeof s.loadCheckpoint === 'function' ? await s.loadCheckpoint() : null
-  return { kind: 'next' }
 }

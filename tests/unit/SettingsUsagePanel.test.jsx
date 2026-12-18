@@ -74,6 +74,35 @@ async function renderPanel(report) {
   return { requests, root, rootElement }
 }
 
+test('quality view separates endpoint model, completion rate and independent verification, and works on an empty DB', async () => {
+  const originalFetch = globalThis.fetch
+  const dom = setupDom()
+  try {
+    const row = { ...makeReport().byModel[0], quality: { completed: 2, finished: 3, completionRate: 66.7,
+      avgDurationMs: 7500, timed: 3, reasoningStops: 1, retries: 1, excluded: 0, costUsd: null, reportedModels: ['served-v1'] } }
+    const { root, rootElement, requests } = await renderPanel({ ok:true, report:makeReport({ byModel:[row] }) })
+    const panel = rootElement.querySelector('[data-testid=model-quality]')
+    assert.match(panel.textContent, /served-v1/)
+    assert.match(panel.textContent, /66.7%/)
+    assert.match(panel.textContent, /7.5/)
+    assert.doesNotMatch(panel.textContent, /\$0\.00/)
+    await act(async () => panel.querySelector('[data-testid=quality-verification]').click())
+    const input = panel.querySelector('input[type=file]')
+    const fixture = { dataset:'reliability-scoped', runs:[{ task:'sample', requestedModel:'fixture', passed:false, verified:false,
+      durationMs:1000, repair:{passed:true,durationMs:1000,verified:true}, reportedModels:['fixture'],
+      verificationFailures:[{ check:1, kind:'assertion', line:12 }], falseCompletion:true }], raw:'private-text' }
+    Object.defineProperty(input, 'files', { value:[{ size:400, text:async () => JSON.stringify(fixture) }] })
+    await act(async () => input.dispatchEvent(new window.Event('change', { bubbles:true })))
+    assert.match(panel.textContent, /sample/)
+    assert.match(panel.textContent, /usage.qualityRepaired/)
+    assert.match(panel.textContent, /#1:L12/)
+    assert.doesNotMatch(panel.textContent, /fixture → fixture/)
+    assert.doesNotMatch(panel.textContent, /private-text/)
+    assert.equal(requests.length,1)
+    await act(async () => root.unmount())
+  } finally { globalThis.fetch = originalFetch; dom.window.close() }
+})
+
 test('the usage panel renders the persisted totals, per-model and per-session rows', async () => {
   const originalFetch = globalThis.fetch
   const dom = setupDom()

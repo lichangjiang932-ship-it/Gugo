@@ -31,6 +31,7 @@ export const CLEARED_SERVER_FAILURE_META = Object.freeze({
 })
 
 export const CLEARED_TERMINAL_STATE_META = Object.freeze({
+  acceptanceReport: null,
   cancelled: false,
   failed: false,
   interrupted: false,

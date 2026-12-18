@@ -22,6 +22,7 @@ import {
 } from '../server/services/artifactIntent.js'
 import { runToolsLoop as runToolsLoopRuntime, SERVER_TOOL_SPECS, selectJobToolSpecs } from '../server/services/jobTools.js'
 import { buildFinalOutput, shouldCompileDocx } from '../server/services/jobWorkflow.js'
+import { isStandaloneWebpageRequest } from '../server/services/chatToolSelection.js'
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../server/utils/toolSchemaMetadata.js'
 import { validateHtmlArtifactSource } from '../server/services/artifactGen.js'
 import { createUser, getDb } from '../server/db.js'
@@ -268,6 +269,72 @@ test('explicit image production unlocks only generate_image', () => {
 
 const singleHtmlDrawingPrompt = '画一个鹈鹕骑自行车，在一个html里面使用svg画'
 
+test('standalone webpage orders start with an HTML generator and visual check without a workspace search', () => {
+  for (const prompt of [
+    '用svg画一个鹈鹕骑自行车的html网站',
+    '画一个圣诞树3D粒子动态效果网站',
+    '请用 SVG 绘制一个星空 HTML 页面',
+    '帮我画一个动态网页，内嵌 SVG',
+    '写一个网页',
+    '做一个产品介绍网站',
+    '做一个免费的素材下载网站',
+    '请生成一个简洁的摄影素材展示网页',
+    '帮我做一个用于展示手工陶瓷的响应式网站',
+    '生成一个网页，用于展示我的摄影作品',
+    '创建一个响应式网页，用于产品展示',
+    '请为我的品牌设计一个简洁的网页，用来介绍产品。',
+    '做一个网页展示我的产品',
+    '为我的面包店做一个响应式网站',
+    'Build a website',
+    'Build a responsive website for my bakery.',
+    'Please create a modern landing page for a coffee shop.',
+    'Design a minimalist portfolio website.',
+    'Create a simple web page for my restaurant.',
+  ]) {
+    assert.deepEqual([...allowedArtifactTools(prompt)], ['create_html_app'], prompt)
+    for (const loopPolicyMode of ['guided', 'light']) {
+      const names = nameOf(selectJobToolSpecs({
+        prompt, userPrompt: prompt, origin: 'chat', loopPolicyMode,
+        historicalToolNames: ['bash_exec', 'write_file', 'list_directory', 'read_file'],
+      }))
+      assert.ok(names.includes('create_html_app') && names.includes('inspect_visual_artifact'), prompt)
+      assert.ok(!names.some(name => ['bash_exec', 'write_file', 'list_directory', 'read_file', 'grep_code'].includes(name)), prompt)
+    }
+  }
+  for (const prompt of ['画一个网站架构图', '用 SVG 画一个网站的 logo', 'Create a logo for a website', 'Draw an icon for my website']) {
+    assert.equal(allowedArtifactTools(prompt).has('create_html_app'), false, prompt)
+  }
+})
+
+test('webpage orders with local inputs or additional work keep workspace tools', () => {
+  for (const [prompt, required] of [
+    ['做一个本地素材下载网站', 'read_file'],
+    ['为已有项目做一个响应式网页', 'write_file'],
+    ['做一个展示我上传的素材的网页', 'read_file'],
+    ['做一个网站，展示我上传的照片', 'read_file'],
+    ['做一个展示这些图片的网页', 'read_file'],
+    ['生成一个网页，用于展示这些素材', 'read_file'],
+    ['做一个使用 logo.png 的网页', 'read_file'],
+    ['做一个用logo.png做背景的网站', 'read_file'],
+    ['做一个用素材库里的照片展示的网页', 'read_file'],
+    ['Build a responsive website with my local assets.', 'read_file'],
+    ['Build a responsive website for my existing project.', 'write_file'],
+    ['Build a responsive website for my bakery and run npm test.', 'bash_exec'],
+    ['Build a website for my bakery and fix the tests', 'write_file'],
+    ['Build a responsive website for my bakery and publish it', 'read_file'],
+    ['做一个素材下载网站，运行 npm test', 'bash_exec'],
+    ['生成一个网页，用于展示产品并修改 README.md', 'write_file'],
+  ]) {
+    assert.equal(isStandaloneWebpageRequest(prompt), false, prompt)
+    for (const loopPolicyMode of ['guided', 'light']) {
+      const names = nameOf(selectJobToolSpecs({
+        prompt, origin: 'chat', loopPolicyMode, historicalToolNames: ['bash_exec', 'read_file', 'write_file'],
+      }))
+      assert.ok(names.includes(required), `${loopPolicyMode} ${prompt} needs ${required}`)
+    }
+  }
+})
+
 test('direct single-file HTML creation requests have exactly one HTML deliverable', () => {
   for (const prompt of [
     singleHtmlDrawingPrompt,
@@ -292,6 +359,10 @@ test('single-file HTML discussion and explicit no-delivery boundaries do not off
     ['How do I draw a pelican in a single HTML file?'],
     ['「画一个鹈鹕骑自行车，在一个html里面使用svg画」是一个示例提示词。'],
     ['画一个鹈鹕骑自行车'],
+    ['用svg画一个鹈鹕骑自行车的html网站，只贴代码'],
+    ['画一个圣诞树3D粒子动态效果网站，不要写入文件'],
+    ['用 SVG 画一个动画网页', 'answer'],
+    ['如何用 SVG 画一个动画网页？'],
     ['画一个鹈鹕，不要在一个 HTML 里面用 SVG 画'],
     [`${singleHtmlDrawingPrompt}。只贴 HTML 源码。`],
     [`${singleHtmlDrawingPrompt}。不要保存文件。`],
@@ -306,6 +377,27 @@ test('single-file HTML discussion and explicit no-delivery boundaries do not off
     const names = nameOf(selectJobToolSpecs({ prompt, origin: 'chat', intentMode }))
     assert.deepEqual(names.filter(isFileArtifactTool), [], prompt)
     assert.ok(!names.includes('write_file') && !names.includes('bash_exec'), prompt)
+  }
+})
+
+test('webpage orders in questions and response-only requests do not inherit writers', () => {
+  for (const [prompt, intentMode = 'auto'] of [
+    ['如何做一个免费的素材下载网站？'],
+    ['Build a responsive website for my bakery?'],
+    ['为啥要做一个新的网页'],
+    ['How do I build a responsive website for my bakery?'],
+    ['只读：生成一个网页，用于展示我的摄影作品'],
+    ['Build a responsive website for my bakery. Only show the code.'],
+    ['Build a responsive website for my bakery.', 'answer'],
+  ]) {
+    assert.deepEqual([...allowedArtifactTools(prompt, { intentMode })], [], prompt)
+    for (const loopPolicyMode of ['guided', 'light']) {
+      const names = nameOf(selectJobToolSpecs({
+        prompt, origin: 'chat', intentMode, loopPolicyMode, historicalToolNames: ['bash_exec', 'write_file'],
+      }))
+      assert.deepEqual(names.filter(isFileArtifactTool), [], prompt)
+      assert.ok(!names.includes('write_file') && !names.includes('bash_exec'), prompt)
+    }
   }
 })
 

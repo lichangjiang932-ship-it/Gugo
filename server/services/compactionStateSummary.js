@@ -1,3 +1,4 @@
+import { checklistUpdate, TODO_LIMIT } from '../../shared/taskChecklist.js'
 import { inheritedCompactionDirections } from './contextCompactionDirections.js'
 
 const COMMAND_EXECUTION_TOOL_NAMES = new Set(['bash_exec', 'run_command'])
@@ -123,7 +124,7 @@ function normalizeTodoItems(items) {
       status: String(item?.status || 'pending').trim(),
     }))
     .filter((item) => item.content)
-    .slice(0, 40)
+    .slice(0, TODO_LIMIT)
 }
 
 function normalizeActiveState(activeState) {
@@ -142,7 +143,8 @@ function normalizeActiveState(activeState) {
   const todos = Array.isArray(activeState.todos) ? normalizeTodoItems(activeState.todos) : null
   const work = activeState.work
   const progress = work?.toolResults ? {
-    next: work.next, remainingTargets: work.remainingTargets, missing: work.missing?.slice(0, 3),
+    next: work.next, ...(work.delegation ? { delegation: work.delegation } : {}),
+    remainingTargets: work.remainingTargets, missing: work.missing?.slice(0, 3),
     changed: work.changed?.slice(-3), checksPassed: work.checksPassed?.slice(-3), pendingChecks: work.pendingChecks,
     openItems: work.openItems, tests: work.impact?.tests?.slice(0, 3),
     dependentTests: work.impact?.dependentTests?.slice(0, 3), impactPartial: work.impact?.partial,
@@ -212,7 +214,10 @@ export function extractCompactionState(messages = [], activeState = null) {
       const failed = result?.ok === false || (Number.isInteger(exitCode) && exitCode !== 0)
       const executed = !failed && result?.ok === true && result.executed !== false && !result.denied
         && !result.dryRun && !result.dry_run && !result.cancelled && !result.interrupted
-      if (executed && name === 'manage_todos') latestTodos = normalizeTodoItems(result.todos || call?.args?.todos || [])
+      if (executed && name === 'manage_todos') {
+        const update = checklistUpdate(result, call?.args)
+        if (update) latestTodos = normalizeTodoItems(update)
+      }
       if (executed && name === 'read_file') rememberRead(readRangesByPath, call?.args || {}, result)
       const changed = executed && FILE_MUTATION_TOOL_NAMES.has(name) && result.changed !== false
         && (!Array.isArray(result.changedAbsolutePaths) || result.changedAbsolutePaths.length > 0)

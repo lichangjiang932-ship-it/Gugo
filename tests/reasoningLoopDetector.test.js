@@ -5,6 +5,15 @@ import test from 'node:test'
 import { createReasoningLoopDetector } from '../server/adapters/reasoningLoopDetector.js'
 import { callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
 
+test('distinct evidence after a common long prefix is not a repeating clause', () => {
+  const prefix = 'Check the following module against the agreed release criteria for data migration and ensure the resulting observable behavior is compatible with the current contract for '
+  const detector = createReasoningLoopDetector()
+  for (let i = 1; i <= 30; i++) {
+    const details = Array.from({ length: 9 }, (_, j) => `record_${i * 31 + j}:${i + j}`).join(' ')
+    assert.equal(detector.observe(prefix + details + '\n'), null)
+  }
+})
+
 test('createReasoningLoopDetector catches repeated reasoning clauses early without tripping on diverse long reasoning', () => {
   const detector = createReasoningLoopDetector()
   // Diverse non-repeating reasoning (> 4,000 chars) must never trip.

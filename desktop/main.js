@@ -139,8 +139,10 @@ async function configureDesktopRuntime() {
   process.env.APP_DB_PATH = paths.database
   process.env.ARTIFACT_DIR = paths.artifacts
   const defaultWorkspaceRoot = path.join(app.getPath('documents'), 'Gugo')
-  mkdirSync(defaultWorkspaceRoot, { recursive: true })
-  process.env.WORKSPACE_ROOT ||= defaultWorkspaceRoot
+  if (!process.env.WORKSPACE_ROOT) {
+    mkdirSync(defaultWorkspaceRoot, { recursive: true })
+    process.env.WORKSPACE_ROOT = defaultWorkspaceRoot
+  }
   process.env.GUGO_FFMPEG_PATH ||= path.join(process.resourcesPath, 'bin', 'ffmpeg.exe')
   process.env.GUGO_FFPROBE_PATH ||= path.join(process.resourcesPath, 'bin', 'ffprobe.exe')
   if (pluginRoots.length) process.env.CODEX_PLUGIN_ROOTS = JSON.stringify(pluginRoots)
@@ -209,6 +211,8 @@ async function startBundledServer() {
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
+      // Cache V8 compilation across restarts, never share it with other profiles.
+      NODE_COMPILE_CACHE: path.join(app.getPath('userData'), 'runtime-compile-cache'),
       GUGO_DESKTOP_PARENT_GUARD: 'ipc-v1',
     },
     windowsHide: true,

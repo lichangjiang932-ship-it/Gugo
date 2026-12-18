@@ -234,10 +234,12 @@ export function failureIdentity(message) {
   // Source offsets, elapsed times and test runner counters can shift after an
   // edit. Keep expected/actual values so a different failure starts a new run.
   const lines = String(message || '').split('\n')
-  const diagnosis = lines.filter(line => FAILURE_LINE_RE.test(line) || /^\s*received\s*:/iu.test(line))
+  const diagnosis = lines.filter(line => FAILURE_LINE_RE.test(line)
+    || /^\s*(?:received\s*:|[+-]\s+\S)/iu.test(line) || /\s(?:!==|!=|===)\s+\S/u.test(line))
   return diagnosis.map(line => {
-    if (/^\s*(?:expected|actual|received)\s*:/iu.test(line)) return line.trim()
+    if (/^\s*(?:(?:expected|actual|received)\s*:|[+-]\s+)/iu.test(line)) return line.trim()
     return line.replace(/\bnot ok \d+\b/iu, 'not ok')
+      .replace(/\(\d+,\d+\)(?=:\s*error\s+TS\d+)/giu, '')
       .replace(/:\d+(?::\d+)?\b|\b\d+(?:\.\d+)?\s*(?:ms|s)\b/gu, '').trim()
   }).join('\n') || String(message || '').slice(0, 320)
 }

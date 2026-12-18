@@ -17,6 +17,7 @@ import { handleCronRequest } from '../routes/cronRoutes.js'
 import { handleSkillRequest } from '../routes/skillRoutes.js'
 import { handlePluginRequest } from '../routes/pluginRoutes.js'
 import { handleAgentRequest } from '../routes/agentRoutes.js'
+import { handleAgentBudgetRequest } from '../routes/agentBudgetRoutes.js'
 import { handleAgentTemplateRequest } from '../routes/agentTemplateRoutes.js'
 import { handleToolSpecsRequest } from '../services/toolRegistry.js'
 import { handleMemoryRequest } from '../routes/memoryRoutes.js'
@@ -55,6 +56,7 @@ import { handleSideEffectRequest } from '../routes/sideEffectRoutes.js'
 import { handleCapabilityInventoryRequest } from '../routes/capabilityInventoryRoutes.js'
 import { createSqliteFileManagedAttachmentStorageAdapter } from '../adapters/sqliteFileManagedAttachmentStorageAdapter.js'
 import { handleMcpServerRequest } from '../mcp/mcpServer.js'
+import { readBackendBuildIdentity } from '../services/backendBuildIdentity.js'
 import { getRuntimeHostDiagnostics } from '../services/runtimeHostDiagnostics.js'
 import { acquireCompactionArchivePort } from './compactionArchivePort.js'
 import {
@@ -120,6 +122,7 @@ export const BUILTIN_HTTP_CAPABILITY_CATALOG = Object.freeze([
   descriptor('builtin.skills', 6_800, ['/api/skills']),
   descriptor('builtin.plugins', 6_700, ['/api/plugins']),
   descriptor('builtin.agent-templates', 6_600, ['/api/agent-templates']),
+  descriptor('builtin.agent-budget', 6_550, ['/api/agent/budget']),
   descriptor('builtin.agents', 6_500, ['/api/agents']),
   descriptor('builtin.memory', 6_400, ['/api/memory']),
   descriptor('builtin.goals', 6_350, ['/api/goals']),
@@ -170,17 +173,22 @@ function readActiveTurnSession(scope) {
   return reader(scope)
 }
 
+function readBuiltinRuntimeDiagnostics() {
+  return Object.freeze({ ...getRuntimeHostDiagnostics(), build: readBackendBuildIdentity() })
+}
+
 export function createBuiltinHttpCapabilities({
   getEnv = getRuntimeEnv,
   cwd = process.cwd(),
   jobRuntime = null,
   resolveJobRuntime = getJobRuntime,
   readCanarySession = readActiveTurnSession,
-  readRuntimeDiagnostics = getRuntimeHostDiagnostics,
+  readRuntimeDiagnostics = readBuiltinRuntimeDiagnostics,
   acquireArchivePort = acquireCompactionArchivePort,
   managedAttachmentStoragePort = null,
   modelProxyRequestHandler = handleModelProxyRequest,
   compactionRequestHandler = handleCompactionRequest,
+  sessionBudget,
 } = {}) {
   if (jobRuntime === null && typeof resolveJobRuntime !== 'function') {
     throw new TypeError('resolveJobRuntime must be a function when jobRuntime is not provided')
@@ -400,6 +408,11 @@ export function createBuiltinHttpCapabilities({
       'builtin.agent-templates',
       (req) => req.url?.startsWith('/api/agent-templates'),
       (req, res) => handleAgentTemplateRequest(req, res),
+    ),
+    capability(
+      'builtin.agent-budget',
+      (req) => req.url?.split('?', 1)[0] === '/api/agent/budget',
+      (req, res) => handleAgentBudgetRequest(req, res, { env: getEnv(), sessionBudget }),
     ),
     capability(
       'builtin.agents',

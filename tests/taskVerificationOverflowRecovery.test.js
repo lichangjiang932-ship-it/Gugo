@@ -15,7 +15,7 @@ function successfulTest(cwd) {
   }
 }
 
-test('verified-scope overflow is recoverable only through covering verification', () => {
+test('a root package script cannot collapse independent verified packages or clear their overflow', () => {
   const state = restoreTaskVerificationRepair()
   for (let index = 0; index < 65; index += 1) {
     const { call, result } = successfulTest(`packages/p${index}`)
@@ -29,10 +29,28 @@ test('verified-scope overflow is recoverable only through covering verification'
   const { call, result } = successfulTest('.')
   observeTaskVerificationRepair(state, call, result, { workspaceRoot: 'D:/workspace' })
 
+  assert.equal(state.verified.size, 64)
+  assert.ok([...state.overflowScopes.values()].some(entry => entry.cwd === 'packages/p64'))
+  assert.equal(hasPendingTaskVerificationRepair(state), true)
+})
+
+test('a full package test covers overflowed targeted tests within that package', () => {
+  const state = restoreTaskVerificationRepair()
+  for (let index = 0; index < 65; index += 1) {
+    observeTaskVerificationRepair(state, {
+      name: 'bash_exec', args: { command: `npm test -- tests/p${index}.test.js`, cwd: 'packages/api' },
+    }, { ok: true, exitCode: 0 }, { workspaceRoot: 'D:/workspace' })
+  }
+  assert.equal(state.verified.size, 64)
+  assert.equal(state.overflowScopes.size, 1)
+
+  const { call, result } = successfulTest('packages/api')
+  observeTaskVerificationRepair(state, call, result, { workspaceRoot: 'D:/workspace' })
+
   assert.equal(state.verificationOverflowed, false)
   assert.equal(state.overflowScopes.size, 0)
   assert.equal(hasPendingTaskVerificationRepair(state), false)
-  assert.deepEqual([...state.verified.values()].map(({ cwd }) => cwd), ['.'])
+  assert.deepEqual([...state.verified.values()].map(({ cwd }) => cwd), ['packages/api'])
 })
 
 test('mutation-target overflow collapses to project scope without losing verification debt', () => {

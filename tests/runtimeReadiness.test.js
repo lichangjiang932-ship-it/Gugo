@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import http from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -16,6 +18,10 @@ import {
 } from '../server/appServer.js'
 import { createStartupAbortGuard } from '../server/core/startupAbortGuard.js'
 import { closeDb } from '../server/db.js'
+import {
+  credentialScopedFingerprint,
+  warmCredentialVaultKey,
+} from '../server/utils/credentialVault.js'
 
 function deferred() {
   let resolve
@@ -497,6 +503,59 @@ test('repeated startup rollback removes every app process listener without accum
     } finally {
       release()
     }
+  }
+})
+
+test('Windows turn start joins an existing file-key warmup without blocking other routes', {
+  skip: process.platform !== 'win32',
+}, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-turn-warmup-'))
+  const env = { AUTH_MODE: 'local', CREDENTIAL_KEY_PATH: path.join(dir, 'test.key') }
+  const child = new EventEmitter()
+  const spawn = t.mock.method(childProcess, 'spawn', () => child)
+  const sync = t.mock.method(childProcess, 'spawnSync', () => ({ status: 1 }))
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+    fs.rmSync(dir, { recursive: true, force: true })
+  })
+  const warm = warmCredentialVaultKey(env)
+  const received = deferred()
+  let fingerprints = 0
+  const server = createAppServer({
+    getEnv: () => env,
+    includeBuiltinHttpCapabilities: false,
+    configureHttpCapabilities: registry => registry.register({
+      ...testCapability(),
+      handle: (req, res) => {
+        if (req.method === 'POST') {
+          credentialScopedFingerprint('synthetic', { purpose: 'test', env })
+          fingerprints++
+        }
+        res.writeHead(204)
+        res.end()
+      },
+    }),
+  })
+  const origin = await listen(server)
+  server.once('request', () => received.resolve())
+  const turn = fetch(`${origin}/api/turns/run?probe=1`, { method: 'POST', body: '{}' })
+  try {
+    await received.promise
+    assert.equal((await fetch(`${origin}/api/turns/events`)).status, 204)
+    assert.equal(sync.mock.callCount(), 0)
+    assert.equal(fingerprints, 0)
+    child.emit('close', 0)
+    assert.equal(await warm, true)
+    assert.equal((await turn).status, 204)
+    assert.equal(fingerprints, 1)
+    assert.equal(spawn.mock.callCount(), 1)
+    assert.equal(sync.mock.callCount(), 0)
+  } finally {
+    child.emit('close', 1)
+    await turn
+    await close(server)
   }
 })
 

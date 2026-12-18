@@ -61,6 +61,7 @@ function recoveryProjection(state, blockedRecovery) {
 }
 
 export function createTurnEvidenceMessage({
+  acceptanceReport,
   state,
   text,
   artifactIds,
@@ -127,6 +128,7 @@ export function createTurnEvidenceMessage({
         turnStartedAt: effectiveTurnStartedAt,
         turnCompletedAt: writtenAt,
       }),
+      ...(acceptanceReport ? { acceptanceReport } : {}),
       turnEvidence: true,
       evidenceState: state,
       ...publicTimelineContext(publicTimeline, { userId, sessionId, turnId }, evidenceText),
@@ -211,6 +213,7 @@ export function createPausedTurnMessage({
 }
 
 export function createCompletedTurnMessage({
+  acceptanceReport,
   userId,
   sessionId,
   turnId,
@@ -267,6 +270,7 @@ export function createCompletedTurnMessage({
       turnStartedAt: effectiveTurnStartedAt,
       turnCompletedAt: completedAt,
       }),
+      ...(acceptanceReport ? { acceptanceReport } : {}),
       ...publicTimelineContext(publicTimeline, { userId, sessionId, turnId }, text),
     },
     createdAt: completedAt,

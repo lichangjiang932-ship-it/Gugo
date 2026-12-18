@@ -1397,6 +1397,14 @@ test('extractUsage 对缺失/畸形输入返回 null 且不抛', () => {
   }
 })
 
+test('Magpie group usage requests are restricted to the local endpoint and respect explicit opt-outs', () => {
+  const target = { baseUrl: 'http://127.0.0.1:3425/v1', modelName: 'group/deepseek' }
+  assert.equal(supportsStreamUsage(target, {}), true)
+  assert.equal(supportsStreamUsage(target, { MODEL_STREAM_USAGE: '0' }), false)
+  assert.equal(supportsStreamUsage(target, {}, { supportsStreamUsage: false }), false)
+  assert.equal(supportsStreamUsage({ ...target, baseUrl: 'https://example.invalid/v1' }, {}), false)
+})
+
 test('supportsStreamUsage 只对已知端点开启,未知端点保持关闭', () => {
   assert.equal(supportsStreamUsage({ baseUrl: 'https://api.deepseek.com' }, {}), true)
   assert.equal(supportsStreamUsage({ baseUrl: 'https://api.openai.com/v1' }, {}), true)

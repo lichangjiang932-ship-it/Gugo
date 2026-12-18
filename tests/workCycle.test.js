@@ -1,0 +1,287 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { runToolLoop } from '../server/services/loop/index.js'
+import { createJobBudget } from '../server/utils/jobBudget.js'
+import { needsPlan, workCycle, cycleTools, matchesCycleScope } from '../server/services/loop/workCycle.js'
+import { storeDraft, expandDraft, projectDrafts } from '../server/services/loop/textDraft.js'
+import { selectChatToolSpecs } from '../server/services/chatToolSelection.js'
+import { selectJobToolSpecs } from '../server/services/loop/heuristics/toolSelection.js'
+import { SERVER_TOOL_SPECS } from '../server/services/toolLoopRuntime.js'
+import { assertHtmlRenderConsole } from '../server/services/windowsVisualRenderer.js'
+
+const prompts = [
+  '先检查导入器的字段映射，然后修复两个模块里的日期转换，最后运行测试并核对空值。',
+  'Audit the current data model, then migrate all affected callers and verify with the full test suite.',
+  '生成一个单文件、自包含的 HTML 页面，用原生 JavaScript 实现多种动画联动。' +
+    '背景与远景分层，必须检查光照、视差、昼夜循环。'.repeat(20),
+  '整理多个部门的采购记录，检查缺失项、汇总每月成本，生成报告并核对总数。',
+]
+const specs = SERVER_TOOL_SPECS.filter(t=>['manage_todos','read_file','write_file','draft_text'].includes(t.function.name))
+const state = () => ({job:{origin:'chat', id:'turn-a'},executionIntentText:prompts[0],directExecutionRequested:true,
+  activeToolSpecs:specs,iter:0,maxIters:10,convo:[{role:'user',content:prompts[0]}]})
+const todos = ['核对来源','整理目标','验证结果'].map((content,i)=>({content,activeForm:content,status:i?'pending':'in_progress'}))
+
+test('complexity signals are cross-domain and plans cost no calls for trivial or fenced requests', () => {
+  for (const prompt of prompts) assert.equal(needsPlan(prompt),true,prompt.slice(0,32))
+  for (const prompt of ['读取 notes.txt','Rename x to y','修改模块 user-test.js 并验证。','你好','Run npm test','Fix app.js and run npm test.','只改这一行，不要列计划，先删除再保存']) assert.equal(needsPlan(prompt),false)
+  const s=state()
+  assert.equal(workCycle(s,specs)?.mode,'plan')
+  for (const patch of [{approvalMode:'plan'},{intentMode:'answer'},{explicitReadOnlyConstraint:true},{explicitToolFree:true},
+    {goalPlanBinding:{planId:'g'}},{maxIters:2},{iter:1},{job:{origin:'job'}},{budget:{snapshot:()=>({maxModelCalls:5,modelCalls:4})}}]) {
+    assert.equal(workCycle({...s,...patch},specs),null)
+  }
+  assert.equal(workCycle(s,specs.filter(t=>t.function.name!=='manage_todos')),null)
+  assert.deepEqual(cycleTools(specs,workCycle(s,specs)).map(t=>t.function.name),['manage_todos'])
+  assert.ok(selectChatToolSpecs({specs:SERVER_TOOL_SPECS,userPrompt:prompts[2],intentMode:'execute'}).some(t=>t.function.name==='manage_todos'))
+})
+
+test('explicit single short-text creation with readback takes the fast path, not a planning-only model request', () => {
+  const trivial = [
+    'Create retry-output.txt in the current workspace containing exactly CLI_MODEL_RETRY_OUTPUT_VERIFIED_EXACTLY_ONCE. Then reopen it with read_file, verify its text and report CLI_MODEL_RETRY_TASK_COMPLETED.',
+    'Please create notes/hello.txt with the exact text "Hello world". Then read it back and verify its content.',
+    '请在当前工作区新建 hello.txt，内容为“你好，世界”。然后读回并核对内容。',
+    '创建 notes/hello.md，写入 `OK`。然后用 read_file 读回并验证内容。',
+  ]
+  for (const prompt of trivial) {
+    assert.equal(needsPlan(prompt), false, prompt)
+    const local = { ...state(), executionIntentText: prompt }
+    assert.equal(workCycle(local, specs), null, prompt)
+    const selected = selectChatToolSpecs({ specs: SERVER_TOOL_SPECS, userPrompt: prompt })
+    assert.ok(selected.some(tool => tool.function.name === 'write_file'), prompt)
+    assert.ok(selected.some(tool => tool.function.name === 'read_file'), prompt)
+  }
+
+  for (const prompt of [
+    'Create one.txt containing exactly ONE. Then verify the output and create two.txt.',
+    'Create one.txt containing exactly ONE. Then reread it and verify it, then publish it.',
+    'Create one.txt containing exactly ONE. Then run npm test and verify its results.',
+    'Create one.txt containing exactly ONE. Then read different.txt and verify its content.',
+    'Create ../one.txt containing exactly ONE. Then reopen it, verify its text and publish it.',
+    'Create one.txt containing exactly ' + 'x'.repeat(200) + '. Then read it back and verify its content.',
+    'The quoted example is "Create one.txt containing exactly ONE. Then reopen it and verify its text." Please compare it with the second workflow and summarize.',
+    '创建 a.txt，内容为“甲”。然后读回并核对内容；接着创建 b.txt 并发布。',
+  ]) assert.equal(needsPlan(prompt), true, prompt)
+})
+
+test('short SVG website order plans first, drafts one part and observes the receipt before publishing', async () => {
+  const prompt = '用svg画一个鹈鹕骑自行车的html网站'
+  const profile = { model: 'example', baseUrl: 'https://example.invalid', effort: 'none' }
+  const tools = selectJobToolSpecs({ origin: 'chat', userPrompt: prompt, loopPolicyMode: 'light' })
+  const names = tools.map(t => t.function.name)
+  assert.ok(names.includes('manage_todos') && names.includes('draft_text'), names.join(','))
+  assert.ok(!names.includes('list_directory'))
+  const requests = []
+  const calls = []
+  const steps = ['设计 SVG 骨架', '实现骑行动画', '检查渲染并交付 HTML']
+    .map((content, i) => ({ content, activeForm: content, status: i ? 'pending' : 'in_progress' }))
+  const reply = (name, args) => ({ toolCalls: [{ id: 'step-' + requests.length, type: 'function',
+    function: { name, arguments: JSON.stringify(args) } }] })
+  await runToolLoop({
+    job: { id: 'short-web', sessionId: 'short-session', userId: 'fixture', origin: 'chat',
+      prompt, userPrompt: prompt, actionProfile: profile },
+    step: { id: 'step', kind: 'chat' }, messages: [{ role: 'user', content: prompt }],
+    toolSpecs: tools, intentMode: 'auto', loopPolicyMode: 'light', maxIters: 8, enableToolHooks: false,
+    requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'fixture' }),
+    runModel: async req => {
+      requests.push({ names: req.tools.map(t => t.function.name), choice: req.toolChoice?.function?.name,
+        profile: req.actionProfile, limit: req.reasoningStepMaxChars, prompt: req.messages.at(-1)?.content })
+      if (requests.length === 1) return reply('manage_todos', { todos: steps, update: '先拆解骑行动画。', next_tool: 'auto' })
+      if (requests.length === 2) return reply('draft_text', { key: 'scene', text: '<svg></svg>' })
+      return { content: 'Blocked', toolCalls: [] }
+    },
+    executeTool: async ({ name, args }) => {
+      calls.push(name)
+      return name === 'draft_text' ? storeDraft(args, 'short-web') : { ok: true, ...args }
+    },
+  })
+  assert.deepEqual(requests[0].names, ['manage_todos'])
+  assert.equal(requests[0].choice, 'manage_todos')
+  assert.deepEqual(requests[0].profile, profile)
+  assert.ok(requests[0].limit <= 8000)
+  assert.deepEqual(requests[1].names, ['draft_text'])
+  assert.deepEqual(calls.slice(0, 2), ['manage_todos', 'draft_text'])
+  assert.ok(requests[2].names.includes('create_html_app'))
+  assert.match(requests[2].prompt, /receipts/)
+})
+
+test('model supplies the plan, first action and revision; a plan has no file authority', async () => {
+  const prompt=prompts[0], calls=[], requests=[]
+  const response=(name,args)=>({content:'',toolCalls:[{id:'call'+requests.length,type:'function',function:{name,arguments:JSON.stringify(args)}}]})
+  await runToolLoop({
+    job:{id:'work-cycle',sessionId:'cycle',userId:'fixture',origin:'chat',prompt,userPrompt:prompt},
+    step:{id:'step',kind:'chat'},messages:[{role:'user',content:prompt}],toolSpecs:specs,
+    maxIters:5,intentMode:'execute',enableToolHooks:false,
+    requestToolApproval:async({args})=>({proceed:true,args,approvalId:'fixture'}),
+    runModel:async req=>{
+      requests.push({names:req.tools.map(t=>t.function.name),last:req.messages.at(-1)?.content})
+      if(requests.length===1)return response('manage_todos',{todos,update:'先核对当前映射，再改动数据转换。',next_tool:'read_file'})
+      if(requests.length===2)return response('read_file',{path:'mapping.js'})
+      if(requests.length===3)return response('manage_todos',{todos:[{...todos[0],status:'completed'},{...todos[1],content:'改用 UTC 并检查空字符串',status:'in_progress'},todos[2]]})
+      return {content:'Blocked',toolCalls:[]}
+    },
+    executeTool:async({name,args})=>{calls.push(name);return {ok:true,...args,content:'sample'}}
+  })
+  assert.deepEqual(requests[0].names,['manage_todos'])
+  assert.deepEqual(calls.slice(0,3),['manage_todos','read_file','manage_todos'])
+  assert.deepEqual(requests[1].names,['read_file'])
+  assert.ok(requests[2].names.includes('manage_todos'))
+  assert.match(requests[3].last,/改用 UTC/)
+})
+
+test('recovery consumes the saved plan and penultimate action with their original tool scopes', async () => {
+  const prompt = prompts[1]
+  const base = {
+    job: { id: 'cycle-budget', sessionId: 'cycle-budget', userId: 'fixture', origin: 'chat', prompt, userPrompt: prompt },
+    step: { id: 'step', kind: 'chat' }, messages: [{ role: 'user', content: prompt }], toolSpecs: specs,
+    maxIters: 5, intentMode: 'execute', enableToolHooks: false,
+    requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'fixture' }),
+  }
+  const checkpoints = []
+  const requests = []
+  const reply = (id, name, args) => ({
+    content: '', toolCalls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+  })
+  const responses = [
+    reply('plan', 'manage_todos', { todos, update: 'Inspect the mapping.', next_tool: 'read_file' }),
+    reply('read', 'read_file', { path: 'mapping.js' }),
+    reply('other', 'read_file', { path: 'other.js' }),
+    { content: 'Blocked', toolCalls: [] },
+  ]
+  await runToolLoop({
+    ...base, runtimeBudget: createJobBudget({ maxModelCalls: 4 }),
+    saveCheckpoint: async (checkpoint, meta) => {
+      if (meta.boundary === 'model-response') checkpoints.push(structuredClone(checkpoint))
+      return true
+    },
+    runModel: async request => {
+      requests.push(request)
+      return responses[requests.length - 1]
+    },
+    executeTool: async ({ args }) => ({ ok: true, ...args, content: 'sample' }),
+  })
+  assert.deepEqual(requests[0].tools.map(tool => tool.function.name), ['manage_todos'])
+  assert.ok(requests[2].tools.length)
+  assert.deepEqual(requests[3].tools, [])
+  for (const index of [0, 2]) {
+    const checkpoint = checkpoints[index]
+    const actions = []
+    const sent = []
+    const resume = {
+      ...base,
+      loadCheckpoint: async () => structuredClone(checkpoint),
+      saveCheckpoint: async () => true,
+      executeTool: async ({ name, args }) => {
+        actions.push(name)
+        return { ok: true, ...args, content: 'sample' }
+      },
+      runModel: async request => {
+        sent.push(request)
+        return responses[index + sent.length]
+      },
+    }
+    await runToolLoop(resume)
+    assert.equal(actions[0], index === 0 ? 'manage_todos' : 'read_file')
+    assert.equal(sent.length, 3 - index)
+    assert.ok(sent.every(req => req.modelRequestId !== checkpoint.modelInvocation.id))
+    assert.deepEqual(sent.at(-1).tools, [])
+    const pending = structuredClone(checkpoint)
+    pending.modelInvocation.status = 'in_flight'
+    delete pending.modelInvocation.response
+    delete pending.modelInvocation.usageApplied
+    await assert.rejects(runToolLoop({ ...resume, loadCheckpoint: async () => pending }), {
+      code: 'MODEL_REQUEST_OUTCOME_UNKNOWN', modelRequestId: checkpoint.modelInvocation.id,
+    })
+    const altered = structuredClone(checkpoint)
+    altered.messages[0].content += ' different input'
+    await assert.rejects(runToolLoop({ ...resume, loadCheckpoint: async () => altered }), {
+      code: 'MODEL_REQUEST_CONTEXT_DRIFT',
+    })
+    const changedTools = specs.map(tool => ({
+      ...tool, function: { ...tool.function, description: 'Changed tool contract' },
+    }))
+    await assert.rejects(runToolLoop({ ...resume, toolSpecs: changedTools }), { code: 'MODEL_REQUEST_CONTEXT_DRIFT' })
+    assert.equal(sent.length, 3 - index)
+  }
+})
+
+test('draft references require paired current-turn receipts and expand before approval, never in commands or paths',()=>{
+  const s=state()
+  for(const [key,text] of [['intro','hello '],['notes','world']]){
+    const args={key,text}
+    s.convo.push({role:'assistant',tool_calls:[{id:key,function:{name:'draft_text',arguments:JSON.stringify(args)}}]},
+      {role:'tool',name:'draft_text',tool_call_id:key,content:JSON.stringify(storeDraft(args,s.job.id))})
+  }
+  const call={name:'write_file',args:{path:'@draft(intro)',content:'@draft(intro,notes)'}}
+  const out=expandDraft(s,call)
+  assert.equal(out.args.content,'hello world')
+  assert.equal(out.args.path,call.args.path)
+  assert.deepEqual(JSON.parse(out.argumentsText),out.args)
+  const cmd={name:'bash_exec',args:{command:'@draft(intro)'}}
+  assert.equal(expandDraft(s,cmd),cmd)
+  for(const alter of [x=>{x.job.id='other'},x=>x.convo.push({role:'user'}),x=>{x.convo[2].content='{"ok":false}'},
+    x=>{x.convo[2].tool_call_id='oops'},x=>{x.convo[1].tool_calls[0].function.arguments='{}'},
+    x=>{x.activeToolSpecs=[]},x=>{x.appliedSteeringIds=new Set(['steer'])}]) {
+    const changed=structuredClone(s)
+    alter(changed)
+    assert.equal(expandDraft(changed,call).parseError?.code,'DRAFT_UNAVAILABLE')
+  }
+})
+
+test('batches independent reads while rejecting mixed actions and repeated plans',()=>{
+  const focus={mode:'act',focus:'read_file'}
+  assert.equal(matchesCycleScope(focus,[{name:'read_file'},{function:{name:'read_file'}}]),true)
+  assert.equal(matchesCycleScope(focus,[{name:'read_file'},{name:'write_file'}]),false)
+  assert.equal(matchesCycleScope({mode:'plan'},[{name:'manage_todos'},{name:'manage_todos'}]),false)
+  assert.equal(matchesCycleScope({mode:'plan'},[{name:'write_file'}]),false)
+})
+
+test('projection saves context but publication still expands the whole draft; provider-bound messages stay intact',()=>{
+  const s=state(), args={key:'item',text:'header'+'abc'.repeat(4000)+'tail',handoff:'next'}
+  const call={id:'c',function:{name:'draft_text',arguments:JSON.stringify(args)}}
+  s.convo.push({role:'assistant',tool_calls:[call]},{role:'tool',name:'draft_text',tool_call_id:'c',content:JSON.stringify(storeDraft(args,s.job.id))})
+  const projected=projectDrafts(s.convo,s.job.id)
+  assert.ok(projected[1].tool_calls[0].function.arguments.length<3000)
+  assert.ok(projected[1].tool_calls[0].function.arguments.includes('tail'))
+  assert.equal(expandDraft(s,{name:'write_file',args:{content:'@draft(item)'}}).args.content,args.text)
+  assert.equal(projectDrafts(s.convo,'other')[1],s.convo[1])
+  s.convo[1].providerReplay={}
+  assert.equal(projectDrafts(s.convo,s.job.id)[1],s.convo[1])
+})
+
+test('a bad assembled program is rejected before writing and a single replacement repairs it',()=>{
+  const s=state()
+  function commit(args) {
+    const id='p'+s.convo.length
+    const call=expandDraft(s,{name:'draft_text',args})
+    assert.equal(call.parseError,undefined)
+    const result=storeDraft(call.args,s.job.id)
+    s.convo.push({role:'assistant',tool_calls:[{id,function:{name:'draft_text',arguments:JSON.stringify(call.args)}}]},
+      {role:'tool',name:'draft_text',tool_call_id:id,content:JSON.stringify(result)})
+    return result
+  }
+  commit({key:'a',text:'const total = 4;\n'})
+  commit({key:'b',text:'const total = 9;\nconsole.log(total)'})
+  const call={name:'write_file',args:{path:'demo.js',content:'@draft(a,b)'}}
+  const blocked=expandDraft(s,call)
+  assert.equal(blocked.parseError.code,'DRAFT_SYNTAX_ERROR')
+  assert.match(blocked.parseError.error,/b:1/)
+  assert.match(commit({key:'b',line:1}).excerpt,/total = 9/)
+  assert.doesNotThrow(()=>projectDrafts(s.convo,s.job.id))
+  assert.equal(expandDraft(s,{name:'draft_text',args:{key:'b',replace:'total',text:'cost'}}).parseError.code,'DRAFT_UNAVAILABLE')
+  commit({key:'b',replace:'const total = 9;',text:'const other = 9;'})
+  const repaired=expandDraft(s,call)
+  assert.match(repaired.args.content,/const other = 9;/)
+  assert.equal(repaired.parseError,undefined)
+  commit({key:'doc',text:'<!doctype html><html><script>const x=1; const x=2;</script></html>'})
+  assert.equal(expandDraft(s,{name:'create_html_app',args:{html:'@draft(doc)'}}).parseError.code,'DRAFT_SYNTAX_ERROR')
+  commit({key:'data',text:'{"rows":['})
+  assert.equal(expandDraft(s,{name:'write_file',args:{path:'demo.json',content:'@draft(data)'}}).parseError.code,'DRAFT_SYNTAX_ERROR')
+})
+
+test('browser checks still reject an uncaught script error without leaking log text',()=>{
+  assert.throws(()=>assertHtmlRenderConsole('INFO:CONSOLE:387] "Uncaught TypeError: secret", source: file:///private'),e=>{
+    assert.equal(e.code,'HTML_RENDER_SCRIPT_ERROR')
+    assert.doesNotMatch(e.message,/private|secret/)
+    return true
+  })
+})

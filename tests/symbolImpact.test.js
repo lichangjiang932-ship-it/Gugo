@@ -37,6 +37,38 @@ test('traceSymbolImpact resolves callers, references, direct tests, and dependen
   assert.deepEqual(impact.dependentTests, [{ file: 'tests/invoice.test.js', via: 'src/invoice.js', depth: 1 }])
 })
 
+test('project graph reuses only exact scoped snapshots and refreshes edited, added and removed dependencies', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-incremental-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const put = (file, text) => fs.writeFileSync(path.join(dir, file), text)
+  put('price.ts', 'export function price() { return 3 }')
+  put('consumer.ts', 'import { price } from "./price"; export function cart(){ return price() }')
+  const trace = (userId = 'owner') => traceSymbolImpact({ userId, target: dir,
+    anchor: { cwd: dir, rgTarget: '.', displayRoot: dir }, name: 'price',
+    definitions: [{ file: 'price.ts', line: 1 }], limit: 30, runRg: stubNoRg })
+  const first = await trace()
+  assert.equal(first.index.parsed, 2)
+  assert.equal(first.callers[0].caller, 'cart')
+  first.callers.length = 0
+  const repeat = await trace()
+  assert.equal(repeat.index.hit, true)
+  assert.equal(repeat.callers.length, 1)
+  assert.equal((await trace('other')).index.reused, 0)
+  put('consumer.ts', 'import { price } from "./price"; export function bill(){ return price() }')
+  put('bill.test.ts', 'import { bill } from "./consumer"; bill()')
+  const next = await trace()
+  assert.equal(next.index.reused, 1)
+  assert.equal(next.index.parsed, 2)
+  assert.equal(next.callers[0].caller, 'bill')
+  assert.equal(next.dependentTests[0].file, 'bill.test.ts')
+  fs.unlinkSync(path.join(dir, 'consumer.ts'))
+  const removed = await trace()
+  assert.deepEqual(removed.callers, [])
+  assert.deepEqual(removed.dependentTests, [])
+  assert.equal(removed.index.hit, false)
+  assert.equal((await trace(null)).index.reused, 0)
+})
+
 test('traceSymbolImpact enforces resource limits, skips oversized files, and reports truncated/filesSkipped', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-symbol-limits-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))

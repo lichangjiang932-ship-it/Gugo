@@ -4,10 +4,12 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import {
   RECEIPT_SCHEMA_VERSION,
   REQUIRED_GATE_NAMES,
+  computeFrozenSourceScope,
   computeManifestAggregateSha256,
   inspectEvidenceInventory,
   validateVerificationReceipt,
@@ -222,4 +224,116 @@ test('inspectEvidenceInventory honestly separates v2 receipts, legacy v1 receipt
   assert.deepEqual(inv.v2Receipts.map((e) => e.name), ['v2-dir'])
   assert.deepEqual(inv.legacyV1Receipts.map((e) => e.name), ['legacy-v1'])
   assert.deepEqual(inv.unreceiptedLegacyDirs.map((e) => e.name), ['live-eval-legacy'])
+})
+
+
+test('frozen manifests include release source but not generated root release products', (t) => {
+  const root = tempReceiptProject(t)
+  writeProjectFile(root, 'scripts/release/package-web.mjs', 'export const version = 1')
+  writeProjectFile(root, 'release/Gugo-Setup.exe', 'ignored packaging output')
+  const first = computeFrozenSourceScope(root)
+  assert.match(first.manifest['scripts/release/package-web.mjs'], /^[0-9a-f]{64}$/u)
+  assert.equal(first.manifest['release/Gugo-Setup.exe'], undefined)
+  writeProjectFile(root, 'release/Gugo-Setup.exe', 'different packaging output')
+  assert.equal(computeFrozenSourceScope(root).aggregateSha256, first.aggregateSha256)
+  writeProjectFile(root, 'scripts/release/package-web.mjs', 'export const version = 2')
+  assert.notEqual(computeFrozenSourceScope(root).aggregateSha256, first.aggregateSha256)
+})
+
+const receiptCli = fileURLToPath(new URL('../scripts/verify-frozen-release.mjs', import.meta.url))
+
+function tempReceiptProject(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-current-receipt-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  return root
+}
+
+function writeProjectFile(root, relative, bytes) {
+  const file = path.join(root, relative)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, bytes)
+}
+
+function tempGit(root, args) {
+  const opts = ['-c', 'user.name=Gugo Test', '-c', 'user.email=gugo-test@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=empty-gugo-fixture-hooks']
+  const result = spawnSync('git', [...opts, ...args], {
+    cwd: root, encoding: 'utf8', env: detachedGitTestEnv(),
+  })
+  assert.ifError(result.error)
+  assert.equal(result.status, 0, result.stderr)
+  return result.stdout.trim()
+}
+
+function detachedGitTestEnv() {
+  const env = { ...process.env }
+  for (const key of Object.keys(env)) {
+    if (/^GIT_/iu.test(key)) delete env[key]
+  }
+  return env
+}
+
+function receiptAt(root, head) {
+  const { receipt } = makeValidBundle()
+  const { manifest, fileCount, aggregateSha256 } = computeFrozenSourceScope(root)
+  receipt.baseline.headCommit = head
+  Object.assign(receipt.frozenSource, {
+    fileCount, aggregateSha256Before: aggregateSha256, aggregateSha256After: aggregateSha256,
+  })
+  const directory = 'docs/review-evidence/fixture'
+  writeProjectFile(root, directory + '/verification.json', JSON.stringify(receipt))
+  writeProjectFile(root, directory + '/frozen-source.json', JSON.stringify(manifest))
+  return directory
+}
+
+function runReceiptCheck(root, ...args) {
+  const result = spawnSync(process.execPath, [receiptCli, ...args], {
+    cwd: root, encoding: 'utf8', env: detachedGitTestEnv(),
+  })
+  assert.ifError(result.error)
+  return result
+}
+
+test('historical receipt stays valid while current check binds both release bytes and actual checkout HEAD', (t) => {
+  const root = tempReceiptProject(t)
+  const releaseSource = 'scripts/release/package-web.mjs'
+  const original = 'export const version = 1'
+  writeProjectFile(root, releaseSource, original)
+  tempGit(root, ['init', '--quiet'])
+  tempGit(root, ['add', '--', releaseSource])
+  tempGit(root, ['commit', '--quiet', '--no-gpg-sign', '-m', 'Synthetic receipt source'])
+  const head = tempGit(root, ['rev-parse', 'HEAD'])
+  const bundle = receiptAt(root, head)
+
+  const strict = runReceiptCheck(root, '--check-current')
+  assert.equal(strict.status, 0, strict.stderr)
+  assert.match(strict.stdout, /current source verified.*Git HEAD/u)
+  assert.equal(runReceiptCheck(root, '--verify', bundle, '--strict-head').status, 0)
+
+  writeProjectFile(root, releaseSource, 'export const version = 2')
+  const history = runReceiptCheck(root, '--check-latest')
+  assert.equal(history.status, 0, history.stderr)
+  assert.match(history.stdout, /historical receipt.*current source not checked/u)
+  const changed = runReceiptCheck(root, '--check-latest', '--strict-head')
+  assert.equal(changed.status, 1)
+  assert.match(changed.stderr, /drifted from frozen receipt/u)
+
+  writeProjectFile(root, releaseSource, original)
+  receiptAt(root, 'c'.repeat(40))
+  const wrongCommit = runReceiptCheck(root, '--check-current')
+  assert.equal(wrongCommit.status, 1)
+  assert.match(wrongCommit.stderr, /Git HEAD .* does not match receipt commit/u)
+  assert.equal(runReceiptCheck(root, '--verify', bundle).status, 0, 'viewing the historical bundle remains supported')
+})
+
+test('a historical receipt can be verified outside Git, but current source cannot', (t) => {
+  const root = tempReceiptProject(t)
+  writeProjectFile(root, 'server/index.js', 'export const a = 1')
+  const bundle = receiptAt(root, 'd'.repeat(40))
+  const history = runReceiptCheck(root, '--verify', bundle)
+  assert.equal(history.status, 0, history.stderr)
+  assert.match(history.stdout, /historical receipt.*current source not checked/u)
+  const checked = runReceiptCheck(root, '--check-current')
+  assert.equal(checked.status, 1)
+  assert.match(checked.stderr, /Could not verify Git HEAD/u)
 })

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Ban, Check, ChevronDown, Circle, CircleDot, Minus, RefreshCw, ShieldCheck } from 'lucide-react'
 import { Spinner as Loader2 } from '../../../components/ui/LoadingState.jsx'
-import { approveGoalPlanApi, listGoalPlansApi, pickActivePlan, showGoalPlanApi } from '../../../lib/goalPlanClient.js'
+import { approveGoalPlanApi, listGoalPlansApi, pickActivePlan, readGoalFlow, showGoalPlanApi } from '../../../lib/goalPlanClient.js'
 import { subscribeGoalPlanChanged } from '../../../lib/goalPlanSignals.js'
+import GoalDesigner from '../goals/GoalDesigner.jsx'
+import { GoalFlowSummary, StepRequirements } from '../goals/GoalFlow.jsx'
 
 /**
  * What this session is doing, in three parts: the task list the agent keeps, the
@@ -160,7 +162,7 @@ function Section({ action, children, count, testId, title }) {
   )
 }
 
-function PlanStep({ onRevealTurn, step, t }) {
+function PlanStep({ onRevealTurn, step, entry, t }) {
   const [open, setOpen] = useState(false)
   const Icon = STEP_ICONS[step?.status] || Circle
   const evidence = step?.evidence
@@ -170,10 +172,11 @@ function PlanStep({ onRevealTurn, step, t }) {
     <li className="text-xs leading-5" data-testid="workbench-plan-step" data-status={step?.status || 'pending'} data-evidence={state}>
       <div className="flex items-start gap-2">
         <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${stepIconClass(step?.status)} ${step?.status === 'in_progress' ? 'animate-spin' : ''}`} aria-hidden="true" />
-        <span className="w-4 shrink-0 text-right font-mono text-ink-fade">{step?.ordinal}</span>
+        <span className="w-4 shrink-0 text-right font-mono text-ink-fade">{entry?.number ?? step.ordinal + 1}</span>
         <span className={`min-w-0 flex-1 ${step?.status === 'done' ? 'text-ink-fade' : 'text-ink-soft'}`}>
           <span className="sr-only">{t(STEP_STATUS_KEYS[step?.status] || 'workbench.planStepPending')}</span>
           {step?.title}
+          <StepRequirements entry={entry} t={t} showAcceptance />
         </span>
         {state !== 'none' && (
           <button
@@ -214,7 +217,11 @@ function PlanStep({ onRevealTurn, step, t }) {
   )
 }
 
-export default function WorkbenchPlan({ onRevealTurn, sessionId = '', todos = [], t }) {
+export default function WorkbenchPlan(props) {
+  return <SessionPlan key={props.sessionId} {...props} />
+}
+
+function SessionPlan({ onRevealTurn, sessionId = '', todos = [], t }) {
   const [plan, setPlan] = useState(null)
   const [planError, setPlanError] = useState('')
   const [loadedFor, setLoadedFor] = useState('')
@@ -288,7 +295,8 @@ export default function WorkbenchPlan({ onRevealTurn, sessionId = '', todos = []
   const taskList = (Array.isArray(todos) ? todos : []).filter((todo) => todoLabel(todo))
   const steps = Array.isArray(plan?.steps) ? plan.steps : []
   const planLoading = Boolean(sessionId) && loadedFor !== sessionId && !planError
-  const canApprove = plan?.status === 'awaiting_approval'
+  const flow = readGoalFlow(plan)
+  const canApprove = plan?.status === 'awaiting_approval' && flow
 
   return (
     <section className="min-h-0 flex-1 overflow-y-auto" data-testid="workbench-plan">
@@ -315,6 +323,9 @@ export default function WorkbenchPlan({ onRevealTurn, sessionId = '', todos = []
         testId="workbench-plan-plan"
         title={t('workbench.planPlan')}
       >
+        {!planError && !planLoading && (!plan || flow) && (
+          <GoalDesigner sessionId={sessionId} plan={plan} disabled={approving} />
+        )}
         {planError
           ? <p className="text-xs text-danger" data-testid="workbench-plan-error">{planError}</p>
           : planLoading
@@ -333,6 +344,7 @@ export default function WorkbenchPlan({ onRevealTurn, sessionId = '', todos = []
                       {t(PLAN_STATUS_KEYS[plan.status] || 'workbench.planStatusUnknown')}
                     </span>
                   </div>
+                  <GoalFlowSummary flow={flow} status={plan.status} t={t} />
                   {canApprove && (
                     <div className="mb-2 flex items-center gap-2">
                       <button
@@ -349,8 +361,8 @@ export default function WorkbenchPlan({ onRevealTurn, sessionId = '', todos = []
                   )}
                   {approveNote && <p role="status" data-testid="workbench-plan-approve-note" className="mb-2 text-xs text-ink-soft">{approveNote}</p>}
                   <ol className="space-y-1.5">
-                    {steps.map((step) => (
-                      <PlanStep key={step.id || step.ordinal} onRevealTurn={onRevealTurn} step={step} t={t} />
+                    {steps.map((step, index) => (
+                      <PlanStep key={step.id || step.ordinal} onRevealTurn={onRevealTurn} step={step} entry={flow?.entries[index]} t={t} />
                     ))}
                   </ol>
                 </>

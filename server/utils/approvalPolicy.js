@@ -100,6 +100,7 @@ const ALWAYS_CONFIRM_TOOLS = CONNECTOR_WRITE_TOOL_SET
 
 /** 一望即知无副作用的读类工具,永不审批(白名单优先于上表)。 */
 export const NEVER_APPROVE_TOOLS = Object.freeze([
+  'draft_text',
   'load_skill',
   'search_tools',
   'reflect',

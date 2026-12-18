@@ -27,8 +27,10 @@ export const REQUIRED_GATE_NAMES = Object.freeze([
   'build', 'full-test-suite',
 ])
 
+// The generated top-level release/ is outside SCOPED_DIRS. The nested
+// scripts/release/ contains signing, packaging and publication source.
 const IGNORED_SEGMENTS = new Set([
-  '__pycache__', 'node_modules', '.git', 'dist', 'output', 'server-data', 'release',
+  '__pycache__', 'node_modules', '.git', 'dist', 'output', 'server-data',
 ])
 
 function walkScopedFiles(root, dirRel, acc) {
@@ -178,6 +180,7 @@ export function validateVerificationReceipt(receipt, manifest, {
   nowMs = Date.now(),
   maxAgeDays = DEFAULT_MAX_AGE_DAYS,
   liveScope = null,
+  liveHead = null,
 } = {}) {
   const errors = []
   if (!receipt || typeof receipt !== 'object') return { ok: false, errors: ['receipt must be an object'] }
@@ -202,6 +205,9 @@ export function validateVerificationReceipt(receipt, manifest, {
   if (!/^[0-9a-f]{40}$/u.test(String(base.headCommit || ''))) errors.push('baseline.headCommit must be a 40-char git SHA')
   if (base.codeCommitted !== true) errors.push('baseline.codeCommitted must be true')
   if (base.uncommittedEntriesAtVerification !== 0) errors.push('baseline.uncommittedEntriesAtVerification must be 0')
+  if (liveHead !== null && liveHead !== base.headCommit) {
+    errors.push('Git HEAD ' + liveHead + ' does not match receipt commit ' + String(base.headCommit || '(missing)'))
+  }
 
   const execCfg = receipt.executionConfig || {}
   if (!Number.isInteger(execCfg.testConcurrency) || execCfg.testConcurrency < 1) {
@@ -261,6 +267,31 @@ export function validateVerificationReceipt(receipt, manifest, {
   return { ok: errors.length === 0, errors }
 }
 
+function currentCheckoutHead(root) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/iu.test(name)))
+  const options = { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  const key = value => {
+    const resolved = fs.realpathSync.native(value)
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+  }
+  const top = execFileSync('git', ['rev-parse', '--show-toplevel'], options).trim()
+  if (key(top) !== key(root)) throw new Error('not at repository root')
+  const head = execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], options).trim()
+  if (!/^[0-9a-f]{40}$/u.test(head)) throw new Error('invalid commit identity')
+  return head
+}
+
+function currentCheckoutSource(root) {
+  try {
+    const liveHead = currentCheckoutHead(root)
+    const liveScope = computeFrozenSourceScope(root)
+    if (currentCheckoutHead(root) !== liveHead) return { error: 'Git HEAD changed during current-source verification' }
+    return { liveHead, liveScope }
+  } catch {
+    return { error: 'Could not verify Git HEAD and scope at the current checkout root' }
+  }
+}
+
 export function verifyReceiptDirectory(dirPath, {
   root = process.cwd(),
   maxAgeDays = DEFAULT_MAX_AGE_DAYS,
@@ -273,8 +304,9 @@ export function verifyReceiptDirectory(dirPath, {
   const manifestPath = path.join(dirPath, receipt?.frozenSource?.manifest || 'frozen-source.json')
   if (!fs.existsSync(manifestPath)) return { ok: false, errors: [`missing ${manifestPath}`] }
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-  const liveScope = strictHead ? computeFrozenSourceScope(root) : null
-  return validateVerificationReceipt(receipt, manifest, { nowMs, maxAgeDays, liveScope })
+  const current = strictHead ? currentCheckoutSource(root) : {}
+  if (current.error) return { ok: false, errors: [current.error] }
+  return validateVerificationReceipt(receipt, manifest, { nowMs, maxAgeDays, ...current })
 }
 
 export function inspectEvidenceInventory(root = process.cwd()) {
@@ -339,7 +371,11 @@ function writeReceiptBundle({ outDir, verification, manifest }) {
 ## Verify Locally
 
 \`\`\`bash
+# Verify the stored historical receipt only (no current-source claim).
 npm run verify:receipt:check
+
+# Require this checkout's Git HEAD and frozen source digest to match.
+node scripts/verify-frozen-release.mjs --check-current
 \`\`\`
 
 ## Gate Results
@@ -439,7 +475,7 @@ function runFrozenVerification(root, argv) {
       aggregateSha256After: after.aggregateSha256,
       hashesUnchanged,
       changedDuringRun,
-      scope: `${SCOPED_DIRS.join('/, ')}/ plus root ${SCOPED_ROOT_FILES.join(', ')}; excludes __pycache__, docs/, output/, dist/, server-data/, node_modules/, release/`,
+      scope: `${SCOPED_DIRS.join('/, ')}/ plus root ${SCOPED_ROOT_FILES.join(', ')}; excludes __pycache__, docs/, output/, dist/, server-data/, node_modules/, and generated root release/ (includes scripts/release/ source)`,
     },
     suites: {
       fullSerialAllTestFiles: {
@@ -496,7 +532,9 @@ function runFrozenVerification(root, argv) {
 function main(argv) {
   const root = process.cwd()
   if (argv.includes('--run')) return runFrozenVerification(root, argv)
-  const strictHead = argv.includes('--strict-head')
+  const strictHead = argv.includes('--strict-head') || argv.includes('--check-current')
+  const scope = strictHead ? 'current source verified: Git HEAD and frozen source digest matched'
+    : 'historical receipt only: current source not checked'
   const maxAgeIdx = argv.indexOf('--max-age-days')
   const maxAgeDays = maxAgeIdx >= 0 ? Number(argv[maxAgeIdx + 1]) : DEFAULT_MAX_AGE_DAYS
   const verifyIdx = argv.indexOf('--verify')
@@ -508,10 +546,10 @@ function main(argv) {
       console.error(`[verify-receipt] FAIL ${dir}:\n- ${res.errors.join('\n- ')}`)
       return 1
     }
-    console.log(`[verify-receipt] PASS ${dir}`)
+    console.log(`[verify-receipt] PASS ${dir} (${scope})`)
     return 0
   }
-  if (argv.includes('--check-latest')) {
+  if (argv.includes('--check-latest') || argv.includes('--check-current')) {
     const inventory = inspectEvidenceInventory(root)
     const found = inventory.v2Receipts
     if (found.length === 0) {
@@ -525,12 +563,12 @@ function main(argv) {
       return 1
     }
     console.log(
-      `[verify-receipt] PASS ${latest.name} (generatedAt=${latest.generatedAt}, strictHead=${strictHead}, `
+      `[verify-receipt] PASS ${latest.name} (${scope}; generatedAt=${latest.generatedAt}, `
       + `inventory: v2=${inventory.v2Receipts.length}, legacyV1=${inventory.legacyV1Receipts.length}, unreceiptedLegacy=${inventory.unreceiptedLegacyDirs.length})`,
     )
     return 0
   }
-  console.error('Usage: node scripts/verify-frozen-release.mjs [--run [--repeat] [--out-dir DIR] | --verify DIR | --check-latest [--strict-head]]')
+  console.error('Usage: node scripts/verify-frozen-release.mjs [--run [--repeat] [--out-dir DIR] | --verify DIR [--strict-head] | --check-latest [--strict-head] | --check-current]')
   return 2
 }
 

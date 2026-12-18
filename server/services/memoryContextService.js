@@ -1,4 +1,4 @@
-import path from 'node:path'
+import { projectWorkspaceKey } from '../../shared/projectWorkspaceKey.js'
 import {
   buildMemorySystemBlock,
   classifyMemoryFreshness,
@@ -18,23 +18,11 @@ const VERIFIED_FILESYSTEM_SUCCESS = /\[VERIFIED LOCAL FILESYSTEM ACCESS\][\s\S]*
 const FILESYSTEM_STATE_MEMORY = /WORKSPACE_FS_ENABLED|list_directory|read_file|local\s+file(?:system)?|file\s*system|filesystem|本地文件|文件系统/i
 const NEGATIVE_AVAILABILITY = /unavailable|not\s+enabled|disabled|cannot|can't|inaccessible|deterministic\s+failure|无法|不可访问|未启用|失败/i
 
-function normalizeWorkspacePath(value) {
-  const raw = String(value || '').trim()
-  if (!raw) return ''
-  const resolved = path.normalize(raw).replace(/[\\/]+$/u, '')
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
-}
-
 export function memoryBelongsToDifferentWorkspace(memory, activeProjectDirectory = '') {
-  if (!memory || memory.type !== 'project') return false
-  const memoryWorkspace = normalizeWorkspacePath(memory.frontmatter?.workspace)
-  const currentWorkspace = normalizeWorkspacePath(activeProjectDirectory)
-  if (!memoryWorkspace || !currentWorkspace) return false
-  if (memoryWorkspace === currentWorkspace) return false
-  const relA = path.relative(memoryWorkspace, currentWorkspace)
-  const relB = path.relative(currentWorkspace, memoryWorkspace)
-  const nested = (rel) => rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel))
-  return !(nested(relA) || nested(relB))
+  const bound = projectWorkspaceKey(memory?.frontmatter?.workspace)
+  // Unknown legacy ownership stays unbound. Explicitly scoped records must
+  // match the selected root, including for nested checkouts and pinned notes.
+  return bound !== '' && (!bound || bound !== projectWorkspaceKey(activeProjectDirectory))
 }
 
 export function memoryContradictsVerifiedFilesystem(memory, query = '') {
@@ -74,11 +62,11 @@ function safeWarn(logger, message, meta) {
 }
 
 function prioritizeProjectMemories(candidates, activeDirectory, query) {
-  const root = normalizeWorkspacePath(activeDirectory)
+  const root = projectWorkspaceKey(activeDirectory)
   const terms = String(query || '').replaceAll('\\', '/').toLowerCase()
     .match(/(?:[\p{L}\d_@.-]+\/)*[\p{L}\d_-]+\.[a-z0-9]{1,10}\b/gu)?.slice(0, 12) || []
   const ranked = candidates.map(memory => {
-    const workspace = normalizeWorkspacePath(memory.frontmatter?.workspace)
+    const workspace = projectWorkspaceKey(memory.frontmatter?.workspace)
     const local = memory.type === 'project' && root && workspace === root
     const text = `${memory.title || ''}\n${memory.body || ''}`.replaceAll('\\', '/').toLowerCase()
     const exactPath = terms.some(term => text.includes(term))
@@ -141,15 +129,17 @@ export function prepareMemoryInjectionContext({
     })
   }
 
+  const activeProjectDir = String(projectDirectory || getScopedTurnProjectDirectory({ userId }) || '').trim()
   const seeds = Array.isArray(picked?.memories) ? picked.memories : []
+  const visibleSeeds = seeds.filter(memory => !memoryBelongsToDifferentWorkspace(memory, activeProjectDir))
   let linked = []
   let linkTruncated = false
-  if (seeds.length && Number(linkDepth) > 0) {
+  if (visibleSeeds.length && Number(linkDepth) > 0) {
     try {
       const graph = traverseLinks({
         userId,
         agentId,
-        seedIds: seeds.map((memory) => memory.id),
+        seedIds: visibleSeeds.map((memory) => memory.id),
         maxDepth: linkDepth,
         maxNodes: maxLinkedNodes,
         direction: 'both',
@@ -170,7 +160,6 @@ export function prepareMemoryInjectionContext({
   }
 
   const deduped = [...new Map([...seeds, ...linked].map((memory) => [memory.id, memory])).values()]
-  const activeProjectDir = String(projectDirectory || getScopedTurnProjectDirectory({ userId }) || '').trim()
   // Runtime evidence is fresher than durable memory. In particular, a memory
   // captured during an earlier disabled-filesystem run must not override a
   // successful grant + probe from the current turn, and project memories tied

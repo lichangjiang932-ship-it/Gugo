@@ -15,6 +15,26 @@ export function normalizeGitBase(rawBase) {
   return value
 }
 
+export function parsePorcelainZ(stdout = '') {
+  const records = String(stdout || '').split('\0')
+  const files = []
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index]
+    if (!record || record.length < 4) continue
+    const status = record.slice(0, 2)
+    const filePath = record.slice(3)
+    const renamed = status.includes('R') || status.includes('C')
+    const originalPath = renamed ? String(records[index + 1] || '') : ''
+    if (renamed) index += 1
+    files.push({
+      status,
+      path: filePath,
+      ...(originalPath ? { originalPath } : {}),
+    })
+  }
+  return files
+}
+
 /** `git diff --numstat` + `--name-status` → the same file shape status returns. */
 export function parseNumstat(numstatText = '', nameStatusText = '') {
   const statusByPath = new Map()

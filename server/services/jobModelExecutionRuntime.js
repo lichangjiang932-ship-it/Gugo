@@ -15,10 +15,12 @@ export async function runDefaultJobModel({
 }
 
 export async function runDefaultJobModelWithTools({
+  budgetScope, budgetRetry,
   messages, tools, toolChoice, signal, userId, modelName, modelEnv, modelRequestId,
   onProviderAttempt, usageOwnerId = userId, maxTokens,
 }) {
   return callBackgroundModelWithTools({
+    budgetScope, budgetRetry,
     messages,
     tools,
     toolChoice,
@@ -45,6 +47,8 @@ export function createJobLoopModelBridge({
   return {
     run: (options) => runModelWithTools({
       ...options,
+      budgetScope: { userId: job.userId, sessionId: job.sessionId || job.id,
+        modelProviderId: job.modelProviderId, revision: job.modelConfigRevision },
       userId: modelEnv ? null : job.userId,
       usageOwnerId: job.userId,
       modelName: selectedModel,

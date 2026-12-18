@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { StreamTruncatedError, callModelThroughProxyStream } from '../src/lib/modelClient.js'
+import toolRuntime from '../src/i18n/domains/toolRuntime.js'
 
 /** 造一个假的 SSE 响应。frames 是要下发的原始行。 */
 function fakeSseFetch(frames, { ok = true, status = 200 } = {}) {
@@ -39,6 +40,14 @@ async function collect(stream) {
   for await (const event of stream) events.push(event)
   return events
 }
+
+test('中英文总结提示说明输出预算耗尽，隐藏供应商参数名', () => {
+  assert.match(toolRuntime.zh.summary.outputBudget, /输出预算/)
+  assert.match(toolRuntime.en.summary.outputBudget, /output budget/)
+  for (const locale of ['zh', 'en']) {
+    assert.doesNotMatch(toolRuntime[locale].summary.outputBudget, /max_tokens/)
+  }
+})
 
 test('收到 done 帧 = 正常结束,不报错', async () => {
   const events = await collect(callModelThroughProxyStream({

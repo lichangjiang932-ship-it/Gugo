@@ -87,11 +87,16 @@ function activityLabel(meta, toolCalls, t, hasAnswerText = false) {
   if (meta?.serverConnectionState === 'reconnecting') return t('chatMessages.reconnectingTask')
   if (meta?.serverConnectionState === 'cancelling') return t('chatMessages.cancellingTask')
   const activity = meta?.modelActivity
+  // draft_text is an internal scratchpad, not a user-facing work step. Keep
+  // ordinary progress and timing but leave its raw name in the tool trace.
+  const scratchpadActivity = activity?.toolName === 'draft_text'
   if (activity?.kind === 'tool_call_ready') {
-    return t('chatMessages.toolCallReady', { name: toolCallLabel(activity.toolName, t) })
+    return scratchpadActivity ? t('chatMessages.continuingTask')
+      : t('chatMessages.toolCallReady', { name: toolCallLabel(activity.toolName, t) })
   }
   if (activity?.kind === 'tool_arguments' || activity?.phase === 'tool_arguments') {
-    return t('toolActivity.preparingArguments', { name: toolCallLabel(activity.toolName, t) })
+    return scratchpadActivity ? t('chatMessages.continuingTask')
+      : t('toolActivity.preparingArguments', { name: toolCallLabel(activity.toolName, t) })
   }
   if (activity?.kind === 'reasoning') return t('chatMessages.activityReasoning')
   if (activity?.kind === 'responding' && meta.modelTiming?.version === 1
@@ -105,7 +110,7 @@ function activityLabel(meta, toolCalls, t, hasAnswerText = false) {
   // A pause in the middle of a tool's arguments: name the call the model is in
   // the middle of writing (a whole slide deck, say) without claiming it is
   // producing anything right now — the detail line says how long it has paused.
-  if (activity?.kind === 'model' && activity.phase === 'idle' && activity.toolName) {
+  if (activity?.kind === 'model' && activity.phase === 'idle' && activity.toolName && !scratchpadActivity) {
     return t('toolActivity.argumentsPaused', { name: toolCallLabel(activity.toolName, t) })
   }
   if (activity?.kind === 'model' && activity.phase === 'idle') return t('chatMessages.activityModelPaused')

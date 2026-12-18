@@ -1,0 +1,53 @@
+{
+  "claude-opus-4-7": {
+    "provider": "anthropic",
+    "contextWindow": 200000,
+    "maxOutputTokens": 16000,
+    "thinkingMode": "adaptive",
+    "effortLevels": ["low", "medium", "high", "xhigh", "max"],
+    "defaults": {"effort": "high", "safetyMargin": 4096}
+  },
+  "claude-sonnet-4-6": {
+    "provider": "anthropic",
+    "contextWindow": 200000,
+    "maxOutputTokens": 16000,
+    "thinkingMode": "fixed_budget",
+    "effortLevels": ["low", "medium", "high", "xhigh", "max"],
+    "defaults": {"effort": "medium", "safetyMargin": 4096},
+    "effortToBudget": {"low": 2000, "medium": 8000, "high": 16000, "xhigh": 24000, "max": 32000}
+  },
+  "gpt-5": {
+    "provider": "openai",
+    "contextWindow": 400000,
+    "maxOutputTokens": 128000,
+    "thinkingMode": "effort_only",
+    "effortLevels": ["none", "minimal", "low", "medium", "high", "xhigh"],
+    "defaults": {"effort": "medium", "safetyMargin": 4096}
+  },
+  "deepseek-reasoner": {
+    "provider": "deepseek",
+    "contextWindow": 128000,
+    "maxOutputTokens": 64000,
+    "thinkingMode": "effort_only",
+    "effortLevels": ["low", "high", "max"],
+    "defaults": {"effort": "high", "safetyMargin": 4096},
+    "effortAlias": {"minimal": "low", "medium": "high", "xhigh": "high"}
+  },
+  "qwen3-235b": {
+    "provider": "qwen",
+    "contextWindow": 128000,
+    "maxOutputTokens": 32768,
+    "thinkingMode": "fixed_budget",
+    "effortLevels": ["low", "medium", "high"],
+    "defaults": {"effort": "medium", "safetyMargin": 4096},
+    "effortToBudget": {"low": 2000, "medium": 8192, "high": 16384}
+  },
+  "group/deepseek": {
+    "provider": "magpie",
+    "contextWindow": 1000000,
+    "maxOutputTokens": 393216,
+    "thinkingMode": "effort_only",
+    "effortLevels": ["max"],
+    "defaults": {"effort": "max", "maxOutputTokens": 24576, "safetyMargin": 4096}
+  }
+}

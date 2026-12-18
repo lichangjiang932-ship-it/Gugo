@@ -203,13 +203,32 @@ test.after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true })
 })
 
+function planArtifact(label) {
+  const todos = [label, '核对并交付成品'].map((content, index) => ({
+    content, activeForm: content, status: index ? 'pending' : 'in_progress',
+  }))
+  return { content: '', toolCalls: [{ id: 'plan', function: {
+    name: 'manage_todos', arguments: JSON.stringify({ todos, update: label, next_tool: 'auto' }),
+  } }] }
+}
+
+function draftPage(html) {
+  return { content: '', toolCalls: [{ id: 'draft', function: {
+    name: 'draft_text', arguments: JSON.stringify({ key: 'page', text: html }),
+  } }] }
+}
+
 test('chat TurnEngine persists generated files without a jobs-table foreign key', async () => {
   let calls = 0
   const engine = new TurnEngine({
     persistence: createTestTurnEnginePersistence(),
-    runModel: async () => {
+    runModel: async ({ tools }) => {
       calls += 1
-      return calls === 1
+      if (calls === 1) {
+        assert.deepEqual(tools.map(tool => tool.function.name), ['manage_todos'])
+        return planArtifact('整理文档内容')
+      }
+      return calls === 2
         ? {
             content: '',
             toolCalls: [{
@@ -246,7 +265,9 @@ test('/webpage creates a persisted self-contained HTML artifact for preview', as
     persistence: createTestTurnEnginePersistence(),
     runModel: async () => {
       calls += 1
-      return calls === 1
+      if (calls === 1) return planArtifact('设计介绍页面')
+      if (calls === 2) return draftPage('<!doctype html><html lang="zh-CN"><head><style>body{font-family:sans-serif}</style></head><body><main>本地模型介绍</main></body></html>')
+      return calls === 3
         ? {
             content: '',
             toolCalls: [{
@@ -255,7 +276,7 @@ test('/webpage creates a persisted self-contained HTML artifact for preview', as
                 name: 'create_html_app',
                 arguments: JSON.stringify({
                   title: '本地模型介绍',
-                  html: '<!doctype html><html lang="zh-CN"><head><style>body{font-family:sans-serif}</style></head><body><main>本地模型介绍</main></body></html>',
+                  html: '@draft(page)',
                 }),
               },
             }],
@@ -282,6 +303,51 @@ test('/webpage creates a persisted self-contained HTML artifact for preview', as
   assert.match(artifacts[0].filename, /\.html$/)
   const saved = fs.readFileSync(path.join(process.env.ARTIFACT_DIR, artifacts[0].filename), 'utf8')
   assert.match(saved, /<main>本地模型介绍<\/main>/)
+})
+
+test('a new standalone webpage is generated and selected without disclosing the last project’s workspace tools', async () => {
+  const { writeSessionToolDisclosures } = await import('../server/services/sessionToolDisclosureStore.js')
+  const scope = { userId: 'artifact-user', sessionId: 'standalone-webpage', turnId: 'standalone-drawing' }
+  upsertSession({ id: scope.sessionId, userId: scope.userId, title: 'Standalone drawing' })
+  const oldTools = ['list_directory', 'read_file', 'write_file', 'bash_exec', 'git_status']
+  writeSessionToolDisclosures({ ...scope, names: oldTools })
+  const html = '<!doctype html><html><head><title>Drawing</title></head><body><main><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="10"/></svg></main></body></html>'
+  const requests = []
+  const engine = new TurnEngine({
+    persistence: createTestTurnEnginePersistence(),
+    runModel: async ({ tools, messages }) => {
+      requests.push(tools.map(spec => spec.function.name))
+      if (requests.length === 1) return planArtifact('绘制鹈鹕和自行车')
+      if (requests.length === 2) return draftPage(html)
+      if (requests.length === 3) {
+        return { content: '', toolCalls: [{ id: 'page', function: {
+          name: 'create_html_app', arguments: JSON.stringify({ title: 'Drawing', html: '@draft(page)' }),
+        } }] }
+      }
+      const last = messages.findLast(message => message.role === 'tool')
+      if (last?.name === 'create_html_app') {
+        const { artifactId } = JSON.parse(last.content)
+        return { content: '', toolCalls: [{ id: 'choose', function: {
+          name: 'set_deliverables', arguments: JSON.stringify({ artifact_ids: [artifactId] }),
+        } }] }
+      }
+      return { content: '网页已生成。', toolCalls: [] }
+    },
+  })
+  await engine.startTurn({ ...scope, content: '用svg画一个鹈鹕骑自行车的html网站' })
+  await engine.waitForTurn(scope)
+  assert.deepEqual(requests.slice(0, 2), [['manage_todos'], ['draft_text']])
+  assert.ok(requests[2].includes('create_html_app') && requests[2].includes('inspect_visual_artifact'))
+  assert.deepEqual(requests.flat().filter(name => oldTools.includes(name)), [])
+  const events = await engine.listEvents({ ...scope, after: -1, limit: 500 })
+  assert.equal(events.at(-1).type, 'turn.completed')
+  assert.deepEqual(events.filter(event => event.payload?.result).map(event => event.payload.name),
+    ['manage_todos', 'draft_text', 'create_html_app', 'set_deliverables'])
+  assert.equal(events.at(-1).payload.acceptanceReport[0].status, 'passed')
+  const artifacts = listTurnArtifacts(scope)
+  assert.equal(artifacts.length, 1)
+  assert.equal(fs.readFileSync(path.join(process.env.ARTIFACT_DIR, artifacts[0].filename), 'utf8'), html)
+  assert.deepEqual(getSessionSnapshot(scope).messages.at(-1).artifacts.map(a => a.id), [artifacts[0].id])
 })
 
 test('archive_create publishes its ZIP as a downloadable turn artifact', async () => {

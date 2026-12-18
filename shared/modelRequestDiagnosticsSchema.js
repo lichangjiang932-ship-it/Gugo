@@ -9,6 +9,7 @@ export const modelRequestDiagnosticsSchema = z.object({
   transportPhase: z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/u).optional(),
   timeoutPhase: z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/u).optional(),
   timeoutMs: z.number().int().min(1).max(86_400_000).optional(),
+  toolArgumentsChars: z.number().int().min(1).max(2_000_000).optional(),
   partialContentChars: z.number().int().min(0).max(128_000),
   contentRetained: z.boolean(),
 }).strict()

@@ -166,10 +166,12 @@ export function observedPatchPaths(result) {
 }
 
 /** Track expected written SHA-256 digests so read-backs verify actual written bytes. */
-export function createMutationContentBinding(restored = {}) {
+export function createMutationContentBinding(restored = {}, restoredMismatches = []) {
   const expected = new Map(Object.entries(restored && typeof restored === 'object' ? restored : {})
     .map(([target, digest]) => [bindingKey(target), String(digest || '')])
     .filter(([target, digest]) => target && (CONTENT_BINDING_SHA256.test(digest) || digest === PATCH_DIGEST_UNAVAILABLE)))
+  const mismatched = new Set((Array.isArray(restoredMismatches) ? restoredMismatches : [])
+    .map(bindingKey).filter(target => expected.has(target)))
 
   return Object.freeze({
     observe(targets, result, scope) {
@@ -184,16 +186,27 @@ export function createMutationContentBinding(restored = {}) {
           // A touched path can be a deletion or a no-op; don't replace its
           // expectation unless the executor actually wrote that file.
           const matches = patchOutputs.filter(entry => targetsMatch(entry.path, target, scope))
-          if (matches.length === 1) {
-            for (const alias of [...aliases, target]) expected.set(alias, matches[0].sha256)
-          }
-        } else if (single && CONTENT_BINDING_SHA256.test(digest)) {
-          for (const alias of [...aliases, target]) expected.set(alias, digest)
+          if (matches.length !== 1) continue
+          for (const alias of [...aliases, target]) expected.set(alias, matches[0].sha256)
         } else {
-          for (const alias of [...aliases, target]) expected.delete(alias)
+          for (const alias of [...aliases, target]) {
+            if (single && CONTENT_BINDING_SHA256.test(digest)) expected.set(alias, digest)
+            else expected.delete(alias)
+          }
         }
+        for (const alias of [...aliases, target]) mismatched.delete(alias)
       }
     },
+    observeRead(target, result, scope) {
+      const digest = String(result?.sha256 || '')
+      if (!CONTENT_BINDING_SHA256.test(digest)) return
+      for (const [key, want] of expected) {
+        if (!targetsMatch(key, target, scope)) continue
+        if (digest === want) mismatched.delete(key)
+        else mismatched.add(key)
+      }
+    },
+    mismatches: () => [...mismatched],
     readMatches(target, result) {
       const want = expected.get(bindingKey(target))
       if (!want) return true
@@ -207,6 +220,7 @@ export function createMutationContentBinding(restored = {}) {
     },
     forget(target) {
       expected.delete(bindingKey(target))
+      mismatched.delete(bindingKey(target))
     },
     serialize() {
       return Object.fromEntries(expected)

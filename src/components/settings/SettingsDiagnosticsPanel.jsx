@@ -103,6 +103,16 @@ function resolveLspPresentation(lspHost) {
   }
 }
 
+function readRuntimeBuild(build) {
+  const claimedId = build?.source === 'startup-core' ? build.id : null
+  const id = typeof claimedId === 'string' && /^sha256:[a-f0-9]{64}$/u.test(claimedId) ? claimedId : null
+  const rawStartedAt = build?.startedAt
+  const parsed = typeof rawStartedAt === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u.test(rawStartedAt)
+    ? Date.parse(rawStartedAt) : NaN
+  return { id, startedAt: Number.isFinite(parsed) && new Date(parsed).toISOString() === rawStartedAt ? rawStartedAt : null }
+}
+
 function StatusDot({ ok }) {
   const color = ok === true ? 'bg-success' : ok === false ? 'bg-danger' : 'bg-ink-fade'
   return <span className={`h-2 w-2 rounded-full ${color}`} aria-hidden="true" />
@@ -122,6 +132,7 @@ export default function SettingsDiagnosticsPanel({
   const endpoint = diagnostics?.endpoint
   const mail = diagnostics?.mail
   const turnHost = diagnostics?.runtime?.turnHost
+  const runtimeBuild = readRuntimeBuild(diagnostics?.runtime?.build)
   const codexHost = diagnostics?.runtime?.codexHost
   const lspPresentation = resolveLspPresentation(diagnostics?.runtime?.lspHost)
   const localModelNeedsConfiguration = authMode === 'local'
@@ -135,6 +146,18 @@ export default function SettingsDiagnosticsPanel({
           <span className="settings-inline-status">
             {t(authMode === 'local' ? 'settings.localMode' : 'settings.multiUserMode')}
           </span>
+        </SettingsRow>
+        <SettingsRow title={t('settings.runtimeBuildFingerprint')} description={t('settings.runtimeBuildFingerprintDescription')}>
+          {runtimeBuild.id ? (
+            <code data-testid="runtime-build-fingerprint" className="settings-inline-status font-mono break-all">{runtimeBuild.id}</code>
+          ) : <span className="settings-inline-status">{t('settings.runtimeBuildUnreported')}</span>}
+        </SettingsRow>
+        <SettingsRow title={t('settings.runtimeStartedAt')}>
+          {runtimeBuild.startedAt ? (
+            <time dateTime={runtimeBuild.startedAt} title={runtimeBuild.startedAt} className="settings-inline-status">
+              {runtimeBuild.startedAt.slice(0, 10)} {runtimeBuild.startedAt.slice(11, 19)} UTC
+            </time>
+          ) : <span className="settings-inline-status">{t('settings.runtimeBuildUnreported')}</span>}
         </SettingsRow>
         <SettingsRow title={t('settings.systemDiagnostics')} description={t('settings.systemDiagnosticsDescription')}>
           <button type="button" onClick={() => onRefresh()} disabled={loading} className="settings-action-button">

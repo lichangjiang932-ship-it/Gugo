@@ -9,6 +9,7 @@ import {
   compareWithBaseline,
   datasetFingerprint,
   loadLiveEvalDataset,
+  reportedUsage,
   runLiveEvaluation,
 } from '../scripts/run-live-agent-evals.mjs'
 
@@ -135,6 +136,70 @@ test('live eval runs in an isolated workspace and requires deterministic verifie
   }
 })
 
+test('live reliability help and invalid options never start a model run', () => {
+  for (const flag of ['--help', '--unknown']) {
+    const result = spawnSync(process.execPath, ['scripts/eval-reliability.mjs', flag], {
+      env: { ...process.env, GUGO_LIVE_EVAL: '0' }, encoding: 'utf8', timeout: 10000,
+    })
+    assert.equal(result.status, flag === '--help' ? 0 : 1)
+    assert.match(result.stdout + result.stderr, /Usage:|Unknown option/u)
+    assert.doesNotMatch(result.stdout + result.stderr, /Set MODEL_NAME/u)
+  }
+})
+
+test('engineering summary counts terminal reasoning stops and does not treat missing token data as zero', async () => {
+  const { engineeringSummary, engineeringEnvironment } = await import('../scripts/eval-reliability.mjs')
+  const env = engineeringEnvironment({ GUGO_LIVE_EVAL: '1', MODEL_NAME: 'local-test', MODEL_BASE_URL: 'http://127.0.0.1:1234/v1',
+    APP_DB_PATH: 'production.db', GUGO_HOME: 'production-home', NODE_OPTIONS: '--inspect' })
+  assert.equal(env.APP_DB_PATH, undefined)
+  assert.equal(env.GUGO_HOME, undefined)
+  assert.equal(env.NODE_OPTIONS, undefined)
+  assert.throws(() => engineeringEnvironment({ MODEL_NAME: 'm', MODEL_BASE_URL: 'https://example.invalid' }))
+  const value = await fixture()
+  try {
+    const report = await runLiveEvaluation({ datasetPath: value.dataset, cliPath: value.cli, env: { ...process.env, GUGO_LIVE_EVAL: '1' } })
+    const summary = engineeringSummary(report)
+    assert.equal(summary.successRate, 1)
+    assert.equal(summary.totalTokens, 15)
+    assert.doesNotMatch(JSON.stringify(summary), /fixture-request|result.txt/)
+    const failed = { id: 'stopped', attempt: 1, durationMs: 45, passed: false, metrics: { reasoningStopped: true } }
+    const partial = engineeringSummary({ results: [...report.results, { runs: [failed] }] })
+    assert.equal(partial.successRate, 0.5)
+    assert.equal(partial.reasoningStops, 1)
+    assert.equal(partial.totalTokens, null)
+    assert.equal(partial.measuredRuns, 1)
+  } finally { await fs.rm(value.root, { recursive: true, force: true }) }
+})
+
+test('scoped live repairs constrain edits, leave validation to host, and do not offer shell or delegation', async () => {
+  const value = await fixture()
+  try {
+    const dataset = JSON.parse(await fs.readFile(value.dataset, 'utf8'))
+    const task = dataset.tasks[0]
+    task.mode = 'acceptEdits'
+    task.editExistingPaths = ['source.txt']
+    await fs.writeFile(value.dataset, JSON.stringify(dataset))
+    await fs.appendFile(value.cli, `
+const required = ['--host-project-tests', '--allow-tools=read_file,edit_file', '--edit-existing-paths=source.txt']
+if (!required.every(arg => args.includes(arg))) process.exitCode = 2
+`)
+    const report = await runLiveEvaluation({ datasetPath: value.dataset, cliPath: value.cli, env: { ...process.env, GUGO_LIVE_EVAL: '1' } })
+    assert.equal(report.passed, 1)
+    for (const invalid of [[], ['../outside'], ['source.txt,other'], ['src/missing.js']]) {
+      task.editExistingPaths = invalid
+      await fs.writeFile(value.dataset, JSON.stringify(dataset))
+      await assert.rejects(loadLiveEvalDataset(value.dataset), { code: 'LIVE_EVAL_INPUT_INVALID' })
+    }
+  } finally { await fs.rm(value.root, { recursive: true, force: true }) }
+})
+
+test('partial token receipts deduplicate by physical attempt, reject conflicts and never infer missing usage', () => {
+  const frame = (n, completionTokens) => ({ type: 'model.phase', payload: { phase: 'completed', modelRequestId: 'm',
+    physicalAttempt: n, usage: { promptTokens: 30, completionTokens } } })
+  assert.deepEqual(reportedUsage([frame(1, 10), frame(1, 10), frame(2, 3), frame(3)]), { requests: 2, tokens: 73 })
+  assert.deepEqual(reportedUsage([frame(1, 5), frame(1, 7)]), { requests: 0, tokens: null })
+})
+
 test('a different physical attempt cannot borrow an earlier wire receipt', async () => {
   const value = await fixture({ completedPhysicalAttempt: 2 })
   try {
@@ -165,6 +230,93 @@ test('live eval records a false completion when the runtime completes but verifi
     assert.equal(report.results[0].metrics.falseCompletion, true)
   } finally {
     await fs.rm(value.root, { recursive: true, force: true })
+  }
+})
+
+test('reliability reports show the independent assertion site without verifier text or source paths', async () => {
+  const { engineeringSummary } = await import('../scripts/eval-reliability.mjs')
+  const value = await fixture()
+  try {
+    await fs.writeFile(value.verifier, "import assert from 'node:assert/strict'\nassert.equal('private-actual', 'private-expected')\n")
+    const report = await runLiveEvaluation({ datasetPath: value.dataset, cliPath: value.cli, env: { ...process.env, GUGO_LIVE_EVAL: '1' } })
+    const summary = engineeringSummary(report)
+    assert.equal(summary.falseCompletions, 1)
+    assert.deepEqual(summary.runs[0].verificationFailures, [{ check: 1, kind: 'assertion', line: 2 }])
+    assert.doesNotMatch(JSON.stringify(summary), /private-|verify\.mjs|gugo-live-eval/u)
+    report.results[0].runs[0].verifications[0].timedOut = true
+    assert.deepEqual(engineeringSummary(report).runs[0].verificationFailures, [{ check: 1, kind: 'timeout' }])
+  } finally { await fs.rm(value.root, { recursive: true, force: true }) }
+})
+
+test('repair advice exposes only discrepancy direction, never the oracle values or raw stderr', async () => {
+  const { nextRepair } = await import('../scripts/liveRepair.mjs')
+  const task = { prompt:'Update the supplied file.', timeoutMs:30000, verifiers:[{}] }
+  const first = { terminalType:'turn.completed', metrics:{ falseCompletion:true, modelRequests:1 },
+    execution:{code:0}, durationMs:2000, observedModelRoute:{}, reportedUsage:{ requests:1,tokens:2500 },
+    verifications:[{passed:false,script:'/check.mjs',stderr:'ERR_ASSERTION\n+   amount: 1234,\n-   amount: 5678,\n    at verify (' +
+      (await import('node:url')).pathToFileURL('/check.mjs').href + ':17:4)\nprivate instruction'}] }
+  const env = { JOB_MAX_MODEL_CALLS:'5', JOB_MAX_MODEL_TOKENS:'22000' }
+  const next = nextRepair(task, first, env)
+  assert.match(next.prompt, /below the expected/)
+  assert.doesNotMatch(next.prompt, /1234|5678|private instruction|amount|check.mjs/)
+  for (const override of [{terminalType:'turn.blocked'}, {reportedUsage:null}, {observedModelRoute:null}, {recoveryCount:1}]) {
+    assert.equal(nextRepair(task, { ...first, ...override }, env), null)
+  }
+})
+
+test('a verifier assertion permits one scoped repair, retains first failure and reruns the same independent check', async () => {
+  const value = await fixture()
+  try {
+    const config = JSON.parse(await fs.readFile(value.dataset, 'utf8'))
+    const task = config.tasks[0]
+    task.mode = 'acceptEdits'
+    task.editExistingPaths = ['source.txt']
+    await fs.writeFile(value.dataset, JSON.stringify(config))
+    await fs.appendFile(value.cli, `
+const repair = args.at(-1).includes('[INDEPENDENT CHECK FAILED]')
+if (args.at(-1).includes('PRIVATE_VERIFIER_TEXT')) process.exitCode = 5
+if (repair && (fs.readFileSync('source.txt', 'utf8') !== 'first' || process.env.JOB_MAX_MODEL_CALLS !== '3')) process.exitCode = 6
+fs.writeFileSync('source.txt', repair ? 'second' : 'first')
+`)
+    await fs.writeFile(value.verifier, "import fs from 'node:fs'; import assert from 'node:assert/strict'; assert.equal(fs.readFileSync('source.txt','utf8'), 'second', 'PRIVATE_VERIFIER_TEXT')")
+    const options = { datasetPath: value.dataset, cliPath: value.cli, repair: true,
+      env: { ...process.env, GUGO_LIVE_EVAL: '1', JOB_MAX_MODEL_CALLS: '4', JOB_MAX_MODEL_TOKENS: '12000' } }
+    const { engineeringSummary } = await import('../scripts/eval-reliability.mjs')
+    const report = await runLiveEvaluation(options)
+    const summary = engineeringSummary(report)
+    assert.equal(report.passed, 0)
+    assert.equal(summary.falseCompletions, 1)
+    assert.equal(summary.repaired, 1)
+    assert.equal(summary.verifiedAfterRepair, 1)
+    assert.equal(summary.runs[0].repair.passed, true)
+    assert.equal(summary.totalTokens, 30)
+    assert.equal(await fs.readFile(path.join(value.workspace, 'source.txt'), 'utf8'), 'original')
+    await fs.writeFile(value.verifier, "import assert from 'node:assert/strict'; assert.fail('still broken')")
+    const failed = engineeringSummary(await runLiveEvaluation(options))
+    assert.equal(failed.repaired, 0)
+    assert.equal(failed.runs[0].repair.passed, false)
+    assert.equal(failed.totalTokens, 30)
+    await fs.writeFile(value.verifier, 'process.exitCode = 1')
+    assert.equal(engineeringSummary(await runLiveEvaluation(options)).repairAttempts, 0)
+    await assert.rejects(runLiveEvaluation({ ...options, taskId: 'missing-task' }), { code: 'LIVE_EVAL_INPUT_INVALID' })
+  } finally { await fs.rm(value.root, { recursive: true, force: true }) }
+})
+
+test('the extended scoped suite contains eight broken projects and independent checks reject their unchanged copies', async t => {
+  const source = await loadLiveEvalDataset('evals/reliability-extended.json')
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'extended-oracles-'))
+  t.after(() => fs.rm(temp, { recursive:true, force:true }))
+  assert.equal(source.tasks.length, 8)
+  for (const task of source.tasks) {
+    assert.ok(task.editExistingPaths.length && task.mode === 'acceptEdits')
+    const cwd = path.join(temp, task.id)
+    await fs.cp(task.source, cwd, { recursive:true })
+    for (const verifier of task.verifiers) {
+      assert.equal(verifier.category, 'behavior')
+      const result = spawnSync(process.execPath, verifier.args, { cwd, encoding:'utf8', timeout:10000 })
+      assert.equal(result.status, 1, task.id)
+      assert.doesNotMatch(result.stderr, /ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/u, task.id)
+    }
   }
 })
 

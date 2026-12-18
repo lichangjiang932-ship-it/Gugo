@@ -15,6 +15,8 @@
  * `expectedVersion` fail closed on a concurrent edit instead of overwriting.
  */
 import { getDb } from '../db.js'
+import { goalDependencies, MAX_GOAL_STEPS, scheduleGoalSteps } from '../../shared/goalSchedule.js'
+import { redactSensitiveText } from '../../shared/sensitiveText.js'
 import { randomUUID } from 'node:crypto'
 import { listTurnEvents, resolveTurnSession } from './turnEventStore.js'
 import {
@@ -35,7 +37,7 @@ const STEP_TRANSITIONS = Object.freeze({
   skipped: new Set(['skipped', 'in_progress']),
   done: new Set(['done', 'in_progress']),
 })
-const MAX_STEPS = 64
+const MAX_STEPS = MAX_GOAL_STEPS
 const MAX_TITLE = 500
 const MAX_ACCEPTANCE = 20
 const MAX_EVENT_PAYLOAD = 8_000
@@ -68,6 +70,12 @@ function cleanText(value, max) {
   return String(value ?? '').trim().slice(0, max)
 }
 
+function validateLinks(steps) {
+  try { return goalDependencies(steps) } catch (error) {
+    fail(GOAL_PLAN_ERROR_CODES.INVALID_INPUT, error.message)
+  }
+}
+
 function normalizeSteps(steps) {
   if (!Array.isArray(steps) || steps.length === 0) {
     fail(GOAL_PLAN_ERROR_CODES.INVALID_INPUT, 'steps must be a non-empty array')
@@ -75,6 +83,7 @@ function normalizeSteps(steps) {
   if (steps.length > MAX_STEPS) {
     fail(GOAL_PLAN_ERROR_CODES.INVALID_INPUT, `steps must not exceed ${MAX_STEPS}`)
   }
+  const dependencies = validateLinks(steps)
   return steps.map((step, index) => {
     const title = cleanText(step?.title, MAX_TITLE)
     if (!title) fail(GOAL_PLAN_ERROR_CODES.INVALID_INPUT, `step ${index} requires a title`)
@@ -99,7 +108,7 @@ function normalizeSteps(steps) {
     } catch (error) {
       fail(GOAL_PLAN_ERROR_CODES.INVALID_INPUT, `step ${index} acceptance: ${error.message}`)
     }
-    return Object.freeze({ title, acceptance })
+    return Object.freeze({ title, acceptance, dependsOn: dependencies[index] })
   })
 }
 
@@ -142,6 +151,8 @@ function rowToStep(row) {
     planId: row.plan_id,
     ordinal: row.ordinal,
     title: row.title,
+    dependsOn: parseJsonColumn(row.depends_on_json, null),
+    ...(row.status === 'blocked' && row.blocked_reason ? { blockedReason: row.blocked_reason } : {}),
     acceptance: Array.isArray(acceptance) ? acceptance : [],
     status: row.status,
     evidence: hasEvidence ? evidence : null,
@@ -166,6 +177,30 @@ function loadPlanRow(db, userId, planId) {
 
 function listStepRows(db, planId) {
   return db.prepare('SELECT * FROM goal_plan_steps WHERE plan_id = ? ORDER BY ordinal').all(String(planId))
+}
+
+function readPlanSteps(db, planId) {
+  const steps = listStepRows(db, planId).map(rowToStep)
+  if (steps.some((step, index) => step.ordinal !== index)) {
+    fail(GOAL_PLAN_ERROR_CODES.INVALID_INPUT, 'goal step positions are inconsistent')
+  }
+  validateLinks(steps)
+  return steps
+}
+
+function assertStepDependencies(db, planId, row, status) {
+  const steps = readPlanSteps(db, planId)
+  const entry = scheduleGoalSteps(steps, 'approved').entries[row.ordinal]
+  if (['in_progress', 'done'].includes(status) && entry.waitingFor.length) {
+    fail(GOAL_PLAN_ERROR_CODES.INVALID_TRANSITION,
+      `step ${entry.number} requires verified completion of step(s) ${entry.waitingFor.join(', ')}; read goal_plan_status for available work`)
+  }
+  if (status === 'skipped' && !entry.canSkip) {
+    fail(GOAL_PLAN_ERROR_CODES.INVALID_TRANSITION, 'a prerequisite of a non-skipped step cannot be skipped; revise the plan instead')
+  }
+  if (status === 'in_progress' && row.status === 'done' && !entry.canReopen) {
+    fail(GOAL_PLAN_ERROR_CODES.INVALID_TRANSITION, 'reopen downstream work first or propose a revised plan')
+  }
 }
 
 function assertExpectedVersion(plan, expectedVersion) {
@@ -216,13 +251,13 @@ function insertGoalPlan(db, {
     approvedAt, approver, now, now)
   const insertStep = db.prepare(`
     INSERT INTO goal_plan_steps
-      (id, plan_id, user_id, ordinal, title, acceptance_json, status, evidence_json,
+      (id, plan_id, user_id, ordinal, title, acceptance_json, depends_on_json, status, evidence_json,
        evidence_verified, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'pending', '{}', 0, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', '{}', 0, ?, ?)
   `)
   normalizedSteps.forEach((step, ordinal) => {
     insertStep.run(randomUUID(), id, String(userId), ordinal, step.title,
-      JSON.stringify(step.acceptance), now, now)
+      JSON.stringify(step.acceptance), JSON.stringify(step.dependsOn), now, now)
   })
   appendPlanEvent(db, { planId: id, userId, revision, type: 'plan.created', now,
     payload: { status, stepCount: normalizedSteps.length } })
@@ -246,6 +281,7 @@ export function approveGoalPlan({ userId, planId, approvedBy = null, expectedVer
     fail(GOAL_PLAN_ERROR_CODES.INVALID_TRANSITION, `cannot approve a plan in status ${row.status}`)
   }
   assertExpectedVersion(row, expectedVersion)
+  readPlanSteps(db, planId)
   // Approval is a user decision. The plan owner must be the approver; a future
   // role model can widen this, but it can never silently approve as someone else.
   const approver = cleanText(approvedBy || userId, 200)
@@ -382,7 +418,7 @@ function completePlanIfFinished(db, { planId, userId, revision, now }) {
 
 /** Update one step. `done` requires evidence that verifies against Turn events. */
 export function setGoalStepStatus({
-  userId, planId, stepId, status, evidence = null, expectedVersion = null, now = Date.now(),
+  userId, planId, stepId, status, evidence = null, blockedReason, expectedVersion = null, now = Date.now(),
   loadEvidenceEvents = defaultEvidenceLoader,
 } = {}) {
   const db = getDb()
@@ -410,7 +446,8 @@ export function setGoalStepStatus({
   }
   if (!STEP_TRANSITIONS[stepRow.status]?.has(nextStatus)) {
     fail(GOAL_PLAN_ERROR_CODES.INVALID_TRANSITION, `cannot move step from ${stepRow.status} to ${nextStatus}`)
-  }  const stepAcceptance = normalizeStepAcceptance(parseJsonColumn(stepRow.acceptance_json, []))
+  }
+  const stepAcceptance = normalizeStepAcceptance(parseJsonColumn(stepRow.acceptance_json, []))
   if (nextStatus === 'skipped' && stepAcceptance.declared) {
     // A step with machine-checkable acceptance is required work: skipping it
     // would let the plan claim success without doing it. Block it (which emits
@@ -421,6 +458,11 @@ export function setGoalStepStatus({
     )
   }
   assertExpectedVersion(plan, expectedVersion)
+  assertStepDependencies(db, planId, stepRow, nextStatus)
+  const note = typeof blockedReason === 'string' ? blockedReason : stepRow.blocked_reason
+  const reason = nextStatus === 'blocked'
+    ? redactSensitiveText(note).replace(/\s+/gu, ' ').trim().slice(0, 360)
+    : ''
   const resolved = resolveStepEvidence({
     userId,
     sessionId: plan.session_id || null,
@@ -436,10 +478,10 @@ export function setGoalStepStatus({
       bumpPlanVersion(db, { userId, planId, expectedVersion: plan.version, now })
       db.prepare(`
         UPDATE goal_plan_steps
-        SET status = ?, evidence_json = ?, evidence_verified = ?,
+        SET status = ?, blocked_reason = ?, evidence_json = ?, evidence_verified = ?,
             evidence_turn_id = ?, evidence_tool_call_id = ?, updated_at = ?
         WHERE plan_id = ? AND id = ?
-      `).run(nextStatus, JSON.stringify(resolved.storedEvidence), resolved.verified,
+      `).run(nextStatus, reason, JSON.stringify(resolved.storedEvidence), resolved.verified,
         resolved.turnId, resolved.toolCallId, now, String(planId), String(stepId))
       appendPlanEvent(db, {
         planId, userId, revision: plan.revision, type: 'step.status', now,
@@ -483,7 +525,7 @@ export function getGoalPlan({ userId, planId } = {}) {
   if (!row) return null
   return Object.freeze({
     ...rowToPlan(row),
-    steps: listStepRows(db, row.id).map(rowToStep),
+    steps: readPlanSteps(db, row.id),
   })
 }
 

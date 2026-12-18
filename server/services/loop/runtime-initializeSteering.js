@@ -1,5 +1,8 @@
 import { observeLoopEvent } from './events.js'
+import { nextBudgetOverride, budgetStopError } from '../../adapters/modelBudget.js'
 import { emitWirePreparation } from './runtimeContextDiagnostics.js'
+import { projectPriorDiscovery, projectRepeatedDraftHistory } from './discoveryProjection.js'
+import { fitEvaluationRequest, grossEvaluation } from './evaluationBudget.js'
 import { contextUsageObservation, publishContextUsage } from './runtimeContextDiagnostics.js'
 import {
   appendModelProviderAttempt,
@@ -22,7 +25,6 @@ import { SEMANTIC_SUMMARY_CACHE_HIT, semanticSummaryError } from '../contextSema
 import { normalizeModelUsage } from '../../../shared/modelUsage.js'
 import { isContextOverflowWithoutGeneration } from '../../adapters/modelContextOverflow.js'
 import { assertCompactionRequestSettled, assertMainRequestSettled, cachedCompactionResponse, cacheCompactionResponse, compactionInvocationState, createCompactionRecoveryCheckpoint, restoreCompactionCheckpoint } from './compactionCheckpoint.js'
-import { buildStreamTimeoutRecoveryGuidance, MODEL_STREAM_TIMEOUT_RECOVERY_MARKER } from '../turnStreamTimeoutRecovery.js'
 import { getTodoStatuses } from '../todoTracker.js'
 import { isContextLengthError } from '../../adapters/modelProxy.js'
 import { recordRecoveredModelResult, runWithModelBudget } from '../../utils/jobBudget.js'
@@ -31,6 +33,7 @@ import { callModelWithContextRecovery } from '../contextCompactionRuntime.js'
 import { createModelPhaseHeartbeat } from '../modelPhaseHeartbeat.js'
 import { isForcedToolChoiceCompatibilityError } from './runtimeState.js'
 import { runModelStep } from './step.js'
+import { applyTimeoutRecoveryHintToRequest, budgetRetryRequest } from './runtime-modelRequestHelpers.js'
 import { currentExecutionShortStepReservation, projectScopedEditInstruction, SCOPED_VISIBLE_EDIT_CUE } from './executionShortStep.js'
 
 function snapshotActiveCompactionState(s) {
@@ -46,57 +49,23 @@ function snapshotActiveCompactionState(s) {
   // extra message would change the fingerprint before reconciliation.
   const legacyRequest = s.restoredModelInvocation && !s.restoredState?.completionGuards?.taskProgress
   const work = legacyRequest ? null : s.taskWork?.project({
+    // Reconstruct the exact pre-hint request when resuming older invocations.
+    suggestTests: !s.restoredModelInvocation || Boolean(s.restoredState?.completionGuards?.taskProgress?.search),
     missing: s.requestedMutationContract?.missing() || [],
     unverified: [...pendingMutations, ...pendingDeletions],
     changed: s.progressState?.changedFiles,
     count: s.progressState?.completedCallIds.size || 0,
   })
   if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos && !work?.toolResults) return null
-  return { pendingMutations, pendingDeletions, repairRequired, todos, work }
+  const legacyBrief = Boolean(s.restoredModelInvocation && !Object.hasOwn(s.restoredState?.completionGuards?.taskProgress || {}, 'delegation'))
+  return { pendingMutations, pendingDeletions, repairRequired, todos, work, legacyBrief }
 }
 
 export function resolveExecutionBudgetOptions(job, restoredBudget) {
-  if (!restoredBudget || typeof restoredBudget !== 'object') return restoredBudget
-  const executionBudget = { ...restoredBudget }
+  if (!restoredBudget || typeof restoredBudget !== 'object') return grossEvaluation() ? { countCachedInput: true } : restoredBudget
+  const executionBudget = { ...restoredBudget, ...(grossEvaluation() ? { countCachedInput: true } : {}) }
   delete executionBudget.maxCostUsd
   return executionBudget
-}
-
-function applyTimeoutRecoveryHintToRequest(s, request, fingerprint, resolution, previousDiagnostics) {
-  const recoveredFromTimeout = resolution.kind === 'retry'
-    && previousDiagnostics
-    && (
-      previousDiagnostics.upstreamCode === 'MODEL_TIMEOUT'
-      || ['idle', 'first_token'].includes(String(previousDiagnostics.timeoutPhase || '').toLowerCase())
-    )
-  if (!recoveredFromTimeout || !Array.isArray(request.messages)) {
-    return { request, fingerprint }
-  }
-  const hasRecoveryHint = request.messages.some((message) => (
-    message?.role === 'system'
-    && typeof message.content === 'string'
-    && message.content.trim().startsWith(MODEL_STREAM_TIMEOUT_RECOVERY_MARKER)
-  ))
-  if (hasRecoveryHint) return { request, fingerprint }
-  const nextRequest = {
-    ...request,
-    messages: [
-      ...request.messages,
-      { role: 'system', content: buildStreamTimeoutRecoveryGuidance(previousDiagnostics) },
-    ],
-  }
-  const nextFingerprint = fingerprintModelRequest(nextRequest, {
-    jobId: s.job?.id,
-    stepId: s.step?.id,
-    iteration: s.iter,
-    modelName: s.job?.modelName,
-    modelProviderId: s.job?.modelProviderId,
-    modelConfigRevision: s.job?.modelConfigRevision,
-    attachmentIds: Array.isArray(s.job?.managedAttachments)
-      ? s.job.managedAttachments.map((attachment) => attachment?.id)
-      : [],
-  })
-  return { request: nextRequest, fingerprint: nextFingerprint }
 }
 
 async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
@@ -105,6 +74,22 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
     throw Object.assign(new Error('The one short-step continuation has already been sent.'), {
       code: 'REASONING_RUNAWAY', retryable: false,
     })
+  }
+  if (context.actionProfile && !context.consumeSummaryBudget && preparedRequest.requestPurpose !== 'context_summary') {
+    preparedRequest = { ...preparedRequest, actionProfile:context.actionProfile }
+  }
+  let messages = !context.consumeSummaryBudget && s.job?.origin === 'chat' && s.mutationExecutionObserved
+    && s.taskWork?.progressMark?.() > 0
+    ? projectPriorDiscovery(preparedRequest.messages) : preparedRequest.messages
+  if (!context.consumeSummaryBudget && context.actionProfile?.fixedEffort === 'max'
+    && preparedRequest.tools?.length === 1 && preparedRequest.tools[0].function?.name === 'draft_text') {
+    messages = projectRepeatedDraftHistory(messages)
+  }
+  if (messages !== preparedRequest.messages) preparedRequest = {...preparedRequest, messages}
+  preparedRequest = fitEvaluationRequest(s, preparedRequest)
+  if (!context.consumeSummaryBudget && preparedRequest.requestPurpose !== 'context_summary') {
+    const pinned = s.taskWork?.acceptance?.prompt()
+    if (pinned) preparedRequest = { ...preparedRequest, messages: [...preparedRequest.messages, { role: 'system', content: pinned }] }
   }
   const requestFingerprint = fingerprintModelRequest(preparedRequest, {
     jobId: s.job?.id,
@@ -182,6 +167,8 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
     modelProviderId: s.job?.modelProviderId,
     modelConfigRevision: s.job?.modelConfigRevision,
   })
+  if (grossEvaluation() && effectiveRequest.maxTokens) invocation.evalOutputCap = effectiveRequest.maxTokens
+  if (effectiveRequest.budgetRetry) invocation.budgetRetry = effectiveRequest.budgetRetry
   s.modelInvocation = invocation
   context.preparedInvocation = { cached: false, invocation }
   context.assertActive()
@@ -207,6 +194,8 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
         throw error
       }
       s.modelInvocation = appendModelProviderAttempt(s.modelInvocation, providerAttempt)
+      // Never borrow a previous physical request's partial tool progress.
+      context.observedToolArgumentsChars = 0
       context.assertActive()
       await s.checkpointBarrier.beforeSideEffect({
         meta: {
@@ -224,6 +213,7 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
       context.assertActive()
       if (providerAttempt.wireDiagnostics) {
         await emitWirePreparation(s, { wireDiagnostics: providerAttempt.wireDiagnostics,
+          budgetSummary: providerAttempt.budgetSummary,
           modelRequestId: invocation.id, physicalAttempt: providerAttempt.sequence, configRevision: invocation.configRevision,
           contextUsage: contextUsageObservation(s, { stage: 'prepared', messages: preparedRequest.messages, tools: preparedRequest.tools }) })
       } else await publishContextUsage(s, { stage: 'prepared', messages: preparedRequest.messages, tools: preparedRequest.tools })
@@ -254,12 +244,18 @@ async function executeTrackedInvocation(s, context, preparedRequest) {
           ...preparedRequest,
           ...(context.reasoningStepMaxChars ? { reasoningStepMaxChars: context.reasoningStepMaxChars } : {}),
           ...(context.singlePhysicalAttempt ? { singlePhysicalAttempt: true } : {}),
+          ...(context.singlePhysicalAttempt && context.reasoningStepMaxChars && currentExecutionShortStepReservation(s)
+            ? { shortStepRecovery: s.executionShortStepContinuation.repetition ? 'repetition' : 'limit' } : {}),
           onBufferedReasoningProgress: context.heartbeat.recordDelta && (async () => {
             context.assertActive()
             await context.heartbeat.recordDelta()
           }),
           onToolCallProgress: async (progress) => {
             context.assertActive()
+            const chars = progress?.toolArgumentsChars
+            if (Number.isSafeInteger(chars) && chars > 0 && chars <= 2_000_000) {
+              context.observedToolArgumentsChars = Math.max(context.observedToolArgumentsChars || 0, chars)
+            }
             await context.heartbeat.recordToolProgress?.(progress)
             await context.onToolCallStarted?.(progress)
           },
@@ -306,7 +302,9 @@ async function executeTrackedInvocation(s, context, preparedRequest) {
       // Diagnostics are not a response or proof of non-execution. Keep the
       // invocation unknown/in-flight and all existing reconciliation fences.
       if (s.signal?.aborted || preparedRequest.signal?.aborted) throw error
-      const diagnostics = checkpointed.status === 'in_flight' ? snapshotInterruptedModelRequest(checkpointed, error) : null
+      const diagnostics = checkpointed.status === 'in_flight' ? snapshotInterruptedModelRequest(checkpointed, error, {
+        toolArgumentsChars: context.observedToolArgumentsChars,
+      }) : null
       if (diagnostics) {
         context.assertActive()
         s.modelInvocation = { ...checkpointed, modelRequestDiagnostics: diagnostics }
@@ -375,7 +373,7 @@ async function executeTrackedInvocation(s, context, preparedRequest) {
   }
 }
 
-async function invokeModelWithCompatibilityFallback(s, context, modelRequest) {
+async function invokeModelAttempt(s, context, modelRequest) {
   const invoke = (requestPayload) => runModelStep({
     request: requestPayload,
     loopEvents: s.activeLoopEvents,
@@ -405,6 +403,30 @@ async function invokeModelWithCompatibilityFallback(s, context, modelRequest) {
     const response = await invoke(compatibleRequest)
     context.assertActive()
     return response
+  }
+}
+
+// A provider length stop is a settled response. Each replacement request
+// goes through the normal budget, fingerprint, dispatch fence and checkpoint.
+async function invokeModelWithCompatibilityFallback(s, context, modelRequest) {
+  let retry = s.restoredModelInvocation?.iteration === s.iter ? s.restoredModelInvocation.budgetRetry : null
+  for (;;) {
+    const request = budgetRetryRequest(modelRequest, retry)
+    const response = await invokeModelAttempt(s, context, request)
+    const failure = response?.budgetFailure
+    if (!failure) return response
+    context.assertActive()
+    if (s.signal?.aborted) throw s.signal.reason
+    const { kind, plan, provider, revision } = failure
+    const attempt = failure.attempt + 1
+    const override = nextBudgetOverride(failure, plan, kind, attempt)
+    context.resetGeneration?.()
+    if (!override || context.singlePhysicalAttempt) throw budgetStopError(failure, s.locale)
+    retry = { attempt, model: plan.model, provider, revision, override,
+      ...(kind === 'reasoning_exhausted' && failure.effortLevels.length === 1 && failure.effortLevels[0] === 'max'
+        && modelRequest.tools?.length === 1 && modelRequest.tools[0].function?.name === 'draft_text'
+        ? { compactDraft: true } : {}) }
+    await s.onModelPhase?.({ phase: 'retrying', iteration: s.iter, modelName: plan.model })
   }
 }
 
@@ -465,6 +487,8 @@ async function callTrackedModel(s, options) {
     requestFenceFailures,
     heartbeat,
     budgetOptions: { allowOverBudget },
+    actionProfile:options.actionProfile,
+    resetGeneration: options.resetGeneration,
     reasoningStepMaxChars,
     singlePhysicalAttempt,
     providerInvoked: false,
@@ -518,6 +542,7 @@ async function callTrackedModel(s, options) {
           }
         : undefined,
       activeState: snapshotActiveCompactionState(s),
+      draftTurn: s.job?.origin === 'chat' ? s.job.id : undefined,
       ...(toolChoice !== undefined ? { toolChoice } : {}),
       onTextDelta: async (text, metadata = {}) => {
         if (typeof text === 'string' && text.trim()) await heartbeat.recordDelta()

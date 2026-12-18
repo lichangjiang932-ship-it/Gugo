@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Download, Eye, Files, Menu } from 'lucide-react'
+import { ArrowLeft, Download, Eye, Files, Menu, Search } from 'lucide-react'
 import { classifyDirectFile, withArtifactPreviewMode } from '../../../lib/directFilePreview.js'
 import { withDownloadToken } from '../../../lib/jobClient.js'
 import { getAuthToken } from '../../../lib/accountClient.js'
@@ -81,12 +81,21 @@ export default function WorkbenchFiles(props) {
 
 function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = '' }) {
   const [selectedKey, setSelectedKey] = useState('')
+  const [filter, setFilter] = useState('all')
+  const [query, setQuery] = useState('')
+  const needle = query.trim().replaceAll('\\', '/').toLowerCase()
+  const subsets = {
+    all: artifacts, outputs: artifacts.filter(file => !file.userAttachment),
+    sources: artifacts.filter(file => file.userAttachment), pending: artifacts.filter(file => file.verificationPending),
+  }
+  const visible = subsets[filter].filter(file => !needle || [file.filename, file.path, file.type].some(
+    value => String(value || '').replaceAll('\\', '/').toLowerCase().includes(needle)))
   const [listOpen, setListOpen] = useState(false)
   const [openPath, setOpenPath] = useState('')
   const selectKey = (artifact) => String(artifact.id || artifact.url || artifact.filename || '')
   const groups = [
-    { key: 'outputs', title: 'workbench.outputFiles', files: artifacts.filter((file) => !file.userAttachment) },
-    { key: 'sources', title: 'workbench.sourceFiles', files: artifacts.filter((file) => file.userAttachment) },
+    { key: 'outputs', title: 'workbench.outputFiles', files: visible.filter((file) => !file.userAttachment) },
+    { key: 'sources', title: 'workbench.sourceFiles', files: visible.filter((file) => file.userAttachment) },
   ]
   return (
     <section data-testid="workbench-files" data-artifact-surface="workbench-files" className="relative flex min-h-0 flex-1 flex-col">
@@ -102,6 +111,10 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
         >
           <Menu className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
         </button>
+        {openPath && <button type="button" data-testid="workbench-back-to-results" onClick={() => setOpenPath('')}
+          className="rounded-control p-1.5 text-ink-soft hover:bg-ink/5" title={t('workbench.outcome.back')} aria-label={t('workbench.outcome.back')}>
+          <ArrowLeft size={16} aria-hidden="true" />
+        </button>}
         {openPath
           ? <FileIdentity preview={{ path: openPath }} t={t} />
           : <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{t('workbench.workspaceFiles')}</span>}
@@ -112,8 +125,31 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-      {artifacts.length === 0 ? (
-        <div className="flex h-44 items-center justify-center text-ink-fade"><Files className="h-7 w-7 opacity-30" aria-hidden="true" /></div>
+      {artifacts.length > 0 && (
+        <div className="mb-3 space-y-2">
+          <label className="flex items-center gap-2 rounded-control border border-ink/10 px-2.5 text-ink-soft focus-within:border-accent/60">
+            <Search size={14} aria-hidden="true" />
+            <input type="search" value={query} onChange={event => setQuery(event.target.value)}
+              aria-label={t('diffReview.filterListed')} placeholder={t('diffReview.filterListed')}
+              className="min-w-0 flex-1 bg-transparent py-2 text-xs focus-visible:outline-none" />
+          </label>
+          <div className="flex flex-wrap gap-1">
+            {Object.entries({ all: 'diffReview.allFiles', outputs: 'workbench.outputFiles', sources: 'workbench.sourceFiles', pending: 'diffReview.pendingFiles' })
+              .filter(([key]) => key === filter || subsets[key].length)
+              .map(([key, label]) => <button type="button" key={key} onClick={() => setFilter(key)}
+                data-testid={`workbench-filter-${key}`} aria-pressed={filter === key}
+                className={`inline-flex items-center gap-1 rounded-control px-2 py-1.5 text-xs ${filter === key ? 'bg-accent/10 font-medium text-accent-ink' : 'text-ink-soft hover:bg-ink/5'}`}>
+                {t(label)} <span className="tabular-nums">{subsets[key].length}</span>
+              </button>)}
+          </div>
+        </div>
+      )}
+      {visible.length === 0 ? (
+        <div className="flex h-44 flex-col items-center justify-center gap-2 text-xs text-ink-fade">
+          <Files className="h-7 w-7 opacity-30" aria-hidden="true" />
+          {t(artifacts.length ? 'diffReview.nothingFound' : 'diffReview.noFiles')}
+          {(query || filter !== 'all') && <button type="button" className="text-accent-ink" onClick={() => { setQuery(''); setFilter('all') }}>{t('diffReview.clear')}</button>}
+        </div>
       ) : groups.filter((group) => group.files.length > 0).map((group) => (
         <section key={group.key} data-testid={`workbench-${group.key}`} className="mb-4">
           <h3 className="mb-1 px-1 text-xs font-semibold text-ink">{t(group.title)}</h3>

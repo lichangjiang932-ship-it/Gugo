@@ -15,7 +15,7 @@ import { deleteHook, dispatchHooks, upsertHook } from '../server/services/hooksS
 import { callStreamingModelWithTools } from '../server/adapters/modelProxy.js'
 import { grantLocalPath, withTurnProjectDirectory } from '../server/services/localFileAccessService.js'
 import { modelRequestOutcomeUnknown } from '../server/adapters/modelRequestOutcome.js'
-import { EXECUTION_SHORT_STEP_MARKER, projectScopedEditInstruction, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shortStepReasoningChars, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from '../server/services/loop/executionShortStep.js'
+import { EXECUTION_SHORT_STEP_MARKER, projectScopedEditInstruction, requestReasoningWindow, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shortStepReasoningChars, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from '../server/services/loop/executionShortStep.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
 import { runLoopWithStreamTimeoutRecovery } from '../server/services/turnStreamTimeoutRecovery.js'
 import { installTerminalCompletion } from '../server/services/loop/runtime-initializeTerminalCompletion.js'
@@ -232,6 +232,75 @@ test('short step changes the same turn request after a local stop and verifies t
   assert.equal(reserved.completionGuards.reasoningRunawayRetries, 1)
 })
 
+const repeatBeforeTool = request => callStreamingModelWithTools({
+  ...request, env, fetchImpl: async () => new Response(new ReadableStream({
+    start(controller) {
+      const reasoning_content = 'Wait, let me check that same boundary case again before I continue. '.repeat(50)
+      const frame = { choices: [{ delta: { reasoning_content }, finish_reason: null }] }
+      controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n'))
+    },
+  }), { headers: { 'content-type': 'text/event-stream' } }),
+})
+
+test('confirmed local repetition stop changes strategy once and verifies exactly one write', async () => {
+  const h = fixture('repeat-repair', {
+    onFirstStop: repeatBeforeTool,
+    onContinuation: (_, { output, html }) => makeCall('create-artifact', 'write_file', { path: output, content: html }),
+  })
+  const result = await runToolsLoop(h.options)
+  assert.equal(result.incomplete, undefined)
+  assert.deepEqual(h.toolCalls, ['list_directory', 'write_file', 'read_file'])
+  assert.equal(fs.readFileSync(h.output, 'utf8'), h.html)
+  assert.equal(h.modelRequests[2].single, true)
+  assert.equal(h.modelRequests[2].cap, h.modelRequests[1].cap)
+  const cue = h.modelRequests[2].messages.find(m => m.content?.startsWith?.(EXECUTION_SHORT_STEP_MARKER))
+  assert.match(cue.content, /repetitive reasoning/)
+  assert.doesNotMatch(JSON.stringify(h.modelRequests[2].messages), /Wait, let me/)
+})
+
+test('a confirmed repetition after write and readback can finish without replaying the write', async () => {
+  const h = fixture('repeat-after-write', {
+    onFirstStop: () => makeCall('create-artifact', 'write_file', { path: h.output, content: h.html }),
+    onContinuation: () => makeCall('verify-artifact', 'read_file', { path: h.output }),
+  })
+  const base = h.options.runModel
+  h.options.runModel = async request => {
+    const result = await base(request)
+    if (h.modelRequests.length === 4) return repeatBeforeTool(request)
+    return result
+  }
+  const result = await runToolsLoop(h.options)
+  assert.equal(result.incomplete, undefined)
+  assert.equal(h.modelRequests[4].single, true)
+  assert.deepEqual(h.toolCalls, ['list_directory', 'write_file', 'read_file'])
+  assert.match(JSON.stringify(h.modelRequests[4].messages), /do not repeat a completed write/i)
+})
+
+test('non-repeating generation gets bounded headroom on its sole retry, not the same 16k cutoff twice', async () => {
+  const h = fixture('productive-recovery', {
+    onContinuation: (request, { output, html }) => {
+      assert.ok(request.reasoningStepMaxChars > 16000 && request.reasoningStepMaxChars < 96000)
+      return makeCall('recovered-output', 'write_file', { path: output, content: html })
+    },
+  })
+  const result = await runToolsLoop(h.options)
+  assert.equal(result.incomplete, undefined)
+  assert.deepEqual(h.toolCalls, ['list_directory', 'write_file', 'read_file'])
+  assert.equal(h.modelRequests[2].single, true)
+})
+
+test('edit continuation distinguishes a soft cap from a loop, explicit limits and an unrelated tool', () => {
+  const edit = { tool: 'edit_file', chars: 16000 }
+  const retry = { tool: 'edit_file' }
+  assert.equal(requestReasoningWindow(edit, null, {}), 16000)
+  assert.equal(requestReasoningWindow(edit, retry, {}), 48000)
+  assert.equal(requestReasoningWindow(edit, { ...retry, repetition: true }, {}), 16000)
+  assert.equal(requestReasoningWindow(edit, { tool: 'read_file' }, {}), 16000)
+  assert.equal(requestReasoningWindow(edit, retry, { MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS: '16000' }), 16000)
+  assert.equal(requestReasoningWindow(edit, retry, { MODEL_EXECUTION_REASONING_MAX_CHARS: '24000' }), 23999)
+  assert.equal(requestReasoningWindow({ tool: 'create_html_app', chars: 32000 }, { tool: 'create_html_app' }, {}), 64000)
+})
+
 test('a focused question on the sole continuation pauses for input without claiming completion', async () => {
   const question = '页面标题应该使用哪个项目名称？'
   const harness = fixture('short-step-question', { onContinuation: () => ({ content: question, toolCalls: [] }) })
@@ -278,11 +347,43 @@ test('the normal loop withholds a second unsupported success claim after verifie
   assert.doesNotMatch(result.text, /所有测试已通过/u)
 })
 
+test('two confirmed repetitive stops exhaust one allowance without executing a proposed write', async () => {
+  const h = fixture('repeat-twice', { onFirstStop: repeatBeforeTool, onContinuation: repeatBeforeTool })
+  const result = await runToolsLoop(h.options)
+  assert.equal(result.code, 'REASONING_RUNAWAY')
+  assert.equal(result.incomplete, true)
+  assert.equal(result.manualRetryable, false)
+  assert.equal(h.modelRequests.length, 3)
+  assert.deepEqual(h.toolCalls, ['list_directory'])
+  assert.equal(fs.existsSync(h.output), false)
+  const reservation = h.checkpoints.find(state => state.completionGuards.executionShortStepContinuation)
+  assert.equal(reservation.completionGuards.executionShortStepContinuation.repetition, true)
+})
+
+test('a successful read on recovery does not reset the window or grant another continuation', async () => {
+  const h = fixture('read-on-continuation', {
+    onContinuation: () => makeCall('inspect-again', 'list_directory', { path: path.dirname(h.output) }),
+  })
+  const base = h.options.runModel
+  h.options.runModel = async request => {
+    const answer = await base(request)
+    return h.modelRequests.length === 4 ? stopBeforeTool(request) : answer
+  }
+  const result = await runToolsLoop(h.options)
+  assert.equal(result.code, 'REASONING_RUNAWAY')
+  assert.equal(h.modelRequests.length, 4)
+  assert.equal(h.modelRequests[3].cap, 48000)
+  assert.equal(h.phases.filter(p => p === 'retrying').length, 1)
+  assert.ok(result.missingRequirements.includes('reasoning_recovery_spent'))
+  assert.equal(fs.existsSync(h.output), false)
+})
+
 test('a second soft stop ends incomplete and a restart of its failed checkpoint sends no third request', async () => {
   const harness = fixture('short-step-stops-twice')
   const result = await runToolsLoop(harness.options)
   assert.equal(result.code, 'REASONING_RUNAWAY')
   assert.equal(result.manualRetryable, false)
+  assert.ok(result.missingRequirements.includes('reasoning_step_budget'))
   assert.equal(harness.modelRequests.length, 3, 'one successful preparation plus exactly two attempts at the stalled step')
   assert.deepEqual(harness.toolCalls, ['list_directory'])
   assert.equal(fs.existsSync(harness.output), false)
@@ -576,7 +677,8 @@ test('the real loop uses the focused cue only on its existing one-shot multi-fil
   })))
   const [, stopped, continued] = requests
   assert.ok(stopped && continued)
-  assert.equal(continued.cap, stopped.cap)
+  assert.equal(continued.cap, 48000)
+  assert.equal(stopped.cap, 16000)
   assert.equal(continued.single, true)
   assert.notEqual(stopped.id, continued.id)
   assert.doesNotMatch(stopped.cue, /dispatch\.js/u)
@@ -912,28 +1014,34 @@ test('single-file repair cannot finish after a verified sibling write or a no-op
   const before = 'export const value = 1\n'
   const after = 'export const value = 2\n'
   fs.mkdirSync(path.join(root, 'src'))
-  fs.writeFileSync(path.join(root, target), before)
-  fs.writeFileSync(path.join(root, sibling), before)
-  const prompt = `Repair ${target} by changing the exported value to 2. Edit only "${path.join(root, target)}"; leave every other file unchanged.`
+  const repair = `Repair ${target} by changing the exported value to 2.`
+  const restricted = `${repair} Edit only "${path.join(root, target)}"; leave every other file unchanged.`
   const adapters = { write_file: writeFileTool, read_file: readFileTool }
   const toolSpecs = SERVER_TOOL_SPECS.filter(({ function: spec }) => Object.hasOwn(adapters, spec.name))
-  for (const [id, file, content, changed, complete] of [
-    ['sibling-only', sibling, after, true, false],
-    ['noop-target', target, before, false, false],
-    ['actual-target', target, after, true, true],
+  for (const { id, prompt, file, content, blocked = false, complete = false } of [
+    { id: 'restricted-sibling', prompt: restricted, file: sibling, content: after, blocked: true },
+    { id: 'sibling-only', prompt: repair, file: sibling, content: after },
+    { id: 'noop-target', prompt: restricted, file: target, content: before },
+    { id: 'actual-target', prompt: restricted, file: target, content: after, complete: true },
   ]) {
+    fs.writeFileSync(path.join(root, target), before)
+    fs.writeFileSync(path.join(root, sibling), before)
     let calls = 0
-    const outcomes = []
+    const writeApprovals = []
+    const dispatchedWrites = []
+    const outcomes = new Map()
     const result = await withTurnProjectDirectory({ userId, projectDirectory: root }, () => runToolsLoop({
       job: { id, userId, origin: 'chat', prompt, userPrompt: prompt }, step: { id, kind: 'chat' },
       messages: [{ role: 'user', content: prompt }], approvalMode: 'acceptEdits', intentMode: 'execute',
       maxIters: 4, enableToolHooks: false, loopPolicyMode: 'light', toolSpecs,
-      onToolCompleted: async ({ call, result }) => { outcomes.push([call.name, result.ok, result.code ?? null]) },
-      requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'isolated-test-approval' }),
+      onToolCompleted: ({ call, result }) => { outcomes.set(call.id, result) },
+      requestToolApproval: async ({ toolName, args }) => {
+        if (toolName === 'write_file') writeApprovals.push(args.path)
+        return { proceed: true, args, approvalId: 'isolated-test-approval' }
+      },
       executeTool: async ({ name, args }) => {
-        const receipt = await adapters[name]({ ...args, userId })
-        if (name === 'write_file') assert.equal(receipt.changed, changed)
-        return receipt
+        if (name === 'write_file') dispatchedWrites.push(args.path)
+        return adapters[name]({ ...args, userId })
       },
       runModel: async () => {
         if (++calls === 1) return makeCall('read-before', 'read_file', { path: file })
@@ -942,8 +1050,20 @@ test('single-file repair cannot finish after a verified sibling write or a no-op
         return { content: 'I updated the exported value to 2.', toolCalls: [] }
       },
     }))
-    assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), content, `${id}: ${JSON.stringify(outcomes)}`)
-    assert.equal(fs.readFileSync(path.join(root, target), 'utf8'), complete ? after : before)
+    const write = outcomes.get('write-fixture')
+    assert.deepEqual(writeApprovals, blocked ? [] : [file], id)
+    assert.deepEqual(dispatchedWrites, blocked ? [] : [file], id)
+    if (blocked) {
+      assert.equal(write.code, 'requested_file_scope_violation')
+      assert.equal(write.executed, false)
+      assert.deepEqual(write.rejectedPaths, [sibling])
+    } else {
+      assert.equal(write.ok, true, id)
+      assert.equal(write.changed, content !== before, id)
+    }
+    assert.equal(outcomes.get('read-after').content, blocked ? before : content, id)
+    assert.equal(fs.readFileSync(path.join(root, sibling), 'utf8'), file === sibling && !blocked ? after : before, id)
+    assert.equal(fs.readFileSync(path.join(root, target), 'utf8'), complete ? after : before, id)
     assert.equal(result.incomplete === true, !complete, id)
     if (!complete) assert.equal(result.reason, 'execution_evidence_missing', id)
   }

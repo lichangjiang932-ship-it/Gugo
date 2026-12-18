@@ -7,7 +7,9 @@ import { readFileTool } from '../../adapters/fsFileTools.js'
 import { validateGeneratedArtifactFile } from '../generatedArtifactFormatValidation.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import { isVerificationCall, targetsMatch } from './heuristics/mutationClassification.js'
-import { looksLikeDeletionCommand } from './heuristics/deletionTargets.js'
+import { clearVerifiedMutationTargets } from './heuristics/mutationVerification.js'
+import { recoverCleanupTargets } from './runtimeState.js'
+import { canVerifyCleanup, forgetVerifiedCleanup } from './mutationCleanup.js'
 import { diffWorkspaceFsBaseline, isUnchangedFromWorkspaceGitBaseline } from './workspaceFsBaseline.js'
 import { observedPatchFileDigests, PATCH_DIGEST_UNAVAILABLE } from './runtime-recordMutationEvidence.js'
 
@@ -54,52 +56,100 @@ function parsePorcelainZEntries(stdout = '') {
   return entries
 }
 
-function collectShellEvidence(messages = [], { userId = null } = {}) {
+const MAX_SHELL_OUTPUT_TARGETS = 64
+const SHELL_OUTPUT_CHANGE_STATUSES = new Set(['created', 'modified', 'replaced'])
+
+// Only a paired executor receipt can bind a path to that command's effects.
+// An argument declaring an expected output, or mere existence on disk, doesn't.
+function verifiedShellOutputTargets(result, projectDirectory) {
+  const { changedPaths, executionCwd, verifiedOutputs } = result
+  if (!path.isAbsolute(projectDirectory)
+    || typeof executionCwd !== 'string' || !path.isAbsolute(executionCwd)
+    || !isPathInsideOrEqual(executionCwd, projectDirectory)
+    || !Array.isArray(changedPaths) || !Array.isArray(verifiedOutputs)
+    || changedPaths.length < 1 || changedPaths.length > MAX_SHELL_OUTPUT_TARGETS
+    || verifiedOutputs.length !== changedPaths.length) return []
+  const reportedPaths = new Set(changedPaths)
+  const targets = new Set()
+  try {
+    const physicalRoot = fs.realpathSync(projectDirectory)
+    if (!isPathInsideOrEqual(fs.realpathSync(executionCwd), physicalRoot)) return []
+    for (const output of verifiedOutputs) {
+      if (output?.type !== 'file' || !SHELL_OUTPUT_CHANGE_STATUSES.has(output.status)
+        || !reportedPaths.delete(output.path)
+        || typeof output.absolutePath !== 'string' || !path.isAbsolute(output.absolutePath)
+        || !isPathInsideOrEqual(output.absolutePath, projectDirectory)) return []
+      const physicalTarget = fs.realpathSync(output.absolutePath)
+      if (!isPathInsideOrEqual(physicalTarget, physicalRoot)) return []
+      targets.add(physicalTarget)
+    }
+  } catch {
+    return []
+  }
+  return !reportedPaths.size && targets.size === verifiedOutputs.length ? [...targets] : []
+}
+
+function collectShellEvidence(messages = [], { userId = null, projectDirectory = '' } = {}) {
   let lastShellMutationIndex = -1
   let postShellVerificationObserved = false
-  const declaredOutputs = new Set()
+  let projectCheckPassed = false
+  let unboundShellEffect = false
+  const verifiedOutputTargets = new Set()
   const callsById = new Map()
+  const seenShellResults = new Set()
   const list = Array.isArray(messages) ? messages : []
   for (let index = 0; index < list.length; index += 1) {
     const message = list[index]
     if (message?.role === 'assistant' && Array.isArray(message.tool_calls)) {
       for (const call of message.tool_calls) {
         const name = String(call?.function?.name || call?.name || '').trim()
-        let parsedArgs = {}
-        try { parsedArgs = JSON.parse(String(call?.function?.arguments || '{}')) } catch { /* ignore */ }
-        if (call?.id) callsById.set(call.id, { name, args: parsedArgs })
-        if (!SHELL_EXECUTION_TOOLS.has(name)) continue
-        for (const item of Array.isArray(parsedArgs?.expected_outputs) ? parsedArgs.expected_outputs : []) {
-          const trimmed = String(item || '').trim()
-          if (trimmed) declaredOutputs.add(trimmed)
-        }
+        if (!call?.id || (!SHELL_EXECUTION_TOOLS.has(name) && !['run_project_check', 'run_test'].includes(name))) continue
+        try {
+          const args = JSON.parse(String(call?.function?.arguments || '{}'))
+          callsById.set(call.id, callsById.has(call.id) ? null : { name, args })
+        } catch { callsById.set(call.id, null) }
       }
       continue
     }
     if (message?.role !== 'tool') continue
     const name = String(message.name || '').trim()
     let parsed = null
-    try { parsed = JSON.parse(String(message.content || '{}')) } catch { /* ignore */ }
-    if (!parsed || parsed.ok === false) continue
+    try { parsed = JSON.parse(String(message.content || '{}')) } catch { /* unknown outcome */ }
+    const recordedCall = callsById.get(message.tool_call_id)
+    const paired = recordedCall?.name === name && !seenShellResults.has(message.tool_call_id)
+    if (message.tool_call_id) seenShellResults.add(message.tool_call_id)
+    if (paired && lastShellMutationIndex >= 0 && parsed?.ok === true && parsed.executed !== false
+      && !parsed.dryRun && !parsed.dry_run && !parsed.denied && !parsed.requiresUserVerification) {
+      // Use the same command, verdict and directory coverage rules as the
+      // ordinary loop. Reading an arbitrary file cannot verify the project.
+      projectCheckPassed ||= clearVerifiedMutationTargets(new Set([PROJECT_SCOPE_TARGET]),
+        recordedCall, parsed, { projectDirectory })
+    }
     if (SHELL_EXECUTION_TOOLS.has(name)) {
-      const recordedCall = message.tool_call_id ? callsById.get(message.tool_call_id) : null
-      if (isVerificationCall(recordedCall || { name, args: { command: parsed.command || '' } }, { userId })) {
-        if (lastShellMutationIndex >= 0 && index > lastShellMutationIndex) postShellVerificationObserved = true
-      } else {
-        lastShellMutationIndex = index
-        postShellVerificationObserved = false
-        for (const field of ['changedPaths', 'expectedOutputs', 'outputFiles']) {
-          for (const item of Array.isArray(parsed[field]) ? parsed[field] : []) {
-            const trimmed = String(item || '').trim()
-            if (trimmed) declaredOutputs.add(trimmed)
-          }
-        }
+      if (parsed?.executed === false) continue
+      if (isVerificationCall(paired ? recordedCall : { name, args: { command: '' } }, { userId })) {
+        if (parsed?.ok === true && lastShellMutationIndex >= 0) postShellVerificationObserved = true
+        continue
       }
-    } else if (lastShellMutationIndex >= 0 && index > lastShellMutationIndex && POST_SHELL_VERIFICATION_TOOLS.has(name)) {
+      lastShellMutationIndex = index
+      postShellVerificationObserved = false
+      projectCheckPassed = false
+      const targets = paired && parsed?.ok === true && parsed?.requiresUserVerification !== true
+        ? verifiedShellOutputTargets(parsed, projectDirectory) : []
+      // An unknown or failed command can change more than one file. Neither a
+      // preceding nor a later concrete output receipt can settle that scope.
+      if (targets.length === 0) unboundShellEffect = true
+      if (!unboundShellEffect) targets.forEach(target => verifiedOutputTargets.add(target))
+      if (verifiedOutputTargets.size > MAX_SHELL_OUTPUT_TARGETS) unboundShellEffect = true
+    } else if (parsed?.ok === true && lastShellMutationIndex >= 0 && POST_SHELL_VERIFICATION_TOOLS.has(name)) {
       postShellVerificationObserved = true
     }
   }
-  return { lastShellMutationIndex, postShellVerificationObserved, declaredOutputs: [...declaredOutputs] }
+  return {
+    postShellVerificationObserved,
+    projectCheckPassed,
+    verifiedOutputTargets: unboundShellEffect ? [] : [...verifiedOutputTargets],
+  }
 }
 
 export function collectExpectedMutationDigests(messages = [], { userId = null, projectDirectory = '' } = {}) {
@@ -136,7 +186,9 @@ async function verifyConcreteFileOnDisk(target, { expectedDigests = new Map(), u
   const fullPath = resolveDiskPath(target, { userId, projectDirectory })
   if (!fullPath) return { verified: false, reason: 'unresolvable_target', target }
   let stat
-  try { stat = fs.statSync(fullPath) } catch { return { verified: false, reason: 'missing_on_disk', target, fullPath } }
+  try { stat = fs.statSync(fullPath) } catch (error) {
+    return { verified: false, reason: error.code === 'ENOENT' ? 'missing_on_disk' : 'unreadable_on_disk', target, fullPath }
+  }
   if (!stat.isFile()) return { verified: false, reason: 'not_a_file', target, fullPath }
   let bytes
   try { bytes = fs.readFileSync(fullPath) } catch { return { verified: false, reason: 'unreadable_on_disk', target, fullPath } }
@@ -210,14 +262,14 @@ async function verifyGitWorktreeChanges({ projectDirectory, expectedDigests, use
   if (!repoRoot) return { verified: false, reason: 'not_a_git_repo' }
   let output
   try {
-    output = execFileSync('git', ['status', '--porcelain=v1', '-z', '-uall'], { cwd: repoRoot, encoding: 'utf8', timeout: 3000, windowsHide: true })
+    output = execFileSync('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uall', '--', '.'], { cwd: projectDirectory, encoding: 'utf8', timeout: 3000, windowsHide: true })
   } catch { return { verified: false, reason: 'git_status_failed' } }
   const changedEntries = []
   for (const entry of parsePorcelainZEntries(output)) {
     const candidate = path.resolve(repoRoot, entry.path)
     if (workspaceGitBaseline && isUnchangedFromWorkspaceGitBaseline(entry.path, entry.status, candidate, workspaceGitBaseline)) continue
     changedEntries.push({ entry, candidate })
-    if (changedEntries.length >= 64) break
+    if (changedEntries.length > 64) return { verified: false, reason: 'git_changes_exceed_limit' }
   }
   let checkedCount = 0
   const verifiedPaths = []
@@ -260,11 +312,13 @@ async function verifyNonGitWorkspaceChanges({ projectDirectory, expectedDigests,
 }
 
 async function verifyProjectScopeMutation({ messages, expectedDigests, userId, projectDirectory, workspaceGitBaseline = null, workspaceFsBaseline = null, requireDiskCheckOnNonGit = false }) {
-  const shell = collectShellEvidence(messages, { userId })
-  if (!requireDiskCheckOnNonGit && shell.postShellVerificationObserved) return { verified: true, reason: 'post_shell_verification_observed', verifiedPaths: [] }
-  if (shell.declaredOutputs.length > 0) {
+  const shell = collectShellEvidence(messages, { userId, projectDirectory })
+  if (!requireDiskCheckOnNonGit && shell.projectCheckPassed) {
+    return { verified: true, reason: 'post_shell_verification_observed', verifiedPaths: [] }
+  }
+  if (shell.verifiedOutputTargets.length > 0) {
     const verifiedPaths = []
-    for (const outputTarget of shell.declaredOutputs) {
+    for (const outputTarget of shell.verifiedOutputTargets) {
       const check = await verifyConcreteFileOnDisk(outputTarget, { expectedDigests, userId, projectDirectory })
       if (!check.verified) return check
       if (check.fullPath) verifiedPaths.push(check.fullPath)
@@ -272,13 +326,10 @@ async function verifyProjectScopeMutation({ messages, expectedDigests, userId, p
     return { verified: true, reason: 'shell_outputs_verified_on_disk', verifiedPaths }
   }
   const gitCheck = await verifyGitWorktreeChanges({ projectDirectory, expectedDigests, userId, workspaceGitBaseline })
-  if (gitCheck.verified) return gitCheck
+  if (gitCheck.verified || gitCheck.reason === 'git_changes_exceed_limit') return gitCheck
   if (gitCheck.reason === 'not_a_git_repo' && workspaceFsBaseline) {
     const fsCheck = await verifyNonGitWorkspaceChanges({ projectDirectory, expectedDigests, userId, workspaceFsBaseline })
     if (fsCheck.verified || fsCheck.reason === 'fs_baseline_truncated' || fsCheck.reason === 'fs_scan_truncated') return fsCheck
-    if (fsCheck.reason === 'no_non_git_workspace_changes_detected' && shell.postShellVerificationObserved) {
-      return { verified: true, reason: 'post_shell_verification_observed', verifiedPaths: [] }
-    }
   }
   return { verified: false, reason: 'unverified_shell_project_scope' }
 }
@@ -296,17 +347,14 @@ export async function verifySingleMutationTargetOnDisk(target, {
 }
 
 export function verifySingleDeletionTargetOnDisk(target, {
-  messages = [], userId = null, projectDirectory = '', projectScopeTarget = PROJECT_SCOPE_TARGET, workspaceGitBaseline = null, workspaceFsBaseline = null,
+  userId = null, projectDirectory = '', projectScopeTarget = PROJECT_SCOPE_TARGET, workspaceGitBaseline = null, workspaceFsBaseline = null,
 } = {}) {
   if (!target) return { verified: false, reason: 'empty_target' }
   if (target === projectScopeTarget) {
-    if (collectShellEvidence(messages, { userId }).postShellVerificationObserved) {
-      return { verified: true, reason: 'post_shell_verification_observed' }
-    }
     const repoRoot = resolveGitRepoRoot(projectDirectory, workspaceGitBaseline)
     if (repoRoot) {
       try {
-        const output = execFileSync('git', ['status', '--porcelain=v1', '-z', '-uall'], { cwd: repoRoot, encoding: 'utf8', timeout: 3000, windowsHide: true })
+        const output = execFileSync('git', ['--no-optional-locks', 'status', '--porcelain=v1', '-z', '-uall', '--', '.'], { cwd: projectDirectory, encoding: 'utf8', timeout: 3000, windowsHide: true })
         const entries = parsePorcelainZEntries(output)
         let deletedCount = 0
         for (const entry of entries) {
@@ -339,73 +387,6 @@ export function verifySingleDeletionTargetOnDisk(target, {
   return fs.existsSync(fullPath) ? { verified: false, reason: 'still_exists_on_disk', target, fullPath } : { verified: true }
 }
 
-function collectDeletionTimeline(messages = [], { userId = null, projectDirectory = '' } = {}) {
-  const lastWriteIndexByPath = new Map()
-  let lastDeletionCommandIndex = -1
-  let postShellVerificationObserved = false
-  const callsById = new Map()
-  const recordWrite = (rawPath, index) => {
-    const direct = normalizeKey(rawPath, projectDirectory)
-    if (direct) lastWriteIndexByPath.set(direct, index)
-    const fullPath = resolveDiskPath(rawPath, { userId, projectDirectory })
-    if (fullPath) lastWriteIndexByPath.set(normalizeKey(fullPath), index)
-  }
-  const list = Array.isArray(messages) ? messages : []
-  for (let index = 0; index < list.length; index += 1) {
-    const message = list[index]
-    if (message?.role === 'assistant' && Array.isArray(message.tool_calls)) {
-      for (const call of message.tool_calls) {
-        const name = String(call?.function?.name || call?.name || '').trim()
-        let args = {}
-        try { args = JSON.parse(String(call?.function?.arguments || '{}')) } catch { /* ignore */ }
-        if (call?.id) callsById.set(call.id, { name, args })
-      }
-      continue
-    }
-    if (message?.role !== 'tool') continue
-    const name = String(message.name || '').trim()
-    let parsed = null
-    try { parsed = JSON.parse(String(message.content || '{}')) } catch { /* ignore */ }
-    if (!parsed || parsed.ok === false) continue
-    if (DIGEST_MUTATION_TOOLS.has(name)) {
-      const patchChanges = Array.isArray(parsed.changes) ? parsed.changes : []
-      const deletedPatchPaths = new Set()
-      for (const change of patchChanges) {
-        if (change?.op === 'delete') {
-          lastDeletionCommandIndex = index
-          if (change.path) deletedPatchPaths.add(normalizeKey(change.path, projectDirectory))
-        } else if (change && typeof change === 'object') {
-          const oldKey = change.path ? normalizeKey(change.path, projectDirectory) : ''
-          const newKey = change.movedTo ? normalizeKey(change.movedTo, projectDirectory) : ''
-          if (change.op === 'update' && oldKey && newKey && oldKey !== newKey) {
-            lastDeletionCommandIndex = index
-            deletedPatchPaths.add(oldKey)
-          }
-          recordWrite(change.movedTo || change.path, index)
-        }
-      }
-      if (parsed.path) recordWrite(parsed.path, index)
-      for (const item of Array.isArray(parsed.changedPaths) ? parsed.changedPaths : []) {
-        if (!deletedPatchPaths.has(normalizeKey(item, projectDirectory))) recordWrite(item, index)
-      }
-    } else if (SHELL_EXECUTION_TOOLS.has(name)) {
-      const recordedCall = message.tool_call_id ? callsById.get(message.tool_call_id) : null
-      const command = recordedCall?.args?.command || recordedCall?.args?.cmd || parsed.command || ''
-      for (const item of Array.isArray(parsed.changedPaths) ? parsed.changedPaths : []) recordWrite(item, index)
-      if (looksLikeDeletionCommand(command)) lastDeletionCommandIndex = index
-      else if (isVerificationCall(recordedCall || { name, args: { command } }, { userId })) postShellVerificationObserved = true
-    } else if (POST_SHELL_VERIFICATION_TOOLS.has(name)) {
-      postShellVerificationObserved = true
-    }
-  }
-  return { lastWriteIndexByPath, lastDeletionCommandIndex, postShellVerificationObserved }
-}
-
-function isExplicitlyRequiredTarget(s, target) {
-  const required = [...(s.requestedMutationContract?.snapshot?.()?.required || []), ...(s.exactWorkspaceTargetPaths || [])]
-  return required.some((candidate) => targetsMatch(target, candidate, { projectDirectory: s.verificationProjectDirectory || '' }))
-}
-
 export async function verifyLightModePendingMutations(s, { allowNonGitProjectScope = false } = {}) {
   const scopeOnly = s.loopPolicyMode !== 'light'
   if ((scopeOnly && !allowNonGitProjectScope) || s.hasPendingTaskVerificationRepair?.()) return { verifiedCount: 0, failedTargets: [] }
@@ -427,7 +408,8 @@ export async function verifyLightModePendingMutations(s, { allowNonGitProjectSco
   for (const [target, digest] of Object.entries(s.mutationContentBinding?.serialize?.() || {})) {
     expectedDigests.set(normalizeKey(target, projectDirectory), digest)
   }
-  const timeline = collectDeletionTimeline(s.convo, { userId, projectDirectory })
+  const cleanupTargets = s.pendingCleanupTargets
+    ?? recoverCleanupTargets(s.convo || [], pendingMutations, { userId, projectDirectory })
   let verifiedCount = 0
   const verifiedPaths = []
   const failedTargets = []
@@ -458,11 +440,8 @@ export async function verifyLightModePendingMutations(s, { allowNonGitProjectSco
       continue
     }
     if (check.reason === 'missing_on_disk' && target !== PROJECT_SCOPE_TARGET && check.fullPath) {
-      const writeIndex = Math.max(
-        timeline.lastWriteIndexByPath.get(normalizeKey(check.fullPath)) ?? -1,
-        timeline.lastWriteIndexByPath.get(normalizeKey(target, projectDirectory)) ?? -1,
-      )
-      if (writeIndex >= 0 && timeline.lastDeletionCommandIndex > writeIndex && !isExplicitlyRequiredTarget(s, target) && !fs.existsSync(check.fullPath)) {
+      const targeted = cleanupTargets.has(target) || pendingDeletions.some(path => targetsMatch(path, target, { projectDirectory }))
+      if (targeted && canVerifyCleanup(s, target) && !fs.existsSync(check.fullPath)) {
         missingScratchCandidates.push({ target, check })
         continue
       }
@@ -470,13 +449,16 @@ export async function verifyLightModePendingMutations(s, { allowNonGitProjectSco
     failedTargets.push(check)
   }
   for (const target of pendingDeletions) {
-    const check = verifySingleDeletionTargetOnDisk(target, { messages: s.convo, userId, projectDirectory, projectScopeTarget: PROJECT_SCOPE_TARGET, workspaceGitBaseline, workspaceFsBaseline })
+    const check = verifySingleDeletionTargetOnDisk(target, { userId, projectDirectory, projectScopeTarget: PROJECT_SCOPE_TARGET, workspaceGitBaseline, workspaceFsBaseline })
     if (check.verified) { s.pendingDeletionTargets.delete(target); verifiedCount += 1 } else failedTargets.push(check)
   }
   if (missingScratchCandidates.length > 0) {
-    const hasVerifiedOutcome = verifiedCount > 0 || timeline.postShellVerificationObserved
+    const hasVerifiedOutcome = verifiedCount > 0 || collectShellEvidence(s.convo, { userId, projectDirectory }).postShellVerificationObserved
     for (const { target, check } of missingScratchCandidates) {
-      if (hasVerifiedOutcome) { s.pendingMutationTargets.delete(target); verifiedCount += 1 } else failedTargets.push(check)
+      if (hasVerifiedOutcome) {
+        forgetVerifiedCleanup(s, target)
+        verifiedCount += 1
+      } else failedTargets.push(check)
     }
   }
   return { verifiedCount, failedTargets, verifiedPaths }

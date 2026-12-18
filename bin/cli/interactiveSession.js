@@ -249,7 +249,8 @@ async function showPlan({ userId, sessionId, stdout }) {
   write(stdout, `Objective: ${detail.objective}`)
   for (const step of detail.steps) {
     const mark = step.evidenceVerified ? '✓' : '·'
-    write(stdout, `  ${mark} ${step.ordinal}. [${step.status}] ${step.title}`)
+    const after = step.dependsOn?.length ? ` (after: ${step.dependsOn.join(', ')})` : ''
+    write(stdout, `  ${mark} ${step.ordinal + 1}. [${step.status}] ${step.title}${after}${step.blockedReason ? ' — ' + step.blockedReason : ''}`)
   }
   write(stdout, 'A step only completes with host-verified evidence; the agent must cite a tool call.')
 }

@@ -323,13 +323,37 @@ test('multiple inconclusive verifier families remain independently blocking', ()
   )
 })
 
+test('package scripts require a matching project directory across checkpoints and executors', () => {
+  const workspaceRoot = 'D:/workspace'
+  for (const manager of ['npm', 'pnpm', 'yarn', 'bun']) {
+    const state = restoreTaskVerificationRepair()
+    const command = manager + ' test'
+    observeTaskVerificationRepair(state, {
+      name: 'bash_exec', args: { command, cwd: 'packages/api' },
+    }, { ok: false, exitCode: 1, stderr: 'assertion failed' }, { mutationObserved: true, workspaceRoot })
+
+    const restored = restoreTaskVerificationRepair(serializeTaskVerificationRepair(state))
+    const runCheck = cwd => observeTaskVerificationRepair(restored, {
+      name: 'run_project_check', args: { check: 'test' },
+    }, { cwd, command, check: 'test', ok: true, exitCode: 0 }, { workspaceRoot })
+    runCheck(workspaceRoot)
+    assert.equal(restored.pending.size, 1, manager)
+    assert.equal(restored.consecutiveFailures, 1, manager)
+    runCheck(workspaceRoot + '/packages/api')
+    assert.equal(hasPendingTaskVerificationRepair(restored), false, manager)
+    assert.equal(restored.consecutiveFailures, 0, manager)
+    assert.equal(restored.verified.size, 2, manager)
+  }
+})
+
 test('bounded verification overflow requires a covering successful check to recover', () => {
+  const targetedTest = index => ({
+    name: 'bash_exec',
+    args: { command: `npm test -- tests/p${index}.test.js`, cwd: 'packages/api' },
+  })
   const state = restoreTaskVerificationRepair()
   for (let index = 0; index < 65; index += 1) {
-    observeTaskVerificationRepair(state, {
-      name: 'bash_exec',
-      args: { command: 'npm test', cwd: `packages/p${index}` },
-    }, { ok: false, exitCode: 1, stderr: `failure ${index}` }, {
+    observeTaskVerificationRepair(state, targetedTest(index), { ok: false, exitCode: 1, stderr: `failure ${index}` }, {
       mutationObserved: true,
       workspaceRoot: 'D:/workspace',
     })
@@ -339,10 +363,7 @@ test('bounded verification overflow requires a covering successful check to reco
   assert.equal(state.overflowScopes.size, 1)
   const restored = restoreTaskVerificationRepair(serializeTaskVerificationRepair(state))
   for (let index = 0; index < 64; index += 1) {
-    observeTaskVerificationRepair(restored, {
-      name: 'bash_exec',
-      args: { command: 'npm test', cwd: `packages/p${index}` },
-    }, { ok: true, exitCode: 0 }, { workspaceRoot: 'D:/workspace' })
+    observeTaskVerificationRepair(restored, targetedTest(index), { ok: true, exitCode: 0 }, { workspaceRoot: 'D:/workspace' })
   }
   assert.equal(restored.pending.size, 0)
   assert.equal(hasPendingTaskVerificationRepair(restored), true)
@@ -351,7 +372,7 @@ test('bounded verification overflow requires a covering successful check to reco
     'TASK_VERIFICATION_STATE_OVERFLOW',
   )
   observeTaskVerificationRepair(restored, {
-    name: 'bash_exec', args: { command: 'npm test', cwd: '.' },
+    name: 'bash_exec', args: { command: 'npm test', cwd: 'packages/api' },
   }, { ok: true, exitCode: 0 }, { workspaceRoot: 'D:/workspace' })
   assert.equal(restored.verificationOverflowed, false)
   assert.equal(hasPendingTaskVerificationRepair(restored), false)
@@ -360,9 +381,7 @@ test('bounded verification overflow requires a covering successful check to reco
   const candidateOverflow = restoreTaskVerificationRepair()
   const indeterminateOverflow = restoreTaskVerificationRepair()
   for (let index = 0; index < 65; index += 1) {
-    const call = {
-      name: 'bash_exec', args: { command: 'npm test', cwd: `packages/c${index}` },
-    }
+    const call = targetedTest(index)
     observeTaskVerificationRepair(candidateOverflow, call, {
       ok: false, exitCode: 1, stderr: `candidate ${index}`,
     })
@@ -378,7 +397,14 @@ test('bounded verification overflow requires a covering successful check to reco
     observeTaskVerificationRepair(overflowState, {
       name: 'bash_exec', args: { command: 'npm test', cwd: '.' },
     }, { ok: true, exitCode: 0 }, { workspaceRoot: 'D:/workspace' })
+    assert.equal(overflowState.verificationOverflowed, true)
+    assert.equal(hasPendingTaskVerificationRepair(overflowState), true)
+    observeTaskVerificationRepair(overflowState, {
+      name: 'bash_exec', args: { command: 'npm test', cwd: 'packages/api' },
+    }, { ok: true, exitCode: 0 }, { workspaceRoot: 'D:/workspace' })
     assert.equal(overflowState.verificationOverflowed, false)
+    assert.equal(overflowState.candidates.size, 0)
+    assert.equal(overflowState.indeterminate.size, 0)
     assert.equal(hasPendingTaskVerificationRepair(overflowState), false)
   }
 })

@@ -43,6 +43,8 @@ export function runtimeLifecyclePlugin({
   selectedToolLoopAdapter,
   subagentRunPersistenceAdapter,
   turnPersistenceAdapter,
+  warmBuiltinToolRevision,
+  warmCredentialVaultKey,
 }) {
   let lifecycleBootstrapped = false
   let shutdownPromise = null
@@ -102,6 +104,9 @@ export function runtimeLifecyclePlugin({
       runtimeLogger = server.config.logger
       try {
         persistenceLease = acquireHostTurnPersistenceCapability(turnPersistenceAdapter)
+        // The development host mounts the HTTP registry directly, so the
+        // application server's background warmups do not run on this path.
+        void warmBuiltinToolRevision?.().catch(() => {})
         const snapshot = await prepareRuntimeCapabilitySnapshot({
           cwd: runtimeCwd,
           env: runtimeEnv,
@@ -124,6 +129,8 @@ export function runtimeLifecyclePlugin({
           error.cause = fatal.error
           throw error
         }
+        // A failed warmup leaves the normal first-use checks in charge.
+        await warmCredentialVaultKey?.(runtimeEnv).catch(() => false)
       } catch (error) {
         try {
           const exitCode = await shutdownRuntime()
@@ -269,6 +276,8 @@ async function loadDevelopmentRuntime({ runtimeCwd, startupEnv }) {
     sqliteSubagentRunPersistence,
     database,
     localRequestPolicy,
+    toolRevision,
+    credentialVault,
   ] = await Promise.all([
     import('./server/appServer.js'),
     import('./server/core/builtinHttpCapabilities.js'),
@@ -282,6 +291,8 @@ async function loadDevelopmentRuntime({ runtimeCwd, startupEnv }) {
     import('./server/adapters/sqliteSubagentRunPersistenceAdapter.js'),
     import('./server/db.js'),
     import('./server/utils/localRequestPolicy.js'),
+    import('./server/services/toolImplementationRevision.js'),
+    import('./server/utils/credentialVault.js'),
   ])
 
   pluginRegistry.initializeRuntimePluginConfig({ cwd: runtimeCwd, env: runtimeEnv })
@@ -326,6 +337,8 @@ async function loadDevelopmentRuntime({ runtimeCwd, startupEnv }) {
         selectedToolLoopAdapter: runtimeCapabilityHost.selectedToolLoopAdapter,
         subagentRunPersistenceAdapter,
         turnPersistenceAdapter: persistenceBootstrap.adapter,
+        warmBuiltinToolRevision: toolRevision.warmBuiltinToolRevision,
+        warmCredentialVaultKey: credentialVault.warmCredentialVaultKey,
       }),
       turnRealtimePlugin({
         runtimeEnv,

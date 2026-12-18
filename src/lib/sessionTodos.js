@@ -1,6 +1,8 @@
 import { TOOL_CALL_STATUS } from '../store/taskStatus.js'
 
-export const TODO_LIMIT = 50
+import { checklistUpdate, TODO_LIMIT } from '../../shared/taskChecklist.js'
+
+export { TODO_LIMIT }
 
 const VALID_STATUSES = new Set(['pending', 'in_progress', 'completed'])
 
@@ -45,10 +47,7 @@ export function todosSignature(todos) {
 
 /** The normalized list a successful `manage_todos` result publishes, or null. */
 export function manageTodosFromToolResult(result, args) {
-  if (result?.ok === false) return null
-  const todos = Array.isArray(result?.todos)
-    ? result.todos
-    : Array.isArray(args?.todos) ? args.todos : null
+  const todos = checklistUpdate(result, args, true)
   return todos === null ? null : normalizeSessionTodos(todos)
 }
 
@@ -59,12 +58,8 @@ function parseMaybeJson(value) {
 
 function todoListFromCall(call) {
   if (call?.name !== 'manage_todos') return null
-  if (call?.status === TOOL_CALL_STATUS.ERROR || call?.status === TOOL_CALL_STATUS.CANCELLED) return null
-  const result = parseMaybeJson(call.result)
-  if (Array.isArray(result?.todos)) return result.todos
-  const args = parseMaybeJson(call.arguments)
-  if (Array.isArray(args?.todos)) return args.todos
-  return null
+  if (call.status && call.status !== TOOL_CALL_STATUS.SUCCESS) return null
+  return checklistUpdate(parseMaybeJson(call.result), parseMaybeJson(call.arguments), call.status === TOOL_CALL_STATUS.SUCCESS)
 }
 
 /**

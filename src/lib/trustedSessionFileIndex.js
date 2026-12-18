@@ -19,11 +19,14 @@ import {
   mergeArtifactReferences,
 } from './localFileReferences.js'
 import {
+  absolutePath,
   callArguments,
+  callId,
   callName,
   callResult,
   callSucceeded,
   isDryRunCall,
+  recordedFilePublications,
 } from './toolCallMutationEvidence.js'
 
 export const EMPTY_TRUSTED_SESSION_REFERENCES = Object.freeze([])
@@ -193,16 +196,65 @@ export function extractDeletedLocalPathsFromMessage(msg) {
   return deleted
 }
 
-function messageScopeMatchesIndex(msg, scope) {
+function recordPublishedPaths(message, publications, index, seen) {
+  if (message?.role !== 'assistant' || !Array.isArray(message.meta?.toolCalls)) return
+  const turn = String(message.meta.serverTurnId || message.id || '').trim()
+  for (const call of message.meta.toolCalls) {
+    const effects = recordedFilePublications(call)
+    if (!effects?.length) continue
+    const id = callId(call)
+    const key = turn && id ? JSON.stringify([turn, id]) : ''
+    if (key && seen?.has(key)) continue
+    if (key) seen?.add(key)
+    for (const { from, to, recursive } of effects) {
+      for (const path of [from, to]) {
+        if (!path) continue
+        const prior = publications.get(path.key)
+        publications.set(path.key, { index, recursive: recursive ? index : prior?.recursive ?? -1 })
+      }
+    }
+  }
+}
+
+function publicationAffectsReference(reference, publications, earlierThan = -1) {
+  if (publications.size === 0) return false
+  // Use the physical receipt identity here; POSIX paths are case-sensitive.
+  const key = ['path', 'fullPath', 'sourcePath', 'outputPath', 'localPath']
+    .map(field => absolutePath(reference?.[field])?.key).find(Boolean)
+  if (!key) return false
+  if (publications.get(key)?.index > earlierThan) return true
+  for (let end = key.lastIndexOf('/'); end >= 0; end = key.lastIndexOf('/', end - 1)) {
+    if (publications.get(key.slice(0, end))?.recursive > earlierThan
+      || publications.get(key.slice(0, end + 1))?.recursive > earlierThan) return true
+    if (end === 0) break
+  }
+  return false
+}
+
+export function withoutInvalidatedPriorFileReferences(references, message) {
+  const deleted = extractDeletedLocalPathsFromMessage(message)
+  const published = new Map()
+  recordPublishedPaths(message, published, 0)
+  if ((!deleted.size && !published.size) || !references.length) return references
+  return references.filter(reference => (
+    !deleted.has(referenceCanonicalLocalPath(reference)) && !publicationAffectsReference(reference, published)
+  ))
+}
+
+export function messageScopeMatchesIndex(msg, scope) {
   if (!scope || !msg || typeof msg !== 'object') return true
   const meta = msg.meta && typeof msg.meta === 'object' ? msg.meta : {}
   const msgSessionId = trimText(meta.sessionId || meta.serverSessionId || '')
   if (msgSessionId && msgSessionId !== scope.sessionId) return false
-  const msgOwner = parseTrustedOwnerScope(meta.ownerScope || meta.recoveryOwnerScope, {
-    backendId: meta.backendId || meta.backendInstanceId,
-    ownerId: meta.ownerId || meta.userId,
-  })
-  return !msgOwner || (msgOwner.backendId === scope.backendId && msgOwner.ownerId === scope.ownerId)
+  const claimedBackend = trimText(meta.backendId || meta.backendInstanceId)
+  const claimedOwner = trimText(meta.ownerId || meta.userId)
+  if ((claimedBackend && claimedBackend !== scope.backendId) || (claimedOwner && claimedOwner !== scope.ownerId)) return false
+  for (const claim of [meta.ownerScope, meta.recoveryOwnerScope]) {
+    if (!claim) continue
+    const msgOwner = parseTrustedOwnerScope(claim)
+    if (!msgOwner || msgOwner.backendId !== scope.backendId || msgOwner.ownerId !== scope.ownerId) return false
+  }
+  return true
 }
 
 function stampReference(reference, { msg, messageIndex, scopeKey, revision }) {
@@ -265,6 +317,7 @@ export function extractTrustedMessageReceipts(msg, { messageIndex = 0, scopeKey 
     ? buildReferencedLocalFileReferences({
         referencedLocalFiles: msg.meta?.referencedLocalFiles,
         messageId: msg.id,
+        toolCalls: msg.meta?.toolCalls,
         turnId: msg.meta?.serverTurnId,
       }).map((reference) => stampReference(reference, { msg, messageIndex, scopeKey, revision }))
     : []
@@ -301,12 +354,29 @@ function deduplicateLiveReferences(ordered, revocations) {
   return Object.freeze(result)
 }
 
-function evictDeletedPaths(list, deletedPaths) {
-  if (deletedPaths.size === 0 || list.length === 0) return list
-  return list.filter((reference) => {
-    const canonicalPath = referenceCanonicalLocalPath(reference)
-    return !canonicalPath || !deletedPaths.has(canonicalPath)
+// The workbench needs only the current snapshot, not a frozen lookup at
+// every message. A path mutation affects earlier receipts, not a later recreation.
+export function currentDeliveryReferences(messages, newestFirst) {
+  if (!newestFirst.length) return []
+  const lastDelete = new Map()
+  const publications = new Map()
+  const seenPublications = new Set()
+  let revoked = normalizeRevocationList()
+  messages.forEach((message, index) => {
+    if (!message?.meta) return
+    for (const path of extractDeletedLocalPathsFromMessage(message)) lastDelete.set(path, index)
+    recordPublishedPaths(message, publications, index, seenPublications)
+    const delta = normalizeRevocationList(message.meta)
+    if (delta.receiptIds.size || delta.paths.size || delta.rootPrefixes.size || delta.turnIds.size) {
+      revoked = mergeRevocations(revoked, delta)
+    }
   })
+  const live = newestFirst.filter(reference => {
+    const deletedAt = lastDelete.get(referenceCanonicalLocalPath(reference))
+    return !(deletedAt > reference.sourceMessageIndex)
+      && !publicationAffectsReference(reference, publications, reference.sourceMessageIndex)
+  })
+  return deduplicateLiveReferences(live, revoked)
 }
 
 function createFailClosedIndex({ reason = 'invalid_scope', length = 0, revision = 0 } = {}) {
@@ -383,6 +453,7 @@ export function createTrustedSessionFileIndex({
   }
 
   let activeRevocations = normalizeRevocationList(revocations)
+  const seenPublications = new Set()
   let deliveredNewestFirst = []
   let referencedNewestFirst = []
   let prior = EMPTY_TRUSTED_SESSION_REFERENCES
@@ -399,14 +470,19 @@ export function createTrustedSessionFileIndex({
     const hasRevocations = msgRevocations.receiptIds.size || msgRevocations.turnIds.size || msgRevocations.paths.size || msgRevocations.rootPrefixes.size
     if (hasRevocations) activeRevocations = mergeRevocations(activeRevocations, msgRevocations)
     const deletedPaths = extractDeletedLocalPathsFromMessage(msg)
-    if (deletedPaths.size > 0) {
-      deliveredNewestFirst = evictDeletedPaths(deliveredNewestFirst, deletedPaths)
-      referencedNewestFirst = evictDeletedPaths(referencedNewestFirst, deletedPaths)
+    const publications = new Map()
+    recordPublishedPaths(msg, publications, index, seenPublications)
+    const invalidated = deletedPaths.size > 0 || publications.size > 0
+    if (invalidated) {
+      const isLive = reference => !deletedPaths.has(referenceCanonicalLocalPath(reference))
+        && !publicationAffectsReference(reference, publications)
+      deliveredNewestFirst = deliveredNewestFirst.filter(isLive)
+      referencedNewestFirst = referencedNewestFirst.filter(isLive)
     }
     const { delivered, referenced } = extractTrustedMessageReceipts(msg, { messageIndex: index, scopeKey: scope.scopeKey, revision: safeRevision })
     if (delivered.length > 0) deliveredNewestFirst = [...delivered, ...deliveredNewestFirst]
     if (referenced.length > 0) referencedNewestFirst = [...referenced, ...referencedNewestFirst]
-    if (hasRevocations || deletedPaths.size > 0 || delivered.length > 0 || referenced.length > 0) {
+    if (hasRevocations || invalidated || delivered.length > 0 || referenced.length > 0) {
       prior = deduplicateLiveReferences([...deliveredNewestFirst, ...referencedNewestFirst], activeRevocations)
     }
   }

@@ -1,0 +1,13 @@
+.memory-main { container: memory-main / inline-size; }
+.memory-filters select {
+  height: 34px;
+  max-width: min(210px, 65cqi);
+  background-color: var(--color-surface);
+}
+@container memory-main (max-width: 810px) {
+  .memory-main[data-editing="false"] .memory-detail,
+  .memory-main[data-editing="true"] .memory-list,
+  .memory-main[data-editing="true"] .memory-filters { display: none; }
+  .memory-main .memory-list { width: 100%; border: none; }
+  .memory-main .memory-filters { padding-inline: 12px; gap: 8px; }
+}

@@ -113,6 +113,9 @@ sample-out/
 .worktrees/
 output/
 
+# V8 compile cache written by local runs; never commit
+node-compile-cache/
+
 # WorkBuddy / agent local scratch memories (never commit)
 .workbuddy/
 .agent/

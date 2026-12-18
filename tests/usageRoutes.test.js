@@ -41,6 +41,7 @@ function seed(userId, sessionId, { modelName = 'model-a', promptTokens = 10, com
       payload: {
         phase: 'completed',
         modelName,
+        reportedModel: 'fixture-served-model',
         usage: { promptTokens, completionTokens, cacheHitTokens: 6, cacheMissTokens: 4 },
       },
     }),
@@ -102,6 +103,11 @@ test('the report aggregates persisted turn and model usage for the caller', asyn
   assert.equal(body.report.totals.completionTokens, 25)
   assert.equal(body.report.cacheHitRatePercent, 60)
   assert.deepEqual(body.report.byModel.map((entry) => entry.key).sort(), ['model-a', 'model-b'])
+  for (const row of body.report.byModel) {
+    assert.equal(row.quality.completionRate, 100)
+    assert.equal(row.quality.timed, 1)
+    assert.deepEqual(row.quality.reportedModels, ['fixture-served-model'])
+  }
   assert.equal(body.report.bySession.length, 2)
 })
 

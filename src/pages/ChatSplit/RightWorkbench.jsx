@@ -21,6 +21,7 @@ import {
 export default function RightWorkbench({
   embedded = false,
   sessionId = '',
+  ownerScope,
   todos = [],
   messages = [],
   attachments = [],
@@ -37,7 +38,8 @@ export default function RightWorkbench({
   const { t } = useT()
   const toast = useToast()
   const contributedTabs = useUiContributions('workbench-tab')
-  const artifacts = useMemo(() => collectArtifacts(messages, attachments), [attachments, messages])
+  const artifacts = useMemo(() => collectArtifacts(messages, attachments, { sessionId, ownerScope }),
+    [attachments, messages, sessionId, ownerScope])
   const resizeRef = useRef(null)
   const [panelWidth, setPanelWidth] = useState(readStoredWidth)
   const [command, setCommand] = useState('')

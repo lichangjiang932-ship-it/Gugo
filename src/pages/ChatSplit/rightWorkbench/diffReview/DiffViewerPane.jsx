@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { ChevronDown, ChevronRight, MessageSquarePlus } from 'lucide-react'
+import { useMemo, useRef, useState } from 'react'
+import { ChevronDown, ChevronRight, ChevronUp, MessageSquarePlus } from 'lucide-react'
 import { highlightChangedWords } from '../../../../lib/diffRows.js'
 import { isCompositionEvent } from '../../../../lib/compositionEvent.js'
 
@@ -64,7 +64,8 @@ function Row({ comment, draft, onComment, onDraftChange, onSaveComment, onCancel
           aria-label={t('diffReview.addComment')}
           title={t('diffReview.addComment')}
           onClick={() => onComment(rowId, row)}
-          className="hidden h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent text-paper opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 group-hover:flex"
+          disabled={!!draft}
+          className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-accent text-paper opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 disabled:pointer-events-none [@media(hover:none)]:opacity-100"
         >
           <MessageSquarePlus className="h-3 w-3" aria-hidden="true" />
         </button>
@@ -110,6 +111,7 @@ function Row({ comment, draft, onComment, onDraftChange, onSaveComment, onCancel
 }
 
 function SideRow({ comment, draft, onCancelComment, onComment, onDraftChange, onSaveComment, row, rowId, t, view }) {
+  const words = view.highlightWords && row.kind === 'changed' ? highlightChangedWords(row.oldText, row.newText) : null
   const half = (side) => {
     const isOld = side === 'old'
     const number = isOld ? row.oldNumber : row.newNumber
@@ -121,7 +123,7 @@ function SideRow({ comment, draft, onCancelComment, onComment, onDraftChange, on
       <div className={`grid min-w-0 grid-cols-[3rem_1fr] ${tinted}`} data-testid={`diff-side-${side}`}>
         <span className="select-none border-r border-ink/5 px-1 text-right font-mono text-ink-fade">{number ?? ''}</span>
         <span className={`min-w-0 px-2 font-mono ${view.wordWrap ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}`}>
-          {text || ' '}
+          {words ? <LineText parts={isOld ? words.oldParts : words.newParts} wrap={view.wordWrap} /> : text || ' '}
         </span>
       </div>
     )
@@ -140,7 +142,8 @@ function SideRow({ comment, draft, onCancelComment, onComment, onDraftChange, on
             aria-label={t('diffReview.addComment')}
             title={t('diffReview.addComment')}
             onClick={() => onComment(rowId, row)}
-            className="absolute right-1 top-0.5 hidden h-4 w-4 items-center justify-center rounded-full bg-accent text-paper group-hover:flex"
+            disabled={!!draft}
+            className="absolute right-1 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-paper opacity-0 group-hover:opacity-100 focus-visible:opacity-100 disabled:pointer-events-none [@media(hover:none)]:opacity-100"
           >
             <MessageSquarePlus className="h-3 w-3" aria-hidden="true" />
           </button>
@@ -199,18 +202,45 @@ export default function DiffViewerPane({
 }) {
   const [collapsed, setCollapsed] = useState(initialCollapsed)
   const [draft, setDraft] = useState(null)
+  const scroll = useRef(null)
+  const [cursor, setCursor] = useState(null)
+  const { rows, starts } = useMemo(() => {
+    const rows = [], starts = []
+    let changing = false
+    for (const [index, row] of (diff?.rows || []).entries()) {
+      if (view.hideWhitespace && isWhitespaceOnly(row)) continue
+      const changed = ['added', 'removed', 'changed'].includes(row.kind)
+      if (changed && !changing) starts.push(index)
+      changing = changed
+      rows.push({ row, index })
+    }
+    return { rows, starts }
+  }, [diff, view.hideWhitespace])
+  const active = cursor?.starts === starts ? cursor.position : -1
+  const jump = direction => {
+    if (!starts.length || collapsed || draft) return
+    const position = active < 0 ? (direction > 0 ? 0 : starts.length - 1) : (active + direction + starts.length) % starts.length
+    setCursor({ starts, position })
+    scroll.current?.querySelector(`[data-change-row="${starts[position]}"]`)?.scrollIntoView?.({ block: 'center', behavior: 'instant' })
+  }
   if (!file) {
     return <div className="min-h-0 flex-1 overflow-auto p-3" data-testid="diff-viewer-pane"><p className="text-xs text-ink-fade" data-testid="diff-empty">{t('diffReview.emptyDiff')}</p></div>
   }
-  const rows = (diff?.rows || []).filter((row) => !(view.hideWhitespace && isWhitespaceOnly(row)))
-  const commentsFor = (rowId) => comments.filter((entry) => entry.rowId === rowId).map((entry) => ({
-    ...entry,
-    onRemove: () => onRemoveComment?.(entry.id),
-  }))
+  const commentsByRow = new Map()
+  for (const entry of comments) {
+    const list = commentsByRow.get(entry.rowId) || []
+    list.push({ ...entry, onRemove: () => onRemoveComment?.(entry.id) })
+    commentsByRow.set(entry.rowId, list)
+  }
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="diff-viewer-pane" data-file={file.path}>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="diff-viewer-pane" data-file={file.path}
+      onKeyDown={event => {
+        if (event.key !== 'F7' || event.defaultPrevented || draft || isCompositionEvent(event)) return
+        event.preventDefault()
+        jump(event.shiftKey ? -1 : 1)
+      }}>
       <div className="flex shrink-0 items-center gap-2 border-b border-ink/10 px-2.5 py-1.5 text-xs">
-        <button type="button" data-testid="diff-file-collapse" aria-expanded={!collapsed} onClick={() => setCollapsed((value) => !value)}
+        <button type="button" data-testid="diff-file-collapse" disabled={!!draft} aria-label={t(collapsed ? 'diffReview.expandAll' : 'diffReview.collapseAll')} aria-expanded={!collapsed} onClick={() => setCollapsed((value) => !value)}
           className="flex h-5 w-5 items-center justify-center rounded-control text-ink-fade hover:text-ink">
           {collapsed ? <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
         </button>
@@ -220,36 +250,50 @@ export default function DiffViewerPane({
         <span className="shrink-0 font-mono text-accent">+{diff?.additions ?? 0}</span>
         <span className="shrink-0 font-mono text-danger">−{diff?.deletions ?? 0}</span>
       </div>
+      {!collapsed && starts.length > 0 && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-ink/10 px-2 py-1 text-xs text-ink-soft">
+          <span className="mr-auto tabular-nums" aria-live="polite">{t('diffReview.groups', { current: active < 0 ? '–' : active + 1, count: starts.length })}</span>
+          {[-1, 1].map(direction => {
+            const label = t(direction < 0 ? 'diffReview.previousChange' : 'diffReview.nextChange')
+            return <button type="button" key={direction} onClick={() => jump(direction)} disabled={!!draft}
+              data-testid={direction < 0 ? 'diff-prev-change' : 'diff-next-change'} aria-label={label} title={label}
+              className="rounded-control p-1.5 hover:bg-ink/5 disabled:opacity-40">
+              {direction < 0 ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+          })}
+        </div>
+      )}
       {!collapsed && (
-        <div className="min-h-0 flex-1 overflow-auto" data-testid="diff-rows">
+        <div ref={scroll} tabIndex={0} className="min-h-0 flex-1 overflow-auto" data-testid="diff-rows">
           {diff?.status === 'loading' && <p className="px-3 py-2 text-xs text-ink-fade">{t('diffReview.loading')}</p>}
           {diff?.status === 'error' && <p role="alert" className="px-3 py-2 text-xs text-danger">{diff.error || t('diffReview.failed')}</p>}
           {diff?.status === 'ready' && rows.length === 0 && <p className="px-3 py-2 text-xs text-ink-fade">{t('diffReview.noTextDiff')}</p>}
           <div>
-            {rows.map((row, index) => {
+            {rows.map(({ row, index }, position) => {
               const rowId = rowKey(file.path, row, index)
               if (row.kind === 'filler') {
-                return index < rows.length - 1 ? <div key={rowId} aria-hidden="true" className="h-2 border-y border-ink/5" /> : null
+                return position < rows.length - 1 ? <div key={rowId} aria-hidden="true" className="h-2 border-y border-ink/5" /> : null
               }
               const shared = {
-                comment: commentsFor(rowId), draft, onCancelComment: () => { setDraft(null); onDraftActiveChange?.(false) },
+                comment: commentsByRow.get(rowId), draft, onCancelComment: () => { setDraft(null); onDraftActiveChange?.(false) },
                 onComment: (id, target) => { setDraft({ rowId: id, row: target, text: '' }); onDraftActiveChange?.(true) },
                 onDraftChange: (text) => setDraft((current) => (current ? { ...current, text } : current)),
                 onSaveComment: () => {
                   if (!draft?.text?.trim()) { setDraft(null); onDraftActiveChange?.(false); return }
                   onAddComment?.({
-                    id: `${rowId}:${Date.now()}`, rowId, path: file.path, side: 'new',
+                    id: `${rowId}:${Date.now()}`, rowId, path: file.path, side: row.newNumber == null ? 'old' : 'new',
                     line: row.newNumber ?? row.oldNumber ?? 0,
-                    codeLine: row.newText || row.oldText || '', text: draft.text.trim(),
+                    codeLine: row.newNumber == null ? row.oldText : row.newText, text: draft.text.trim(),
                   })
                   setDraft(null)
                   onDraftActiveChange?.(false)
                 },
                 row, rowId, t, view,
               }
-              return view.sideBySide
-                ? <SideRow key={rowId} {...shared} />
-                : <Row key={rowId} {...shared} />
+              return <div key={rowId} data-change-row={index} aria-current={starts[active] === index ? 'location' : undefined}
+                className={starts[active] === index ? 'border-l-2 border-accent bg-accent/5' : ''}>
+                {view.sideBySide ? <SideRow {...shared} /> : <Row {...shared} />}
+              </div>
             })}
           </div>
         </div>

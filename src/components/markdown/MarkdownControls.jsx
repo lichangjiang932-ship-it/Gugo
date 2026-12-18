@@ -1,5 +1,6 @@
 import { isValidElement, useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Copy, WrapText } from 'lucide-react'
+import { CodeReader } from './OutputReader.jsx'
+import { Check, ChevronDown, Copy, Maximize2, WrapText } from 'lucide-react'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import { copyTextToClipboard } from '../../lib/clipboard.js'
 import { nodeText, selectedTextIntersects } from './markdownUtils.js'
@@ -76,6 +77,9 @@ export function CodeBlock({ children, streaming = false }) {
   const [copyState, setCopyState] = useState('idle')
   const [expanded, setExpanded] = useState(false)
   const [wrapped, setWrapped] = useState(false)
+  const [focused, setFocused] = useState(false)
+  const [overflowing, setOverflowing] = useState(false)
+  const viewport = useRef(null)
   const timerRef = useRef(null)
   useEffect(() => () => {
     if (timerRef.current) window.clearTimeout(timerRef.current)
@@ -87,6 +91,13 @@ export function CodeBlock({ children, streaming = false }) {
   const lines = source ? source.split('\n') : []
   const lineCount = lines.length
   const hasLongLine = lines.some((line) => line.length > 80)
+  useEffect(() => {
+    const el = viewport.current
+    if (!el || streaming || wrapped || hasLongLine || typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(() => setOverflowing(el.scrollWidth > el.clientWidth + 1))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [streaming, wrapped, hasLongLine, source])
   // A 300-line stylesheet pushed the actual answer a screen away. Finished
   // blocks fold; a streaming one never does, so nothing is hidden mid-write.
   const foldable = !streaming && lineCount > CODE_FOLD_LINES + 4
@@ -114,11 +125,15 @@ export function CodeBlock({ children, streaming = false }) {
       <div className="chat-code-block-header flex h-8 items-center justify-between border-b border-ink/10 bg-paper/45 px-3">
         <span className="font-mono text-xs uppercase tracking-[0.16em] text-ink-fade">
           {language}
-          {foldable && <span className="ml-2 normal-case tracking-normal">{t('codeBlock.lines', { count: lineCount })}</span>}
+          {lineCount >= 3 && <span className="ml-2 normal-case tracking-normal">{t('codeBlock.lines', { count: lineCount })}</span>}
         </span>
         {!streaming && (
           <div className="inline-flex items-center gap-1">
-            {hasLongLine && (
+            {(lineCount >= 3 || hasLongLine) && <button type="button" className="code-focus-action"
+              data-testid="code-focus" aria-haspopup="dialog" title={t('codeBlock.focus')} aria-label={t('codeBlock.focus')} onClick={() => setFocused(true)}>
+              <Maximize2 size={14} aria-hidden="true" />
+            </button>}
+            {(hasLongLine || overflowing || wrapped) && (
               <button
                 type="button"
                 onClick={() => setWrapped((value) => !value)}
@@ -143,11 +158,13 @@ export function CodeBlock({ children, streaming = false }) {
           </div>
         )}
       </div>
+      {focused && !streaming && <CodeReader language={language} count={lineCount} copy={copy} copyLabel={copyLabel}
+        onClose={() => setFocused(false)}>{children}</CodeReader>}
       <div className={folded ? 'chat-code-folded relative' : 'relative'} data-folded={folded || undefined}>
-        <pre
+        <pre ref={viewport}
           className={`chat-code-scroll m-0 p-3 text-meta leading-5 ${wrapped ? 'whitespace-pre-wrap break-words overflow-x-hidden' : 'overflow-x-auto'}`}
           data-wrapped={wrapped || undefined}
-          style={folded ? { maxHeight: `calc(${CODE_FOLD_LINES} * 1.25rem + 1.5rem)`, overflowY: 'hidden' } : undefined}
+          style={folded ? { maxHeight: `calc(${CODE_FOLD_LINES} * 1.55rem + 1.7rem)`, overflowY: 'hidden' } : undefined}
         >
           {children}
         </pre>

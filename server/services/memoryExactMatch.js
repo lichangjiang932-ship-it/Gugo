@@ -1,4 +1,5 @@
 /** Indexed business-key lookup and a fail-closed bounded legacy predicate fallback. */
+import { projectWorkspaceKey } from '../../shared/projectWorkspaceKey.js'
 import { row2memory } from './memoryRowMapper.js'
 import { compareMemoryRelevance } from './memoryRelevance.js'
 import {
@@ -18,6 +19,35 @@ function matchingKeys({ title, body, mode = 'exact_title' }) {
   return keys
 }
 
+// The search index already narrows this to an exact title/body. Filter the
+// ordered hits, not just the first row: it can be pinned in another project.
+function scopedHit(statement, params, options) {
+  const key = projectWorkspaceKey(options.workspace)
+  const limit = boundedMemoryInteger(options.maxScanned, 4000, 20_000)
+  function match(row) {
+    if (options.signal?.aborted) throw memorySearchError('MEMORY_MATCH_ABORTED')
+    if (row.source_fingerprint !== memorySearchFingerprint(row)) throw memorySearchError('MEMORY_SEARCH_INDEX_STALE')
+    const memory = row2memory(row)
+    if (!Object.hasOwn(options, 'workspace')) return memory
+    const workspace = projectWorkspaceKey(memory.frontmatter?.workspace)
+    return workspace !== null && (workspace === key || (options.source === 'manual' && !workspace)) ? memory : null
+  }
+  // Keep the single-hit path bounded. Only pay for an ordered scan on an
+  // actual collision across workspaces, within the same transaction.
+  const first = statement.get(...params, 1)
+  if (!first) return null
+  const direct = match(first)
+  if (direct) return direct
+  let scanned = 0
+  for (const row of statement.iterate(...params, limit + 1)) {
+    if (++scanned > limit) throw memorySearchError('MEMORY_MATCH_SCAN_INCOMPLETE', { scanned: limit, coverage: 'partial' })
+    if (row.id === first.id) continue
+    const memory = match(row)
+    if (memory) return memory
+  }
+  return null
+}
+
 export function findIndexedMemory(db, options) {
   if (!options.userId) return null
   assertCompleteMemorySearchIndex(db, options)
@@ -31,13 +61,12 @@ export function findIndexedMemory(db, options) {
     const source = options.source === 'auto' ? ' AND i.source_auto = 1'
       : options.source === 'manual' ? ' AND i.source_auto = 0' : ''
     for (const [column, value] of matchingKeys(options)) {
-      const row = db.prepare(`SELECT m.*,i.source_fingerprint FROM memory_search_index i
+      const statement = db.prepare(`SELECT m.*,i.source_fingerprint FROM memory_search_index i
         JOIN memories m ON m.id=i.memory_id AND m.user_id=i.user_id
         WHERE ${scope}${source} AND i.${column} = ?
-        ORDER BY m.pinned DESC,COALESCE(m.last_used_at,m.updated_at) DESC,m.id ASC LIMIT 1`).get(...params, value)
-      if (!row) continue
-      if (row.source_fingerprint !== memorySearchFingerprint(row)) throw memorySearchError('MEMORY_SEARCH_INDEX_STALE')
-      matches.push({ memory: row2memory(row), score: 0 })
+        ORDER BY m.pinned DESC,COALESCE(m.last_used_at,m.updated_at) DESC,m.id ASC LIMIT ?`)
+      const memory = scopedHit(statement, [...params, value], options)
+      if (memory) matches.push({ memory, score: 0 })
     }
   }
   matches.sort((left, right) => compareMemoryRelevance(left, right, { keepPinned: true }))

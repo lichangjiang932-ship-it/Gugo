@@ -20,6 +20,28 @@ test('required writes distinguish output names from input, inspection, quoted co
   assert.deepEqual(requestedFileMutations('请修改 src/a.js 和 src/b.js，然后检查 README.md。'),
     ['src/a.js', 'src/b.js'])
   assert.deepEqual(requestedFileMutations('请把 src/a.js 和 src/b.js 都修复好。'), ['src/a.js', 'src/b.js'])
+  assert.deepEqual(requestedFileMutations('修改 a.js 并更新 b.js。'), ['a.js', 'b.js'])
+  assert.deepEqual(requestedFileMutations('修改a.js并更新b.js，同时修复c.js。'), ['a.js', 'b.js', 'c.js'])
+  assert.deepEqual(requestedFileMutations('Edit a.js, b.js, and c.js.'), ['a.js', 'b.js', 'c.js'])
+  assert.deepEqual(requestedFileMutations('Edit a.js and update b.js, then read c.js.'), ['a.js', 'b.js'])
+  assert.deepEqual(requestedFileMutations('Explain how to edit a.js and update b.js.'), [])
+  assert.deepEqual(requestedFileMutations('Do not edit a.js and update b.js.'), [])
+  assert.deepEqual(requestedFileMutations('修改 a.js，禁止修改 b.js、c.js。'), ['a.js'])
+  assert.deepEqual(requestedFileMutations('修改 a.js，内容为“修改 b.js 并更新 c.js”。'), ['a.js'])
+})
+
+test('approval edits persist a new pending path without merging outputs or authorizing protected files', () => {
+  const options = { text: 'Edit a.js and update b.js. Do not edit c.js.', scope, enabled: true }
+  const value = createRequestedMutationContract(options)
+  value.retargetApprovedWrite('a.js', 'b.js')
+  value.retargetApprovedWrite('a.js', 'c.js')
+  assert.deepEqual(value.missing(), ['a.js', 'b.js'])
+  value.retargetApprovedWrite('a.js', 'other.js')
+  const resumed = createRequestedMutationContract({ ...options, restored: value.snapshot() })
+  resumed.record(['a.js', 'b.js'])
+  assert.deepEqual(resumed.missing(), ['other.js'])
+  resumed.record(['other.js'])
+  assert.equal(resumed.satisfied(), true)
 })
 
 test('every explicit required output needs matching evidence in the selected project', () => {
@@ -52,9 +74,12 @@ test('only a fresh, directly named and explicitly exclusive repair opts into str
   const retargeted = createRequestedMutationContract(exactOptions)
   retargeted.steer('Do not edit src/a.js. Edit only src/b.js.')
   assert.deepEqual(retargeted.missing(), ['src/b.js'])
-  assert.equal(createRequestedMutationContract({ ...exactOptions, text: 'Repair src/a.js.' }).satisfied(), true)
+  const direct = createRequestedMutationContract({ ...exactOptions, text: 'Repair src/a.js.' })
+  assert.equal(direct.requiresConcreteMutationEvidence, false)
+  assert.deepEqual(direct.missing(), ['src/a.js'])
   assert.equal(createRequestedMutationContract({ ...exactOptions, text: 'Repair src/a.js. Explain "Edit only src/a.js."' }).requiresConcreteMutationEvidence, false)
-  assert.equal(createRequestedMutationContract({ ...exactOptions, text: 'Repair src/a.js with config. Edit only src/b.js.' }).requiresConcreteMutationEvidence, false)
+  const narrowed = createRequestedMutationContract({ ...exactOptions, text: 'Repair src/a.js with config. Edit only src/b.js.' })
+  assert.deepEqual(narrowed.missing(), ['src/b.js'])
   assert.equal(createRequestedMutationContract({ ...exactOptions, enabled: false }).satisfied(), true)
   const existing = { ...value.snapshot(), required: [], observed: [] }
   const restored = createRequestedMutationContract({ ...exactOptions, restored: existing })
@@ -136,6 +161,64 @@ test('new user steering may add, cancel or replace requirements and invalidates 
   value.record(['src/a.js'])
   assert.equal(value.satisfied(), true)
   assert.deepEqual(contract(value.snapshot()).missing(), [])
+})
+
+
+test('file targets distinguish list tokens, protected paths and literal file contents', () => {
+  for (const text of [
+    '修复 src/a.js 和 src/b.js，别改 src/c.js。',
+    '修复src/a.js和src/b.js，不动src/c.js。',
+    'Edit src/a.js and src/b.js, do not touch src/c.js.',
+    'Edit src/a.js, src/b.js; leave src/c.js unchanged.',
+  ]) {
+    const value = createRequestedMutationContract({ text, scope, enabled: true })
+    assert.deepEqual(value.missing(), ['src/a.js', 'src/b.js'], text)
+    assert.deepEqual(value.snapshot().protectedPaths, ['src/c.js'], text)
+  }
+  assert.deepEqual(requestedFileMutations('更新 README.md，内容写为“安装 Node.js”。'), ['README.md'])
+  assert.deepEqual(requestedFileMutations('Edit src/but-not.js and docs/then.txt.'), ['src/but-not.js', 'docs/then.txt'])
+  assert.deepEqual(requestedFileMutations('Update "docs/A. One.md" and docs/B.md. Do not touch docs/C.md.'),
+    ['docs/A. One.md', 'docs/B.md'])
+  assert.deepEqual(requestedFileMutations('Edit README.md. Put the text “Update foo.js.” in it.'), ['README.md'])
+  assert.deepEqual(requestedFileMutations('> Update source.js.\nUse this example in the answer:'), [])
+})
+
+test('protected files survive retry and block effective file and unproven local write proposals', () => {
+  const text = '修改 src/a.js，保留 src/c.js 不变。'
+  const first = createRequestedMutationContract({ text, scope, enabled: true })
+  first.record(['src/a.js'])
+  const resumed = createRequestedMutationContract({ text, scope, enabled: true, restored: first.snapshot() })
+  assert.deepEqual(resumed.missing(), [])
+  assert.equal(resumed.validate('edit_file', { path: 'src/a.js' }), null)
+  assert.equal(resumed.validate('read_file', { path: 'src/c.js' }), null)
+  for (const [name, args] of [
+    ['write_file', { path: 'src/c.js' }],
+    ['patch_file', { path: 'src/../src/c.js' }],
+    ['apply_patch', { patch: '*** Begin Patch\n*** Update File: src/a.js\n*** Move to: src/c.js\n*** End Patch' }],
+    ['bash_exec', { command: 'node local-script.js', expected_outputs: ['src/a.js'] }],
+  ]) {
+    const result = resumed.validate(name, args)
+    assert.equal(result?.code, 'requested_file_scope_violation', name)
+    assert.equal(result.executed, false, name)
+  }
+  assert.equal(resumed.validate('bash_exec', { command: 'npm test' }), null)
+  resumed.steer('Also edit src/c.js.')
+  assert.deepEqual(resumed.missing(), ['src/c.js'])
+  assert.equal(resumed.validate('edit_file', { path: 'src/c.js' }), null)
+})
+
+test('a literal single-file order needs the matching target; only narrows writes too', () => {
+  for (const text of ['修改 apps/backend/index.js。', 'Update apps/backend/index.js.']) {
+    const value = createRequestedMutationContract({ text, scope, enabled: true })
+    value.record(['apps/frontend/index.js'])
+    assert.deepEqual(value.missing(), ['apps/backend/index.js'])
+    value.record([path.join(scope.projectDirectory, 'apps/backend/index.js')])
+    assert.equal(value.satisfied(), true)
+  }
+  const only = createRequestedMutationContract({ text: '仅修改 src/a.js；参考 src/b.js。', scope, enabled: true })
+  assert.equal(only.requiresConcreteMutationEvidence, true)
+  assert.equal(only.validate('edit_file', { path: 'src/a.js' }), null)
+  assert.equal(only.validate('write_file', { path: 'src/b.js' })?.code, 'requested_file_scope_violation')
 })
 
 test('inspection-only qualifiers do not cancel unfinished writes and large target lists are not silently truncated', () => {

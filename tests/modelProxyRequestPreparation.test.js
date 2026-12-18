@@ -106,6 +106,24 @@ test('request preparation returns a frozen DTO and preserves explicit output-bud
   assert.deepEqual(prepared.autoMemorySourceMessages, [])
 })
 
+test('proxy recall does not use a caller-supplied project path to inject or touch project-only notes', async () => {
+  const { upsertMemory } = await import('../server/services/memoryStore.js')
+  const auth = issueTestSession({ email: 'memory-scope-proxy@example.invalid' })
+  const scoped = upsertMemory({ userId: auth.userId, type: 'project', pinned: true,
+    frontmatter: { workspace: '/repo' }, title: 'Internal policy', body: 'ONLY_IN_THIS_REPO' })
+  const global = upsertMemory({ userId: auth.userId, type: 'user', title: 'Tone', body: 'Keep it short.' })
+  const prepared = await prepareModelProxyRequest({
+    req: { headers: { authorization: `Bearer ${auth.token}` } }, res: createResponse(),
+    body: { projectDirectory: '/repo', workspacePath: '/repo' }, testMode: false, runtimeEnv: {},
+    requestConfig: {}, requestProfile: { supportsVision: true }, resolvedCandidates: [{}],
+    hookRequestId: 'proxy-memory-scope', compactionArchivePort: null,
+    messages: [{ role: 'user', content: 'hello' }], hasVisionContent: () => false,
+  })
+  assert.ok(prepared.injectedMemoryIds.includes(global.id))
+  assert.ok(!prepared.injectedMemoryIds.includes(scoped.id))
+  assert.doesNotMatch(JSON.stringify(prepared.messages), /ONLY_IN_THIS_REPO/)
+})
+
 test('request preparation stays outside model transport, retry, and response parsing', async () => {
   const source = await readFile(sourceUrl, 'utf8')
   for (const forbidden of [

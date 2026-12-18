@@ -4,6 +4,65 @@ All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases
 follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.77] - 2026-12-18
+
+Unsigned Windows release (`0.11.77`). Carries the adaptive work cycle, evidence-backed task
+acceptance, delivery fast path, progress/reasoning recovery, goal dependency planning, and
+model-quality/budget governance built on top of `0.11.76`.
+
+### Added
+
+- **Adaptive work cycle**: model-authored task checklists (`manage_todos`) trigger bounded
+  planning; subsequent steps reuse fresh read receipts, batch independent reads, and update
+  plans dynamically. Compaction keeps unfinished goals and pending checks. Draft text fragments
+  (`draft_text`) are scoped to the turn and composed only into declared write fields.
+- **Evidence-backed acceptance**: `acceptanceGate` pins deterministic acceptance criteria from
+  host receipts (files, commands, artifacts, scoped checks) and rejects self-reported
+  completion; `finalAnswerEvidenceReview` audits claimed mutations and checks against real
+  tool evidence; independent reviewer verdicts remain separate from host proof.
+- **Delivery fast path**: when a single verified local HTML source exists under the managed
+  delivery contract, a short reference lets the model propose publication without re-sending
+  the whole page; the host re-verifies path, hash, and inline script before publishing.
+- **Progress and reasoning recovery**: `workMilestones` tracks real progress signals from
+  successful receipts and widens the soft short-step reasoning window only when a new
+  milestone exists; each stalled step recovers at most once, at most twice per turn, with
+  persisted spend. `REASONING_RUNAWAY` causes are separated (step budget, repetition, hard
+  budget, recovery spent).
+- **Goal dependency planning**: `/goals` plans support `dependsOn` edges, blocked reasons,
+  ready/waiting/blocked step projection, and replan detection via SQLite migration v124;
+  approval and acceptance evidence stay version-bound.
+- **Model quality and budgets**: Settings → Usage → Model quality summarizes turn outcomes
+  from local events (single-model attribution, 7/30/all-day ranges); independent acceptance
+  can load a local `eval:reliability` summary; evaluation metering adds gross total-token
+  accounting with pre-request fitting.
+- **Verified workflows**: `eval:continuity` runs a 106-step isolated scripted workflow with
+  three checkpoint recoveries; `eval:reliability` adds scoped, long, and extended 8-task
+  suites with independent external verifiers, optional bounded `--repair`, and public
+  behavior probes (`--diagnose`) that never expose hidden verifier sources.
+- **Workbench and reading**: answer outline navigation, table copy, focused code reader with
+  line jump, side browser (host view on desktop, restricted iframe on web), workspace file
+  search and diff review navigation with comments.
+- **Subagent coordination**: `parallel_review` and `delivery_cycle` role workflows, explicit
+  `dependsOn` batch members, and `mergeFindings` only for plan members; role models remain
+  host-configured via `GUGO_SUBAGENT_ROLE_MODELS`.
+
+### Changed
+
+- Loop heuristics now cover adaptive step windows, request-owned deliverables, and
+  scoped verification receipts; `s.d` dependency surface stays at 19 declared ports across
+  all 14 phases.
+- `config/models.capabilities.json` externalizes provider/model capability metadata used by
+  the capability registry.
+- Final answers that hand back source instead of delivering an artifact, or claim checks
+  without matching receipts, are sent back through the bounded repair policies rather than
+  accepted.
+
+### Docs
+
+- New guides: `ADAPTIVE_WORK_CYCLE.md`, `AGENT_EFFICIENCY.md`, `DELIVERY_FAST_PATH.md`,
+  `GOAL_DEPENDENCIES.md`, `PROGRESS_RECOVERY.md`, `REASONING_RECOVERY.md`,
+  `STUDIO_AND_EVIDENCE.md`, `VERIFIED_WORKFLOWS.md`.
+
 ## [0.11.76] - 2026-12-06
 
 Unsigned Windows release (`0.11.76`). Carries major agent loop hardening, token-economy and tool

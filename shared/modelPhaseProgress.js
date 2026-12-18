@@ -14,6 +14,10 @@ const identityField = (limit) => z.string().min(1).max(limit)
   .refine((text) => text === text.trim() && !/\p{Cc}/u.test(text)).optional()
 
 export const MODEL_PHASE_PROGRESS_FIELDS = Object.freeze({
+  // Accept historical checkpoints without projecting obsolete progress labels.
+  sceneStage: z.string().max(20).optional(),
+  stepRecovery: z.boolean().optional(),
+  reasoningChars: z.number().int().nonnegative().optional(),
   toolName: identityField(160),
   toolCallId: identityField(500),
   toolArgumentsChars: z.number().int().nonnegative().optional(),

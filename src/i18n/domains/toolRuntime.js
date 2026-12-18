@@ -25,7 +25,7 @@ const translations = {
       "unknown": "未知工具"
     },
     "summary": {
-      "outputBudget": "模型的输出预算（max_tokens）在写总结前就用完了，所以没有生成文字说明。",
+      "outputBudget": "模型在写总结前耗尽了输出预算，因此没有生成文字说明。",
       "reasoningBudget": "推理模型的“思考过程”也算进这个预算。可以在设置里调大 Max Tokens，或换一个非推理模型。",
       "noText": "模型执行完工具后没有给出文字总结。以下是根据实际执行记录自动生成的说明。",
       "completed": "已完成的操作",
@@ -67,7 +67,7 @@ const translations = {
       "unknown": "Unknown tool"
     },
     "summary": {
-      "outputBudget": "The model exhausted its output budget (max_tokens) before writing a summary.",
+      "outputBudget": "The model exhausted its output budget before writing a summary.",
       "reasoningBudget": "Reasoning also consumes this budget. Increase Max Tokens or use a non-reasoning model.",
       "noText": "The model finished its tools without a written summary. This summary was generated from the execution record.",
       "completed": "Completed operations",

@@ -6,6 +6,8 @@ import {
   callResult,
   callSucceeded,
   isDryRunCall,
+  isUnappliedMutation,
+  recordedFilePublications,
   resultPaths,
   validChangeStats,
   workspacePathResolver,
@@ -17,12 +19,15 @@ function* uniqueMutationCalls(messages, resolvePath) {
   for (const [messageIndex, message] of rows.entries()) {
     const calls = Array.isArray(message?.meta?.toolCalls) ? message.meta.toolCalls : []
     const scope = String(message?.meta?.serverTurnId || message?.id || `message-${messageIndex}`)
-    for (const call of calls) {
+    for (const [callIndex, call] of calls.entries()) {
       const name = callName(call)
       const result = callResult(call)
-      if (!MUTATION_TOOL_NAMES.has(name) || !result || !callSucceeded(call, result)
-        || isDryRunCall(call, result)) continue
-      const paths = resultPaths(result, resolvePath)
+      const publications = recordedFilePublications(call, result, resolvePath)
+      if (!publications && (!MUTATION_TOOL_NAMES.has(name) || !result || !callSucceeded(call, result)
+        || isDryRunCall(call, result) || isUnappliedMutation(call, result)
+        || (name === 'edit_file' && Array.isArray(result.changedAbsolutePaths) && !result.changedAbsolutePaths.length))) continue
+      const paths = publications ? new Map(publications.flatMap(({ from, to }) =>
+        [from, to].filter(Boolean).map(({ key, path }) => [key, path]))) : resultPaths(result, resolvePath)
       if (!paths.size) continue
       const id = callId(call)
       // Live SSE replay is sequence-fenced and the reducer merges IDs. Keep a
@@ -31,7 +36,7 @@ function* uniqueMutationCalls(messages, resolvePath) {
       const dedupeKey = id ? `${scope}\u0000${id}` : ''
       if (dedupeKey && countedCalls.has(dedupeKey)) continue
       if (dedupeKey) countedCalls.add(dedupeKey)
-      yield { name, result, args: callArguments(call), id, paths }
+      yield { name, result, args: callArguments(call), id, paths, publications, messageIndex, callIndex }
     }
   }
 }
@@ -72,16 +77,31 @@ export function workspaceRelativePath(path, workspacePath) {
  * succeeded, dry runs excluded, and one call counted once even when the
  * transcript replays it.
  */
-export function sessionFileChanges(messages = [], { workspacePath = '' } = {}) {
+export function sessionFileChanges(messages = [], { workspacePath = '', includeSource = false } = {}) {
   const files = new Map()
   const resolvePath = workspacePathResolver(workspacePath)
-  for (const { name, result, id, paths } of uniqueMutationCalls(messages, resolvePath)) {
-    const changes = new Map(validChangeStats(result, resolvePath).map((change) => [change.key, change]))
-    const operations = recordedOperations(result, resolvePath)
+  for (const { name, result, id, paths, publications, messageIndex, callIndex } of uniqueMutationCalls(messages, resolvePath)) {
+    const changes = new Map(publications ? [] : validChangeStats(result, resolvePath).map((change) => [change.key, change]))
+    const operations = publications ? new Map() : recordedOperations(result, resolvePath)
+    const directoryPaths = new Set()
+    for (const { from, to, recursive } of publications || []) {
+      if (!from) continue
+      operations.set(from.key, 'move')
+      operations.set(to.key, 'move')
+      if (recursive) {
+        directoryPaths.add(from.key)
+        directoryPaths.add(to.key)
+      }
+    }
     const defaultOperation = name === 'edit_file' || name === 'multi_edit' ? 'update' : undefined
     for (const [key, path] of paths) {
       const previous = files.get(key)
       const entry = previous || { key, path, reported: null, toolNames: [], toolCallIds: [] }
+      if (includeSource) {
+        entry.source = { messageIndex, callIndex }
+        if (directoryPaths.has(key)) entry.recursive = true
+        else delete entry.recursive
+      }
       const operation = operations.get(key) || defaultOperation
       entry.operation = previous && previous.operation !== operation ? undefined : operation
       const change = changes.get(key)

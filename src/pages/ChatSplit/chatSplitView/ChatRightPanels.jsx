@@ -24,6 +24,7 @@ export default function ChatRightPanels({
   onInsertText,
   workbenchOpen,
   sessionId,
+  ownerScope,
   todos,
   messages,
   attachments,
@@ -98,7 +99,7 @@ export default function ChatRightPanels({
       top={showWorkbench ? (
         <RightWorkbench
           embedded
-          sessionId={sessionId}
+          sessionId={sessionId} ownerScope={ownerScope}
           todos={todos}
           messages={messages}
           attachments={attachments}

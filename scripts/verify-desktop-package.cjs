@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { listPackage } = require('@electron/asar')
+const { createHash } = require('node:crypto')
+const { listPackage, extractFile, statFile } = require('@electron/asar')
 
 const REQUIRED_DESKTOP_ASAR_FILES = Object.freeze([
   'desktop/fileActionSetup.js',
@@ -15,6 +16,9 @@ const REQUIRED_DESKTOP_ASAR_FILES = Object.freeze([
   'server/services/desktopParentGuard.js',
   'server/services/desktopFileTargetService.js',
   'server/services/runtimeServerStartup.js',
+  'server/services/subagentRoleModels.js',
+  'server/utils/symbolImpactWorker.js',
+  'server/adapters/modelShortStepStop.js',
   'server/services/pptxMarkdownCompatibility.js',
   'server/services/pptxMarkdownSource.js',
   'server/services/pptxMarkdownChart.js',
@@ -41,6 +45,38 @@ function normalizeAsarEntry(entry) {
   return String(entry || '').replaceAll('\\', '/').replace(/^\/+/, '')
 }
 
+// Resolve dependencies inside the archive only. A Node lookup from the
+// checkout can accidentally succeed via unrelated developer node_modules.
+function verifyRuntimePackages(archive, entries) {
+  const queue = ['package.json']
+  const visited = new Set()
+  const missing = new Set()
+  while (queue.length) {
+    const file = queue.pop()
+    if (visited.has(file)) continue
+    visited.add(file)
+    const manifest = JSON.parse(extractFile(archive, path.normalize(file)).toString('utf8'))
+    for (const name of Object.keys(manifest.dependencies || {})) {
+      if (Object.hasOwn(manifest.optionalDependencies || {}, name)) continue
+      let dir = path.posix.dirname(file)
+      let found = false
+      while (true) {
+        const candidate = path.posix.join(dir, 'node_modules', name, 'package.json')
+        if (path.posix.basename(dir) !== 'node_modules' && entries.has(candidate)) {
+          queue.push(candidate)
+          found = true
+          break
+        }
+        if (dir === '.') break
+        dir = path.posix.dirname(dir)
+      }
+      if (!found) missing.add(name + ' (from ' + file + ')')
+    }
+  }
+  if (missing.size) throw new Error('Desktop package missing dependencies: ' + [...missing].slice(0, 15).join(', '))
+  return visited.size
+}
+
 function verifyDesktopAsar(asarPath) {
   const resolvedPath = path.resolve(String(asarPath || ''))
   if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
@@ -55,7 +91,20 @@ function verifyDesktopAsar(asarPath) {
     )
   }
 
-  console.log(`[desktop-package] verified ${REQUIRED_DESKTOP_ASAR_FILES.length} runtime files in ${resolvedPath}`)
+  // Entry names and a passing health endpoint are insufficient if the source
+  // tree changed between computing ASAR offsets and writing the payload.
+  for (const file of packagedFiles) {
+    if (!/^(?:server|desktop|shared|dist|src)\//u.test(file)) continue
+    const entry = path.normalize(file)
+    const metadata = statFile(resolvedPath, entry)
+    if (metadata.files) continue
+    const digest = createHash('sha256').update(extractFile(resolvedPath, entry)).digest('hex')
+    if (metadata.integrity?.algorithm !== 'SHA256' || digest !== metadata.integrity.hash) {
+      throw new Error('Desktop package integrity check failed: ' + file)
+    }
+  }
+  const packages = verifyRuntimePackages(resolvedPath, packagedFiles)
+  console.log(`[desktop-package] verified ${REQUIRED_DESKTOP_ASAR_FILES.length} runtime files and ${packages} manifests in ${resolvedPath}`)
   return { asarPath: resolvedPath, checkedFiles: [...REQUIRED_DESKTOP_ASAR_FILES] }
 }
 

@@ -1,3 +1,4 @@
+import { TODO_LIMIT } from '../../../../shared/taskChecklist.js'
 import { CONNECTOR_TOOL_NAMES, CONNECTOR_WRITE_TOOL_NAMES, executeConnectorTool } from '../../connectorTools.js'
 import { callTool as callMcpTool } from '../../../mcp/mcpManager.js'
 import { dispatchAgenticTool } from '../../../utils/agenticTools.js'
@@ -8,6 +9,7 @@ import { dispatchCodingAgentTool } from '../../../adapters/codingAgentTools.js'
 import { dispatchFsShellTool } from '../../../adapters/fsShellTools.js'
 import { dispatchGitTool } from '../../../adapters/gitWorkbench.js'
 import { dispatchGitHistoryTool, isGitHistoryTool } from '../../../adapters/gitHistoryTools.js'
+import { storeDraft } from '../textDraft.js'
 import { trackTodos } from '../../todoTracker.js'
 import { dispatchImageTool } from '../../../adapters/imageTools.js'
 import { dispatchMediaTool } from '../../../adapters/mediaTools.js'
@@ -363,7 +365,6 @@ async function executeFileOrMediaTool(context) {
 function normalizedTodos(args) {
   return (Array.isArray(args?.todos) ? args.todos : [])
     .filter((todo) => todo && typeof todo === 'object')
-    .slice(0, 50)
     .map((todo) => ({
       content: String(todo.content || '').slice(0, 300),
       status: ['pending', 'in_progress', 'completed'].includes(todo.status)
@@ -371,6 +372,31 @@ function normalizedTodos(args) {
         : 'pending',
       activeForm: String(todo.activeForm || '').slice(0, 300),
     }))
+}
+
+function updateChecklist(args, sessionId) {
+  if (!Array.isArray(args?.todos) || args.todos.length > TODO_LIMIT) {
+    return {
+      ok: false, code: 'invalid_tool_arguments', retryable: false, executed: false,
+      error: `Expected a checklist of at most ${TODO_LIMIT} items. Group related steps and resubmit the whole list. The previous checklist is unchanged.`,
+    }
+  }
+  const todos = normalizedTodos(args)
+  // Track host-side so a finished todo quietly moving back to "in progress"
+  // is surfaced as drift the model must explain, instead of vanishing into
+  // chat history as a bare echo.
+  const { regressions } = trackTodos(sessionId, todos)
+  return {
+    ok: true,
+    todos,
+    ...(/^[A-Za-z0-9_]{1,64}$/u.test(args.next_tool || '') ? { next_tool:args.next_tool } : {}),
+    ...(typeof args.update === 'string' && args.update.trim() ? { update:args.update.trim().slice(0,400) } : {}),
+    summary: `共 ${todos.length} 项,已完成 ${todos.filter((todo) => todo.status === 'completed').length} 项`,
+    ...(regressions.length > 0 ? {
+      regressions,
+      note: '有已完成的待办被改回未完成——说明真实进展,或修正状态。',
+    } : {}),
+  }
 }
 
 async function executeAgentOrExternalTool(context, registeredTool) {
@@ -441,22 +467,8 @@ async function executeAgentOrExternalTool(context, registeredTool) {
       })
     } catch (error) { return { ok: false, error: error?.message || String(error) } }
   }
-  if (name === 'manage_todos') {
-    const todos = normalizedTodos(args)
-    // Track host-side so a finished todo quietly moving back to "in progress"
-    // is surfaced as drift the model must explain, instead of vanishing into
-    // chat history as a bare echo.
-    const { regressions } = trackTodos(job?.sessionId, todos)
-    return {
-      ok: true,
-      todos,
-      summary: `共 ${todos.length} 项,已完成 ${todos.filter((todo) => todo.status === 'completed').length} 项`,
-      ...(regressions.length > 0 ? {
-        regressions,
-        note: '有已完成的待办被改回未完成——说明真实进展,或修正状态。',
-      } : {}),
-    }
-  }
+  if (name === 'draft_text') return storeDraft(args,job?.origin === 'chat' ? job.id : null)
+  if (name === 'manage_todos') return updateChecklist(args, job?.sessionId)
   if (CONNECTOR_TOOL_NAMES.includes(name)) {
     return executeConnectorTool(name, args || {}, {
       userId: job?.userId || null, toolCallId, idempotencyKey,
@@ -554,6 +566,7 @@ export async function executeServerTool(context) {
   if (isGeneratedArtifactTool(name)) {
     return executeGeneratedArtifactTool({
       name, args, job, step, signal, requiresLocalArtifactDelivery, toolCallId: context.toolCallId,
+      deliverySource:context.deliverySource,
     })
   }
   const boundTool = getBoundRuntimeTool(name)

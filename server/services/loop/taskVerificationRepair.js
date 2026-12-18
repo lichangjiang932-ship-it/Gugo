@@ -1,6 +1,7 @@
 import { projectVerificationFields } from '../../utils/processExecutionFailure.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
-import { diagnosticPaths, failureIdentity, failureLocations, relatedMutationTargets, withTestDependencies } from './taskVerificationAttribution.js'
+import { failureProgression } from './repairProgression.js'
+import { diagnosticPaths, failureLocations, relatedMutationTargets, withTestDependencies } from './taskVerificationAttribution.js'
 import { compactVerificationFailure, isDeterministicVerificationFailure, isDeterministicVerificationSuccess } from './taskVerificationAttribution.js'
 import {
   buildTaskVerificationRepairPrompt,
@@ -162,15 +163,14 @@ function recordPendingVerificationFailureScopes(state, relatedScopes, {
       continue
     }
     const scopeAlreadyCounted = Boolean(normalizedBatchId && previous?.lastFailureBatchId === normalizedBatchId)
-    const repeated = previous?.reason === FAILURE_PENDING_REASON && previous.code === code
-      && failureIdentity(previous.message) === failureIdentity(message)
-    const sameFailureCount = repeated ? previous.sameFailureCount + (scopeAlreadyCounted ? 0 : 1) : 1
+    const locations = failureLocations(message, failurePaths)
+    const progression = failureProgression(previous, { code, message, locations }, scopeAlreadyCounted)
     const normalized = normalizeFailure({
       ...descriptor,
       failures: Number(previous?.failures || 0) + (scopeAlreadyCounted ? 0 : 1),
-      sameFailureCount,
+      ...progression,
       failureEpoch: currentEpoch,
-      locations: failureLocations(message, failurePaths),
+      locations,
       reason: FAILURE_PENDING_REASON,
       requiredEpoch: currentEpoch,
       diagnosticPaths: failurePaths,

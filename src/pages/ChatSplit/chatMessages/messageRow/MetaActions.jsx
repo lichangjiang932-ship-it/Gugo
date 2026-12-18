@@ -1,10 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Check, Copy, GitFork, RotateCcw, Undo2 } from 'lucide-react'
-import { normalizeModelUsage } from '../../../../../shared/modelUsage.js'
+import { normalizeModelUsage, normalizeOptionalUsageNumber } from '../../../../../shared/modelUsage.js'
 import { copyTextToClipboard } from '../../../../lib/clipboard.js'
 import { rewindTurnSnapshotsApi } from '../../../../lib/fileSnapshotClient.js'
 import { formatMessageDateTime, formatMessageTime } from '../../../../lib/messageTime.js'
 import { copyableMessageText } from '../messageContent.js'
+
+// Only the fork controls depend on whether the conversation is running.
+// Do not re-parse every historical answer just to hide or reveal its action.
+const ForkAvailability = createContext(true)
+export function MessageForkScope({ enabled, children }) {
+  return <ForkAvailability.Provider value={enabled}>{children}</ForkAvailability.Provider>
+}
+
+function ForkAction({ children }) {
+  return useContext(ForkAvailability) ? children : null
+}
 
 const MUTATING_FILE_TOOLS = new Set([
   'write_file',
@@ -74,17 +85,19 @@ export function UserMeta({ forking = false, lang, msg, onForkMessage, t }) {
       {!msg.meta?.streaming && (
         <div className="chat-message-actions pointer-events-none flex items-center gap-0.5 opacity-0 transition-opacity group-hover/message:pointer-events-auto group-hover/message:opacity-100 group-focus-within/message:pointer-events-auto group-focus-within/message:opacity-100">
           {typeof onForkMessage === 'function' && (
-            <button
-              type="button"
-              onClick={() => onForkMessage(msg)}
-              className="chat-message-action inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-ink-fade transition-colors hover:bg-ink/[0.055] hover:text-ink disabled:cursor-wait disabled:opacity-60"
-              title={t('chatMessages.forkFromMessageTitle')}
-              data-testid="fork-user-message"
-              disabled={forking}
-            >
-              <GitFork className="h-3 w-3" aria-hidden="true" />
-              {t(forking ? 'chatMessages.forkingMessage' : 'chatMessages.forkMessage')}
-            </button>
+            <ForkAction>
+              <button
+                type="button"
+                onClick={() => onForkMessage(msg)}
+                className="chat-message-action inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-ink-fade transition-colors hover:bg-ink/[0.055] hover:text-ink disabled:cursor-wait disabled:opacity-60"
+                title={t('chatMessages.forkFromMessageTitle')}
+                data-testid="fork-user-message"
+                disabled={forking}
+              >
+                <GitFork className="h-3 w-3" aria-hidden="true" />
+                {t(forking ? 'chatMessages.forkingMessage' : 'chatMessages.forkMessage')}
+              </button>
+            </ForkAction>
           )}
           <CopyButton content={msg.content} t={t} />
         </div>
@@ -95,12 +108,13 @@ export function UserMeta({ forking = false, lang, msg, onForkMessage, t }) {
 
 export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang, msg, onForkMessage, onRetryModelFailure, sessionId = '', showArtifactPreview, showsExecutionElapsed = false, t }) {
   const latency = finiteOptionalNumber(msg.meta?.latency)
-  const effectiveUsage = msg.meta?.turnModelUsage || msg.meta?.modelUsage
-  const promptTokens = finiteOptionalNumber(effectiveUsage?.promptTokens)
-    ?? finiteOptionalNumber(msg.meta?.modelContextUsage?.inputTokens)
-  const cacheHitTokens = finiteOptionalNumber(effectiveUsage?.cacheHitTokens)
-  const cacheHitPercent = promptTokens !== null && promptTokens > 0
-    && cacheHitTokens !== null && cacheHitTokens >= 0 && cacheHitTokens <= promptTokens
+  // A turn can span many requests. Only pair cache hits with their own input count.
+  const requestUsage = normalizeModelUsage(msg.meta?.modelUsage)
+  const promptTokens = normalizeOptionalUsageNumber(msg.meta?.modelContextUsage?.inputTokens)
+    ?? requestUsage?.promptTokens
+  const cacheHitTokens = requestUsage?.cacheHitTokens
+  const cacheHitPercent = promptTokens > 0 && promptTokens === requestUsage?.promptTokens
+    && cacheHitTokens !== undefined && cacheHitTokens <= promptTokens
     ? Math.round((cacheHitTokens / promptTokens) * 100)
     : null
   const turnId = String(msg.meta?.serverTurnId || '').trim()
@@ -113,10 +127,10 @@ export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang
         <span title={formatMessageDateTime(msg.timestamp, lang)}>{formatMessageTime(msg.timestamp, lang)}</span>
         {msg.meta?.type === 'model_reply' && <span>{t('chatMessages.model', { name: msg.meta.modelName })}</span>}
         {msg.meta?.type === 'model_reply' && latency !== null && !measurements?.hasElapsed && !showsExecutionElapsed && <span>{t('chatMessages.latency', { value: latency })}</span>}
-        {msg.meta?.type === 'model_reply' && promptTokens !== null && promptTokens > 0 && (
+        {promptTokens > 0 && (
           <span data-testid="assistant-message-tokens">{t('chatMessages.inputTokensCompact', { value: formatCompactTokenCount(promptTokens) })}</span>
         )}
-        {msg.meta?.type === 'model_reply' && cacheHitPercent !== null && (
+        {cacheHitPercent !== null && (
           <span data-testid="assistant-message-cache-hit">{t('chatMessages.cacheHitCompact', { percent: cacheHitPercent })}</span>
         )}
       </div>
@@ -130,17 +144,19 @@ export function AssistantMeta({ forking = false, isCurrentStreamingMessage, lang
             </>
           )}
           {typeof onForkMessage === 'function' && (
-            <button
-              type="button"
-              onClick={() => onForkMessage(msg)}
-              className="chat-message-action inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-ink-fade transition-colors hover:bg-ink/[0.055] hover:text-ink disabled:cursor-wait disabled:opacity-60"
-              title={t('chatMessages.forkFromMessageTitle')}
-              data-testid="fork-assistant-message"
-              disabled={forking}
-            >
-              <GitFork className="h-3 w-3" aria-hidden="true" />
-              {t(forking ? 'chatMessages.forkingMessage' : 'chatMessages.forkMessage')}
-            </button>
+            <ForkAction>
+              <button
+                type="button"
+                onClick={() => onForkMessage(msg)}
+                className="chat-message-action inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-ink-fade transition-colors hover:bg-ink/[0.055] hover:text-ink disabled:cursor-wait disabled:opacity-60"
+                title={t('chatMessages.forkFromMessageTitle')}
+                data-testid="fork-assistant-message"
+                disabled={forking}
+              >
+                <GitFork className="h-3 w-3" aria-hidden="true" />
+                {t(forking ? 'chatMessages.forkingMessage' : 'chatMessages.forkMessage')}
+              </button>
+            </ForkAction>
           )}
           {typeof onRetryModelFailure === 'function' && (
             <button

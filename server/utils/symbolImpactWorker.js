@@ -1,5 +1,9 @@
-import { parentPort, workerData } from 'node:worker_threads'
+import { parentPort } from 'node:worker_threads'
 import ts from 'typescript'
+
+let snapshot = new Map()
+let project
+const queries = new Map()
 
 function createProject(sources) {
   const files = new Map(sources.map(({ file, text }) => [`/project/${file}`, text]))
@@ -8,14 +12,30 @@ function createProject(sources) {
     target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Node10, jsx: ts.JsxEmit.Preserve,
   }
+  const current = new Map()
+  let reused = 0
+  for (const [file, text] of files) {
+    const old = snapshot.get(file)
+    if (old && old.text === text) {
+      current.set(file, old)
+      reused++
+    } else current.set(file, ts.createSourceFile(file, text, options.target, true))
+  }
+  const parsed = files.size - reused
+  if (project && !parsed && reused === snapshot.size) return { program: project, parsed, reused }
+  // Any change can alter alias resolution in another module. Rebind the
+  // entire graph, including negative lookups, but parse only changed files.
+  queries.clear()
+  snapshot = current
   const host = {
-    getSourceFile: file => files.has(file) ? ts.createSourceFile(file, files.get(file), options.target, true) : undefined,
+    getSourceFile: file => current.get(file),
     getDefaultLibFileName: () => '', getCurrentDirectory: () => '/project',
     getCanonicalFileName: file => file, useCaseSensitiveFileNames: () => true,
     getNewLine: () => '\n', getDirectories: () => [], writeFile() {},
     fileExists: file => files.has(file), readFile: file => files.get(file),
   }
-  return ts.createProgram([...files.keys()], options, host)
+  project = ts.createProgram([...files.keys()], options, host)
+  return { program: project, parsed, reused }
 }
 
 function location(node) {
@@ -79,8 +99,7 @@ function dependentTests(importers, files, directTests) {
   return related
 }
 
-function findReferences({ sources, definitions, name, limit }) {
-  const program = createProject(sources)
+function findReferences(program, { definitions, name, limit }) {
   const checker = program.getTypeChecker()
   const targets = new Set(definitions.map(hit => `${hit.file}:${hit.line}`))
   const callers = [], references = [], tests = new Set()
@@ -131,4 +150,13 @@ function findReferences({ sources, definitions, name, limit }) {
     truncated: truncated || tests.size > limit || related.length > limit }
 }
 
-parentPort.postMessage(findReferences(workerData))
+parentPort.on('message', data => {
+  const { program, parsed, reused } = createProject(data.sources)
+  const key = JSON.stringify([data.definitions, data.name, data.limit])
+  const hit = queries.has(key)
+  if (!hit) {
+    if (queries.size >= 8) queries.delete(queries.keys().next().value)
+    queries.set(key, findReferences(program, data))
+  }
+  parentPort.postMessage({ ...queries.get(key), index: { hit, reused, parsed } })
+})

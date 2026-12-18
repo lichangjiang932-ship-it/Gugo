@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, Globe2, Lock, RotateCw, Search, X } from 'lucide-react'
+import BrowserStart from './BrowserStart.jsx'
+import { Check, Copy, ExternalLink, Globe2, Lock, RotateCw, Search, X } from 'lucide-react'
 import { Spinner as Loader2 } from './ui/LoadingState.jsx'
 import { copyTextToClipboard } from '../lib/clipboard.js'
 import { isDesktopBrowserAvailable } from '../lib/desktopBrowserClient.js'
@@ -83,7 +84,20 @@ export default function EmbeddedBrowser({ active = true, t }) {
   // showing a white rectangle and the reader would have no way to tell a refusal
   // from a slow load.
   const [failedUrl, setFailedUrl] = useState('')
-  const frameFailed = Boolean(browser.url) && failedUrl === browser.url
+  const [copied, setCopied] = useState('')
+  const frameKey = browser.url + '#' + browser.reloadKey
+  const frameFailed = Boolean(browser.url) && failedUrl === frameKey
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(''), 1800)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copyAddress = async () => {
+    try {
+      await copyTextToClipboard(browser.url)
+      setCopied('chatMessages.copied')
+    } catch { setCopied('chatMessages.copyFailed') }
+  }
   // The backend note is worth reading once; after that it is a permanent strip
   // of grey text under every page, so it can be put away for good.
   const [hintDismissed, setHintDismissed] = useState(() => {
@@ -99,6 +113,7 @@ export default function EmbeddedBrowser({ active = true, t }) {
   useEffect(() => {
     if (!active) return undefined
     const onKey = (event) => {
+      if (event.defaultPrevented || event.isComposing || document.querySelector('.modal-overlay')) return
       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'l') {
         event.preventDefault()
         addressRef.current?.focus()
@@ -110,7 +125,7 @@ export default function EmbeddedBrowser({ active = true, t }) {
   }, [active])
 
   return (
-    <section data-testid="embedded-browser-panel" className="flex min-h-0 flex-1 flex-col">
+    <section data-testid="embedded-browser-panel" className="side-browser flex min-h-0 flex-1 flex-col" data-loading={hosted && browser.status.loading || undefined}>
       {/* One address row. Back and forward live in the workbench bar above, which
           already walks this page's history; repeating them here gave the panel
           two navigation strips. Reload sits beside the address, as in a browser,
@@ -141,9 +156,9 @@ export default function EmbeddedBrowser({ active = true, t }) {
               <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
           )}
-          <label className="relative flex h-8 min-w-0 flex-1 items-center">
+          <label className="browser-address relative flex h-8 min-w-0 flex-1 items-center">
             <span className="pointer-events-none absolute left-2.5 flex text-ink-fade" aria-hidden="true">
-              {browser.url.startsWith('https://')
+              {browser.input === browser.url && browser.url.startsWith('https://')
                 ? <Lock className="h-3 w-3" />
                 : browser.url ? <Globe2 className="h-3 w-3" /> : <Search className="h-3 w-3" />}
             </span>
@@ -153,7 +168,7 @@ export default function EmbeddedBrowser({ active = true, t }) {
               onChange={(event) => browser.setInput(event.target.value)}
               onFocus={(event) => event.target.select()}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') { browser.setInput(browser.url); event.currentTarget.blur() }
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) { browser.restoreInput(); event.currentTarget.blur() }
               }}
               aria-label={t('workbench.browserUrl')}
               placeholder={t('workbench.browserPlaceholder')}
@@ -177,7 +192,7 @@ export default function EmbeddedBrowser({ active = true, t }) {
       </form>
 
       {browser.url && (
-        <div className="flex h-7 shrink-0 items-center gap-1 border-b border-ink/10 px-2">
+        <div className="browser-current flex h-7 shrink-0 items-center gap-1 border-b border-ink/10 px-2">
           <span className="min-w-0 flex-1 truncate text-xs text-ink-fade" title={browser.status.title || browser.url}>
             {browser.status.loading && <Loader2 className="mr-1 inline h-3 w-3 animate-spin" aria-hidden="true" />}
             {browser.status.title || hostOf(browser.url)}
@@ -185,6 +200,11 @@ export default function EmbeddedBrowser({ active = true, t }) {
           <span data-testid="embedded-browser-backend" data-backend={browser.backend} className="shrink-0 rounded-pill bg-ink/[0.05] px-1.5 py-0.5 text-xs text-ink-fade">
             {t(hosted ? 'workbench.browserHost' : 'workbench.browserFrame')}
           </span>
+          <button type="button" data-testid="browser-copy-address" onClick={copyAddress} className={controlClass(true)}
+            aria-label={t(copied || 'workbench.browserCopyAddress')} title={t(copied || 'workbench.browserCopyAddress')}>
+            {copied === 'chatMessages.copied' ? <Check size={14} className="text-success" /> : <Copy size={14} />}
+          </button>
+          <span role="status" className="sr-only">{copied && t(copied)}</span>
           <a
             href={browser.url}
             target="_blank"
@@ -201,42 +221,11 @@ export default function EmbeddedBrowser({ active = true, t }) {
       )}
 
       <div ref={containerRef} data-testid="embedded-browser-viewport" className="relative min-h-0 flex-1 overflow-hidden">
-        {!browser.url && (
-          <div className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center">
-            <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-running/10 text-running" aria-hidden="true">
-              <Globe2 className="h-5 w-5" strokeWidth={1.8} />
-            </span>
-            <div className="max-w-[17rem]">
-              <p className="text-sm font-medium text-ink">{t('workbench.browserEmptyTitle')}</p>
-            </div>
-            {browser.recent.length > 0 && (
-              <div className="w-full max-w-[18rem] text-left" data-testid="embedded-browser-recent">
-                <p className="mb-1 px-1 text-xs text-ink-fade">{t('workbench.browserRecent')}</p>
-                <ul className="space-y-0.5">
-                  {browser.recent.map((entry) => (
-                    <li key={entry}>
-                      <button
-                        type="button"
-                        onClick={() => browser.navigate(entry)}
-                        className="flex w-full items-center gap-2 rounded-control px-2 py-1.5 text-xs text-ink-soft transition-colors hover:bg-[var(--color-row-hover)] hover:text-ink"
-                        title={entry}
-                      >
-                        {entry.startsWith('https://')
-                          ? <Lock className="h-3 w-3 shrink-0 text-ink-fade" aria-hidden="true" />
-                          : <Globe2 className="h-3 w-3 shrink-0 text-ink-fade" aria-hidden="true" />}
-                        <span className="min-w-0 flex-1 truncate font-mono">{entry.replace(/^https?:\/\//, '').replace(/\/$/, '')}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <p className="text-xs text-ink-fade">{t('workbench.browserFocusHint', { shortcut: 'Ctrl+L' })}</p>
-          </div>
-        )}
+        {!browser.url && <BrowserStart browser={browser} addressRef={addressRef} t={t} />}
         {frameFailed && (
           <div role="alert" data-testid="embedded-browser-failed" className="flex flex-col items-center gap-2 border-b border-ink/10 bg-paper-2/60 px-3 py-2.5 text-xs leading-5 text-ink-soft">
             <span>{t('workbench.browserFailed')}</span>
+            <button type="button" className="text-accent-ink underline" onClick={browser.reload}>{t('workbench.browserRetry')}</button>
             <a href={browser.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
               data-testid="browser-embed-refused-open"
               className="rounded-control bg-ink px-3 py-1.5 text-xs text-paper">
@@ -246,11 +235,11 @@ export default function EmbeddedBrowser({ active = true, t }) {
         )}
         {browser.url && browser.backend === 'frame' && (
           <iframe
-            key={`${browser.url}#${browser.reloadKey}`}
+            key={frameKey}
             title={t('workbench.browser')}
             src={browser.url}
             sandbox="allow-scripts allow-forms allow-popups"
-            onErrorCapture={() => setFailedUrl(browser.url)}
+            onErrorCapture={() => setFailedUrl(frameKey)}
             referrerPolicy="no-referrer"
             className={`h-full w-full border-0 bg-white ${frameFailed ? 'hidden' : ''}`}
           />

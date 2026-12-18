@@ -1,3 +1,4 @@
+import { nodeCleanupPaths } from './nodeCleanup.js'
 import {
   isCommandExecutionTool,
 } from './capabilityChecks.js'
@@ -220,6 +221,41 @@ export function staticDeletionTargets(call, result = null) {
     if (targets?.size) return targets
   }
   return null
+}
+
+// A compound command can succeed even when its delete step failed. These
+// hints only nominate paths for an independent, complete directory listing.
+export function cleanupHints(call, result) {
+  const command = unwrapStaticWindowsCommand(call?.args?.command || call?.args?.cmd)
+  if (!isCommandExecutionTool(call) || result?.ok !== true || result.denied || result.cancelled
+    || result.executed === false || result.dryRun || result.dry_run || result.requiresUserVerification
+    || (result.exitCode != null && result.exitCode !== 0) || !looksLikeDeletionCommand(command)) return []
+  let cwd = result.executionCwd || result.cwd || call.args.cwd || '.'
+  const hints = []
+  // Keep script strings intact. A del inside a quoted node -e argument is data.
+  const segments = command.match(/(?:[^"';&|\r\n]|"(?:\\.|[^"\\])*"|'[^']*')+/gu) || []
+  for (const segment of segments) {
+    for (const file of nodeCleanupPaths(segment)) {
+      if (isStaticDeletionTarget(file)) hints.push(shellTargetWithCwd(file, cwd))
+    }
+    const tokens = tokenizeStaticDeletionCommand(segment)
+    if (/^\s*(?:cd|chdir|pushd|popd|set-location)\b/iu.test(segment)) {
+      const dir = tokens?.filter(token => !/^\/d$/iu.test(token))
+      if (dir?.length !== 2 || !/^(?:cd|chdir)$/iu.test(dir[0]) || !isStaticDeletionTarget(dir[1])) return []
+      cwd = shellTargetWithCwd(dir[1], cwd)
+      continue
+    }
+    if (!tokens?.length) continue
+    const deletion = { ...call, args: { ...call.args, command: segment.trim(), cwd } }
+    const paths = staticDeletionTargets(deletion)
+    if (paths) hints.push(...paths)
+    else if (/^(?:del|erase|rm)$/iu.test(tokens[0])) {
+      // Permit one basename wildcard for a scratch batch such as _render_*.js.
+      const pattern = tokens.at(-1)
+      if (/^[_.][\w.-]*\*[\w.-]+$/u.test(pattern)) hints.push(shellTargetWithCwd(pattern, cwd))
+    }
+  }
+  return hints
 }
 
 export function extractInlinePythonMutationTargets(call) {

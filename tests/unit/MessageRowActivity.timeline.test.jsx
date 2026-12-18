@@ -134,6 +134,7 @@ test('streaming and completed views keep the same public process structure when 
     timestamp: Date.now(),
     meta: {
       serverTurnId: 'turn-stable-display',
+      progress: { phase: 'batch_completed', completed: 45, total: 45, iteration: 39, filesChanged: 9 },
       publicTimeline,
       toolCalls: [toolCall],
     },
@@ -155,6 +156,7 @@ test('streaming and completed views keep the same public process structure when 
 
   try {
     await render(true)
+    assert.equal(element.querySelector('[data-testid="task-progress-table"]'), null)
     const liveAnswer = element.querySelector('.chat-assistant-answer')?.textContent
     const liveOrder = processOrder()
     assert.deepEqual(liveOrder, ['thought', 'action', 'tool', 'observation'])

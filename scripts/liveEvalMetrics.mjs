@@ -252,8 +252,12 @@ export function liveEvalComparison(current, baseline) {
       ? rounded(after[key] - before[key]) : null
     return { metric, unit, before: rounded(before[key]), after: rounded(after[key]), delta: change }
   })
-  const { status, comparable, reasons, fingerprintChanged, baselineGeneratedAt, regressions, fixes } = verdict
-  return { status, comparable, reasons, fingerprintChanged, baselineGeneratedAt, rows, regressions, fixes }
+  const {
+    status, comparable, reasons, fingerprintChanged, baselineGeneratedAt, regressions, fixes,
+    qualityRegressions, qualityCoverage,
+  } = verdict
+  return { status, comparable, reasons, fingerprintChanged, baselineGeneratedAt, rows, regressions, fixes,
+    qualityRegressions, qualityCoverage }
 }
 
 function formatCell(row, key) {
@@ -261,6 +265,28 @@ function formatCell(row, key) {
   if (!Number.isFinite(value)) return '—'
   if (row.unit !== 'rate') return String(value)
   return `${(value * 100).toFixed(1)}${key === 'delta' ? ' pp' : '%'}`
+}
+
+const QUALITY_LABELS = Object.freeze({
+  attemptPasses: 'attempt passes',
+  behaviorPasses: 'behavior passes',
+  falseCompletions: 'false completions',
+})
+
+function qualityLines(comparison) {
+  if (!comparison.comparable) return []
+  const { qualityRegressions = [], qualityCoverage } = comparison
+  const lines = qualityRegressions.length > 0
+    ? ['', 'Observed deterioration (matched repeat counts):',
+      ...qualityRegressions.map(({ id, metric, before, after, attempts }) =>
+        '  ' + id + ': ' + QUALITY_LABELS[metric] + ' ' + before + '/' + attempts + ' -> ' + after + '/' + attempts)]
+    : []
+  if (qualityCoverage && (qualityCoverage.behaviorPasses < qualityCoverage.totalTasks
+    || qualityCoverage.falseCompletions < qualityCoverage.totalTasks)) {
+    lines.push('Optional measured task pairs: behavior ' + qualityCoverage.behaviorPasses + '/' + qualityCoverage.totalTasks
+      + ', false completions ' + qualityCoverage.falseCompletions + '/' + qualityCoverage.totalTasks)
+  }
+  return lines
 }
 
 /**
@@ -281,5 +307,5 @@ export function renderComparisonTable(comparison) {
       ? [`regressions: ${comparison.regressions.length}`, `fixes: ${comparison.fixes.length}`]
       : ['reference only; no deltas', ...(comparison.reasons || [])]),
   ].join('  |  ')
-  return [header, '-'.repeat(header.length), ...lines, '', verdict].join('\n')
+  return [header, '-'.repeat(header.length), ...lines, '', verdict, ...qualityLines(comparison)].join('\n')
 }

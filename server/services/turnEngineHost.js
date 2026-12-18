@@ -8,8 +8,8 @@ import { listRuntimePlugins } from '../plugins/pluginRegistry.js'
 import {
   callBackgroundModel,
   callStreamingModelWithTools,
-  getModelContextWindow,
 } from '../adapters/modelProxy.js'
+import { agentContextWindow } from '../adapters/agentBudgetRuntime.js'
 import { reconcileModelRequestWithProvider } from '../adapters/modelRequestReconciler.js'
 import { TurnEngine } from './TurnEngine.js'
 import { runToolLoop } from './loop/index.js'
@@ -110,7 +110,7 @@ export function getTurnEngine() {
         toolSpecs: SERVER_TOOL_SPECS,
         directoryAuthorizationToolSpecs: SERVER_TOOL_SPECS,
         runMemoryModel: callBackgroundModel,
-        getContextWindow: getModelContextWindow,
+        getContextWindow: agentContextWindow,
         reconcileModelRequest: reconcileModelRequestWithProvider,
         preparePromptContext: (options = {}) => prepareTurnPromptContext({
           ...options,

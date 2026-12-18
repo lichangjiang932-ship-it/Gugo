@@ -1,4 +1,8 @@
-import { AlertTriangle, ArrowUpRight, BarChart3, Bug, FileText, FolderOpen, Globe2, GitPullRequest, Map, Presentation, Sparkles } from 'lucide-react'
+import { useRef, useState } from 'react'
+import ProjectContinuity from './ProjectContinuity.jsx'
+import WelcomeLandscape from './WelcomeLandscape.jsx'
+import TaskBriefDialog from './TaskBriefDialog.jsx'
+import { AlertTriangle, ArrowUpRight, ListPlus, BarChart3, Bug, FileText, FolderOpen, Globe2, GitPullRequest, Map, Presentation, Sparkles } from 'lucide-react'
 import BrandMark from '../../../components/BrandMark.jsx'
 import { useT } from '../../../i18n/I18nProvider.jsx'
 import { projectHue } from '../../../lib/projectGlyph.js'
@@ -57,6 +61,8 @@ const BLOCKING_READINESS_KINDS = new Set([
 
 export default function NewConversationWelcome({
   onPromptSelect,
+  draft = '',
+  projectHistory,
   workspacePath = '',
   modelReadinessKind = '',
   onConfigureModel,
@@ -64,6 +70,27 @@ export default function NewConversationWelcome({
   const { t } = useT()
   const project = projectName(workspacePath)
   const starters = project ? CODE_STARTERS : GENERAL_STARTERS
+  const [category, setCategory] = useState(null)
+  const [briefOpen, setBriefOpen] = useState(false)
+  const launchpad = useRef(null)
+  const active = category ?? starters
+
+  function insertPrompt(prompt, original, append = false) {
+    onPromptSelect?.(current => {
+      if (current === original || !current || current === prompt) return prompt
+      // Never discard edits, including text arriving while the planner was open.
+      const untouched = [...GENERAL_STARTERS, ...CODE_STARTERS].some(item => current === t(`welcome.${item.key}Prompt`))
+      if (untouched && !append) return prompt
+      return current.endsWith(`\n\n${prompt}`) ? current : `${current}\n\n${prompt}`
+    })
+    setBriefOpen(false)
+    const composer = launchpad.current?.closest('[data-chat-main-area]')?.querySelector('textarea.chat-composer-input')
+    if (composer) requestAnimationFrame(() => {
+      if (!composer.isConnected || !launchpad.current) return
+      composer.focus()
+      composer.setSelectionRange(composer.value.length, composer.value.length)
+    })
+  }
   // The page used to look ready to work while the only thing stopping it was a
   // small line under the composer. The blocker belongs where the reader is
   // looking when they arrive.
@@ -71,30 +98,39 @@ export default function NewConversationWelcome({
 
   return (
     <section
-      className="flex flex-1 flex-col items-center justify-center px-1 py-8 sm:py-10"
+      ref={launchpad} className="welcome-launchpad"
       aria-labelledby="new-conversation-title"
       data-testid="new-conversation-welcome"
       data-context={project ? 'project' : 'general'}
     >
-      <GugoMark />
-      <h1 id="new-conversation-title" className="text-center text-section font-semibold tracking-[-0.02em] text-ink sm:text-page">
-        {t('welcome.title', { greeting: t(greetingKey(new Date().getHours())) })}
-      </h1>
-      {project ? (
-        <p className="mt-2.5 inline-flex max-w-full items-center gap-1.5 rounded-pill bg-ink/[0.04] px-2.5 py-1 text-xs text-ink-soft" data-testid="welcome-project">
-          <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: `hsl(${projectHue(project)} 55% 45%)` }} aria-hidden="true" />
-          <span className="truncate">{t('welcome.projectBadge', { project })}</span>
-        </p>
-      ) : null}
-      <p className="mt-2.5 max-w-lg text-balance text-center text-ui leading-6 text-ink-soft">
-        {t(project ? 'welcome.hint' : 'welcome.hintNoProject')}
-      </p>
+      <div className="welcome-hero">
+        <WelcomeLandscape />
+        <div className="welcome-copy">
+          <div className="mb-3 flex items-center gap-2 text-ui font-semibold tracking-tight">
+            <GugoMark />
+            <span>Gugo</span>
+            {project && (
+              <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-normal text-ink-soft" data-testid="welcome-project">
+                <span aria-hidden="true">/</span>
+                <FolderOpen className="h-3.5 w-3.5 shrink-0" style={{ color: `hsl(${projectHue(project)} 55% 45%)` }} aria-hidden="true" />
+                <span className="truncate" title={workspacePath}>{project}</span>
+              </span>
+            )}
+          </div>
+          <h1 id="new-conversation-title" className="font-semibold text-ink">
+            {t('welcome.title', { greeting: t(greetingKey(new Date().getHours())) })}
+          </h1>
+          <p className="mt-2 text-balance text-ui leading-6 text-ink-soft">
+            {t(project ? 'welcome.hint' : 'welcome.hintNoProject')}
+          </p>
+        </div>
+      </div>
 
       {modelBlocked && (
         <div
           data-testid="welcome-model-blocker"
           role="status"
-          className="mt-5 flex w-full max-w-[640px] items-center gap-3 rounded-card border border-warning/30 bg-warning/5 px-3.5 py-2.5 text-left"
+          className="mt-4 flex w-full items-center gap-3 rounded-card border border-warning/30 bg-warning/5 px-3.5 py-2.5 text-left"
         >
           <AlertTriangle className="h-4 w-4 shrink-0 text-warning" strokeWidth={1.8} aria-hidden="true" />
           <p className="min-w-0 flex-1 text-xs leading-5 text-ink-soft">{t('welcome.modelNotReady')}</p>
@@ -109,45 +145,56 @@ export default function NewConversationWelcome({
         </div>
       )}
 
-      <div className="mt-7 grid w-full max-w-[640px] grid-cols-1 gap-2.5 sm:grid-cols-2" data-testid="welcome-starters">
-        {starters.map(({ key, icon: Icon, tone }) => (
-          <button
-            key={key}
-            type="button"
-            data-testid="welcome-starter"
-            data-starter={key}
-            onClick={(event) => {
-              onPromptSelect?.(t(`welcome.${key}Prompt`))
-              // Hand the cursor to the composer, at the end: a starter that ends
-              // with a colon is waiting for the reader's own words.
-              const composer = event.currentTarget.closest('[data-chat-main-area]')
-                ?.querySelector('textarea.chat-composer-input')
-              if (composer) {
-                requestAnimationFrame(() => {
-                  composer.focus()
-                  const end = composer.value.length
-                  composer.setSelectionRange?.(end, end)
-                })
-              }
-            }}
-            className="group flex min-w-0 items-start gap-3 rounded-card border border-ink/[0.09] bg-surface px-3.5 py-3 text-left transition-all hover:-translate-y-px hover:border-ink/20 hover:shadow-[0_4px_14px_rgb(var(--color-shadow-rgb)/0.06)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-          >
-            <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${TONE[tone]}`} aria-hidden="true">
-              <Icon className="h-4 w-4" strokeWidth={1.75} />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center justify-between gap-1.5">
-                <span className="truncate text-ui font-medium text-ink">{t(`welcome.${key}Title`)}</span>
-                <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-ink-fade opacity-0 transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0" strokeWidth={1.75} aria-hidden="true" />
-              </span>
-              <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-ink-fade">{t(`welcome.${key}Desc`)}</span>
-            </span>
+      <div className="welcome-tools mb-3 mt-5 flex flex-wrap items-center justify-between gap-2">
+        <div className="welcome-switch flex text-xs font-medium" role="group" aria-label={t('welcome.category')}>
+          {[GENERAL_STARTERS, CODE_STARTERS].map(group => (
+            <button type="button" key={group[0].key} aria-pressed={active === group}
+              onClick={() => setCategory(group)}>
+              {t(group === CODE_STARTERS ? 'welcome.code' : 'welcome.general')}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          {projectHistory && <ProjectContinuity key={JSON.stringify([projectHistory.ownerScope, projectHistory.agentId])}
+            history={projectHistory} workspacePath={workspacePath} draft={draft} onInsert={text => insertPrompt(text, undefined, true)} />}
+          <button type="button" onClick={() => setBriefOpen(true)} data-testid="task-brief-open"
+            aria-haspopup="dialog" className="inline-flex min-h-9 items-center gap-1.5 rounded-control px-2.5 text-ui font-medium text-accent-ink hover:bg-accent/10">
+            <ListPlus size={17} aria-hidden="true" />{t('welcome.plan')}
           </button>
-        ))}
+        </div>
       </div>
-
+      <StarterGrid starters={active} onSelect={insertPrompt} t={t} />
       <ShortcutLegend t={t} />
+      {briefOpen && <TaskBriefDialog draft={draft} onApply={insertPrompt} onClose={() => setBriefOpen(false)} />}
     </section>
+  )
+}
+
+function StarterGrid({ starters, onSelect, t }) {
+  return (
+    <div className="welcome-grid" data-testid="welcome-starters">
+      {starters.map(({ key, icon: Icon, tone }) => (
+        <button
+          key={key}
+          type="button"
+          data-testid="welcome-starter"
+          data-starter={key}
+          onClick={() => onSelect(t(`welcome.${key}Prompt`))}
+          className="group flex min-w-0 items-center gap-3.5 rounded-card border border-ink/[0.09] bg-surface p-4 text-left transition-all hover:-translate-y-px hover:border-ink/20 hover:shadow-[0_4px_14px_rgb(var(--color-shadow-rgb)/0.06)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+        >
+          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${TONE[tone]}`} aria-hidden="true">
+            <Icon className="h-[19px] w-[19px]" strokeWidth={1.75} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center justify-between gap-1.5">
+              <span className="truncate text-ui font-medium text-ink">{t(`welcome.${key}Title`)}</span>
+              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-ink-fade opacity-50 transition-all group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0" strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <span className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-ink-soft">{t(`welcome.${key}Desc`)}</span>
+          </span>
+        </button>
+      ))}
+    </div>
   )
 }
 
@@ -180,10 +227,10 @@ function GugoMark() {
   return (
     <div
       data-testid="gugo-mark"
-      className="mb-4 flex items-center justify-center drop-shadow-[0_4px_12px_rgb(var(--color-shadow-rgb)/0.10)] sm:mb-5"
+      className="flex shrink-0 items-center justify-center"
       aria-hidden="true"
     >
-      <BrandMark className="h-12 w-12 text-accent-ink sm:h-[52px] sm:w-[52px]" />
+      <BrandMark className="h-7 w-7 text-accent-ink" />
     </div>
   )
 }

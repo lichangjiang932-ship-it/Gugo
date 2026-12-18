@@ -2,6 +2,7 @@ import { isSideEffectOutcomeUnknownRecoveryKind } from '../../lib/turnClient/tur
 import { getVisibleTurnClarification } from '../../lib/chatFlowGuards.js'
 import { mergeAssistantText, missingAssistantTextSuffix } from '../../lib/assistantTextContinuity.js'
 import { hasTurnRun } from './turnRunRegistry.js'
+import { allowsManualTurnRetry, latestStreamResumeMessage, streamResumeDismissalKey } from './streamResumeState.js'
 
 function nonEmptyTaskVerification(value) {
   return value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length > 0
@@ -24,7 +25,9 @@ function clarificationReasonCode(message) {
  * an explicit action continues it.
  */
 export function isUserPausedMessage(message) {
-  return message?.meta?.paused === true && clarificationReasonCode(message) === 'user_paused'
+  return message?.meta?.paused === true
+    && message.meta.cancelled !== true && message.meta.failed !== true && message.meta.streaming !== true
+    && clarificationReasonCode(message) === 'user_paused'
 }
 
 /**
@@ -32,12 +35,49 @@ export function isUserPausedMessage(message) {
  * message (an older pause has been superseded by newer work).
  */
 export function latestUserPausedTurn(messages = []) {
-  const list = Array.isArray(messages) ? messages : []
-  const message = [...list].reverse().find((candidate) => candidate?.role === 'assistant')
+  const message = latestStreamResumeMessage(messages)
   if (!message || !isUserPausedMessage(message)) return null
   const turnId = message?.meta?.serverTurnId
   if (typeof turnId !== 'string' || !turnId.trim()) return null
-  return { turnId, messageId: message.id, code: USER_PAUSED_TURN_CODE }
+  const sequence = message.meta.serverLastSequence
+  return {
+    turnId, messageId: message.id, code: USER_PAUSED_TURN_CODE,
+    ...(Number.isSafeInteger(sequence) && sequence >= 0 ? { pausedSequence: sequence } : {}),
+  }
+}
+
+export function sameUserPause(left, right) {
+  return Boolean(left && right && left.turnId === right.turnId
+    && left.messageId === right.messageId && left.pausedSequence === right.pausedSequence)
+}
+
+export function confirmedUserPauseSequence(turn, { sessionId, turnId }) {
+  const last = turn?.lastEvent
+  const clarification = last?.payload?.clarification
+  return turn?.status === 'paused' && turn.turnId === turnId
+    && (!turn.sessionId || turn.sessionId === sessionId)
+    && last?.type === 'turn.paused' && last.turnId === turnId && last.sessionId === sessionId
+    && clarificationReasonCode({ meta: { serverClarification: clarification } }) === 'user_paused'
+    && Number.isSafeInteger(last.sequence) && last.sequence >= 0
+    ? last.sequence : null
+}
+
+export function acceptedUserPauseResponse(event, resolution, { sessionId, turnId, messageId }) {
+  if (event?.type !== 'turn.resumed' || event.sessionId !== sessionId || event.turnId !== turnId) return null
+  const { pausedSequence, resolution: accepted } = event.payload || {}
+  if (!Number.isSafeInteger(pausedSequence) || pausedSequence < 0 || resolution.paused_sequence !== pausedSequence
+    || accepted?.type !== 'user_paused_resume'
+    || (accepted.paused_sequence ?? accepted.pausedSequence) !== pausedSequence) return null
+  const response = String(accepted.response || '').trim()
+  if (response !== String(resolution.response || '').trim()) return null
+  const clientRequestId = `resume:${pausedSequence}`
+  return {
+    ...(response ? { steering: {
+      id: `${turnId}:${clientRequestId}:user`,
+      sessionId, turnId, beforeMessageId: messageId, clientRequestId,
+      content: response, createdAt: event.createdAt,
+    } } : {}),
+  }
 }
 
 export function reduceResumedAssistantText(currentText, event) {
@@ -192,8 +232,12 @@ export function matchesFailedTurnRetryResume(session, message, retry) {
     return sameNonEmptyId(retry?.sessionId, session?.id)
       && sameNonEmptyId(retry?.turnId, message?.meta?.serverTurnId)
       && isUserPausedMessage(message)
+      && (!retry.messageId || sameUserPause(retry, latestUserPausedTurn(session.messages || [message])))
   }
   const failure = message?.meta?.serverFailure
+  if (retry?.dismissalKey && retry.dismissalKey !== streamResumeDismissalKey(
+    latestStreamResumeMessage(session?.messages), { sessionId: session?.id },
+  )) return false
   const sameFailureCode = typeof retry?.code === 'string'
     && retry.code.length > 0
     && retry.code === failure?.code
@@ -203,7 +247,9 @@ export function matchesFailedTurnRetryResume(session, message, retry) {
     && sameFailureCode
     && (
       (retry.code === 'TURN_INCOMPLETE' && failure.retryable === true)
-      || (retry.manualRetryable === true && failure.manualRetryable === true)
+      || (retry.manualRetryable === true && allowsManualTurnRetry({
+        ...failure, partialText: message.meta.serverPartialText || message.content || '',
+      }))
     )
 }
 

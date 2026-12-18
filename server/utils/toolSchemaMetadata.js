@@ -77,6 +77,7 @@ function buildBuiltinToolMetadata(codexModelsToolName) {
       interruptBehavior: 'block',
       isDestructive: false,
     }),
+    draft_text: builtinMetadata('read', true),
     manage_todos: builtinMetadata('read', false, {
       requiredApproval: false,
       requiresApproval: false,

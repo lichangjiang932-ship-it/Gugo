@@ -258,12 +258,14 @@ export async function abstractExperienceJournal({
   const storedLongTerm = storeMemoryCandidates({
     userId,
     source: 'experience_abstraction',
+    projectDirectory: journal.root,
     candidates: abstained.longTerm,
     signal,
   })
   const storedProject = storeMemoryCandidates({
     userId,
     source: 'experience_abstraction',
+    projectDirectory: journal.root,
     candidates: abstained.project,
     signal,
   })

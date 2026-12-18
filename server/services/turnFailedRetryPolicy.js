@@ -1,5 +1,6 @@
 import { resetMutationVerificationRecovery } from './loop/mutationVerificationRecovery.js'
 import { normalizeModelInvocation } from './loop/modelInvocationCheckpoint.js'
+import { createDraftLedger } from './loop/draftLedger.js'
 
 export const MAX_FAILED_TURN_RETRIES = 1
 
@@ -38,10 +39,78 @@ export function canRetryReasoningRunawayCheckpoint(checkpoint, failureSequence) 
     && hasSettledReasoningRunaway(state)
 }
 
+// Older builds reported a length stop with no output as model_output_truncated.
+// The event only nominates a retry. The transaction verifies the actual
+// response and the owner-bound draft again before retiring that request.
+export function isDraftBudgetFailure(payload) {
+  const failure = payload?.error
+  if (payload?.code !== 'AGENT_BUDGET_EXHAUSTED' || failure?.code !== payload.code
+    || failure.retryable !== false || failure.incompleteReason !== payload.incompleteReason) return false
+  return (failure.incompleteReason === 'reasoning_exhausted' && failure.manualRetryable === true)
+    || (failure.incompleteReason === 'model_output_truncated'
+      && /^(?:推理耗尽了输出预算。|Reasoning exhausted the output budget\.)/u.test(payload.partialText || ''))
+}
+
+export function canResumeDraftBudget(state, scope) {
+  const invocation = normalizeModelInvocation(state?.modelInvocation)
+  const response = invocation?.response
+  if (invocation?.status !== 'completed' || invocation.iteration !== state.iterations
+    || state.modelInvocation.reconciliation || state.modelInvocation.modelRequestDiagnostics
+    || state.compactionCheckpoint?.modelInvocation || state.appliedSteeringIds?.length
+    || !Array.isArray(state.toolCalls) || state.toolCalls.length || state.artifactIds?.length
+    || response?.finishReason !== 'length' || response.content.trim() || response.toolCalls.length
+    || response.budgetFailure?.kind !== 'reasoning_exhausted'
+    || !state.completionGuards?.requiredArtifactTools?.includes('create_html_app')) return false
+  const job = { origin: 'chat', userId: scope.userId, sessionId: scope.sessionId, id: scope.turnId }
+  const ledger = state.completionGuards.draftLedger
+  const parts = createDraftLedger(job, ledger).read(job)
+  return Boolean(parts?.size && parts.size === ledger.parts.length && !parts.has('page_end')
+    && /<body\b[^>]*>\s*$/iu.test(parts.get('page_head') || ''))
+}
+
+// A user-initiated draft migration carries only text, never executable
+// proposals. Re-prove the complete tool history against the saved ledger.
+export function hasOnlyPrivateDraftWork(state, events, scope) {
+  const guards = state?.completionGuards
+  if (!guards?.resumeDraft || state.modelInvocation || state.compactionCheckpoint || state.toolCalls?.length
+    || state.artifactIds?.length || guards.mutationExecutionObserved || guards.pendingMutationVerification
+    || state.progress?.changedFiles?.length || state.appliedSteeringIds?.length) return false
+  const job = { origin: 'chat', userId: scope.userId, sessionId: scope.sessionId, id: scope.turnId }
+  const ledger = guards.draftLedger
+  const parts = createDraftLedger(job, ledger).read(job)
+  if (!parts?.size || parts.size !== ledger.parts.length) return false
+  if (!Array.isArray(state.progress?.observedCallIds) || !state.progress.observedCallIds.length) return false
+  const pending = new Set(state.progress.observedCallIds)
+  const drafts = new Map(ledger.parts.map(part => [part.key, part.digest]))
+  for (const { type, payload } of events) {
+    if (type === 'turn.blocked' || type === 'turn.cancelled') return false
+    if (!type.startsWith('tool.')) continue
+    if (!['manage_todos', 'draft_text'].includes(payload?.name) || !pending.has(payload.toolCallId)) return false
+    if (type !== 'tool.completed') continue
+    const result = payload.result
+    if (result?.ok !== true || result.executed === false || result.requiresUserVerification || result.denied
+      || result.cancelled || result.interrupted || result.dryRun || result.dry_run) return false
+    pending.delete(payload.toolCallId)
+    if (payload.name === 'draft_text') {
+      if (result.published !== false || drafts.get(result.key) !== result.digest) return false
+      drafts.delete(result.key)
+    }
+  }
+  return !pending.size && !drafts.size
+}
+
+export function validDraftBudgetCheckpoint(checkpoint, failureSequence, scope) {
+  const state = checkpoint?.state
+  return Number.isInteger(checkpoint?.eventSequence) && checkpoint.eventSequence < failureSequence
+    && state?.final?.incomplete === true && state.final.code === 'AGENT_BUDGET_EXHAUSTED'
+    && ['reasoning_exhausted', 'model_output_truncated'].includes(state.final.reason)
+    && canResumeDraftBudget(state, scope)
+}
+
 export function failureSupportsFailedRetry(failurePayload) {
   const failure = failurePayload?.error
   if (!failure || typeof failure !== 'object' || Array.isArray(failure)) return false
-  return failure.retryable === true || failure.manualRetryable === true
+  return failure.retryable === true || failure.manualRetryable === true || isDraftBudgetFailure(failurePayload)
 }
 
 export function failureAllowsFailedRetry(failurePayload, attemptPayload) {
@@ -51,6 +120,9 @@ export function failureAllowsFailedRetry(failurePayload, attemptPayload) {
     // Historical eligibility is re-proved in the atomic retry transaction.
     return attemptPayload?.manualRetry === true && isReasoningRunawayFailure(failurePayload)
   }
+  if (failure.code === 'AGENT_BUDGET_EXHAUSTED') {
+    return attemptPayload?.manualRetry === true && isDraftBudgetFailure(failurePayload)
+  }
   return attemptPayload?.manualRetry === true
     ? failure.manualRetryable === true
     : failure.retryable === true
@@ -58,8 +130,6 @@ export function failureAllowsFailedRetry(failurePayload, attemptPayload) {
 
 export function resetManualRetryVerificationBudget(state) {
   if (!state || typeof state !== 'object' || Array.isArray(state)) return state || null
-  // A reasoning stop did not exhaust a tool or verification budget.
-  if (state.completionGuards?.reasoningRunawayRetries > 0) return state
   const repair = state.completionGuards?.taskVerificationRepair
   const resetFailures = (entries) => (Array.isArray(entries) ? entries.map((entry) => ({
     ...entry,
@@ -76,12 +146,20 @@ export function resetManualRetryVerificationBudget(state) {
     ...(guard ? { loopGuard: {
       ...guard,
       consecutiveErrors: 0,
+      consecutiveAuthoringErrors: 0,
       repeatedCallStreak: 0,
+      lastSignature: null,
+      recentSignatures: [],
+      recentObservationSignatures: [],
+      recentObservationTargets: [],
       failedTools: {},
+      firedToolAdvisoryThresholds: {},
+      pendingToolAdvisoryThresholds: {},
     } } : {}),
     completionGuards: {
       ...state.completionGuards,
       mutationVerificationRetries: 0,
+      finalAnswerClaimAuditRetries: 0,
       mutationVerificationRecovery: resetMutationVerificationRecovery(state.completionGuards?.mutationVerificationRecovery),
       ...(repair && typeof repair === 'object' && !Array.isArray(repair) ? { taskVerificationRepair: {
         ...repair,

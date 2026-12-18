@@ -16,6 +16,8 @@
  */
 
 import { execFile } from 'node:child_process'
+import { readIndexedWindow } from '../adapters/indexedTextWindow.js'
+import { createScanFlights } from './scanFlights.js'
 import fs from 'node:fs'
 import path from 'node:path'
 import { rgPath } from '@vscode/ripgrep'
@@ -161,6 +163,8 @@ function runRg(args, { cwd = getWorkspaceRoot(), signal } = {}) {
   })
 }
 
+const scanRg = createScanFlights(runRg)
+
 function isRgUnavailable(result) {
   const msg = String(result?.error || '')
   return ['EPERM', 'EACCES', 'ENOENT'].includes(result?.code) ||
@@ -230,7 +234,7 @@ export async function grepCodeTool({
   word = false,
   max_results = DEFAULT_MAX_RESULTS,
   userId = null,
-} = {}) {
+} = {}, { signal } = {}) {
   if (typeof pattern !== 'string' || !pattern.trim()) throw badReq('pattern 必填')
   if (pattern.length > 1000) throw badReq('pattern 过长', 413)
   const target = resolveInWorkspace(rawPath, { userId })
@@ -263,7 +267,8 @@ export async function grepCodeTool({
   const anchor = resolveSearchAnchor(target)
   args.push('--', pattern, anchor.rgTarget)
 
-  const result = await runRg(args, { cwd: anchor.cwd })
+  const result = await scanRg(args, { cwd: anchor.cwd, userId, signal })
+  signal?.throwIfAborted()
   if (!result.ok) {
     if (isRgUnavailable(result)) {
       const { matches, truncated } = searchFilesFallback({
@@ -428,7 +433,7 @@ export async function findSymbolTool({
   const anchor = resolveSearchAnchor(target)
   args.push('--', mentionRegexSource(name), anchor.rgTarget)
 
-  const result = await runRg(args, { cwd: anchor.cwd, signal })
+  const result = await scanRg(args, { cwd: anchor.cwd, userId, signal })
   signal?.throwIfAborted()
   if (!result.ok && !isRgUnavailable(result)) return { ok: false, error: result.error, symbols: [] }
   const candidateLimit = include_references ? 400 : Math.min(limit * 4, 400)
@@ -442,7 +447,7 @@ export async function findSymbolTool({
   const matches = confirmed.slice(0, limit)
   const clipped = confirmed.length > limit || fallback?.truncated || candidates.length >= candidateLimit || perFileTruncated
   const impact = include_references === true ? await traceSymbolImpact({
-    target, anchor, name, definitions: matches, limit, runRg, clipped, signal,
+    target, anchor, name, definitions: matches, limit, runRg, clipped, signal, userId,
   }) : null
   return {
     ok: true,
@@ -481,14 +486,14 @@ const IMPORT_PATTERNS = [
   { re: /^\s*import\s+(?:static\s+)?([\w.]+(?:\.\*)?)/, kind: 'java' },
 ]
 
-export async function listImportsTool({ file, userId = null } = {}) {
+export async function listImportsTool({ file, userId = null } = {}, { signal } = {}) {
   if (typeof file !== 'string' || !file.trim()) throw badReq('file 必填')
   const abs = resolveInWorkspace(file, { userId })
   const stat = fs.statSync(abs)
   if (!stat.isFile()) throw badReq(`不是文件: ${file}`)
   if (stat.size > 5 * 1024 * 1024) throw badReq('文件过大', 413)
-  const raw = fs.readFileSync(abs, 'utf8')
-  const lines = raw.split(/\r?\n/).slice(0, IMPORT_SCAN_LINES)
+  const window = await readIndexedWindow(abs, { userId, signal, limit: IMPORT_SCAN_LINES })
+  const lines = window.lines.map(line => line.replace(/\r$/u, ''))
   const imports = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
@@ -507,6 +512,7 @@ export async function listImportsTool({ file, userId = null } = {}) {
     ok: true,
     file: toRelative(abs),
     scanned_lines: lines.length,
+    ...(window.hasMore && lines.length < IMPORT_SCAN_LINES ? { truncated: true } : {}),
     total: imports.length,
     imports,
   }
@@ -526,7 +532,7 @@ export async function findFilesTool({
   case_sensitive = false,
   max_results = DEFAULT_MAX_RESULTS,
   userId = null,
-} = {}) {
+} = {}, { signal } = {}) {
   if (glob != null && (typeof glob !== 'string' || !glob.trim() || glob.length > 200)) {
     throw badReq('glob 非法')
   }
@@ -538,7 +544,8 @@ export async function findFilesTool({
   for (const dir of EXCLUDED_DIRS) args.push(`--glob=!${dir}/**`)
   args.push(anchor.rgTarget)
 
-  const result = await runRg(args, { cwd: anchor.cwd })
+  const result = await scanRg(args, { cwd: anchor.cwd, userId, signal })
+  signal?.throwIfAborted()
   let listed
   if (result.ok) {
     listed = result.stdout.split('\n').map((line) => line.trim()).filter(Boolean)
@@ -571,12 +578,12 @@ export async function findFilesTool({
 export async function dispatchCodeSearchTool(name, args, { userId = null, signal } = {}) {
   // userId 决定能不能看到用户在「本地文件」里授权的目录。
   // 没有它这三个工具只能看 WORKSPACE_ROOT,授权了也白授权。
-  const withUser = { ...(args || {}), userId: (args && args.userId) || userId }
+  const withUser = { ...(args || {}), userId }
   switch (name) {
-    case 'grep_code': return grepCodeTool(withUser)
+    case 'grep_code': return grepCodeTool(withUser, { signal })
     case 'find_symbol': return findSymbolTool(withUser, { signal })
-    case 'list_imports': return listImportsTool(withUser)
-    case 'find_files': return findFilesTool(withUser)
+    case 'list_imports': return listImportsTool(withUser, { signal })
+    case 'find_files': return findFilesTool(withUser, { signal })
     default: throw new Error(`unknown codeSearch tool: ${name}`)
   }
 }

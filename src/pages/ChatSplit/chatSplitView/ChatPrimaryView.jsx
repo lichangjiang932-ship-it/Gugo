@@ -20,6 +20,10 @@ export default function ChatPrimaryView({
   onOpenArtifact,
   onOpenInPreview,
   onPromptSelect,
+  welcomeDraft,
+  projectHistory,
+  revealMessage,
+  draftVersion,
   onRejectDirectoryRequest,
   onRetryModelFailure,
   onSideEffectResolved,
@@ -51,6 +55,8 @@ export default function ChatPrimaryView({
           onManageModels={onManageModels}
           onRetryModelFailure={onRetryModelFailure}
           onPromptSelect={onPromptSelect}
+          revealMessage={revealMessage}
+          projectHistory={projectHistory} welcomeDraft={welcomeDraft} draftVersion={draftVersion}
           modelReadinessKind={modelReadinessKind}
           onConfigureModel={onConfigureModel}
           onOpenArtifact={onOpenArtifact}

@@ -1,5 +1,5 @@
 import { setExecutionShortStepInstruction } from './loop/executionShortStep.js'
-import { isReasoningRunawayFailure, resetManualRetryVerificationBudget } from './turnFailedRetryPolicy.js'
+import { isDraftBudgetFailure, isReasoningRunawayFailure, resetManualRetryVerificationBudget } from './turnFailedRetryPolicy.js'
 import { prepareRecoveredCheckpointForStreamRetry } from './turnStreamTimeoutRecovery.js'
 
 function nextAttemptBudget(value) {
@@ -36,7 +36,7 @@ export function failedRetryCheckpointState(state, attemptPayload, failure) {
   // retry as a crash during an automatic continuation.
   if (reasoningRunaway && Array.isArray(retryState.messages)) setExecutionShortStepInstruction(retryState.messages, null)
   const iterations = Math.max(0, Number(retryState?.iterations) || 0)
-  return {
+  const checkpoint = {
     ...retryState,
     final: null,
     ...(reasoningRunaway ? { completionGuards: { ...retryState.completionGuards, reasoningRunawayRetries: 1 } } : {}),
@@ -47,4 +47,23 @@ export function failedRetryCheckpointState(state, attemptPayload, failure) {
       ? { budget: nextAttemptBudget(state.budget) }
       : {}),
   }
+  if (attemptPayload?.manualRetry === true && isDraftBudgetFailure(failure)) {
+    delete checkpoint.modelInvocation
+    delete checkpoint.compactionCheckpoint
+    delete checkpoint.completionGuards.executionShortStepContinuation
+    checkpoint.completionGuards.resumeDraft = true
+    checkpoint.messages = [...checkpoint.messages]
+    setExecutionShortStepInstruction(checkpoint.messages, null)
+    checkpoint.messages.push({ role: 'system', content: 'The user resumed the interrupted page. Continue from the first missing part. Reuse saved draft keys and do not repeat completed work.' })
+  }
+  // Older incomplete checkpoints marked a withheld delivery as an explicit
+  // empty selection. Only a required file makes that selection impossible.
+  const guards = state?.completionGuards
+  const required = guards?.requiredArtifactTools ?? guards?.activeArtifactTools
+  if (state?.final?.incomplete && state.artifactIds?.length
+    && Array.isArray(state.deliveryArtifactIds) && state.deliveryArtifactIds.length === 0) {
+    if (required?.length) delete checkpoint.deliveryArtifactIds
+    else if (reasoningRunaway) checkpoint.deliveryArtifactIds = []
+  }
+  return checkpoint
 }

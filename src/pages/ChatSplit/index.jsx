@@ -24,6 +24,7 @@ import useChatSessionLifecycle from './useChatSessionLifecycle.js'
 import useChatSendFlow from './useChatSendFlow.js'
 import useTurnSteering, { createRefusalWithFeedback } from './useTurnSteering.js'
 import useSlashCommandExecution from './useSlashCommandExecution.js'
+import useAgentBudget from './useAgentBudget.js'
 import { readSessionDraft } from '../../lib/chatDrafts.js'
 import { getVisibleModelErrorMessage } from '../../lib/chatFlowGuards.js'
 import useChatEscapePause from './useChatEscapePause.js'
@@ -135,6 +136,10 @@ export default function ChatSplit() {
     })
   }, [t, toast])
   const showSendBlocked = useCallback(reason => presentChatSendBlocked(reason, { t, setWorkbenchMessage, toast }), [setWorkbenchMessage, t, toast])
+  const agentBudget = useAgentBudget({
+    state, dispatch, lang, revision: selectedConfigRevision,
+    modelName: effectiveSelectedModel, modelProviderId: effectiveSelectedModelProviderId,
+  })
   const triggerSendFlow = useChatSendFlow({
     abortCtrlRef, abortSessionIdRef, activateWorkspaceForTurn, attachments,
     approvalMode: approvals.approvalSettings?.mode || 'normal',
@@ -144,7 +149,8 @@ export default function ChatSplit() {
     dispatch, effectiveAgentId, ensureLocalPathAccess: directory.ensureLocalPathAccess, isGenerating, modelOptions, modelReadiness,
     onAuthenticationRequired: showAuthenticationRequired, onModelCatalogChanged: reloadModels,
     onModelUnavailable: showModelUnavailable, onSendBlocked: showSendBlocked, onSendRejected: showSendRejected,
-    onTurnResult: handleTurnResult, onTurnStart: handleTurnStart,
+    onTurnResult: handleTurnResult,
+    onTurnStart: handleTurnStart,
     onWorkspaceUnavailable: (error) => toast.error({
       title: t('chatMessages.workspaceSelectionFailed'),
       body: String(error?.message || t('chatMessages.workspaceSelectionFailed')),
@@ -177,6 +183,7 @@ export default function ChatSplit() {
     }
   }
   const executeSlashEntry = useSlashCommandExecution({
+    runBudgetCommand: agentBudget.runBudgetCommand,
     changeApprovalMode: approvals.changeApprovalMode, dispatch, isGenerating, lang,
     modelName: effectiveSelectedModel, modelOptions,
     modelConfigRevision: modelReadiness.configRevision,
@@ -222,6 +229,7 @@ export default function ChatSplit() {
     setWorkbenchOpen, setWorkbenchTab, workspacePath: selectedWorkspacePath || activeSession?.workspacePath || '',
   })
   return <ChatSplitView
+      agentBudget={agentBudget}
       activeSession={activeSession} activeSessionId={activeSessionId} approvalMode={approvals.approvalSettings?.mode || 'normal'}
       attachments={attachments} contextSystemPrompt={contextSystemPrompts[state.activeSessionId || '__draft__'] || ''}
       contextToolSpecs={contextToolSpecs} contextWindow={selectedContextWindow} desktopPetVisible={desktopPetVisible}
@@ -236,6 +244,14 @@ export default function ChatSplit() {
       onAuthorizeDirectoryRequest={handleAuthorizeDirectoryRequest} onRejectDirectoryRequest={handleRejectDirectoryRequest}
       onAnswerClarification={handleAnswerClarification} onSideEffectResolved={handleSideEffectResolved}
       recoveryOwnerScope={recoveryOwnerScope}
+      projectHistory={!messages.length && selectedWorkspacePath && recoveryOwnerScope ? {
+        sessions: state.sessions, activeSessionId, userId: state.user?.id, agentId: effectiveAgentId,
+        ownerScope: recoveryOwnerScope, hasAttachments: Boolean(attachments.length),
+        open: id => {
+          if (streamResumeOwnerScope(stateRef.current) !== recoveryOwnerScope || input || attachments.length) return
+          dispatch({ type: 'SWITCH_SESSION', payload: id })
+        },
+      } : null}
       onAuthorizeDirectory={directory.authorizeDirectory} onCloseDesktopPet={() => setDesktopPetVisible(false)}
       onCloseInlinePanel={() => setSlashInlinePanel(null)} onCloseModelPicker={() => setShowModelPicker(false)}
       onActivatePreviewTab={(tabId) => dispatch({ type: 'ACTIVATE_PREVIEW_TAB', payload: tabId })}

@@ -31,6 +31,7 @@ import {
   buildModelProviderRequest,
 } from './modelRequestBuilder.js'
 import { fetchWithTimeout } from './modelRequestTransport.js'
+import { createReportedModelTracker } from '../../shared/reportedModel.js'
 import { streamOpenAICompatible } from './modelProxyResponseCoordinator.js'
 import {
   loadModelConfig,
@@ -43,13 +44,9 @@ import {
 } from './modelRuntimeCatalog.js'
 import { canonicalStreamToolCalls } from './modelStreamToolCalls.js'
 import { getModelWireDiagnostics } from './modelWireDiagnostics.js'
-
-function withOutputTokenLimit(config, requestedLimit) {
-  const requested = Math.floor(Number(requestedLimit))
-  if (!Number.isFinite(requested) || requested <= 0) return config
-  const configured = Math.floor(Number(config.maxTokens))
-  return { ...config, maxTokens: configured > 0 ? Math.min(configured, requested) : requested }
-}
+import { requestBudgetContext } from './agentBudgetRuntime.js'
+import { classifyResponse, draftReasoningWindow, recoveryReasoningWindow } from './modelBudget.js'
+import { withOutputTokenLimit, streamingTimingMetrics, streamContent } from './modelInvocationSupport.js'
 
 function parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal, requestHops }) {
   try { return parseModelProviderResponse(data, profile, { providerRequest }) }
@@ -243,6 +240,8 @@ export function createBoundBackgroundModelCaller({
  * @returns {Promise<{content:string, toolCalls:Array}>}
  */
 export async function callBackgroundModelWithTools({
+  budgetScope,
+  budgetRetry,
   messages,
   maxTokens,
   tools,
@@ -273,12 +272,19 @@ export async function callBackgroundModelWithTools({
   const trackProviderAttempt = createProviderAttemptTracker(candidates, onProviderAttempt)
   return runWithProviderFailover(candidates, async (candidate) => {
     const profile = profileForConfig(candidate, runtimeEnv)
+    let budgetReceipt
+    const budgetContext = budgetScope ? await requestBudgetContext({
+      config: candidate, env: runtimeEnv, scope: budgetScope, retry: budgetRetry, signal,
+      fetchImpl: fetchImpl === fetchWithEnvProxy ? globalThis.fetch : fetchImpl,
+      onReceipt: receipt => { budgetReceipt = receipt },
+    }) : null
     const providerRequest = buildModelProviderRequest({
       config: candidate,
       messages,
       stream: false,
       tools,
       toolChoice,
+      budgetContext,
       env: runtimeEnv,
       profile,
       modelRequestId,
@@ -342,6 +348,7 @@ export async function callBackgroundModelWithTools({
       })
       recordUsage(candidate.modelName, usage, { ownerId: usageOwnerId })
       return {
+        ...budgetFailureFields(budgetReceipt, parsed),
         content: compatibilityCall?.detected ? compatibilityCall.content : parsed.content,
         toolCalls: compatibilityCall?.toolCalls?.length ? compatibilityCall.toolCalls : parsed.toolCalls,
         usage,
@@ -363,6 +370,13 @@ export async function callBackgroundModelWithTools({
 }
 
 /** Publish advisory activity without releasing staged text or dispatching a tool. */
+function budgetFailureFields(receipt, response) {
+  if (!receipt) return {}
+  const kind = classifyResponse(response)
+  return ['reasoning_exhausted', 'output_truncated'].includes(kind)
+    ? { budgetFailure: { ...receipt, kind } } : {}
+}
+
 async function publishStreamingActivity(event, config, { onBufferedReasoningProgress, onToolCallReady, onToolCallProgress }) {
   if (event?.type === 'reasoning_progress' && typeof onBufferedReasoningProgress === 'function') {
     await onBufferedReasoningProgress({ modelName: config.modelName })
@@ -391,28 +405,25 @@ function retainInterruptedGeneration(error, { nativeContent, content, usage, con
   }
 }
 
-/** Stream progress while retaining complete tool batches for the durable loop. */
-function streamingTimingMetrics({ startedAt, firstByteAt, usage, finishedAt = Date.now() }) {
-  const durationMs = Math.max(0, finishedAt - startedAt)
-  const ttftMs = firstByteAt !== null ? Math.max(0, firstByteAt - startedAt) : null
-  const decodeMs = firstByteAt !== null ? Math.max(1, finishedAt - firstByteAt) : Math.max(1, durationMs)
-  const completionTokens = Number(usage?.completionTokens)
-  const tokensPerSecond = Number.isFinite(completionTokens) && completionTokens > 0
-    ? Math.round((completionTokens / (decodeMs / 1000)) * 10) / 10
-    : null
-  return {
-    durationMs,
-    ...(ttftMs !== null ? { ttftMs } : {}),
-    ...(tokensPerSecond !== null ? { tokensPerSecond } : {}),
-  }
+function recordStreamingCost(config, usage, env, ownerId) {
+  const cost = calculateModelCostUsd({
+    providerId: config.providerId, modelName: config.modelName,
+    endpointProfile: profileForConfig(config, env), usage, env,
+  })
+  recordUsage(config.modelName, usage, {ownerId})
+  return cost
 }
 
 export async function callStreamingModelWithTools({
+  budgetScope,
+  budgetRetry,
+  shortStepRecovery,
   messages,
   maxTokens,
   tools,
   toolChoice,
   reasoningStepMaxChars,
+  actionProfile,
   singlePhysicalAttempt = false,
   modelName,
   modelProviderId = '',
@@ -463,26 +474,36 @@ export async function callStreamingModelWithTools({
   const startedAt = Date.now()
   let firstByteAt = null
   const textToolCallFilter = createTextToolCallDeltaFilter()
-  const trackProviderAttempt = createProviderAttemptTracker(candidates, onProviderAttempt)
+  let budgetReceipt
+  let hasNativeReasoning = false
+  async function* streamCandidate(candidate) {
+    const profile = candidate === candidates[0] ? actionProfile : undefined
+    const budgetContext = budgetScope ? await requestBudgetContext({
+      config: candidate, env: runtimeEnv, scope: budgetScope, actionProfile: profile, retry: budgetRetry,
+      signal, fetchImpl: fetchImpl === fetchWithEnvProxy ? globalThis.fetch : fetchImpl,
+      onReceipt: receipt => { budgetReceipt = receipt },
+    }) : null
+    if (budgetContext && shortStepRecovery && !budgetRetry) budgetContext.override = { reduceEffort: true }
+    const window = recoveryReasoningWindow(reasoningStepMaxChars, budgetContext?.capability, shortStepRecovery, runtimeEnv)
+    yield* streamOpenAICompatible({
+      config: candidate, messages: preparedMessages, fetchImpl, tools, toolChoice,
+      reasoningStepMaxChars: shortStepRecovery === 'repetition' ? window
+        : draftReasoningWindow(window, budgetContext?.capability, tools, runtimeEnv),
+      actionProfile: profile, budgetContext, singlePhysicalAttempt, externalSignal: signal, env: runtimeEnv,
+      modelRequestId, cacheOwnerId: usageOwnerId, onReportedModel: reported.record,
+      onFirstByte: () => { if (firstByteAt === null) firstByteAt = Date.now() },
+      onProviderAttempt: trackProviderAttempt,
+    })
+  }
+  const trackProviderAttempt = createProviderAttemptTracker(candidates, typeof onProviderAttempt === 'function'
+    ? attempt => onProviderAttempt(budgetReceipt ? { ...attempt, budgetSummary: budgetReceipt.plan.budgetSummary } : attempt)
+    : null)
+  const reported = createReportedModelTracker()
 
   try {
     for await (const streamed of streamWithProviderFailover(
       candidates,
-      (candidate) => streamOpenAICompatible({
-        config: candidate,
-        messages: preparedMessages,
-        fetchImpl,
-        tools,
-        toolChoice,
-        reasoningStepMaxChars,
-        singlePhysicalAttempt,
-        externalSignal: signal,
-        env: runtimeEnv,
-        modelRequestId,
-        cacheOwnerId: usageOwnerId,
-        onFirstByte: () => { if (firstByteAt === null) firstByteAt = Date.now() },
-        onProviderAttempt: trackProviderAttempt,
-      }),
+      streamCandidate,
       { signal, onFailover, onRetry, singlePhysicalAttempt },
     )) {
       if (activeConfig !== streamed.config) {
@@ -490,6 +511,7 @@ export async function callStreamingModelWithTools({
         nativeContent = isNativeProviderKind(profileForConfig(activeConfig, runtimeEnv).kind)
       }
       const event = streamed.event
+      if (event?.hasReasoning) hasNativeReasoning = true
       if (event?.usage) usage = event.usage
       if (event?.finishReason) finishReason = event.finishReason
       if (event?.providerReplay) providerReplay = event.providerReplay
@@ -519,25 +541,17 @@ export async function callStreamingModelWithTools({
   }
 
   const resolvedConfig = activeConfig || config
-  const cleanedContent = providerReplay ? content : stripEmbeddedReasoning(content)
-  const compatibilityCall = nativeContent || toolCalls.length ? null : extractTextToolCalls(cleanedContent)
-  const filteredContent = compatibilityCall?.detected ? compatibilityCall.content : cleanedContent
-  const filteredToolCalls = compatibilityCall?.toolCalls?.length ? compatibilityCall.toolCalls : toolCalls
+  const resolved = streamContent(content, providerReplay, nativeContent, toolCalls)
   if (!nativeContent && typeof onTextDelta === 'function') {
-    const tail = textToolCallFilter.finish({ discardProtocol: Boolean(compatibilityCall?.detected) })
+    const tail = textToolCallFilter.finish({ discardProtocol: resolved.protocol })
     if (tail) await onTextDelta(tail, { modelName: resolvedConfig.modelName })
   }
-  const costUsd = calculateModelCostUsd({
-    providerId: resolvedConfig.providerId,
-    modelName: resolvedConfig.modelName,
-    endpointProfile: profileForConfig(resolvedConfig, runtimeEnv),
-    usage,
-    env: runtimeEnv,
-  })
-  recordUsage(resolvedConfig.modelName, usage, { ownerId: usageOwnerId })
+  const costUsd = recordStreamingCost(resolvedConfig,usage,runtimeEnv,usageOwnerId)
   return {
-    content: filteredContent,
-    toolCalls: filteredToolCalls,
+    ...budgetFailureFields(budgetReceipt, { finishReason, content: resolved.text, toolCalls: resolved.calls,
+      reasoning: reasoningText, hasNativeReasoning, usage }),
+    content: resolved.text,
+    toolCalls: resolved.calls,
     usage,
     finishReason,
     ...(providerReplay ? { providerReplay } : {}),
@@ -546,6 +560,7 @@ export async function callStreamingModelWithTools({
     providerId: resolvedConfig.providerId,
     ...(costUsd !== null ? { costUsd } : {}),
     streamed: true,
+    ...reported.fields(),
     reasoningChars: reasoningText.length,
     ...streamingTimingMetrics({ startedAt, firstByteAt, usage }),
     // Retained chain-of-thought for the current turn. This is delivered to the

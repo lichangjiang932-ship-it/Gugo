@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import '../server/services/loop/index.js'
+import { toolStopBoundary } from '../server/services/loop/runtimeToolStop.js'
 import { issueTestSession } from './helpers/testAuth.js'
 import {
   SUBAGENT_TYPES,
@@ -610,6 +611,73 @@ test('subagent persists and revalidates the inherited Provider snapshot', async 
   )
 })
 
+test('delivery cycle validates real per-user SQLite model bindings before delegating or persisting work', async t => {
+  const previous = process.env.GUGO_SUBAGENT_ROLE_MODELS
+  t.after(() => {
+    if (previous == null) delete process.env.GUGO_SUBAGENT_ROLE_MODELS
+    else process.env.GUGO_SUBAGENT_ROLE_MODELS = previous
+  })
+  const owner = issueTestSession({ email: 'delivery-cycle@example.invalid' }).userId
+  const models = ['plan-fixture', 'implement-fixture', 'review-fixture']
+  const provider = upsertModelProvider({ userId: owner, provider: {
+    key: 'deliverycycle', label: 'Isolated model fixtures', baseUrl: 'http://127.0.0.1:11434/v1',
+    apiKey: '', models, defaultModel: models[0], enabled: true, isDefault: true, kind: 'openai-compatible',
+  } })
+  const verify = modelName => recordModelProviderReadiness({ userId: owner, modelName, id: provider.id, expectedConfigRevision: provider.configRevision,
+    readiness: { chat: true, tools: true, agent: true, mode: 'agent' } })
+  const policy = { userId: owner, providerId: provider.id, configRevision: provider.configRevision,
+    plan: models[0], general: models[1], explore: models[2] }
+  const called = []
+  const root = fs.mkdtempSync(path.join(process.env.APP_DATA_DIR, 'delivery-cycle-'))
+  grantLocalPath({ userId: owner, rootPath: root, accessMode: 'read_write' })
+  const target = path.join(root, 'status.txt')
+  const operations = []
+  const run = () => runSubagentBatchRuntime({ userId: owner, persistencePort,
+    resolveModelBinding: resolveAgentModelRuntimeBinding,
+    request: { workflow: 'delivery_cycle', subagent_type: 'general', prompt: 'Assess the sample status.' },
+    approveTool: approveMutationForTest,
+    executeTool: async (name, args) => {
+      assert.equal(args.path, target)
+      operations.push(name)
+      if (name === 'write_file') {
+        fs.writeFileSync(target, args.content, { flag: 'wx' })
+        return { ok: true, path: target, bytes: args.content.length }
+      }
+      assert.equal(name, 'read_file')
+      return { ok: true, path: target, content: fs.readFileSync(target, 'utf8'), truncated: false }
+    },
+    callModel: async ({ modelName }) => {
+      if (called.at(-1) !== modelName) called.push(modelName)
+      if ((modelName === models[1] && operations.length < 2) || (modelName === models[2] && operations.length === 2)) {
+        const name = operations.length === 0 ? 'write_file' : 'read_file'
+        const args = name === 'write_file' ? { path: target, content: 'ready' } : { path: target }
+        return { content: '', toolCalls: [{ id: 'cycle-' + name, function: { name, arguments: JSON.stringify(args) } }] }
+      }
+      return { content: 'Fixture status inspected.', toolCalls: [] }
+    },
+  })
+  verify(models[0])
+  verify(models[1])
+  process.env.GUGO_SUBAGENT_ROLE_MODELS = JSON.stringify(policy)
+  await assert.rejects(run, { code: 'MODEL_PROVIDER_UNVERIFIED' })
+  assert.deepEqual(called, [])
+  verify(models[2])
+  process.env.GUGO_SUBAGENT_ROLE_MODELS = JSON.stringify({ ...policy, explore: 'outside-catalog' })
+  await assert.rejects(run)
+  assert.deepEqual(called, [])
+  process.env.GUGO_SUBAGENT_ROLE_MODELS = JSON.stringify(policy)
+  const result = await run()
+  assert.equal(result.ok, true, JSON.stringify(result.runs.map(run => [run.status, run.error])))
+  assert.deepEqual(called, models)
+  assert.deepEqual(operations, ['write_file', 'read_file', 'read_file'])
+  assert.equal(fs.readFileSync(target, 'utf8'), 'ready')
+  for (const [i, member] of result.runs.entries()) {
+    const saved = await readSubagentRun({ userId: owner, id: member.id })
+    assert.equal(saved.modelName, models[i])
+    assert.equal(saved.modelConfigRevision, provider.configRevision)
+  }
+})
+
 test('subagent refuses to resume a legacy database Provider run without its persisted binding snapshot', async () => {
   const legacy = issueTestSession({
     email: `subagent-legacy-binding-${Date.now()}-${Math.random()}@example.com`,
@@ -735,6 +803,51 @@ test('subagent swarm exposes team members with isolated transcripts', async () =
   assert.match(second.resultText, /backend/)
   assert.equal(modelsByPrompt.get('inspect frontend'), 'swarm-default-model')
   assert.equal(modelsByPrompt.get('inspect backend'), 'backend-model')
+})
+
+test('a human refusal in a real child loop stops queued writers and reaches the parent stop boundary', async () => {
+  const started = []
+  let modelCalls = 0
+  let approvals = 0
+  let executions = 0
+  const batch = await runSubagentBatch({
+    userId,
+    request: { tasks: [
+      { subagent_type: 'general', prompt: 'Write the first note.' },
+      { subagent_type: 'general', prompt: 'Write the second note.' },
+      { subagent_type: 'explore', prompt: 'Check the second note.', dependsOn: [2] },
+    ] },
+    onProgress: event => {
+      if (event.kind === 'member_start') started.push(event.index)
+    },
+    callModel: async () => {
+      modelCalls++
+      if (modelCalls > 1) return { content: 'unexpected follow-up', toolCalls: [] }
+      return { content: '', toolCalls: [{
+        id: 'declined-write',
+        function: { name: 'write_file', arguments: JSON.stringify({ path: 'first.txt', content: 'first' }) },
+      }] }
+    },
+    approveTool: async () => {
+      approvals++
+      return { proceed: false, deniedByUser: true, reason: 'Declined.' }
+    },
+    executeTool: async () => {
+      executions++
+      return { ok: true }
+    },
+  })
+  assert.equal(approvals, 1)
+  assert.equal(executions, 0)
+  assert.deepEqual(started, [0])
+  assert.equal(modelCalls, 1)
+  assert.deepEqual(batch.batchOutcome.states, ['interrupted', 'skipped', 'skipped'])
+  assert.equal(batch.runs[0].deniedByUser, true)
+  assert.equal(batch.code, 'approval_denied')
+  assert.equal(batch.retryable, false)
+  assert.equal(toolStopBoundary(batch)?.kind, 'refused')
+  const saved = await readSubagentRun({ userId, id: batch.runs[0].id })
+  assert.equal(saved.deniedByUser, true)
 })
 
 test('runSubagent persists paused and interrupted loop terminals without claiming completion', async () => {

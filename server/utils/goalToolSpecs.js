@@ -7,6 +7,14 @@
  * (catalog -> goalTools -> goalPlanService -> ... -> catalog) and the specs
  * were then evaluated after the catalog body that consumes them.
  */
+import { MAX_GOAL_STEPS } from '../../shared/goalSchedule.js'
+
+const prerequisiteNumbers = {
+  type: 'array', maxItems: MAX_GOAL_STEPS - 1, uniqueItems: true,
+  items: { type: 'integer', minimum: 1, maximum: MAX_GOAL_STEPS },
+  description: '可选前置步骤编号，从 1 开始。仅列出真正必需的步骤，不能自依赖或成环。前置步骤通过验收后才能开始或完成此步。',
+}
+
 export const GOAL_TOOL_NAMES = Object.freeze([
   'goal_plan_status',
   'goal_plan_propose',
@@ -25,6 +33,7 @@ export const GOAL_TOOL_SPECS = [
         '★ 读取当前会话的持久化目标计划与每个步骤的状态/证据。',
         '计划由用户创建并批准,宿主保存;步骤只有在带可核验证据时才能标成 done。',
         '不确定自己做到哪一步、或需要 plan_id/step_id 时先调它,不要凭记忆编造进度。',
+        '按 nextStepId 和 readyStepIds 推进获批工作。waitingFor 列出尚未验收的步骤编号；无可行步骤时才请求决策或重排。',
       ].join('\n'),
       parameters: {
         type: 'object',
@@ -54,6 +63,7 @@ export const GOAL_TOOL_SPECS = [
               type: 'object',
               properties: {
                 title: { type: 'string' },
+                dependsOn: prerequisiteNumbers,
                 acceptance: {
                   type: 'array',
                   items: {
@@ -90,7 +100,7 @@ export const GOAL_TOOL_SPECS = [
           status: { type: 'string', enum: GOAL_STEP_STATUS_ENUM },
           turn_id: { type: 'string', description: '证据所在 Turn,省略时用当前 Turn。必须是本计划所在会话的 Turn。' },
           tool_call_id: { type: 'string', description: '该 Turn 里一次成功工具调用的 id,且必须命中该步骤声明的验收条件。' },
-          note: { type: 'string', description: '可选说明,不改判定。' },
+          note: { type: 'string', description: 'blocked 时填写缺少的输入或决策，不写敏感信息；done 时仅作说明，不能替代证据。' },
           expected_version: { type: 'integer', minimum: 1, description: '上次读取的计划 version，已变化时拒绝旧操作。人工确认不能通过模型工具提交。' },
         },
         required: ['plan_id', 'step_id', 'status'],
@@ -119,6 +129,7 @@ export const GOAL_TOOL_SPECS = [
               type: 'object',
               properties: {
                 title: { type: 'string' },
+                dependsOn: prerequisiteNumbers,
                 acceptance: {
                   type: 'array',
                   description: [

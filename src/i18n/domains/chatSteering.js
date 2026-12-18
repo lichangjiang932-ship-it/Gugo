@@ -1,7 +1,7 @@
 const translations = {
   "zh": {
     "sent": "已将指令追加到当前任务",
-    "failed": "追加指令失败，内容已恢复到输入框",
+    "failed": "未能确认指令已追加。输入框内容已保留。",
     "textOnly": "当前任务运行中，请输入文字指令后发送",
     "turnRunning": "当前对话仍有任务在运行，请先暂停或等待完成。",
     "sendPending": "上一次发送正在确认模型状态，请稍候或重试。",
@@ -10,7 +10,7 @@ const translations = {
   },
   "en": {
     "sent": "Instruction added to the current task",
-    "failed": "Could not add the instruction. Your draft was restored.",
+    "failed": "Could not confirm the instruction was added. Your draft was kept.",
     "textOnly": "Enter a text instruction to update the running task.",
     "turnRunning": "A task is still running in this conversation. Pause it or wait for it to finish.",
     "sendPending": "The previous send is still checking the model. Wait a moment and try again.",

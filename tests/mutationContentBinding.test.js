@@ -25,6 +25,25 @@ test('a read-back clears a write only when it finds the bytes the write reported
   assert.equal(pending.size, 0)
 })
 
+test('a known content mismatch stays pending across a checkpoint, diff and project pass until the exact bytes are verified', () => {
+  const file = 'src/app.js'
+  const projectDirectory = path.resolve('project')
+  const binding = createMutationContentBinding()
+  binding.observe([file], { sha256: WROTE })
+  const pending = new Set([file])
+  const call = { name: 'read_file', args: { path: file } }
+  assert.equal(clearVerifiedMutationTargets(pending, call, read(OTHER), { contentBinding: binding }), false)
+  const restored = createMutationContentBinding(binding.serialize(), binding.mismatches())
+  const options = { projectDirectory, contentBinding: restored }
+  assert.equal(clearVerifiedMutationTargets(pending, { name: 'git_diff', args: { path: file } },
+    { ok: true, diff: 'diff --git a/src/app.js b/src/app.js\n+wrong' }, options), false)
+  assert.equal(clearVerifiedMutationTargets(pending, { name: 'run_project_check', args: { check: 'test' } },
+    { ok: true, cwd: projectDirectory, passed: true, exitCode: 0 }, options), false)
+  assert.deepEqual([...pending], [file])
+  assert.equal(clearVerifiedMutationTargets(pending, call, read(WROTE), options), true)
+  assert.deepEqual(restored.mismatches(), [])
+})
+
 test('a mutation that reports no digest keeps the path rule; a later digest replaces it', () => {
   const binding = createMutationContentBinding()
   binding.observe(['src/app.js'], { ok: true, sha256: WROTE })

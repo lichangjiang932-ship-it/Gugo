@@ -54,14 +54,15 @@ function reasoningLimitFor({ env, tools, toolChoice }) {
   return Number.isFinite(raw) && raw >= 0 ? Math.floor(raw) : 0
 }
 
-function reasoningLimitError(limit, { native = false } = {}) {
-  const suffix = native
-    ? ''
-    : '通常是信息不足导致模型反复兜圈子（例如工具持续失败）。可以换一个非推理模型，或把任务拆小后重试。'
-  const error = new Error(
-    `模型思考超过 ${Math.round(limit / 1000)}k 字仍未给出正文，已中止以避免继续消耗资源。${suffix}`,
-  )
+function reasoningLimitError({ limit, reasoningChars, hadOutput }) {
+  const state = hadOutput ? '本次请求已有正文或工具调用开始，但未取到可确认的完整结果。'
+    : '本次请求仍未输出正文或开始工具调用。'
+  const error = new Error(`模型推理达到硬上限（${limit} 字符，已收到 ${reasoningChars} 字符），已停止。${state}`)
   error.code = 'REASONING_RUNAWAY'
+  error.reasoningHardLimit = true
+  error.reasoningLimitChars = limit
+  error.reasoningChars = reasoningChars
+  error.reasoningHadOutput = hadOutput
   return error
 }
 
@@ -79,51 +80,86 @@ function reasoningLoopError(detection, { native = false } = {}) {
   return error
 }
 
-async function abortRunawayReasoning({ reader, controller, limit, native, error: explicitError = null }) {
-  const error = explicitError || reasoningLimitError(limit, { native })
+async function abortRunawayReasoning({ reader, controller, error }) {
   try { await reader.cancel(error) } catch { /* best effort */ }
   controller.abort(error)
   throw error
 }
 
-function createReasoningGuard({ env, tools, toolChoice, reader, controller, shortStepStopper, reasoningStepMaxChars }) {
+function createReasoningGuard({ env, tools, toolChoice, reader, controller, shortStepStopper, reasoningStepMaxChars, drainQueued }) {
   const charLimit = reasoningLimitFor({ env, tools, toolChoice })
   const loopDetector = String(env?.MODEL_REASONING_LOOP_DETECTION || '').trim() === '0'
     ? null
     : createReasoningLoopDetector()
   let reasoningChars = 0
+  let hadOutput = false
   let pendingReasoning = shortStepStopper && (!charLimit || reasoningStepMaxChars < charLimit) ? [] : null
+  let pendingLoop = null
   let lastBufferedProgressAt = -Infinity
+  // Gateways may buffer a complete response, then deliver it in multiple
+  // HTTP chunks. Finish the in-flight frame before deciding to cancel.
+  let deadline = 0
+  let extraBytes = 0
+  let partial = false
+  const stop = () => shortStepStopper.stop(reader, reasoningStepMaxChars, { partialFrame: partial, loopError: pendingLoop })
   return {
     get shortStepActive() { return pendingReasoning !== null },
-    async endReadBatch(partialFrame) {
-      if (pendingReasoning && reasoningChars >= reasoningStepMaxChars) {
-        await shortStepStopper.stop(reader, reasoningStepMaxChars, { partialFrame })
+    async readChunk() {
+      if (!deadline || !pendingReasoning) return reader.read()
+      const remaining = deadline - performance.now()
+      if (remaining <= 0 || extraBytes >= 256 * 1024) return stop()
+      let timer
+      try {
+        const timeout = new Promise(resolve => { timer = setTimeout(resolve, remaining) })
+        const chunk = await Promise.race([reader.read(), timeout])
+        if (!chunk) return stop()
+        extraBytes += chunk.value?.byteLength || 0
+        return chunk
+      } finally {
+        clearTimeout(timer)
       }
     },
-    disarm() {
-      loopDetector?.disarm()
+    async endReadBatch(partialFrame) {
+      if (pendingReasoning && (pendingLoop || reasoningChars >= reasoningStepMaxChars)) {
+        partial = partialFrame
+        if (partial || (drainQueued && !pendingLoop)) {
+          if (!deadline) deadline = performance.now() + 250
+          return
+        }
+        await stop()
+      }
+    },
+    commit(progress, actionable = progress) {
+      hadOutput ||= actionable
+      if (progress) loopDetector?.disarm()
+      return pendingReasoning !== null && progress
     },
     async *disarmShortStep() {
       const pending = pendingReasoning
       pendingReasoning = null
+      pendingLoop = null
       if (pending) yield* pending
     },
     async *observe(event, { native = false, commitsStep = false } = {}) {
       const { delta } = event
       if (delta) {
         reasoningChars += delta.length
-        const loopHit = loopDetector?.observe(delta)
+        const loopHit = !pendingLoop && loopDetector?.observe(delta)
         if (loopHit?.detected) {
-          await abortRunawayReasoning({
-            reader, controller, native, error: reasoningLoopError(loopHit, { native }),
-          })
+          const error = reasoningLoopError(loopHit, { native })
+          error.retryable = false
+          // Decide only after parsing the rest of this read. It may already
+          // contain the answer or a tool proposal, including partial arguments.
+          if (pendingReasoning) pendingLoop = error
+          else await abortRunawayReasoning({ reader, controller, error })
         }
         // While staging, endReadBatch owns the decision. Text or a tool start
         // later in that batch commits the buffered response. Further reasoning
         // after disarming still counts against the ordinary hard cap.
         if (!pendingReasoning && !commitsStep && charLimit > 0 && reasoningChars > charLimit) {
-          await abortRunawayReasoning({ reader, controller, limit: charLimit, native })
+          await abortRunawayReasoning({ reader, controller,
+            error: reasoningLimitError({ limit: charLimit, reasoningChars, hadOutput }),
+          })
         }
         if (pendingReasoning) {
           pendingReasoning.push(event)
@@ -155,10 +191,9 @@ function shortStepStopperForRequest({ profile, providerAdapter, tools, toolChoic
     ? createExecutionShortStepStopper(controller, externalSignal) : null
 }
 
-function nativeFrameHasShortStepProgress(state, events) {
-  return Boolean(state.finished || state.finishReason)
-    || (state.toolCalls instanceof Map && [...state.toolCalls.values()].some(hasToolStart))
-    || events.some((event) => ['tool_call_ready', 'tool_call_progress', 'tool_calls', 'finish'].includes(event.type)
+function nativeFrameHasActionableOutput(state, events) {
+  return (state.toolCalls instanceof Map && [...state.toolCalls.values()].some(hasToolStart))
+    || events.some((event) => ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)
       || (event.type === 'text' && Boolean(event.delta)))
 }
 
@@ -202,11 +237,12 @@ function verifyStreamTerminal({ sawProviderEvent, trackedRequest, sawTerminal })
 }
 
 async function* consumeStreamingResponse({
+  drainQueued,
   response,
   profile,
   providerRequest,
   providerAdapter,
-  onFirstByte,
+  onFirstByte, onReportedModel,
   env,
   tools,
   toolChoice,
@@ -234,7 +270,7 @@ async function* consumeStreamingResponse({
     ? createNativeProviderStreamState(profile.kind, providerAdapter, getProviderReplayContext(providerRequest))
     : null
   const compatibleStreamState = createCompatibleModelStreamState()
-  const reasoningGuard = createReasoningGuard({ env, tools, toolChoice, reader, controller, shortStepStopper, reasoningStepMaxChars })
+  const reasoningGuard = createReasoningGuard({ env, tools, toolChoice, reader, controller, shortStepStopper, reasoningStepMaxChars, drainQueued })
   let finishReason = null
   let lastUsage = null
   let sawProviderEvent = false
@@ -244,7 +280,8 @@ async function* consumeStreamingResponse({
   const recordProgress = (kind) => armTimer('idle', kind === 'tool_arguments'
     ? modelToolArgumentsIdleMs(profile.timeouts.idleMs) : profile.timeouts.idleMs)
   const usageTrailer = createUsageTrailerReader(reader, controller.signal)
-  const lines = readModelSseLines(reader, { onFirstByte, onChunk: usageTrailer.onChunk, includeReadBatchBoundaries: reasoningGuard.shortStepActive })
+  const lines = readModelSseLines(reader, { onFirstByte, onChunk: usageTrailer.onChunk,
+    includeReadBatchBoundaries: reasoningGuard.shortStepActive, readChunk: reasoningGuard.readChunk })
   for await (const decoded of readModelStreamFrames(lines, { onReadBatchEnd: reasoningGuard.endReadBatch })) {
     sawProviderEvent = true
     if (decoded.done) {
@@ -256,6 +293,7 @@ async function* consumeStreamingResponse({
       return
     }
     const chunk = decoded.data
+    onReportedModel?.(chunk?.model ?? chunk?.message?.model ?? chunk?.response?.model)
     const responseError = extractModelResponseError(chunk)
     if (responseError) {
       const reportedUsage = responseError.usage || lastUsage
@@ -268,7 +306,10 @@ async function* consumeStreamingResponse({
     }
     if (nativeStreamState) {
       const events = consumeNativeProviderStreamPayload(chunk, nativeStreamState)
-      const commitsStep = reasoningGuard.shortStepActive && nativeFrameHasShortStepProgress(nativeStreamState, events)
+      const actionable = nativeFrameHasActionableOutput(nativeStreamState, events)
+      const terminal = Boolean(nativeStreamState.finished || nativeStreamState.finishReason)
+        || events.some(event => event.type === 'finish')
+      const commitsStep = reasoningGuard.commit(actionable || terminal, actionable)
       if (commitsStep) {
         yield* reasoningGuard.disarmShortStep()
       }
@@ -276,8 +317,6 @@ async function* consumeStreamingResponse({
       for (const event of nativeEvents) {
         if ((['text', 'reasoning'].includes(event.type) && String(event.delta || '').length > 0)
           || ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)) generationObserved = true
-        if ((event.type === 'text' && String(event.delta || '').length > 0)
-          || ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)) reasoningGuard.disarm()
         if (event.type === 'reasoning' && event.delta) yield* reasoningGuard.observe(event, { native: true, commitsStep })
         else yield event
       }
@@ -287,7 +326,7 @@ async function* consumeStreamingResponse({
     const frame = normalizeCompatibleModelStreamPayload(chunk, compatibleStreamState)
     if (frame.text?.length || frame.reasoning?.length || frame.toolCallDeltas.length) generationObserved = true
     if (hasModelContentProgress(frame.text) || hasModelContentProgress(frame.reasoning)) recordProgress()
-    const commitsStep = reasoningGuard.shortStepActive && Boolean(frame.text || frame.toolCallDeltas.some(hasToolStart))
+    const commitsStep = reasoningGuard.commit(Boolean(frame.text || frame.toolCallDeltas.some(hasToolStart)))
     if (commitsStep || (reasoningGuard.shortStepActive && frame.terminal)) {
       yield* reasoningGuard.disarmShortStep()
     }
@@ -300,11 +339,7 @@ async function* consumeStreamingResponse({
     }
     if (frame.finishReason) finishReason = frame.finishReason
     if (frame.reasoning) yield* reasoningGuard.observe({ type: 'reasoning', delta: frame.reasoning }, { commitsStep })
-    if (frame.text) {
-      reasoningGuard.disarm()
-      yield { type: 'text', delta: frame.text }
-    }
-    if (frame.toolCallDeltas.length > 0) reasoningGuard.disarm()
+    if (frame.text) yield { type: 'text', delta: frame.text }
     for (const delta of frame.toolCallDeltas) {
       const index = delta.index ?? 0
       const existing = toolCallAcc.get(index) || { id: '', name: '', arguments: '' }
@@ -399,6 +434,7 @@ function createStreamingOutboundTracker({ config, fetchImpl, singlePhysicalAttem
 
 /** Provider streaming boundary: transport deadlines, frames and tool assembly. */
 export async function* streamModelProviderEvents({
+  budgetContext,
   config,
   messages,
   buildRequest,
@@ -409,7 +445,7 @@ export async function* streamModelProviderEvents({
   singlePhysicalAttempt = false,
   externalSignal,
   env = process.env,
-  onFirstByte = null,
+  onFirstByte = null, onReportedModel = null,
   onProviderAttempt = null,
   modelRequestId = null,
 }) {
@@ -500,11 +536,12 @@ export async function* streamModelProviderEvents({
     await assertStreamingResponseOk(response)
 
     yield* consumeStreamingResponse({
+      drainQueued: Boolean(budgetContext),
       response,
       profile,
       providerRequest,
       providerAdapter,
-      onFirstByte,
+      onFirstByte, onReportedModel,
       env,
       tools,
       toolChoice,

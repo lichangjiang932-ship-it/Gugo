@@ -25,6 +25,22 @@ function scrollElementToBottom(element, behavior = preferredScrollBehavior()) {
   if (element) element.scrollTop = element.scrollHeight
 }
 
+function messageAnchor(element, index) {
+  // Both assistant and user rows are valid search / plan evidence targets.
+  return element.querySelector(`[data-chat-message-index="${index}"]`)
+    || element.querySelector(`[data-chat-turn-index="${index}"]`)
+}
+
+function revealAnchor(target) {
+  target.scrollIntoView({ block: 'center', behavior: preferredScrollBehavior() })
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    || document.documentElement.dataset.animations === 'false') return
+  target.animate?.([
+    { backgroundColor: 'rgb(var(--color-accent-rgb) / .12)' },
+    { backgroundColor: 'transparent' },
+  ], { duration: 1600, easing: 'ease-out' })
+}
+
 function routeMessageTarget(routeHash) {
   if (!String(routeHash || '').startsWith('#message-')) return null
   try {
@@ -84,8 +100,8 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
     // should reinitialize scroll position.
     positionedRouteRef.current = routeHash
     if (routeMessageTarget(routeHash)) { pinRef.current.input(-1); return }
-    element.scrollTop = element.scrollHeight
-  }, [routeHash])
+    element.scrollTop = messages.length ? element.scrollHeight : 0
+  }, [routeHash, messages.length])
   useLayoutEffect(() => {
     const element = scrollRef.current
     if (!element) return
@@ -97,10 +113,10 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
     }
     const pendingTurnIndex = pendingTurnIndexRef.current
     if (pendingTurnIndex != null) {
-      const target = element.querySelector(`[data-chat-turn-index="${pendingTurnIndex}"]`)
+      const target = messageAnchor(element, pendingTurnIndex)
       if (target) {
         pendingTurnIndexRef.current = null
-        target.scrollIntoView({ block: 'center', behavior: preferredScrollBehavior() })
+        revealAnchor(target)
         updateActiveTurn()
       }
       return
@@ -189,9 +205,9 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
   }, [hiddenCount, messages, routeHash, visibleMessages.length])
   const onContentResize = useCallback(() => {
     const element = scrollRef.current
-    if (element && pinRef.current.shouldPin()) element.scrollTop = element.scrollHeight
+    if (messages.length && element && pinRef.current.shouldPin()) element.scrollTop = element.scrollHeight
     updateActiveTurn()
-  }, [updateActiveTurn])
+  }, [messages.length, updateActiveTurn])
   const bindContainer = (element) => { scrollRef.current = element }
   const loadEarlierMessages = () => {
     pinRef.current.input(-1)
@@ -227,8 +243,8 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
       setWindowStart(getAnchoredWindowStart(messages.length, messageIndex))
       return
     }
-    element.querySelector(`[data-chat-turn-index="${messageIndex}"]`)
-      ?.scrollIntoView({ block: 'center', behavior: preferredScrollBehavior() })
+    const target = messageAnchor(element, messageIndex)
+    if (target) revealAnchor(target)
   }
   return {
     hiddenCount,

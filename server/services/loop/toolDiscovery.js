@@ -1,5 +1,7 @@
 import { isFileArtifactTool } from '../artifactIntent.js'
-import { VERIFICATION_TOOLS, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { DYNAMIC_EXECUTION_TOOL_NAMES, VERIFICATION_TOOLS, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { getBuiltinSpec, getDynamicTool, getDynamicToolSpecRegistrationId, matchesDynamicToolRegistration } from '../toolRegistry.js'
+import { isToolVisibleInPermissionMode } from '../../utils/approvalPolicy.js'
 
 const TOOL_SEARCH_BILINGUAL_ALIASES = Object.freeze([
   ['pdf', ['pdf', '文档', '合并', '拆分', '水印', '加密']],
@@ -103,42 +105,109 @@ export function toolSearchScore(spec, query) {
   return scorePreparedToolSearch(spec, prepareToolSearchQuery(query))
 }
 
-export function activateSearchedTools(s, outcome, executedCall) {
-  if (executedCall?.name !== 'search_tools' || outcome.result?.ok !== true) return
-  const query = String(executedCall.args?.query || '').trim()
-  const preparedQuery = prepareToolSearchQuery(query)
-  const limit = Math.max(1, Math.min(20, Math.floor(Number(executedCall.args?.limit) || 8)))
-  const activeNames = new Set(s.activeToolSpecs.map(toolNameFromSpec).filter(Boolean))
-  const matches = s.eligibleFallbackToolSpecs
-    .map((spec) => ({ spec, name: toolNameFromSpec(spec), score: scorePreparedToolSearch(spec, preparedQuery) }))
-    .filter(({ name, score }) => name && name !== 'search_tools' && score > 0
-      && (!isFileArtifactTool(name) || s.authorizedArtifactTools.has(name)))
-    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name, 'en'))
-    .slice(0, limit)
-  // A fuzzy list is a shortlist, not a bulk schema mount. Preserve best-hit
-  // convenience, and use the existing exact selector for deliberate batches.
-  const toMount = preparedQuery?.selectedNames ? matches : matches.slice(0, 1)
+export function canMountDeferredTool(s, spec) {
+  const name = toolNameFromSpec(spec)
+  if (!name || s.explicitToolFree || s.disabledToolValidationError?.(name)) return false
+  if (!isToolVisibleInPermissionMode(name, s.approvalMode)) return false
+  if (isFileArtifactTool(name) && !s.authorizedArtifactTools.has(name)) return false
+  const registration = getDynamicToolSpecRegistrationId(spec)
+  const scope = { userId: s.job?.userId || null }
+  if (registration) {
+    return s.approvalMode !== 'plan' && matchesDynamicToolRegistration(name, registration, scope)
+  }
+  // The host projects static connector schemas even when their executor is registered.
+  const dynamic = getDynamicTool(name, scope)
+  return !dynamic || (dynamic.origin === 'connector' && !getBuiltinSpec(name))
+}
+
+export function canRestoreDeferredTool(s, spec) {
+  if (!canMountDeferredTool(s, spec)) return false
+  if (!s.restoredState) return true
+  // The host checks implementation revisions for the selected catalog. A deferred
+  // registration must also match the schema mounted before the checkpoint.
+  const registrations = s.restoredState.completionGuards?.mountedToolRegistrationIds
+  const name = toolNameFromSpec(spec)
+  const expected = registrations && Object.hasOwn(registrations, name) ? registrations[name] : null
+  // Legacy name-only checkpoints can restore static tools. Dynamic tools need discovery.
+  return getDynamicToolSpecRegistrationId(spec) === expected
+}
+
+// The compact chat selection predicts relevance. Only the current turn's
+// projected catalog can supply a missing schema, including any restrictions.
+export function deferredBuiltinSpec(s, name) {
+  if (s.explicitToolFree || s.activeToolSpecs.some(spec => toolNameFromSpec(spec) === name)) return null
+  const executionTool = DYNAMIC_EXECUTION_TOOL_NAMES.has(name)
+  if (!executionTool && !VERIFICATION_TOOLS.has(name)) return null
+  const executionRecovery = executionTool && s.capabilityMode === 'execute' && s.approvalMode === 'bypass'
+  const compactChat = s.job?.origin === 'chat'
+    && s.activeToolSpecs.some(spec => toolNameFromSpec(spec) === 'search_tools')
+  if (!executionRecovery && !compactChat) return null
+  const spec = s.eligibleFallbackToolSpecs.find(candidate => candidate?.function?.name === name)
+  if (!canMountDeferredTool(s, spec)) return null
+  if (getDynamicToolSpecRegistrationId(spec)) return null
+  const builtin = getBuiltinSpec(name)
+  if (!builtin) return null
+  if ((s.intentMode === 'answer' || !s.enforceExecutionIntent) && builtin.metadata.category !== 'read') return null
+  return spec
+}
+
+function mountTools(s, specs) {
+  const activeNames = new Set(s.activeToolSpecs.map(toolNameFromSpec))
   const activated = []
-  for (const { spec, name } of toMount) {
+  for (const spec of specs) {
+    const name = toolNameFromSpec(spec)
     if (activeNames.has(name)) continue
     s.activeToolSpecs.push(spec)
     activeNames.add(name)
     activated.push(name)
     s.dynamicallyMountedToolNames.add(name)
   }
+  if (activated.length) {
+    s.availableVerificationToolNames = s.activeToolSpecs.map(toolNameFromSpec)
+      .filter(name => VERIFICATION_TOOLS.has(name) || isCommandExecutionTool(name))
+  }
+  return { activeNames, activated }
+}
+
+export function mountCalledBuiltin(s, spec) {
+  const { activated } = mountTools(s, [spec])
+  if (activated.length) s.iteration.deferredPostBatchMessages.push({
+    role: 'system',
+    content: `[DYNAMIC TOOL CAPABILITIES MOUNTED] Additional authorized tools are now available: ${activated.join(', ')}.`,
+  })
+}
+
+export function activateSearchedTools(s, outcome, executedCall) {
+  if (executedCall?.name !== 'search_tools' || outcome.result?.ok !== true) return
+  const query = String(executedCall.args?.query || '').trim()
+  const preparedQuery = prepareToolSearchQuery(query)
+  const limit = Math.max(1, Math.min(20, Math.floor(Number(executedCall.args?.limit) || 8)))
+  const matches = s.eligibleFallbackToolSpecs
+    .map((spec) => ({ spec, name: toolNameFromSpec(spec), score: scorePreparedToolSearch(spec, preparedQuery) }))
+    .filter(({ spec, name, score }) => name !== 'search_tools' && score > 0 && canMountDeferredTool(s, spec))
+    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name, 'en'))
+    .slice(0, limit)
+  // A fuzzy list is a shortlist, not a bulk schema mount. Preserve best-hit
+  // convenience, and use the existing exact selector for deliberate batches.
+  const toMount = preparedQuery?.selectedNames ? matches : matches.slice(0, 1)
+  const { activeNames, activated } = mountTools(s, toMount.map(({ spec }) => spec))
+  const hasUnactivatedMatches = matches.some(({ name }) => !activeNames.has(name))
+  const hint = hasUnactivatedMatches
+    ? 'Use search_tools with query "select:<exact_tool_name>" to load an unmounted candidate. Loading does not authorize execution.'
+    : !activated.length && matches.length
+      ? 'No new capability was mounted. These matching tools are already offered: '
+        + matches.map(({ name }) => name).join(', ')
+        + '. Use the relevant tool by its exact name instead of searching for it again. Execution approval requirements still apply.'
+      : null
   outcome.result = {
     ok: true, query,
     matches: matches.map(({ spec, name }) => ({
       name, description: searchCandidateDescription(spec), activated: activeNames.has(name),
     })),
     activatedToolNames: activated,
-    ...(matches.some(({ name }) => !activeNames.has(name)) ? {
-      hint: 'Use search_tools with query "select:<exact_tool_name>" to load an unmounted candidate. Loading does not authorize execution.',
-    } : {}),
+    ...(hint ? { hint } : {}),
   }
   if (!activated.length) return
-  s.availableVerificationToolNames = s.activeToolSpecs.map(toolNameFromSpec)
-    .filter((name) => VERIFICATION_TOOLS.has(name) || isCommandExecutionTool(name))
   s.iteration.deferredPostBatchMessages.push({
     role: 'system',
     content: `[AUTHORIZED TOOL SEARCH RESULT] The host activated these already-authorized tools for the next response: ${activated.join(', ')}. Use only the supplied schemas and continue the original task; activation does not grant approval for execution.`,

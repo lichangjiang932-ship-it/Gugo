@@ -67,3 +67,40 @@ test('a completed answer cannot keep an active retry notice from an earlier atte
   assert.match(markup, /Thought through/)
   assert.doesNotMatch(markup, /Retrying model|private reasoning/)
 })
+
+test('draft scratchpad phases keep useful public progress without exposing internal argument prose', () => {
+  const phases = [
+    { kind: 'tool_arguments', phase: 'tool_arguments' },
+    { kind: 'tool_call_ready', phase: 'tool_call_ready' },
+    { kind: 'model', phase: 'idle', idleMs: 8400 },
+  ]
+  for (const phase of phases) {
+    const meta = {
+      streaming: true,
+      modelActivity: { ...phase, toolName: 'draft_text', toolArgumentsChars: 6543 },
+    }
+    const english = render(meta)
+    const chinese = render(meta, 'zh')
+    assert.match(english, /role="status".*aria-live="polite"/u)
+    assert.doesNotMatch(english, /Draft text|Preparing arguments|Partway through the arguments|6,543|draft_text/u)
+    assert.doesNotMatch(chinese, /\u6682\u5b58\u8349\u7a3f|\u751f\u6210\u53c2\u6570|6,543|draft_text/u)
+    if (phase.phase === 'idle') {
+      assert.match(english, /No new content for 8 seconds/u)
+    } else {
+      assert.match(english, /Continuing the task/u)
+      assert.match(chinese, /\u6b63\u5728\u7ee7\u7eed\u5904\u7406/u)
+    }
+  }
+})
+
+test('draft presentation does not mask connection or retry notices', () => {
+  const markup = render({
+    streaming: true,
+    serverConnectionState: 'reconnecting',
+    modelActivity: { kind: 'model', phase: 'idle', toolName: 'draft_text', idleMs: 8400 },
+    modelFallback: { kind: 'retry', attempt: 2, reason: 'stream_timeout' },
+  })
+  assert.match(markup, /Reconnecting/u)
+  assert.match(markup, /Retrying model/u)
+  assert.doesNotMatch(markup, /No new content|Draft text|Continuing the task/u)
+})

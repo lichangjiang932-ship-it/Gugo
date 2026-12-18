@@ -1,8 +1,10 @@
 // @ts-check
 import { z } from 'zod'
+import { acceptanceReportSchema } from './acceptanceReport.js'
+import { REPAIR_STRATEGIES } from './repairStrategies.js'
 import { HOST_PROJECT_TESTS_MODE, TURN_TOOL_ALLOWLIST_LIMIT, TURN_TOOL_NAME } from './turnToolAllowlist.js'
 import { isExistingFileEditScope, validEditExistingPaths } from './existingFileEditScope.js'
-import { modelProviderStopDiagnostic } from './modelProviderStopDiagnostic.js'
+import { addLegacyTerminalIssues } from './turnEventLegacyValidation.js'
 import { MODEL_PHASE_PROGRESS_FIELDS } from './modelPhaseProgress.js'
 import { modelContextDiagnosticsSchema } from './modelContextDiagnostics.js'
 import { modelWireDiagnosticsSchema } from './modelWireDiagnostics.js'
@@ -181,8 +183,10 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     ...MODEL_PHASE_PROGRESS_FIELDS,
     phase: z.string(), iteration: z.number().int().nonnegative().optional(),
     usage: jsonRecord.nullable().optional(), modelName: nullableText, error: nullableText,
+    reportedModel: z.string().regex(/^[\w][\w.:+/-]{0,119}$/u).optional(),
     contextDiagnostics: modelContextDiagnosticsSchema.optional(),
     wireDiagnostics: modelWireDiagnosticsSchema.optional(),
+    budgetSummary: z.string().max(1000).optional(),
     modelSource: modelRequestSourceSchema.optional(),
     compilerDiagnostics: promptCompilerDiagnosticsSchema.optional(),
     contextUsage: modelContextUsageSchema.optional(),
@@ -226,6 +230,7 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     filesChanged: z.number().int().nonnegative().optional(),
     openSteps: z.number().int().nonnegative().safe().optional(),
     pendingChecks: z.number().int().nonnegative().safe().optional(),
+    repairStrategy: z.enum(REPAIR_STRATEGIES).optional(),
     nextAction: z.enum(['diagnose_failure', 'change_hypothesis', 'rerun_check', 'restore_check_environment', 'restore_verification_coverage',
       'replan_blocked_goal', 'change_search_strategy']).optional(),
     additions: z.number().int().nonnegative().optional(),
@@ -234,6 +239,9 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
   }).strict().superRefine((payload, context) => {
     if (!Object.values(payload).some((value) => value !== undefined)) {
       context.addIssue({ code: z.ZodIssueCode.custom, message: 'turn.progress requires at least one progress field' })
+    }
+    if (payload.repairStrategy && payload.nextAction !== 'change_hypothesis') {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ['repairStrategy'], message: 'repairStrategy requires a change of hypothesis' })
     }
     if (payload.completed !== undefined && payload.total !== undefined && payload.completed > payload.total) {
       context.addIssue({
@@ -418,6 +426,7 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     }
   }),
   'turn.completed': z.object({
+    acceptanceReport: acceptanceReportSchema.optional(),
     text: z.string().optional(), artifactIds: z.array(z.string()).optional(), deliveryArtifactIds: z.array(z.string()).optional(), iterations: z.number().int().nonnegative().optional(),
     verifiedLocalFiles: verifiedLocalFilesSchema,
     retainedLocalFiles: retainedLocalFilesSchema,
@@ -448,6 +457,7 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     estimatedPromptTokens: z.number().int().nonnegative().optional(),
   }).strict(),
   'turn.failed': z.object({
+    acceptanceReport: acceptanceReportSchema.optional(),
     // Keep the legacy top-level fields so older clients can still render the failure.
     code: z.string().optional(),
     message: z.string().optional(),
@@ -504,57 +514,8 @@ export const PersistedTurnEventSchema = TurnEventBaseSchema.superRefine((event, 
   }
 })
 
-const CODE_ONLY_TERMINAL_EVENT_TYPES = new Set([
-  'turn.interrupted',
-  'turn.blocked',
-  'turn.cancelled',
-  'turn.failed',
-])
-/** @type {Readonly<Partial<Record<keyof typeof TURN_EVENT_PAYLOAD_SCHEMAS, readonly string[]>>>} */
-const LEGACY_PRESENTATION_FIELDS = Object.freeze({
-  'turn.interrupted': ['message', 'hint', 'reason'],
-  'turn.blocked': ['message', 'hint', 'reason'],
-  'turn.cancelled': ['message', 'hint', 'reason'],
-  'turn.failed': ['message', 'hint', 'reason'],
-  'turn.paused': ['reason'],
-})
-const STABLE_EVENT_CODE = /^[A-Z][A-Z0-9_]{0,127}$/u
-
-/** @param {string} field @param {unknown} value */
-function isProviderDiagnosticReason(field, value) {
-  if (!value || typeof value !== 'object' || !('reason' in value)) return false
-  const diagnostic = field === 'reason' ? modelProviderStopDiagnostic(value) : ''
-  return diagnostic !== '' && diagnostic === value?.reason
-}
-
 export const TurnEventSchema = PersistedTurnEventSchema.superRefine((event, context) => {
-  const payload = event.payload && typeof event.payload === 'object' ? event.payload : {}
-  if (CODE_ONLY_TERMINAL_EVENT_TYPES.has(event.type)
-    && !STABLE_EVENT_CODE.test(String(payload.code || ''))) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['payload', 'code'],
-      message: 'new terminal events require a stable code',
-    })
-  }
-  const legacyFields = LEGACY_PRESENTATION_FIELDS[event.type] || []
-  for (const field of legacyFields) {
-    if (Object.hasOwn(payload, field) && !isProviderDiagnosticReason(field, payload)) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['payload', field],
-        message: `${field} is accepted only when reading persisted legacy events`,
-      })
-    }
-    if (payload.error && typeof payload.error === 'object'
-      && Object.hasOwn(payload.error, field) && !isProviderDiagnosticReason(field, payload.error)) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['payload', 'error', field],
-        message: `${field} is accepted only when reading persisted legacy events`,
-      })
-    }
-  }
+  addLegacyTerminalIssues(event, context)
 })
 
 export const TurnEventTransportEnvelopeSchema = z.object({

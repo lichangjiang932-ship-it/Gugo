@@ -754,12 +754,29 @@ test('schema migration registry is contiguous and owns the latest version', () =
     plan.map(({ version }) => version),
     Array.from({ length: LATEST_SCHEMA_VERSION }, (_, index) => index + 1),
   )
-  // 123 adds background job workspace bindings; the contiguity check
+  // 124 adds prerequisite positions and blocker notes; the contiguity check
   // above proves the sequence has no gap, so a new migration cannot be added
   // without landing here.
-  assert.equal(LATEST_SCHEMA_VERSION, 123)
+  assert.equal(LATEST_SCHEMA_VERSION, 124)
   assert.equal(DB_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
   assert.equal(schemaMigrations.at(-1).version, LATEST_SCHEMA_VERSION)
+})
+
+test('v124 preserves legacy plans, evidence and versions without inventing dependencies', () => {
+  const db = new Database(':memory:')
+  try {
+    assert.equal(migrateThroughVersion(db, 123), 123)
+    assert.equal(hasColumn(db, 'goal_plan_steps', 'depends_on_json'), false)
+    db.prepare('INSERT INTO users (id,email,created_at,updated_at) VALUES (?,?,?,?)').run('owner', 'v124@example.test', 1, 1)
+    db.prepare("INSERT INTO goal_plans (id,user_id,objective,status,version,created_at,updated_at) VALUES ('plan','owner','Legacy','approved',7,1,2)").run()
+    db.prepare(`INSERT INTO goal_plan_steps (id, plan_id, user_id, ordinal, title, status, evidence_json, evidence_verified, created_at, updated_at)
+      VALUES ('step','plan','owner',0,'Keep','done','{"turnId":"abc"}',1,1,2)`).run()
+    const before = db.prepare('SELECT * FROM goal_plan_steps').get()
+    assert.equal(runSchemaMigrations(db), LATEST_SCHEMA_VERSION)
+    assert.equal(runSchemaMigrations(db), LATEST_SCHEMA_VERSION)
+    assert.deepEqual(db.prepare('SELECT * FROM goal_plan_steps').get(), { ...before, depends_on_json: '[]', blocked_reason: '' })
+    assert.equal(db.prepare('SELECT version FROM goal_plans').get().version, 7)
+  } finally { db.close() }
 })
 
 test('v123 leaves existing Jobs unbound and preserves their stored data', () => {
@@ -774,7 +791,7 @@ test('v123 leaves existing Jobs unbound and preserves their stored data', () => 
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `).run('job-v123', 'owner-v123', 'kept title', 'kept prompt', 'waiting', 42, 2, 3)
     const before = db.prepare('SELECT * FROM jobs WHERE id = ?').get('job-v123')
-    assert.equal(runSchemaMigrations(db), 123)
+    assert.equal(migrateThroughVersion(db, 123), 123)
     assert.deepEqual(db.prepare('SELECT * FROM jobs WHERE id = ?').get('job-v123'), {
       ...before, workspace_binding_json: null,
     })

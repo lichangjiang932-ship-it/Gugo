@@ -1,9 +1,22 @@
 import { ChevronRight, Plus, RefreshCw } from 'lucide-react'
+import { EffortControl } from './ModelEffortHover.jsx'
 import ModelPickerOption from './ModelPickerOption.jsx'
+
+function effortModelLabel(name, provider) {
+  const parts = name.split('/')
+  const model = parts.pop()
+  const source = parts.join('/') || provider
+  const label = model.replace(/^gpt-(\d+(?:\.\d+)*)(?:-([a-z]+))?$/i, (_, version, variant) => {
+    const suffix = variant ? ' ' + variant[0].toUpperCase() + variant.slice(1) : ''
+    return 'GPT-' + version + suffix
+  })
+  return source ? label + ' · ' + source : label
+}
 
 export default function ModelPickerPanel({
   catalogUnavailable,
   closePicker,
+  effortPicker,
   handleListboxKeyDown,
   listboxId,
   listboxRef,
@@ -27,6 +40,9 @@ export default function ModelPickerPanel({
 }) {
   const { displayGroups, tabStopIdentity } = view
 
+  const provider = triggerModelLabel.endsWith('/' + selectedModel)
+    ? triggerModelLabel.slice(0, -selectedModel.length - 1)
+    : selectedModelProviderId
   const manageModels = () => {
     closePicker()
     onManage?.()
@@ -76,17 +92,33 @@ export default function ModelPickerPanel({
           </div>
         </div>
       ) : panelView === 'settings' ? (
-        <button
-          ref={modelRowRef}
-          type="button"
-          onClick={onOpenCatalog}
-          data-testid="model-picker-model-row"
-          className="flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-ink/[0.035] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/25"
-        >
-          <span className="shrink-0 text-sm font-medium text-ink">{t('chat.modelPicker.settingLabel')}</span>
-          <span className="ml-auto min-w-0 truncate text-xs text-ink-soft">{triggerModelLabel}</span>
-          <ChevronRight className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" />
-        </button>
+        effortPicker ? (
+          <EffortControl key={effortPicker.scope} picker={effortPicker} model={triggerModelLabel}>
+            <button
+              ref={modelRowRef}
+              type="button"
+              onClick={onOpenCatalog}
+              data-testid="model-picker-model-row"
+              title={triggerModelLabel}
+              className="flex w-full items-center justify-center gap-1 rounded-lg px-1 py-1 text-sm text-ink-soft hover:bg-ink/[0.035]"
+            >
+              <span className="min-w-0 truncate">{effortModelLabel(selectedModel, provider)}</span>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-fade" aria-hidden="true" />
+            </button>
+          </EffortControl>
+        ) : (
+          <button
+            ref={modelRowRef}
+            type="button"
+            onClick={onOpenCatalog}
+            data-testid="model-picker-model-row"
+            className="flex min-h-11 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-ink/[0.035] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/25"
+          >
+            <span className="shrink-0 text-sm font-medium text-ink">{t('chat.modelPicker.settingLabel')}</span>
+            <span className="ml-auto min-w-0 truncate text-xs text-ink-soft">{triggerModelLabel}</span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" />
+          </button>
+        )
       ) : (
         <div
           className="min-h-0 flex-1 overflow-y-auto py-1"

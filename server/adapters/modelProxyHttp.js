@@ -38,8 +38,8 @@ const MESSAGE_SCHEMA = z.object({
 const MESSAGES_SCHEMA = z.array(MESSAGE_SCHEMA).min(1, 'messages 不能为空')
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' }
 
-function sendJson(res, statusCode, body) {
-  res.writeHead(statusCode, JSON_HEADERS)
+function sendJson(res, statusCode, body, headers = null) {
+  res.writeHead(statusCode, headers ? { ...JSON_HEADERS, ...headers } : JSON_HEADERS)
   res.end(JSON.stringify(body))
 }
 
@@ -287,7 +287,7 @@ async function handleSystemDiagnosticsRequestRuntime(req, res, {
       checkEndpoint,
       userId,
       readRuntimeDiagnostics,
-    }))
+    }), { 'Cache-Control': 'no-store' })
   }
 
 function createModelProxyPlugin({

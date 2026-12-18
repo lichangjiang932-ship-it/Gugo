@@ -1,4 +1,5 @@
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
+import { FINAL_ANSWER_AUDIT_CODE as AUDIT } from '../../../shared/finalAnswerAuditCodes.js'
 
 const HAN_TEXT = /[\u3400-\u9fff]/u
 const HAN_CHARACTER = /[\u3400-\u9fff]/gu
@@ -73,6 +74,7 @@ const COPY = Object.freeze({
     directory_resume_not_converged: '目录权限已经授予，但模型恢复后仍重复请求同一授权，且没有执行原任务。本轮未标记为完成。请重试以继续。',
     empty_model_response: '模型未返回可显示内容，本次任务未完成。请重试，或检查当前模型配置。',
     execution_budget_exhausted: '任务预算已用尽，但仍有工作未完成。请从当前检查点重试以继续。',
+    plan_response_invalid: '模型返回的工具调用不符合当前步骤的要求。为避免误操作，未执行本批调用。',
     execution_evidence_missing: '任务尚未完成：还没有取得符合本次修改目标的实际执行证据。请重试，或切换到支持工具调用的模型。',
     external_application_window: '已启动外部应用程序，但应用窗口内的操作无法由宿主自动验证。请确认外部应用状态后再继续。',
     final_answer_evidence_contradiction: '回答草稿中的完成或验证断言与本轮真实工具回执矛盾，系统已拦截输出。请重试或检查具体失败项。',
@@ -87,6 +89,7 @@ const COPY = Object.freeze({
     reasoning_runaway: '模型推理超过安全上限，任务已停止。请重试，或换用更适合执行工具任务的模型。',
     side_effect_outcome_unknown: '外部操作是否已经执行无法确认。请先核验目标状态，避免重复执行。',
     task_verification_repair_exhausted: '项目验证多次失败，自动修复已停止，本次任务尚未完成。请查看结构化验证详情，修复问题后手动重试。',
+    requested_project_check_missing: '所需项目检查还有未确认的结果，本次任务仍未完成。已确认的结果保留，请查看尚缺的检查。',
     task_verification_repair_pending: '修改尚未通过完整的项目验证，本次任务仍未完成。请查看结构化验证详情，并重新运行相关检查。',
     tool_no_progress: '工具执行连续没有产生新的有效进展，本次任务已停止。请调整方法后重试。',
     turn_incomplete: '任务尚未完成。请重试以继续。',
@@ -113,6 +116,7 @@ const COPY = Object.freeze({
     directory_resume_not_converged: 'Directory access was granted, but after resuming the model requested the same authorization again without executing the original task. This turn was not marked complete. Retry to continue.',
     empty_model_response: 'The model returned no displayable content, so this task is incomplete. Retry, or check the current model configuration.',
     execution_budget_exhausted: 'The task budget is exhausted with work still incomplete. Retry from the current checkpoint to continue.',
+    plan_response_invalid: 'The proposed tools did not match this step. The batch was not executed.',
     execution_evidence_missing: 'The task is incomplete because there is no execution evidence for the requested change. Retry, or switch to a model that supports tool calls.',
     external_application_window: 'An external application was launched, but actions inside its window cannot be automatically verified. Confirm its state before continuing.',
     final_answer_evidence_contradiction: 'The draft answer contradicted observed tool execution or verification receipts and was withheld. Retry or inspect the failing check.',
@@ -127,6 +131,7 @@ const COPY = Object.freeze({
     reasoning_runaway: 'Model reasoning exceeded the safe limit, so the task was stopped. Retry, or use a model better suited to tool execution.',
     side_effect_outcome_unknown: 'Whether the external operation ran cannot be confirmed. Verify the target state first to avoid running it twice.',
     task_verification_repair_exhausted: 'Project verification failed repeatedly and automatic repair stopped, so this task is incomplete. Review the structured verification details, repair the issue, and retry manually.',
+    requested_project_check_missing: 'A requested project check still lacks a passing result. Confirmed results were kept; see the remaining check.',
     task_verification_repair_pending: 'The changes have not passed complete project verification, so this task remains incomplete. Review the structured verification details and rerun the relevant checks.',
     tool_no_progress: 'The task stopped after making no progress across repeated tool execution. Change the approach and retry.',
     turn_incomplete: 'The task is incomplete. Retry to continue.',
@@ -137,14 +142,38 @@ const COPY = Object.freeze({
   }),
 })
 
+const AUDIT_EXPLANATIONS = new Map([
+  [AUDIT.contradictedTests, ['最近一次对应检查没有通过，不能把它报告为成功。', 'The matching check failed. Its result cannot be reported as a pass.']],
+  [AUDIT.unverifiedTests, ['没有与所述检查范围相符的通过记录。请核对实际执行的检查和未验证的部分。', 'There is no matching passing result for the claimed scope. Check which steps actually ran.']],
+  [AUDIT.unverifiedFileMutation, ['没有与所述文件相符的写入记录，不能确认该文件已修改。', 'No recorded write matches the claimed file change.']],
+  [AUDIT.objectiveCheckContradiction, ['任务要求的检查仍未通过，因此不能报告任务已完成。', 'A check required by this task still failed, so completion was not confirmed.']],
+  [AUDIT.scopedAssertionCountMismatch, ['脚本的断言数量与可核实的结果不符，不能确认所述通过数。', 'The claimed assertion count does not match a verified script result.']],
+  [AUDIT.visualVerificationMissing, ['当前产物缺少与结论匹配的浏览器或画面验收证据。逻辑检查或截图本身不能证明浏览器功能通过。', 'The corresponding browser or visual verification is unconfirmed. A logic check or screenshot alone does not verify functional browser behavior.']],
+])
+
+// Never interpolate a rejected model draft, command line or raw error.
+function auditExplanation(locale, missingRequirements) {
+  if (!Array.isArray(missingRequirements)) return ''
+  const index = normalizeTurnLocale(locale) === 'zh' ? 0 : 1
+  const messages = missingRequirements.map(code => AUDIT_EXPLANATIONS.get(code)?.[index]).filter(Boolean)
+  return [...new Set(messages)].slice(0, 3).join(' ')
+}
+
 export function formatIncompleteTerminalText(reason, {
   locale,
   fallbackText = '',
   hasVerificationTools = false,
   maxIterations = 0,
   preserveFallbackText = false,
+  missingRequirements = [],
 } = {}) {
   const normalizedReason = String(reason || '').trim().toLowerCase()
+  if (normalizedReason === 'final_answer_evidence_contradiction') {
+    const explanation = auditExplanation(locale, missingRequirements)
+    if (explanation) return explanation
+    // Even an old checkpoint may contain the rejected draft, never replay it.
+    return COPY[normalizeTurnLocale(locale)].final_answer_evidence_contradiction
+  }
   const normalizedFallback = preserveFallbackText
     ? localizedTerminalModelText(locale, fallbackText, { strictLocale: true })
     : ''

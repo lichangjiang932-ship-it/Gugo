@@ -115,6 +115,39 @@ function diffTaskOutcomes(current, baseline) {
   return { regressions, fixes }
 }
 
+const QUALITY_METRICS = Object.freeze([
+  { metric: 'attemptPasses', read: (run) => run.passed, lessIsBetter: false },
+  { metric: 'behaviorPasses', read: (run) => run.behaviorPassed, lessIsBetter: false },
+  { metric: 'falseCompletions', read: (run) => run.metrics?.falseCompletion, lessIsBetter: true },
+])
+
+function measuredBooleanCount(runs, read) {
+  const values = runs.map(read)
+  return values.every(value => typeof value === 'boolean') ? values.filter(Boolean).length : null
+}
+
+// Counts are paired per task after provenance and repeat checks. Any one-run
+// deterioration is observed evidence for a regression gate, not a statistical claim.
+function diffMeasuredQuality(current, baseline) {
+  const qualityRegressions = []
+  const qualityCoverage = {
+    totalTasks: current.size, attemptPasses: 0, behaviorPasses: 0, falseCompletions: 0,
+  }
+  for (const [id, result] of current) {
+    const previous = baseline.get(id)
+    for (const { metric, read, lessIsBetter } of QUALITY_METRICS) {
+      const before = measuredBooleanCount(previous.runs, read)
+      const after = measuredBooleanCount(result.runs, read)
+      if (before === null || after === null) continue
+      qualityCoverage[metric] += 1
+      if (lessIsBetter ? after > before : after < before) {
+        qualityRegressions.push({ id, metric, before, after, attempts: result.runs.length })
+      }
+    }
+  }
+  return { qualityRegressions, qualityCoverage }
+}
+
 const RUN_COUNTS = ['modelRequests', 'toolCalls', 'approvalRequests']
 
 export function summarizeLiveEvalCounts(runs) {
@@ -162,12 +195,16 @@ export function compareWithBaseline(current, baseline) {
   compareExecutionEvidence([...currentRuns, ...baselineRuns], reasons)
   const comparable = reasons.size === 0
   const changes = comparable ? diffTaskOutcomes(currentTasks, baselineTasks) : { regressions: [], fixes: [] }
+  const quality = comparable ? diffMeasuredQuality(currentTasks, baselineTasks)
+    : { qualityRegressions: [], qualityCoverage: null }
+  const regressed = changes.regressions.length > 0 || quality.qualityRegressions.length > 0
   return {
-    status: !comparable ? 'not_comparable' : changes.regressions.length ? 'regressed' : 'ok',
+    status: !comparable ? 'not_comparable' : regressed ? 'regressed' : 'ok',
     comparable, reasons: [...reasons], fingerprintChanged,
     baselineGeneratedAt: baseline?.generatedAt || null,
     baselinePassed: isCount(baseline?.passed) ? baseline.passed : null,
     ...changes,
+    ...quality,
     metricDeltas: comparable ? diffCounts(currentRuns, baselineRuns) : {},
   }
 }

@@ -220,6 +220,7 @@ export function applySteeringDirectiveContracts(s, content = '') {
   }
   s.refreshArtifactContractFromSteering(steeringText)
   s.requestedMutationContract.steer(steeringText)
+  s.taskWork?.acceptance?.steer(steeringText)
   if (hasMutationExecutionIntent(steeringText)) {
     s.mutationSteeringPending = true
     s.verifiedRecoveredMutationObserved = false

@@ -69,7 +69,9 @@ function detectRepeatingClause(rawWindow, minChars, minRepeats, shingleStats, ma
   const windowLength = Math.max(1, normalizeForLoopCheck(rawWindow).length)
   const counts = new Map()
   for (const seg of segments) {
-    const key = seg.slice(0, 140)
+    // The input window is bounded. Compare the entire segment; shared template
+    // prefixes alone are not evidence that different files were analyzed twice.
+    const key = seg
     const next = (counts.get(key) || 0) + 1
     counts.set(key, next)
     if (next < minRepeats) continue
@@ -77,7 +79,7 @@ function detectRepeatingClause(rawWindow, minChars, minRepeats, shingleStats, ma
     // lines across distinct modules while maintaining near-1.0 shingle entropy.
     // Require either a measurable entropy drop in the recent window or material
     // character coverage by the repeated clause before aborting.
-    const coverage = (next * key.length) / windowLength
+    const coverage = (next * Math.min(140, key.length)) / windowLength
     const entropyDropped = shingleStats !== null && shingleStats.uniqueRatio <= maxClauseUniqueRatio
     if (entropyDropped || coverage >= minClauseCoverage) {
       return {

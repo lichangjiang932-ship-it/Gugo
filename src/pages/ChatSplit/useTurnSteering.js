@@ -1,6 +1,8 @@
 import { useCallback, useRef } from 'react'
 import { steerServerTurn } from '../../lib/turnClient.js'
 import { getTurnRun } from './turnRunRegistry.js'
+import { chatSendOwnerScope, chatSendScope } from './chatSendScope.js'
+import { latestStreamResumeMessage } from './streamResumeState.js'
 
 function normalizeText(value) {
   return String(value || '').trim()
@@ -63,79 +65,94 @@ export default function useTurnSteering({
   stateRef,
   t,
 }) {
-  const pendingRef = useRef(false)
-  const retryRef = useRef(null)
+  const pendingScopesRef = useRef(new Set())
+  const uncertainRequestsRef = useRef(new Map())
 
-  return useCallback(async (rawContent, { keepDraft = false } = {}) => {
+  return useCallback((rawContent, { keepDraft = false, retryOnly = false, isDraftEdited } = {}) => {
     const content = normalizeText(rawContent)
-    if (!content || pendingRef.current) return false
+    if (!content) return retryOnly ? null : false
     const state = stateRef.current
+    const ownerScope = chatSendOwnerScope(state)
+    const scope = chatSendScope(state)
     const sessionId = normalizeText(state?.activeSessionId)
+    const requestKey = JSON.stringify([scope, keepDraft, content])
+    const retry = uncertainRequestsRef.current.get(requestKey)
+    if (retryOnly && !retry) return null
+    if (pendingScopesRef.current.has(scope)) return false
     const session = state?.sessions?.find((item) => item.id === sessionId)
-    const target = resolveSteeringTarget({
+    const target = retry || resolveSteeringTarget({
       sessionId,
       messages: session?.messages,
       run: getTurnRun(sessionId),
     })
     if (!target) return false
 
-    const retry = retryRef.current
-    const clientRequestId = retry?.sessionId === sessionId
-      && retry?.turnId === target.turnId
-      && retry?.content === content
-      ? retry.clientRequestId
-      : (crypto.randomUUID?.() ?? `steer-${Date.now()}-${Math.random().toString(36).slice(2)}`)
-    retryRef.current = { ...target, content, clientRequestId }
-    pendingRef.current = true
-    // Feedback typed into an approval card is not the composer's draft; sending
-    // it must leave whatever the reader was writing below untouched.
-    if (!keepDraft) {
-      inputRef.current = ''
-      setInput('')
-      dispatch({ type: 'SET_SESSION_DRAFT', payload: { sessionId, text: '' } })
+    const clientRequestId = retry?.clientRequestId
+      || (crypto.randomUUID?.() ?? 'steer-' + Date.now() + '-' + Math.random().toString(36).slice(2))
+    const draftSnapshot = inputRef.current
+    const sameScope = () => chatSendScope(stateRef.current) === scope
+    const sameTurn = () => {
+      const live = getTurnRun(sessionId)
+      const current = stateRef.current?.sessions?.find(item => item.id === sessionId)
+      return (live?.turnId || latestStreamResumeMessage(current?.messages)?.meta?.serverTurnId) === target.turnId
     }
+    uncertainRequestsRef.current.set(requestKey, { ...target, clientRequestId })
+    pendingScopesRef.current.add(scope)
 
-    try {
-      const steering = await steerServerTurn({
-        sessionId,
-        turnId: target.turnId,
-        content,
-        clientRequestId,
-      })
-      dispatch({
-        type: 'INSERT_STEERING_MESSAGE',
-        payload: {
-          id: normalizeText(steering?.messageId) || `steer:${clientRequestId}`,
-          sessionId,
-          turnId: target.turnId,
-          beforeMessageId: target.assistantMessageId,
-          clientRequestId: normalizeText(steering?.clientRequestId) || clientRequestId,
-          content: normalizeText(steering?.content) || content,
-          createdAt: Number(steering?.createdAt) || Date.now(),
-        },
-      })
-      retryRef.current = null
-      setWorkbenchMessage(t('chatSteering.sent'))
-      return true
-    } catch (error) {
-      const code = String(error?.code || '').trim().toUpperCase()
-      const settled = code === 'TURN_STEERING_INBOX_CLOSED'
-        || code === 'TURN_STEERING_TURN_FINISHED'
-        || code === 'TURN_STEERING_TURN_INACTIVE'
-      if (settled && !keepDraft) {
-        retryRef.current = null
-        return 'fallback'
+    return (async () => {
+      try {
+        const receipt = await steerServerTurn({
+          sessionId, turnId: target.turnId, content, clientRequestId,
+        })
+        // A malformed success response is just as uncertain as a lost response.
+        // Keep the same request id so a manual retry can resolve, not duplicate it.
+        if (!normalizeText(receipt?.messageId) || receipt.sessionId !== sessionId
+          || receipt.turnId !== target.turnId || receipt.clientRequestId !== clientRequestId
+          || receipt.content !== content || (receipt.userId && state.user?.id && receipt.userId !== state.user.id)) {
+          if (sameScope()) setWorkbenchMessage(t('chatSteering.failed'))
+          return false
+        }
+        uncertainRequestsRef.current.delete(requestKey)
+        if (chatSendOwnerScope(stateRef.current) !== ownerScope) return true
+        dispatch({
+          type: 'INSERT_STEERING_MESSAGE',
+          payload: {
+            id: receipt.messageId,
+            sessionId,
+            turnId: target.turnId,
+            beforeMessageId: target.assistantMessageId,
+            clientRequestId,
+            content,
+            createdAt: Number(receipt.createdAt) || Date.now(),
+          },
+        })
+        if (sameScope() && sameTurn()) {
+          // Approval-card feedback owns no composer draft. A late receipt also
+          // cannot clear newer typing, a switched conversation, or its attachments.
+          if (!keepDraft && !isDraftEdited?.() && normalizeText(draftSnapshot) === content && inputRef.current === draftSnapshot) {
+            inputRef.current = ''
+            setInput('')
+            dispatch({ type: 'SET_SESSION_DRAFT', payload: { sessionId, text: '' } })
+          }
+          setWorkbenchMessage(t('chatSteering.sent'))
+        }
+        return true
+      } catch (error) {
+        const code = String(error?.code || '').trim().toUpperCase()
+        const settled = Number(error?.status) === 409 && (
+          code === 'TURN_STEERING_INBOX_CLOSED'
+          || code === 'TURN_STEERING_TURN_FINISHED'
+          || code === 'TURN_STEERING_TURN_INACTIVE'
+        )
+        if (settled) {
+          uncertainRequestsRef.current.delete(requestKey)
+          if (!keepDraft) return { kind: 'steering-not-accepted', scope, sessionId, turnId: target.turnId }
+        }
+        if (sameScope()) setWorkbenchMessage(t('chatSteering.failed'))
+        return false
+      } finally {
+        pendingScopesRef.current.delete(scope)
       }
-      if (!keepDraft) {
-        const restored = mergeSteeringDraft(content, inputRef.current)
-        inputRef.current = restored
-        setInput(restored)
-        dispatch({ type: 'SET_SESSION_DRAFT', payload: { sessionId, text: restored } })
-      }
-      setWorkbenchMessage(t('chatSteering.failed'))
-      return false
-    } finally {
-      pendingRef.current = false
-    }
+    })()
   }, [dispatch, inputRef, setInput, setWorkbenchMessage, stateRef, t])
 }

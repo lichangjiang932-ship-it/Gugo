@@ -11,6 +11,7 @@ import { storedMessageSourceId } from './turnMessageContext.js'
 import { resolveRuntimeContextCompactionStrategy } from './contextCompactionStrategy.js'
 import { assertContextRecoveryActive, withCanonicalContext } from './contextCompactionState.js'
 import { fitCompactionResult } from './contextCompactionFit.js'
+import { projectDrafts } from './loop/textDraft.js'
 import {
   DEFAULT_ACTIVE_CONTEXT_TOKENS,
   DEFAULT_CONTEXT_WINDOW,
@@ -167,8 +168,19 @@ async function runCompactionPasses({
   return { result, semanticTelemetry, fit, passes, buildError }
 }
 
+// Project verified draft pairs before any receipt can be shortened. Only the
+// provider view uses these reductions, including after a summary replaces a prefix.
+export function projectCompactionMessages(messages, { draftTurn, contextWindow, activeContextTokens, rolling = true }) {
+  const projected = projectDrafts(messages, draftTurn)
+  const rollingToolResults = rolling && projected.some((message) => message?.role === 'tool')
+    ? applyRollingToolResultBudget(projected, { contextWindow, activeContextTokens })
+    : { messages: projected, compactedCount: 0, supersededCount: 0 }
+  return { projected, rollingToolResults }
+}
+
 async function finalizeCompactionResult(convergence, {
   sourceMessages,
+  draftTurn,
   tools,
   contextWindow,
   activeContextTokens,
@@ -204,7 +216,9 @@ async function finalizeCompactionResult(convergence, {
       result = { ...result, summaryMessage, outboundMessages: outbound, messages: outbound }
     }
   }
-  const outbound = applyRollingToolResultBudget(result.outboundMessages, { contextWindow, activeContextTokens })
+  const { rollingToolResults: outbound } = projectCompactionMessages(result.outboundMessages, {
+    contextWindow, activeContextTokens, draftTurn,
+  })
   const postCompactionEstimatedTokens = estimateContextTokens(outbound.messages, tools)
   const withinThreshold = postCompactionEstimatedTokens < threshold
   return withCanonicalContext({
@@ -231,8 +245,8 @@ async function finalizeCompactionResult(convergence, {
 }
 
 function prepareRollingCompactionInput({
-  messages,
   sourceMessages,
+  draftTurn,
   tools,
   contextWindow,
   activeContextTokens,
@@ -240,18 +254,15 @@ function prepareRollingCompactionInput({
   force,
   observedUsage,
 }) {
-  const rawMessageEstimatedTokens = calibrateTokenEstimate(estimateContextTokens(sourceMessages, []), observedUsage)
-  const shouldApplyRollingPruning = force
-    || sourceMessages.length > MAX_OUTBOUND_MESSAGES
-    || rawMessageEstimatedTokens >= threshold
-  const rollingToolResults = shouldApplyRollingPruning
-    ? applyRollingToolResultBudget(messages, { contextWindow, activeContextTokens })
-    : { messages: sourceMessages, compactedCount: 0, supersededCount: 0, retainedFullCount: 0, budgetTokens: 0 }
+  const { projected, rollingToolResults } = projectCompactionMessages(sourceMessages, {
+    contextWindow, activeContextTokens, draftTurn,
+  })
+  const rawMessageEstimatedTokens = calibrateTokenEstimate(estimateContextTokens(projected, []), observedUsage)
   const preparedMessages = rollingToolResults.messages
   const estimatedTokens = calibrateTokenEstimate(estimateContextTokens(preparedMessages, tools), observedUsage)
   let messageEstimatedTokens = rawMessageEstimatedTokens
   if (!force && rawMessageEstimatedTokens >= threshold && (rollingToolResults.supersededCount || 0) > 0) {
-    const supersededOnly = collapseSupersededToolResults(sourceMessages)
+    const supersededOnly = collapseSupersededToolResults(projected)
     const supersededTokens = calibrateTokenEstimate(estimateContextTokens(supersededOnly.messages, []), observedUsage)
     if (supersededTokens < threshold) messageEstimatedTokens = supersededTokens
   }
@@ -277,6 +288,7 @@ export async function compactForModel({
   priorArchive,
   observedUsage,
   activeState = null,
+  draftTurn,
 } = {}) {
   assertContextRecoveryActive(signal)
   const sourceMessages = Array.isArray(messages) ? messages : []
@@ -287,8 +299,8 @@ export async function compactForModel({
     estimatedTokens,
     messageEstimatedTokens,
   } = prepareRollingCompactionInput({
-    messages,
     sourceMessages,
+    draftTurn,
     tools,
     contextWindow,
     activeContextTokens,
@@ -390,6 +402,7 @@ export async function compactForModel({
   }
   return finalizeCompactionResult(convergence, {
     sourceMessages,
+    draftTurn,
     tools,
     contextWindow,
     activeContextTokens,

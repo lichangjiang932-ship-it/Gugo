@@ -8,7 +8,7 @@ const FINGERPRINT = /^[a-f0-9]{64}$/u
 const MAX_PARTIAL_TEXT_CHARS = 128_000
 
 /** Diagnostic projection only. This is never evidence that a request is replayable. */
-export function snapshotInterruptedModelRequest(invocation, error) {
+export function snapshotInterruptedModelRequest(invocation, error, { toolArgumentsChars } = {}) {
   if (!REQUEST_ID.test(String(invocation?.id || ''))
     || !FINGERPRINT.test(String(invocation?.fingerprint || ''))
     || (error?.modelRequestId && error.modelRequestId !== invocation.id)) return null
@@ -28,6 +28,7 @@ export function snapshotInterruptedModelRequest(invocation, error) {
     transportPhase: error?.transportPhase,
     timeoutPhase: error?.timeoutPhase || error?.cause?.timeoutPhase,
     timeoutMs: error?.timeoutMs ?? error?.cause?.timeoutMs,
+    toolArgumentsChars: toolArgumentsChars || previous?.toolArgumentsChars,
     ...(partialGeneration ? { partialGeneration } : {}),
   }, invocation)
 }
@@ -93,6 +94,7 @@ export function snapshotModelResponse(response) {
     ...(response.modelName != null ? { modelName: String(response.modelName) } : {}),
     ...(response.providerId != null ? { providerId: String(response.providerId) } : {}),
     ...(response.finishReason != null ? { finishReason: String(response.finishReason) } : {}),
+    ...(response.budgetFailure ? { budgetFailure: cloneJson(response.budgetFailure, null) } : {}),
     ...(costUsd !== null ? { costUsd } : {}),
     ...(response.reasoningContent != null ? { reasoningContent: String(response.reasoningContent) } : {}),
   }

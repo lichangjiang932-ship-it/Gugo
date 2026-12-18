@@ -70,9 +70,9 @@ export function dispatchMemoryTool(name, args = {}, { userId = null, sessionId =
     return withMemoryMatchTransaction({ userId, agentId, type }, () => {
       // Deduplicate by host scope, type and exact title, never by a display link.
       // Legacy slugs may collide and another agent's memory is a different record.
-      const existing = findExactMemory({ userId, agentId, type, title, mode: 'exact_title' })
-      const existingId = existing?.id
       const scopedWorkspace = type === 'project' ? getScopedTurnProjectDirectory({ userId }) : null
+      const existing = findExactMemory({ userId, agentId, type, title, workspace: scopedWorkspace, mode: 'exact_title' })
+      const existingId = existing?.id
       const frontmatter = scopedWorkspace
         ? { ...(existing?.frontmatter || {}), workspace: scopedWorkspace }
         : existing?.frontmatter

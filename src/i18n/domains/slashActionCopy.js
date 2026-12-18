@@ -56,6 +56,8 @@ export const SLASH_ACTION_COPY = {
       "Permission mode",
       "Switch approval mode (normal, acceptEdits, plan, bypass)"
     ],
+    "effort": ["Thinking effort", "Show levels or set effort for this chat"],
+    "budget": ["Model budget", "Show the latest token plan and thinking parameters"],
     "context": [
       "Context",
       "Show or hide the context usage bar"
@@ -69,6 +71,10 @@ export const SLASH_ACTION_COPY = {
       "init": "Creating AGENTS.md.",
       "initFailed": "Could not start AGENTS.md creation.",
       "compact": "Chat context compacted.",
+      "budgetDetails": "Output limit {max} · Estimated input {input} · Remaining {remaining} · Thinking {thinking}",
+      "effortLevels": "Current effort {current} · Available levels {levels}",
+      "effortInvalid": "Invalid effort. Available levels {levels}",
+      "effortUnsupported": "This model has no adjustable thinking effort.",
       "compactEmpty": "This chat is still too short to compact.",
       "compactFailed": "Context compaction failed.",
       "feedback": "Feedback saved locally.",
@@ -236,6 +242,8 @@ export const SLASH_ACTION_COPY = {
       "权限模式",
       "切换审批模式（normal / acceptEdits / plan / bypass）"
     ],
+    "effort": ["思考强度", "查看可选档位或设置当前会话的思考强度"],
+    "budget": ["模型预算", "查看最近的令牌预算和思考参数"],
     "context": [
       "上下文",
       "显示或隐藏上下文占用条"
@@ -249,6 +257,10 @@ export const SLASH_ACTION_COPY = {
       "init": "正在创建 AGENTS.md。",
       "initFailed": "未能启动 AGENTS.md 创建。",
       "compact": "已压缩聊天上下文。",
+      "budgetDetails": "输出上限 {max} · 预估输入 {input} · 剩余空间 {remaining} · 思考参数 {thinking}",
+      "effortLevels": "当前档位 {current} · 可选档位 {levels}",
+      "effortInvalid": "档位无效，可选档位 {levels}",
+      "effortUnsupported": "此模型不支持调整思考强度。",
       "compactEmpty": "当前聊天内容较少，暂时无需压缩。",
       "compactFailed": "上下文压缩失败。",
       "feedback": "反馈已保存在本机。",

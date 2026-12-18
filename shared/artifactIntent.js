@@ -1,16 +1,16 @@
 import {
   ARTIFACT_DELIVERY_TARGETS,
   ARTIFACT_TERMS,
+  DIRECT_NEGATION,
   artifactInstructionText,
   extractFileTargetReferences,
   filenameEquals,
   intentTypes,
   isExistingAssetPlacement,
-  isExplicitCodeSnippetRequest,
   parseArtifactSkillId,
   resolveArtifactToolForSkillId,
   SKILL_PREFIX,
-  stripRemoteUrlReferences,
+  STRONG_ARTIFACT_FORMAT,
   typeForArtifactTool,
 } from './artifactIntentSupport.js'
 import {
@@ -35,10 +35,11 @@ export {
 } from './artifactIntentSupport.js'
 
 export { ARTIFACT_DELIVERY_TARGETS, parseArtifactSkillId, resolveArtifactToolForSkillId }
+export { isDirectWebpageOrder, classifySingleFileHtmlIntent } from './singleFileHtmlIntent.js'
+import { classifySingleFileHtmlIntent } from './singleFileHtmlIntent.js'
 
 const BEFORE_ACTION = /(?:帮我|请|麻烦|给我|我要|我需要|我想要|希望|来(?:一|个|份|套)?|写|编写|撰写|做|制作|生成|创建|输出|导出|整理成|转换成|转换为|转成|转为|改成|改为|做成|放入|放进|加入|写入|整理到|设计|起草|重做|重制|修改|编辑|更新|优化|润色|make|create|generate|build|produce|export|convert|turn\s+[^。！？!?\n]{0,24}\binto\b|design|draft|prepare|write|revise|edit|update|redesign|give\s+me|i\s+(?:want|need))[^。！？!?\n]{0,32}$/i
 const AFTER_ACTION = /^[^，,；;。！？!?\n]{0,12}(?:写|编写|撰写|做|制作|生成|创建|输出|导出|重做|修改|编辑|更新|优化|润色|make|create|generate|export|edit|update)/i
-const DIRECT_NEGATION = /(?:不要|不再|别再?|禁止|避免|无需|不用|不需要|不可|不能|不应|不想要|勿|拒绝|防止|阻止|确保不会|没有要求|没要求|没有让|没让|没有叫你|没叫你|未要求|不是(?:让|要|要求|叫|需要|用来|来|想|打算|为了|指)|并非(?:让|要|要求|叫|需要)?|(?:没有|没|未)(?:有)?说(?:过)?(?:要)?|without|do\s+not|don't|dont|never|avoid|prevent|stop|must\s+not|should\s+not|no\s+need\s+to)[^，,；;。！？!?\n]{0,28}$/i
 const AUTO_OR_ACCIDENTAL = /(?:自动|随意|擅自|自行|莫名|错误|意外|偷偷|被|乱)[^。！？!?\n]{0,10}(?:生成|制作|创建|输出|导出|变成|转成|generate|create|make|export)[^。！？!?\n]{0,8}$/i
 const META_QUESTION = /(?:为什么|为何|怎么会|怎会|如何避免|排查|检查|调查|修复|解决|防止|阻止|关于|提到|讨论|解释|原因|问题|bug|逻辑|代码|工具|why|how\s+did|fix|debug|investigate|prevent|stop|about|discuss)[^。！？!?\n]{0,28}$/i
 const CAPABILITY_QUESTION = /(?:能不能|能否|可以不可以|是否可以|会不会|能|可以)[^。！？!?\n]{0,8}(?:生成|制作|创建|导出)[^。！？!?\n]{0,4}$/i
@@ -61,14 +62,6 @@ const ARTIFACT_OUTPUT_RELATION_BEFORE = /(?:把|将)[^。！？!?；;\n]{1,48}(?
 // "/webpage ... quarterly report" from silently turning one webpage into both
 // HTML and DOCX, while still allowing "/webpage ... and a Word document".
 const ADDITIONAL_ARTIFACT_CUE = /(?:\b(?:also|and|plus|both|too|as\s+well\s+as|along\s+with|additionally|separately)\b|\u540c\u65f6|\u53e6\u5916|\u53e6\u52a0|\u4ee5\u53ca|\u5e76\u4e14|\u518d(?:\u751f\u6210|\u521b\u5efa|\u5236\u4f5c|\u5bfc\u51fa)|\u5404(?:\u751f\u6210|\u521b\u5efa|\u5236\u4f5c|\u5bfc\u51fa)?(?:\u4e00|1)\u4efd)/i
-const STRONG_ARTIFACT_FORMAT = Object.freeze({
-  pptx: /\bpptx?\b|\.pptx?\b|power\s*point|slide\s*deck|\bpresentation\b|\bdeck\b|\u5e7b\u706f\u7247|\u6f14\u793a\u6587\u7a3f|\u8bfe\u4ef6/i,
-  docx: /\bdocx?\b|\.docx?\b|\bword\b|word\s*document|\u0057\u006f\u0072\u0064\s*\u6587\u6863|\u6587\u6863/i,
-  xlsx: /\bxlsx?\b|\.xlsx?\b|\bexcel\b|spread\s*sheet|\bworkbook\b|\u5de5\u4f5c\u7c3f|\u7535\u5b50\u8868\u683c/i,
-  html: /\bhtml?\b|\.html?\b|\bweb\s*page\b|\bwebsite\b|\blanding\s*page\b|\u7f51\u9875|\u7f51\u7ad9|\u843d\u5730\u9875/i,
-  pdf: /\bpdf\b|\.pdf\b|\u4fbf\u643a\u5f0f\u6587\u6863/i,
-  image: /\bimages?\b|\bpictures?\b|\bphotos?\b|\billustrations?\b|\bposters?\b|\u56fe\u7247|\u56fe\u50cf|\u63d2\u56fe|\u914d\u56fe|\u6d77\u62a5|\u5c01\u9762\u56fe/i,
-})
 
 // A terse follow-up such as “这里不足，修改一下” intentionally omits the
 // file format because the immediately preceding deliverable is the subject.
@@ -138,39 +131,6 @@ const FILE_CREATION_ACTION = /(?:新建|创建|生成|制作|导出|另存为|cr
 const LOCAL_PATCH_INTENT = /(?:修复|修改|编辑|更新|覆盖|改写|调整|优化|完善|润色|替换|fix|edit|update|modify|overwrite|revise|adjust|refine)/i
 const ARTIFACT_CREATION_BEFORE = /(?:另外|另行|另外再|并另外|随后|之后|后再|再|重新)?\s*(?:新建|创建|生成|制作|导出|另存为|create|generate|make|produce|export|save\s+as)(?:[^。！？!?\n]{0,24})$/i
 const ARTIFACT_CREATION_AFTER = /^[^，,；;。！？!?\n]{0,12}(?:新建|创建|生成|制作|导出|create|generate|make|produce|export)/i
-
-const SINGLE_FILE_HTML_TARGET = /(?<container>(?:在|放[在到])\s*(?:同一|一|1|单)\s*个\s*html\b\s*(?:(?:文件|页面)\s*)?(?:里(?:面)?|内|中)|\b(?:in|into|as)\s+(?:an?|one|(?:a\s+)?(?:single|standalone|self-contained))\s+html\s+file\b)|单(?:一)?文件(?:的)?\s*html\b|(?:一个|一份)\s*html\b\s*文件|\b(?:single[- ]file\s+html|(?:a\s+)?(?:one|single|standalone|self-contained)\s+html\s+file)\b/iu
-const SINGLE_HTML_OUTPUT_PREFIX = /(?:做成|写成|交付为|保存为|导出为|创建|制作|生成|构建|设计|编写|做|写)\s*(?:一个|一份)?\s*$|\b(?:create|make|build|generate|design|write|deliver)\s+(?:an?\s+)?$/iu
-const SINGLE_HTML_ORDER_PREFIX = /^(?:(?:请|帮我|给我|麻烦(?:你)?|直接)\s*|(?:please|help\s+me)\s+){0,4}/iu
-const SINGLE_HTML_CREATION_LEAD = /^(?:(?:(?:用|使用)\s*svg\s*)?(?:画|绘制|制作|创建|生成|设计|构建|编写|做(?:成|一个)|写(?:成|一个))|(?:draw|illustrate|create|make|build|generate|design|write)\b)/iu
-const SINGLE_HTML_DISCUSSION_LEAD = /^(?:我(?:只是)?想(?:知道|了解|问)|(?:只|仅)?(?:解释|说明|告诉我|教我|讲解|分析)|为什么|如何|怎么|怎样|能否|是否|(?:can\s+you\s+)?(?:explain|describe|teach|tell\s+me|show\s+me\s+how)\b|(?:how|why|what)\b)/iu
-const SINGLE_HTML_REPLY_ONLY = /(?:^|[，,。.!！；;\r\n])\s*(?:(?:请|本轮|本次|please\b)\s*)*(?:只读|(?:只|仅)(?:查看|分析|(?:在聊天里)?(?:贴(?:出)?|给(?:出)?|回(?:答|复)|输出|提供)\s*(?:(?:完整|html)\s*)*(?:代码|源码))|(?:read[- ]only|no[- ]write)\b|(?:just|only)\s+(?:paste|show|provide|return|reply\s+with)\b[^.!?;\r\n]{0,24}\b(?:code|source)\b)/iu
-const SINGLE_HTML_WRITE_DENIAL = /(?:不要|别|禁止|不用|无需|不得|不)\s*(?:落盘|(?:写(?:入)?|保存|修改|编辑|改动)\s*(?:(?:任何|本地|html)\s*)*(?:文件|产物|到(?:磁盘|硬盘)|(?=[，,。.!！；;\r\n]|$)))|\b(?:do\s+not|don['’]t|never|without)\s+(?:writ(?:e|ing)|sav(?:e|ing)|modify(?:ing)?|edit(?:ing)?)\s+(?:(?:any|a|the|html)\s+)*(?:files?\b|artifacts?\b|to\s+disk\b)/iu
-
-// An anonymous single-file HTML container is an output only when it belongs
-// to a direct creation order, not to an example or a question about HTML.
-export function classifySingleFileHtmlIntent(prompt = '', { intentMode = 'auto', readOnly = false } = {}) {
-  const text = stripRemoteUrlReferences(artifactInstructionText(prompt)).trim()
-  if (!SINGLE_FILE_HTML_TARGET.test(text)) return null
-  const order = text.replace(SINGLE_HTML_ORDER_PREFIX, '')
-  if (readOnly || String(intentMode).trim().toLowerCase() === 'answer'
-    || SINGLE_HTML_DISCUSSION_LEAD.test(order) || SINGLE_HTML_REPLY_ONLY.test(text)
-    || SINGLE_HTML_WRITE_DENIAL.test(text) || ARTIFACT_FILE_OUTPUT_DENIAL.test(text)
-    || isToolFreeResponseRequest(text)
-    || isExplicitCodeSnippetRequest(text)) return 'response'
-
-  const firstSentence = order.split(/[。！？!?；;\r\n]|\.(?=\s|$)/u, 1)[0]
-  const target = SINGLE_FILE_HTML_TARGET.exec(firstSentence)
-  if (!target) return null
-  const before = firstSentence.slice(Math.max(0, target.index - 48), target.index)
-  if (DIRECT_NEGATION.test(before)) return 'response'
-  if (target.index === 0) {
-    const after = firstSentence.slice(target[0].length).replace(/^[\s，,:：]+/u, '')
-    return SINGLE_HTML_CREATION_LEAD.test(after) ? 'create' : null
-  }
-  return SINGLE_HTML_CREATION_LEAD.test(firstSentence)
-    && (target.groups.container || SINGLE_HTML_OUTPUT_PREFIX.test(before)) ? 'create' : null
-}
 
 /**
  * Resolve local/workspace targets independently from managed artifact formats.
@@ -469,6 +429,7 @@ function occurrenceIsExplicitRequest(text, match, type) {
   if (AUTO_OR_ACCIDENTAL.test(before) || CAPABILITY_QUESTION.test(before)) return false
   if (occurrenceIsDeniedByCorrection(text, match, type)) return false
   if (artifactMentionIsInputMaterial(text, match, type)) return false
+  if (type === 'html' && /\b(?:logo|banner|icon|image)\s+for\s+(?:[\w-]+\s+){0,5}$/iu.test(before)) return false
   if (type === 'image'
     && (IMAGE_MODE_STATE_BEFORE.test(before)
       || IMAGE_STATE_RESULT_AFTER.test(after)

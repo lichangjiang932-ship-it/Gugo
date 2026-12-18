@@ -262,6 +262,16 @@ export function warmCredentialVaultKey(env = process.env) {
   return pending
 }
 
+// Observe an existing file-key operation only. Its result is a readiness
+// hint, never a key or a replacement for loadVaultKey's permission checks.
+export function pendingCredentialVaultWarmup(env = process.env) {
+  if (!warmupCache.size || getDiagnosticRuntimeScope()) return null
+  if (String(env.CREDENTIAL_ENCRYPTION_KEY || '').trim()) return null
+  const cacheId = `file:${defaultKeyPath(env)}`
+  if (keyCache.has(cacheId)) return null
+  return warmupCache.get(cacheId) ?? null
+}
+
 function loadVaultKey(env = process.env) {
   const diagnostic = getDiagnosticRuntimeScope()
   if (diagnostic) env = { ...env, ...diagnostic.env }

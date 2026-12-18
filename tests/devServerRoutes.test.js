@@ -268,6 +268,27 @@ function createLifecyclePluginHarness(overrides = {}) {
   }
 }
 
+test('development server warms the tool graph and the configured vault once before accepting turns', async () => {
+  const calls = []
+  const harness = createLifecyclePluginHarness({
+    warmBuiltinToolRevision: async () => { calls.push('tools') },
+    warmCredentialVaultKey: async env => { calls.push(env.GUGO_LOAD_DOTENV) },
+  })
+  await harness.plugin.configureServer(fakeViteServer())
+  assert.deepEqual(calls, ['tools', '0'])
+  await harness.plugin.closeBundle()
+})
+
+test('optional startup warmups do not prevent normal runtime checks after a cold start', async () => {
+  const harness = createLifecyclePluginHarness({
+    warmBuiltinToolRevision: async () => { throw new Error('unavailable graph') },
+    warmCredentialVaultKey: async () => { throw new Error('unavailable key') },
+  })
+  await harness.plugin.configureServer(fakeViteServer())
+  await harness.plugin.closeBundle()
+  assert.equal(harness.releaseCalls(), 1)
+})
+
 test('vite passes the explicit Subagent persistence adapter into lifecycle bootstrap', async () => {
   let bootstrapInput = null
   const harness = createLifecyclePluginHarness({

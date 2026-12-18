@@ -540,6 +540,9 @@ test('batch_rename handles a three-file cycle without overwriting data', async (
     'rename/c.txt',
     'rename/a.txt',
   ])
+  assert.deepEqual(result.renamed.map(entry => [entry.fromAbsolutePath, entry.toAbsolutePath]), [
+    ['rename/a.txt', 'rename/b.txt'], ['rename/b.txt', 'rename/c.txt'], ['rename/c.txt', 'rename/a.txt'],
+  ].map(pair => pair.map(file => path.join(fs.realpathSync(workspace), file))))
   assert.equal(fs.readFileSync(path.join(workspace, 'rename/a.txt'), 'utf8'), 'C')
   assert.equal(fs.readFileSync(path.join(workspace, 'rename/b.txt'), 'utf8'), 'A')
   assert.equal(fs.readFileSync(path.join(workspace, 'rename/c.txt'), 'utf8'), 'B')

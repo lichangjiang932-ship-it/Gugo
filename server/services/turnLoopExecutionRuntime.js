@@ -1,3 +1,4 @@
+import { reportedModelName } from '../../shared/reportedModel.js'
 import { normalizeModelPhaseProgress } from '../../shared/modelPhaseProgress.js'
 import { normalizeModelUsage } from '../../shared/modelUsage.js'
 import { compilerReuse, promptCompilerDiagnosticsSchema } from '../../shared/promptCompilerDiagnostics.js'
@@ -206,7 +207,7 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
   let memoryReported = false
   let compilerReported = false
   return {
-    onModelPhase: requireContextDiagnosticDurability(async ({ phase, iteration, usage, modelName, error, contextDiagnostics, wireDiagnostics, modelSource, modelRequestId, physicalAttempt, contextUsage, ...progress }) => {
+    onModelPhase: requireContextDiagnosticDurability(async ({ phase, iteration, usage, modelName, reportedModel, error, contextDiagnostics, wireDiagnostics, modelSource, modelRequestId, physicalAttempt, contextUsage, budgetSummary, ...progress }) => {
       if (phase === 'started' || phase === 'completed') {
         state.confirmedStreamedAssistantText = state.streamedAssistantText
       }
@@ -227,8 +228,10 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
       if (diagnostics && compiler.success) state.requestDiagnostics.modelCompilerDiagnostics = compiler.data
       await emitter('model.phase', {
         phase, iteration, usage: normalizedUsage || usage, modelName, error,
+        ...(phase === 'completed' && reportedModelName(reportedModel) ? { reportedModel } : {}),
         ...(diagnostics ? { contextDiagnostics: diagnostics, ...(compiler.success ? { compilerDiagnostics: compiler.data } : {}) } : {}),
         ...(wire ? { wireDiagnostics: wire } : {}),
+        ...(wire && budgetSummary ? { budgetSummary } : {}),
         ...(modelRequestId ? { modelRequestId } : {}),
         ...(physicalAttempt ? { physicalAttempt } : {}),
         ...(modelSource ? { modelSource } : {}),
@@ -250,7 +253,7 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
       if (Number.isInteger(event?.sequence)) state.lastStreamEventSequence = event.sequence
     },
     onProgress: async ({
-      completed, total, iteration, filesChanged, additions, deletions, phase, nextAction, openSteps, pendingChecks,
+      completed, total, iteration, filesChanged, additions, deletions, phase, nextAction, openSteps, pendingChecks, repairStrategy,
     } = {}) => emitter('turn.progress', {
       ...(completed !== undefined ? { completed } : {}),
       ...(total !== undefined ? { total } : {}),
@@ -262,6 +265,7 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
       ...(nextAction !== undefined ? { nextAction } : {}),
       ...(openSteps !== undefined ? { openSteps } : {}),
       ...(pendingChecks !== undefined ? { pendingChecks } : {}),
+      ...(repairStrategy !== undefined ? { repairStrategy } : {}),
     }),
     onToolCall: async (call) => {
       const textOffset = state.streamedAssistantText.length
@@ -330,9 +334,16 @@ function createTurnSteeringOptions({ deps, scope, steeringOwnerId, steeringScope
   }
 }
 
+function restoreAttemptPublicText(state, attempt) {
+  state.streamedAssistantText = String(attempt?.assistantText || '')
+  state.confirmedStreamedAssistantText = state.streamedAssistantText
+  updateTurnPublicText(state, state.streamedAssistantText)
+}
+
 export function createTurnLoopExecutionRuntime({ deps }) {
   return async function runTurnLoopExecution({
     scope,
+    turnStartedAt,
     signal,
     content,
     displayContent,
@@ -342,7 +353,7 @@ export function createTurnLoopExecutionRuntime({ deps }) {
     modelConfigRevision,
     modelRuntimeEnv,
     normalizedModelMode,
-    contextWindow,
+    contextWindow, actionProfile,
     attachmentIdsForFirstModelRequest,
     pendingRecoveryAttempt,
     effectiveIntentMode,
@@ -382,15 +393,21 @@ export function createTurnLoopExecutionRuntime({ deps }) {
       modelProviderId,
       modelRuntimeEnv,
       modelMode: normalizedModelMode,
+      modelConfigRevision,
+      onBudgetUsage: usage => {
+        const normalized = normalizeModelUsage(usage)
+        if (normalized) {
+          state.latestModelUsage = normalized
+          state.turnModelUsage = addTurnModelUsage(state.turnModelUsage, normalized)
+        }
+      },
+      streamSnapshot: () => ({ assistantText: state.streamedAssistantText || '',
+        checkpointSequence: state.latestCheckpointSequence ?? null, previousStreamSequence: state.lastStreamEventSequence ?? 0 }),
       env: deps.env,
       contextWindow,
       firstRequestAttachmentIds: attachmentIdsForFirstModelRequest,
       pendingRecoveryAttempt,
-      onRecoveryAttempt: (attempt) => {
-        state.streamedAssistantText = String(attempt?.assistantText || '')
-        state.confirmedStreamedAssistantText = state.streamedAssistantText
-        updateTurnPublicText(state, state.streamedAssistantText)
-      },
+      onRecoveryAttempt: attempt => restoreAttemptPublicText(state, attempt),
       onPromptTokenEstimate: (value) => {
         state.latestEstimatedPromptTokens = normalizePromptTokenEstimate(value)
       },
@@ -433,8 +450,10 @@ export function createTurnLoopExecutionRuntime({ deps }) {
       ...(resolvedLoopPolicyMode ? { loopPolicyMode: resolvedLoopPolicyMode } : {}),
       job: {
         id: turnId,
+        turnStartedAt,
         userId,
         sessionId,
+        ...(actionProfile ? { actionProfile } : {}),
         modelName: String(modelName || '').trim() || null,
         modelProviderId: normalizeTurnOptionalId(modelProviderId),
         modelConfigRevision: normalizePositiveInteger(modelConfigRevision),
