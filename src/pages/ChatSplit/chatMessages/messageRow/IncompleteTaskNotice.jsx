@@ -8,6 +8,7 @@ let runtimeCheck
 function ReasoningStatus({ presentation, t }) {
   const [outdated, setOutdated] = useState(false)
   useEffect(() => {
+    if (presentation.reasoningDetail) return
     let active = true
     // Check the active server, not the age of a historical failure.
     if (!runtimeCheck || Date.now() - runtimeCheck.time > 15000) {
@@ -19,10 +20,12 @@ function ReasoningStatus({ presentation, t }) {
     }
     runtimeCheck.promise.then(value => { if (active) setOutdated(value) })
     return () => { active = false }
-  }, [])
+  }, [presentation.reasoningDetail])
   return <div className="mt-1 space-y-1 text-xs leading-5 text-ink-soft" data-testid="reasoning-status">
-    {outdated && <p className="text-warning" role="status">{t('chatMessages.reasoningStaleRuntime')}</p>}
-    {presentation.missing.slice(1).filter(text => text !== presentation.reason).map(text => <p key={text}>{text}</p>)}
+    {outdated && !presentation.reasoningDetail && <p className="text-warning" role="status">{t('chatMessages.reasoningStaleRuntime')}</p>}
+    {presentation.reasoningDetail
+      ? <p className="whitespace-pre-wrap break-words">{presentation.reasoningDetail}</p>
+      : presentation.missing.slice(1).filter(text => text !== presentation.reason).map(text => <p key={text}>{text}</p>)}
     {presentation.missing.length <= 1 && <p>{t('chatMessages.incompleteRequirementBoundedModelResponse')}</p>}
   </div>
 }

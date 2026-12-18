@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * One headless approval, decided and attributed.
  *
@@ -13,17 +14,35 @@ export const NO_APPROVAL_CHANNEL_DECIDED_BY = 'system:no-approval-channel'
 
 const NO_APPROVAL_CHANNEL_HELP = 'Use an interactive terminal to review and approve the specific call.'
 
+/**
+ * @typedef {import('../../types/turn-protocol.js').TurnWebSocketFrameOf<'approval.decide'>} ApprovalFrame
+ * @typedef {Extract<ApprovalFrame['decision'], 'approve' | 'deny'>} HeadlessDecision
+ * @typedef {{ payload: import('../../types/turn-protocol.js').TurnEventPayload<'approval.required'> }} ApprovalEvent
+ */
+
+/**
+ * @param {unknown} value
+ * @returns {HeadlessDecision | null}
+ */
 function readApprovalAnswer(value) {
-  const decision = typeof value === 'string' ? value : value?.decision
+  const decision = value && typeof value === 'object' && 'decision' in value ? value.decision : value
   return decision === 'approve' || decision === 'deny' ? decision : null
 }
 
+/** @param {unknown} value */
 export function normalizeApprovalDecision(value) {
   return readApprovalAnswer(value) || 'deny'
 }
 
 /**
- * @returns {Promise<{decision: 'approve'|'deny', decidedBy: string}>}
+ * @param {object} [options]
+ * @param {boolean} [options.interactive]
+ * @param {((event: ApprovalEvent | null) => unknown) | null} [options.onApproval]
+ * @param {(message: string) => void} [options.onDiagnostic]
+ * @param {ApprovalEvent | null} [options.event]
+ * @param {ApprovalFrame['approvalId']} [options.approvalId]
+ * @param {string} [options.userId]
+ * @returns {Promise<{decision: HeadlessDecision, decidedBy: string}>}
  *   `decidedBy` is the user only when a terminal actually answered the prompt.
  */
 export async function resolveHeadlessApprovalDecision({
@@ -43,7 +62,8 @@ export async function resolveHeadlessApprovalDecision({
     } catch (error) {
       // A prompt that failed is also not a user answer, so the attribution stays
       // with the runtime and the operator is told why the call was denied.
-      onDiagnostic(`approval prompt failed; denied ${approvalId}: ${error?.message || error}`)
+      const message = error && typeof error === 'object' && 'message' in error && error.message
+      onDiagnostic(`approval prompt failed; denied ${approvalId}: ${message || error}`)
       return { decision: 'deny', decidedBy: NO_APPROVAL_CHANNEL_DECIDED_BY }
     }
   }

@@ -181,7 +181,13 @@ test('Terminal-Bench Python Harbor and TmuxSession adapters run end-to-end under
       `logs_dir = Path(${JSON.stringify(path.join(tempDir, 'harbor-logs'))})`,
       'agent = mod.GugoHarborAgent(logs_dir=logs_dir, model_name="magpie:auto/gpt-6.1-sol")',
       'env = FakeEnv()',
+      'class MissingCli:',
+      '  async def exec(self, cmd): return types.SimpleNamespace(return_code=127)',
+      'try: asyncio.run(agent.setup(MissingCli()))',
+      'except RuntimeError as error: assert "gugo" in str(error)',
+      'else: raise AssertionError("missing CLI passed Harbor setup")',
       'asyncio.run(agent.setup(env))',
+      'assert env.commands == ["command -v gugo"]',
       'asyncio.run(agent.run("fix failing test", env, ctx))',
       'assert ctx.n_input_tokens == 1500',
       'assert ctx.n_cache_tokens == 1200',
@@ -213,6 +219,29 @@ test('Terminal-Bench Python Harbor and TmuxSession adapters run end-to-end under
   }
 })
 
+test('Terminal-Bench verifiers receive a private profile without ambient variables', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-tb-env-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const task = path.join(root, 'env')
+  await fs.mkdir(path.join(task, 'tests'), { recursive: true })
+  await fs.writeFile(path.join(task, 'instruction.md'), 'Check the attempt environment')
+  await fs.writeFile(path.join(task, 'tests', 'verify.mjs'), [
+    "import assert from 'node:assert/strict'",
+    "import { basename, dirname } from 'node:path'",
+    "assert.equal(process.env.GUGO_BENCH_TEST_MARKER, undefined)",
+    "assert.match(basename(dirname(process.env.HOME)), /^verifier-profile-/)",
+    "assert.equal(dirname(process.env.HOME), dirname(process.env.TMPDIR))",
+  ].join('\n'))
+  const previous = process.env.GUGO_BENCH_TEST_MARKER
+  process.env.GUGO_BENCH_TEST_MARKER = 'fixture'
+  t.after(() => {
+    if (previous === undefined) delete process.env.GUGO_BENCH_TEST_MARKER
+    else process.env.GUGO_BENCH_TEST_MARKER = previous
+  })
+  const report = await runTerminalBenchSuite({ tasksDir: root, executor: async () => makeMockTurnResult() })
+  assert.equal(report.metrics.resolvedInstances, 1)
+})
+
 test('Terminal-Bench Node runner discovers conformance fixtures, verifies workspace, and flags false completions', async () => {
   const fixturesDir = path.join(REPO_ROOT, 'benchmarks', 'terminal-bench', 'fixtures')
   const tasks = await discoverTerminalBenchTasks(fixturesDir)
@@ -238,6 +267,71 @@ test('Terminal-Bench Node runner discovers conformance fixtures, verifies worksp
   } finally {
     await fs.rm(outDir, { recursive: true, force: true })
   }
+})
+
+test('Terminal-Bench fingerprints distinguish equal-length instructions, workspace bytes and verifier content', async t => {
+  const tasksDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-terminal-inputs-'))
+  t.after(() => fs.rm(tasksDir, { recursive: true, force: true }))
+  const task = path.join(tasksDir, 'one')
+  const instruction = path.join(task, 'instruction.md')
+  const input = path.join(task, 'workspace', 'input.bin')
+  const verifier = path.join(task, 'tests', 'verify.mjs')
+  await fs.mkdir(path.dirname(input), { recursive: true })
+  await fs.mkdir(path.dirname(verifier))
+  await fs.writeFile(instruction, '修复甲')
+  await fs.writeFile(input, Buffer.from([0xff]))
+  await fs.writeFile(verifier, '// A')
+  async function fingerprint() {
+    const report = await runTerminalBenchSuite({ tasksDir, executor: async () => makeMockTurnResult() })
+    return report.provenance.subsetFingerprint
+  }
+  const initial = await fingerprint()
+  assert.match(initial, /^[a-f0-9]{64}$/u)
+  assert.equal(await fingerprint(), initial)
+  await fs.writeFile(instruction, '修复乙')
+  const edited = await fingerprint()
+  assert.notEqual(edited, initial)
+  await fs.writeFile(input, Buffer.from([0xfe]))
+  const changedInput = await fingerprint()
+  assert.notEqual(changedInput, edited)
+  await fs.writeFile(verifier, '// B')
+  assert.notEqual(await fingerprint(), changedInput)
+})
+
+test('OfficeBench fingerprints selected inputs and labels limited public runs as pilots', async t => {
+  const tasksDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-office-inputs-'))
+  t.after(() => fs.rm(tasksDir, { recursive: true, force: true }))
+  const subtasks = path.join(tasksDir, 'office', 'subtasks')
+  const input = path.join(tasksDir, 'office', 'testbed', 'nested', 'data.txt')
+  await fs.mkdir(subtasks, { recursive: true })
+  await fs.mkdir(path.dirname(input), { recursive: true })
+  await fs.writeFile(input, 'abc')
+  const selected = path.join(subtasks, '1.json')
+  const other = path.join(subtasks, '2.json')
+  const rule = { function: 'evaluate_file_exist', file: 'a.txt' }
+  await fs.writeFile(selected, JSON.stringify({ task: 'write A', evaluation: [rule] }))
+  await fs.writeFile(other, JSON.stringify({ task: 'other' }))
+  async function run(limit = 1, scope = 'third_party_public') {
+    const report = await runOfficeBenchSuite({ tasksDir, limit, scope, executor: async () => makeMockTurnResult() })
+    return report.provenance
+  }
+  const pilot = await run()
+  assert.equal(pilot.scope, 'third_party_pilot')
+  assert.equal(pilot.subsetPolicy, 'first_1')
+  assert.equal((await run(0)).scope, 'third_party_public')
+  assert.equal((await run(1, 'adapter_conformance_fixture')).scope, 'adapter_conformance_fixture')
+  await fs.writeFile(other, JSON.stringify({ task: 'unselected' }))
+  await fs.writeFile(selected, JSON.stringify({ evaluation: [rule], task: 'write A' }))
+  assert.equal((await run()).subsetFingerprint, pilot.subsetFingerprint)
+  await fs.writeFile(selected, JSON.stringify({ evaluation: [rule], task: 'write B' }))
+  const edited = await run()
+  assert.notEqual(edited.subsetFingerprint, pilot.subsetFingerprint)
+  rule.file = 'b.txt'
+  await fs.writeFile(selected, JSON.stringify({ evaluation: [rule], task: 'write B' }))
+  const changedRule = await run()
+  assert.notEqual(changedRule.subsetFingerprint, edited.subsetFingerprint)
+  await fs.writeFile(input, 'xyz')
+  assert.notEqual((await run()).subsetFingerprint, changedRule.subsetFingerprint)
 })
 
 test('SWE opt-in omits only supplemental dataset hints in both generation modes', () => {

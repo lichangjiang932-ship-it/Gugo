@@ -13,6 +13,7 @@ export const WEB_RELEASE_ENTRIES = Object.freeze([
   'THIRD_PARTY_NOTICES.md',
   'package.json',
   'package-lock.json',
+  'config/models.capabilities.json',
   'bin',
   'sdk',
   'dist',

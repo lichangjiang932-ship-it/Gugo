@@ -100,15 +100,20 @@ export function createAcceptanceGate(s) {
 
   function observe(call, outcome) {
     const result = outcome.result
-    if (!subjective.size || !outcome.toolExecutionAttempted || !result?.ok || result.denied || result.cancelled
+    if (!subjective.size || outcome.toolExecutionAttempted !== true || result?.ok !== true
+      || result.denied || result.cancelled || result.interrupted
       || result.executed === false || result.dryRun || result.dry_run || result.requiresUserVerification
       || call.dynamicToolRegistrationId || !call.id) return
     if (call.name === 'manage_todos' && Array.isArray(call.args?.reviews)) {
       const seen = new Set()
+      const receiptIds = [...receipts.keys()]
+      const evidenceIds = new Set(receiptIds)
       for (const verdict of call.args.reviews) {
         const row = subjective.get(verdict?.ac_id)
-        if (!row || seen.has(row.id) || row.failures >= 3 || !validateReview(verdict, new Set(receipts.keys()))) continue
-        if (row.status === 'failed' && row.evidence.evidence_id === verdict.evidence_id) continue
+        if (!row || seen.has(row.id) || row.failures >= 3 || !validateReview(verdict, evidenceIds)) continue
+        // Snapshot and restore preserve receipt order. A retry must cite a newer readback.
+        if (row.status === 'failed'
+          && receiptIds.indexOf(verdict.evidence_id) <= receiptIds.indexOf(row.evidence.evidence_id)) continue
         seen.add(row.id)
         row.status = verdict.verdict
         row.evidence = { ac_id: row.id, verdict: row.status, reason: clean(verdict.reason), evidence_id: verdict.evidence_id }
@@ -119,7 +124,8 @@ export function createAcceptanceGate(s) {
     if (result.artifactId && call.name.startsWith('create_')) invalidate()
     const path = result.absolutePath || result.path || result.filename
     if (!path || !['read_file', 'inspect_visual_artifact', 'read_artifact_source'].includes(call.name)) return
-    if (call.name === 'read_file' && !result.content) return
+    const payload = call.name === 'inspect_visual_artifact' ? result.image?.data : result.content
+    if (typeof payload !== 'string' || !payload.trim()) return
     const required = s.requestedMutationContract?.snapshot?.()?.required || []
     if (required.length && !required.some(target => targetsMatch(path, target, s.executionScope))) return
     if (s.requiresPersistedArtifact && !s.hasRequiredArtifacts()) return

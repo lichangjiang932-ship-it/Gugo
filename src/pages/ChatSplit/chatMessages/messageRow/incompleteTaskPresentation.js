@@ -233,6 +233,12 @@ export function incompleteCardExplainsStop(failure) {
     || AUTHORIZATION_REASONS.has(normalizeIncompleteReasonCode(failure?.incompleteReason))
 }
 
+export function reasoningStopDetail(msg) {
+  if (msg.meta?.serverFailure?.code !== 'REASONING_RUNAWAY') return ''
+  const detail = String(msg.meta.serverPartialText || '').trim()
+  return /^model=.{1,160} effort=\S+ max_tokens=\d+ type=reasoning_(?:step_budget|hard_budget|repetition)\b/u.test(detail) ? detail : ''
+}
+
 export function isBudgetStop(failure) {
   const reason = normalizeIncompleteReasonCode(failure?.incompleteReason)
   return reason === 'reasoning_exhausted'
@@ -242,6 +248,7 @@ export function isBudgetStop(failure) {
 function budgetStopReason(msg, reasonKey, t) {
   // Older servers used the same reason for both limits and appended a command.
   const partial = String(msg.meta.serverPartialText || '').trim()
+  if (/ type=(?:reasoning_exhausted|output_truncated)\b/u.test(partial)) return partial
   const command = partial.indexOf('/compact')
   const text = command < 0 ? partial : partial.slice(0, command).replace(/[^。.!?！？\n]*$/u, '').trim()
   if (!text || /^(?:AGENT_BUDGET_EXHAUSTED|MODEL_OUTPUT_TRUNCATED|REASONING_EXHAUSTED)$/iu.test(text)) {
@@ -440,6 +447,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
       : connectionLost ? 'chatMessages.connectionLostTitle' : 'chatMessages.incompleteTitle',
     code: cancelled ? 'TURN_CANCELLED' : reasonCode === 'plan_response_invalid' ? 'PLAN_RESPONSE_INVALID' : incompleteReasonCode.toUpperCase()
       || normalizePublicFailureCode(failure.code, 'TURN_INCOMPLETE'),
+    reasoningDetail: reasoningStopDetail(msg),
     missing: cancelled || connectionLost ? [] : missing,
     nextStep: cancelled || connectionLost ? '' : translated(t, (reasonCode === 'model_request_outcome_unknown' ? 'modelRequestRecovery.nextVerifyModel' : verificationNextStepKey) || (retryable
       ? 'chatMessages.incompleteNextRetry'

@@ -49,9 +49,13 @@ function call(id, tool, args) {
 test('real host pauses once, reopens the exact 88,530-byte original and delivers a distinct authorized artifact', () => runCase(true))
 test('real host regeneration blocks a copied draft and selects only the fresh HTML', () => runCase(false))
 
-test('short page request plans, drafts and delivers a real file with a host acceptance report', async () => {
-  const userId = 'short-page-user'
-  const sessionId = 'short-page-session'
+for (const policy of ['guided', 'light']) {
+  test(policy + ' page request plans, drafts and delivers a real file with host acceptance', () => runShortPage(policy))
+}
+
+async function runShortPage(loopPolicyMode) {
+  const userId = 'short-page-user-' + loopPolicyMode
+  const sessionId = 'short-page-session-' + loopPolicyMode
   const userPrompt = '用svg画一个鹈鹕骑自行车的html网站'
   createUser({ id: userId, email: userId + '@example.invalid' })
   upsertSession({ id: sessionId, userId, title: 'Short page' })
@@ -67,9 +71,9 @@ test('short page request plans, drafts and delivers a real file with a host acce
   const checkpoints = []
   const result = await withTurnProjectDirectory({ userId, projectDirectory: dir, defaultOutputDirectory: out },
     () => runToolsLoop({
-      job: { id: 'short-page-turn', userId, sessionId, origin: 'chat', prompt: userPrompt, userPrompt },
+      job: { id: 'short-page-turn-' + loopPolicyMode, userId, sessionId, origin: 'chat', prompt: userPrompt, userPrompt },
       step: { id: 'short-page-step', kind: 'chat' }, messages: [{ role: 'user', content: userPrompt }],
-      intentMode: 'auto', loopPolicyMode: 'light', toolSpecs: SERVER_TOOL_SPECS, maxIters: 16,
+      intentMode: 'auto', loopPolicyMode, toolSpecs: SERVER_TOOL_SPECS, maxIters: 16,
       requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'test' }),
       enableToolHooks: false,
       saveCheckpoint: async state => { checkpoints.push(structuredClone(state)); return true },
@@ -83,7 +87,7 @@ test('short page request plans, drafts and delivers a real file with a host acce
         if (requests.length === 2) {
           limits.push(tools[0].function.parameters.properties.text.maxLength)
           const reasoning_content = Array.from({ length: 200 }, (_, n) => createHash('sha256').update('step-' + n).digest('hex')).join('')
-          return callStreamingModelWithTools({ ...request,
+          return callStreamingModelWithTools({ ...request, reasoningStepMaxChars: 12000,
             env: { MODEL_BASE_URL: 'https://model.invalid/v1', MODEL_NAME: 'draft-test', MODEL_EXECUTION_REASONING_MAX_CHARS: '96000' },
             fetchImpl: async () => new Response(new ReadableStream({
               start(controller) {
@@ -121,6 +125,126 @@ test('short page request plans, drafts and delivers a real file with a host acce
   assert.ok(checkpoints.some(item => item.completionGuards.acceptance?.criteria[0]?.status === 'pending'))
   assert.equal(result.acceptanceReport[0].status, 'passed')
   assert.deepEqual(checkpoints.at(-1).final.acceptanceReport, result.acceptanceReport)
+}
+
+test('HTML and Word: long live reasoning reaches both real writers without cancelling or replaying the model', async () => {
+  const userId = 'dual-owner', sessionId = 'dual-session', turnId = 'dual-turn'
+  const userPrompt = '写一个html和word再介绍一下'
+  const modelName = 'group/deepseek'
+  createUser({ id: userId, email: 'dual@example.invalid' })
+  upsertSession({ id: sessionId, userId, title: 'Two artifacts' })
+  for (const rootPath of [dir, out]) grantLocalPath({ userId, rootPath, accessMode: 'read_write' })
+  const todos = ['整理资料', '制作网页', '生成 Word', '交付'].map((content, index) => ({
+    content, activeForm: content, status: index ? 'pending' : 'in_progress',
+  }))
+  const reasoning = Array.from({ length: 1600 }, (_, i) => createHash('sha256').update('dual-' + i).digest('hex')).join('')
+  const frame = (delta, finish_reason = null, usage) => new TextEncoder().encode('data: ' + JSON.stringify({
+    choices: [{ index: 0, delta, finish_reason }], usage,
+  }) + '\n\n')
+  const ids = [], windows = []
+  let generations = 0, cancelled = 0, deliveredChars = 0
+  const result = await withTurnProjectDirectory({ userId, projectDirectory: dir, defaultOutputDirectory: out }, () => runToolsLoop({
+    job: { id: turnId, userId, sessionId, origin: 'chat', prompt: userPrompt, userPrompt, modelName,
+      actionProfile: { model: modelName, fixedEffort: 'max' } },
+    step: { id: 'dual', kind: 'chat' }, messages: [{ role: 'user', content: userPrompt }],
+    loopPolicyMode: 'light', intentMode: 'auto', toolSpecs: SERVER_TOOL_SPECS, maxIters: 12,
+    contextWindow: 1000000, enableToolHooks: false, saveCheckpoint: async () => true,
+    requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'test' }),
+    runModel: async request => {
+      windows.push(request.reasoningStepMaxChars)
+      const last = request.messages.findLast(m => m.role === 'tool')
+      if (!last) return call('plan', 'manage_todos', { todos, next_tool: 'auto', update: '先整理资料，再分别制作和交付。' })
+      const receipt = JSON.parse(last.content)
+      assert.equal(receipt.ok, true, receipt.code)
+      if (last.name === 'create_html_app' || last.name === 'create_docx') ids.push(receipt.artifactId)
+      if (last.name === 'create_docx') return call('delivery', 'set_deliverables', { artifact_ids: ids })
+      if (last.name === 'set_deliverables') return call('finish', 'manage_todos', { todos: todos.map(t => ({ ...t, status: 'completed' })) })
+      if (ids.length === 2) return { content: '网页和 Word 文档已交付。', toolCalls: [] }
+      const writer = ids.length ? 'create_docx' : 'create_html_app'
+      assert.ok(request.tools.some(tool => tool.function.name === writer))
+      const args = ids.length ? { title: 'Report', paragraphs: [{ text: 'Example report' }] } : { title: 'Web', html: freshHtml }
+      const response = await callStreamingModelWithTools({ ...request, modelName, budgetScope: { userId, sessionId, turnId },
+        env: { MODEL_BASE_URL: 'http://127.0.0.1:3425/v1', MODEL_NAME: modelName, MODEL_API_KEY: 'test' },
+        onReasoningDelta: delta => { deliveredChars += delta.length },
+        fetchImpl: async (url, init) => {
+          if (url.endsWith('/models')) return Response.json({ data: [{ id: modelName, magpie_label: 'fixture',
+            context_window: 1000000, max_output_tokens: 393216, reasoning_levels: ['max'] }] })
+          const body = JSON.parse(init.body)
+          assert.equal(body.max_tokens, 131072)
+          assert.equal(body.reasoning_effort, 'max')
+          generations++
+          let timer
+          return new Response(new ReadableStream({
+            start(controller) {
+              controller.enqueue(frame({ reasoning_content: reasoning }))
+              timer = setTimeout(() => {
+                controller.enqueue(frame({ tool_calls: [{ index: 0, id: writer, type: 'function',
+                  function: { name: writer, arguments: JSON.stringify(args) } }] }, 'tool_calls', {
+                  prompt_tokens: 6000, completion_tokens: 43000, completion_tokens_details: { reasoning_tokens: 42000 },
+                }))
+                controller.close()
+              }, 350)
+            },
+            cancel() { clearTimeout(timer); cancelled++ },
+          }), { headers: { 'content-type': 'text/event-stream' } })
+        },
+      })
+      assert.equal(response.finishReason, 'tool_calls')
+      assert.equal(response.usage.reasoningTokens, 42000)
+      assert.equal(response.usage.completionTokens, 43000)
+      assert.equal(response.budgetFailure, undefined)
+      return response
+    },
+  }))
+  assert.ok(!result.incomplete, result.reason)
+  assert.ok(windows.every(value => value === undefined), JSON.stringify(windows))
+  assert.equal(generations, 2)
+  assert.equal(cancelled, 0)
+  assert.equal(deliveredChars, reasoning.length * 2)
+  const artifacts = listSessionTurnArtifacts({ userId, sessionId })
+  assert.equal(artifacts.length, 2)
+  assert.deepEqual(new Set(result.deliveryArtifactIds), new Set(artifacts.map(item => item.id)))
+  for (const item of artifacts) {
+    const bytes = fs.readFileSync(path.join(getArtifactDir(), item.filename))
+    if (item.filename.endsWith('.html')) assert.equal(bytes.toString(), freshHtml)
+    else assert.equal(bytes.toString('ascii', 0, 2), 'PK')
+  }
+})
+
+test('a report without a configured search provider can use authorized URLs without advertising broken search', async () => {
+  const userId = 'report-owner', sessionId = 'report-session'
+  createUser({ id: userId, email: 'report@example.invalid' })
+  upsertSession({ id: sessionId, userId, title: 'Research' })
+  const userPrompt = '请联网搜索资料并制作一份 PPT 报告，核实来源。'
+  const todos = ['核对来源', '生成报告'].map((content, index) => ({
+    content, activeForm: content, status: index ? 'pending' : 'in_progress',
+  }))
+  for (const rootPath of [dir, out]) grantLocalPath({ userId, rootPath, accessMode: 'read_write' })
+  const requests = []
+  const result = await withTurnProjectDirectory({ userId, projectDirectory: dir, defaultOutputDirectory: out }, () => runToolsLoop({
+    job: { id: 'report-turn', userId, sessionId, origin: 'chat', prompt: userPrompt, userPrompt },
+    step: { id: 'report', kind: 'chat' }, messages: [{ role: 'user', content: userPrompt }],
+    toolSpecs: SERVER_TOOL_SPECS, intentMode: 'execute', enableToolHooks: false, maxIters: 10,
+    requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'test' }),
+    runModel: async ({ tools, messages }) => {
+      requests.push(tools.map(tool => tool.function.name))
+      const last = messages.findLast(m => m.role === 'tool')
+      if (!last) return call('plan', 'manage_todos', { todos, update: '先核对资料。', next_tool: 'auto' })
+      if (last.name === 'create_pptx') return call('deliver', 'set_deliverables', { artifact_ids: [JSON.parse(last.content).artifactId] })
+      if (last.name === 'set_deliverables') return call('updated', 'manage_todos', { todos: todos.map(t => ({ ...t, status: 'completed' })) })
+      if (requests.length === 2) return call('report', 'create_pptx', { title: 'Research', slides: [{
+        title: 'Sources', elements: [{ type: 'text', text: 'Fixture', x: 0.08, y: 0.15, w: 0.84, h: 0.3 }],
+      }] })
+      return { content: '演示文稿已生成。', toolCalls: [] }
+    },
+  }))
+  assert.deepEqual(requests[0], ['manage_todos'])
+  assert.ok(requests[1].includes('create_pptx') && requests[1].includes('fetch_url'), requests[1].join(','))
+  assert.ok(!requests[1].includes('web_search'))
+  assert.ok(!result.incomplete, result.reason)
+  const artifacts = listSessionTurnArtifacts({ userId, sessionId })
+  assert.equal(artifacts.length, 1)
+  assert.deepEqual(result.deliveryArtifactIds, [artifacts[0].id])
 })
 
 test('fixed maximum effort executes a local plan before the first generation, then publishes a single file', async () => {
@@ -134,10 +258,10 @@ test('fixed maximum effort executes a local plan before the first generation, th
   const requests = []
   const sections = {
     page_head: header, page_body: '<svg viewBox="0 0 10 10">',
-    page_background: '<rect width="10" height="10" fill="skyblue"/>',
-    page_subject: '<g id="bike"><circle r="3"/></g>',
-    page_details: '<path d="M0 9H10"/></svg>',
-    page_behavior: '<style>#bike{fill:navy}</style>', page_end: footer,
+    page_section_1: '<rect width="10" height="10" fill="skyblue"/>',
+    page_section_2: '<g id="bike"><circle r="3"/></g>',
+    page_section_3: '<path d="M0 9H10"/></svg>',
+    page_section_4: '<style>#bike{fill:navy}</style>', page_end: footer,
   }
   const keys = Object.keys(sections)
   const drafted = []

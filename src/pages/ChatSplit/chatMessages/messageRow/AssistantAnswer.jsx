@@ -25,7 +25,7 @@ import {
   RuntimeRecoveryCard,
 } from './FailureCards.jsx'
 import { failurePresentation } from './failurePresentation.js'
-import { incompleteCardExplainsStop, isBudgetStop, savedDiagnosticSummary, savedIncompleteSummary } from './incompleteTaskPresentation.js'
+import { incompleteCardExplainsStop, isBudgetStop, reasoningStopDetail, savedDiagnosticSummary, savedIncompleteSummary } from './incompleteTaskPresentation.js'
 import { buildAgentRounds, toAgentRoundList } from '../../../../lib/agentRounds.js'
 import AgentRoundList from './AgentRoundList.jsx'
 import AnswerNavigator from './AnswerNavigator.jsx'
@@ -92,7 +92,7 @@ export default function AssistantAnswer({
   // Some snapshots store a client status as the whole message. Let the card
   // localize that status, but never discard authored text that quotes it.
   const noticeDiagnostic = hideCancelledFallback && failureDiagnostic
-  const budgetNotice = hideCancelledFallback && isBudgetStop(msg.meta?.serverFailure)
+  const budgetNotice = hideCancelledFallback && (isBudgetStop(msg.meta?.serverFailure) || Boolean(reasoningStopDetail(msg)))
   const reportText = budgetNotice || (failureDiagnostic && savedDiagnosticSummary(report, failureDiagnostic)) ? '' : report
   const keepStepsOpen = sections.trajectory.length ? !hasReport : presentation.hasPublicNarration
     || msg.meta?.toolCalls?.some(call => call.name === 'manage_todos' && call.status === 'success')

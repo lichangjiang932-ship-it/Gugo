@@ -16,7 +16,7 @@ export function storeDraft({ key, text, line, excerpt } = {}, turn) {
     note:'Draft only. Use @draft(key1,key2) as the full text field of the real writer. Include separators in your parts.' }
 }
 
-function confirmsPart(receipt, turn, key, text) {
+export function confirmsPart(receipt, turn, key, text) {
   return receipt?.ok === true && receipt.executed !== false && !receipt.viewOnly
     && !receipt.truncated && !receipt._truncated && !receipt.dry_run && !receipt.dryRun
     && !receipt.cancelled && !receipt.denied && !receipt.interrupted && !receipt.requiresUserVerification

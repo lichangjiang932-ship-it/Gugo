@@ -196,7 +196,13 @@ export function selectExecutionShortStep(state, tools, env, cycle = workCycle(st
   const action = selectBoundedAction(state, tools, env)
   if (cycle.active && !action?.groundedEdit && !action?.readTarget && !action?.scopedEditChoices) {
     const explicit = String((env || process.env).MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS ?? '').trim()
-    return { tool:'checkpoint_progress', chars:explicit ? chars : Math.min(chars,12000), cycle }
+    // Keep the checkpoint identity for recovery. An unfocused artifact step
+    // still needs the writer's allowance while the checklist is in progress.
+    const composing = !cycle.focus && ARTIFACT_CREATION_SHORT_STEP_TOOLS.has(action?.tool)
+    const window = composing ? action.chars : Math.min(chars, 12000)
+    const maxOnly = state.job.actionProfile?.fixedEffort === 'max' && state.job.actionProfile.model === state.job.modelName
+    return { tool: 'checkpoint_progress', chars: explicit ? chars : window, cycle,
+      ...(composing && maxOnly ? { fixedEffortWriter: true } : {}) }
   }
   return { ...(action || {tool:'checkpoint_progress', chars}), cycle }
 }
@@ -205,7 +211,6 @@ function selectBoundedAction(state, tools, env) {
   if (state.job?.origin !== 'chat' || state.approvalMode === 'plan' || state.explicitReadOnlyConstraint
     || state.explicitToolFree || state.codeSnippetRequested || state.intentMode === 'answer') return null
   const chars = shortStepReasoningChars(env)
-  if (!chars) return null
   const offered = new Set(tools.map(toolNameFromSpec))
   const missing = state.requiresPersistedArtifact ? state.missingArtifactTools() : []
   // Do not impose a tighter ceiling on multi-file architecture/planning. A

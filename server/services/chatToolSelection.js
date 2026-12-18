@@ -116,6 +116,10 @@ const FILE_REWIND_INTENT = /\b(?:revert|undo|rollback)\b|\brestore\b[^.!?\r\n]{0
 const BROWSER_EXECUTION_INTENT = /\b(?:use|open|launch)\s+(?:the\s+)?browser\b|\b(?:navigate|visit)\s+(?:to\s+)?(?:https?:\/\/|(?:the\s+)?(?:page|site|website)\b)|\b(?:click|press|select)\s+(?:on\s+)?(?:the\s+)?(?:button|link|tab|menu|element)\b|\b(?:take|capture)\s+(?:a\s+)?screenshot\b|\bbrowser\s+automation\b|(?:\u4f7f\u7528|\u7528|\u6253\u5f00|\u542f\u52a8)\s*\u6d4f\u89c8\u5668|(?:\u8bbf\u95ee|\u8fdb\u5165)(?:\u7f51\u9875|\u7f51\u7ad9|\u7f51\u5740|\u9875\u9762)|(?:\u70b9\u51fb|\u6309\u4e0b|\u9009\u62e9)(?:\u6309\u94ae|\u94fe\u63a5|\u6807\u7b7e|\u83dc\u5355|\u5143\u7d20)|(?:\u7f51\u9875|\u9875\u9762)\u622a\u56fe|\u622a\u56fe(?:\u7f51\u9875|\u9875\u9762)/i
 const WEB_LOOKUP_INTENT = /\b(?:search|research)\s+(?:the\s+)?(?:web|internet|online)\b|\blook\s+up\b[^.!?\r\n]{0,48}\bonline\b|\b(?:use|run|do)\s+(?:a\s+)?web\s+search\b|\bweb\s+search\b(?![^.!?\r\n]{0,32}\b(?:page|panel|settings?|configuration|option|feature|button|ui|style)\b)|\b(?:fetch|open|read|inspect|visit)\s+https?:\/\/|(?:\u8054\u7f51\u641c\u7d22|\u7f51\u7edc\u641c\u7d22)(?![^\uff0c\u3002\uff1b\r\n]{0,24}(?:\u9875\u9762|\u9762\u677f|\u8bbe\u7f6e|\u914d\u7f6e|\u9009\u9879|\u529f\u80fd|\u6309\u94ae|\u754c\u9762|\u6837\u5f0f))|(?:\u5728\u7f51\u4e0a|\u5230\u7f51\u4e0a|\u4ece\u7f51\u4e0a|\u5728\u7ebf)(?:\u641c\u7d22|\u67e5\u627e|\u67e5\u8be2|\u68c0\u7d22|\u8c03\u7814)|(?:\u641c\u7d22|\u67e5\u627e|\u67e5\u8be2|\u68c0\u7d22|\u8c03\u7814)(?:\u4e00\u4e0b|\u4e0b)?(?:\u4e92\u8054\u7f51|\u7f51\u7edc|\u7f51\u9875|\u7f51\u4e0a|\u5728\u7ebf)/i
 
+export function isWebLookupRequest(text) {
+  return WEB_LOOKUP_INTENT.test(text)
+}
+
 function emitSelectionDecision(onDecision, decision) {
   if (typeof onDecision !== 'function') return
   try {
@@ -340,7 +344,7 @@ function compactSelectedToolNames({
   const selected = new Set(BASE_DISCOVERY_TOOL_NAMES)
   const connectorProviders = explicitConnectorProviders(sourceText)
   const browserIntent = BROWSER_EXECUTION_INTENT.test(sourceText)
-  const webIntent = WEB_LOOKUP_INTENT.test(sourceText)
+  const webIntent = isWebLookupRequest(sourceText)
   const remoteIntent = REMOTE_MUTATION_INTENT.test(sourceText) || connectorProviders.size > 0
   const localContext = LOCAL_CONTEXT_REFERENCE.test(sourceText)
     || (!webIntent && ANY_FILE_TARGET.test(sourceText))
@@ -424,10 +428,15 @@ function compactSelectedToolNames({
     CONNECTOR_TOOL_NAME_SET.has(name)
       && connectorProviders.has(connectorProviderForTool(name))
   ))
-  const multiFileEdit = localExecution && !artifactOnlyTurn && new Set(sourceText.match(SCRIPT_PATH)).size > 1
+  const scriptCount = localExecution && !artifactOnlyTurn ? new Set(sourceText.match(SCRIPT_PATH)).size : 0
+  const multiFileEdit = scriptCount > 1
   if (multiFileEdit || SYMBOL_LOOKUP_INTENT.test(sourceText)) selected.add('find_symbol')
   if (multiFileEdit) selected.add('manage_todos')
-  const planningRequested = needsPlan(current) || (inherited && needsPlan(previousUserPrompt))
+  const planningRequested = needsPlan(current, { standalonePage }) || (inherited && needsPlan(previousUserPrompt))
+  // Keep the full planning schema discoverable for a simple single-file edit.
+  // Explicit checklist requests below and previously mounted tools take priority.
+  if (lightStableCore && scriptCount === 1 && !planningRequested && !hasPriorSessionTools
+    && stableSpecs.some(spec => toolName(spec) === 'search_tools')) selected.delete('manage_todos')
   if (!explicitReadOnly && planningRequested && (localExecution || capabilityMode === 'execute' || visualArtifactRequested
     || stableSpecs.some(spec => toolName(spec) === 'create_xlsx'))) {
     selected.add('manage_todos')

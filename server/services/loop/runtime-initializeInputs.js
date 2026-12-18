@@ -7,9 +7,12 @@ import {
 } from '../sessionToolDisclosureStore.js'
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
 import { requestApproval } from '../approvalGate.js'
+import { isWebSearchReady } from '../webSearchService.js'
+import { hasNativeWebSearch } from '../../utils/nativeWebSearch.js'
+import { isToolFreeResponseRequest } from '../../utils/executionIntent.js'
 import { applyServerToolsConfig } from '../turnToolSpecs.js'
 import { allowedArtifactTools, findAdjacentDeliveredArtifacts, findContinuableArtifactTargets, findExplicitlyReferencedDeliveredArtifacts, isArtifactRevisionRequest, isExplicitCodeSnippetRequest, isFileArtifactTool, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets, resolveArtifactRevisionMode } from '../artifactIntent.js'
-import { hasEffectiveReadOnlyBoundary, isStandaloneWebpageRequest } from '../chatToolSelection.js'
+import { hasEffectiveReadOnlyBoundary, isStandaloneWebpageRequest, isWebLookupRequest } from '../chatToolSelection.js'
 import { DEFAULT_MODEL_PHASE_HEARTBEAT_MS } from '../modelPhaseHeartbeat.js'
 import { getSideEffectExecutionLedger, resolveSideEffectExecutionLedger } from '../sideEffectExecutionLedger.js'
 import { MANAGED_ATTACHMENT_MARKER, SERVER_TOOL_SPECS, executeServerTool, normalizeLoopPolicyMode, selectJobToolSpecs } from '../toolLoopHeuristics.js'
@@ -141,6 +144,44 @@ function resolveSubstantivePreviousUserPrompt(messages, currentUserIndex, status
   return priorUsers[0]
 }
 
+const isSearch = spec => spec?.function?.name === 'web_search'
+const isDiscovery = spec => spec?.function?.name === 'search_tools'
+
+function prepareWebSearch(s) {
+  if (s.executeTool !== executeServerTool || s.job?.origin !== 'chat' || !s.job.userId) return
+  const catalog = Array.isArray(s.toolSpecs) ? s.toolSpecs : SERVER_TOOL_SPECS
+  if (!catalog.some(isSearch) && !s.eligibleFallbackToolSpecs.some(isSearch)) return
+  const allowed = s.approvalMode !== 'plan' && !s.toolsConfig?.disabled?.includes('web_search')
+    && !isToolFreeResponseRequest(s.artifactAuthorizationText)
+  let ready = false
+  if (allowed) {
+    try { ready = isWebSearchReady({ userId: s.job.userId }) }
+    catch { /* An unreadable configuration cannot supply an external fallback. */ }
+  }
+  if (!ready) {
+    s.toolSpecs = catalog.filter(spec => !isSearch(spec))
+    s.eligibleFallbackToolSpecs = s.eligibleFallbackToolSpecs.filter(spec => !isSearch(spec))
+  }
+  if (!allowed || !catalog.some(isSearch)) return
+  const native = hasNativeWebSearch(s.signal, s.job)
+  // Unknown endpoints may provide their own search. Never advertise it as
+  // present or require an API key just to read an authorized source URL.
+  if (!native && (ready || !isWebLookupRequest(s.artifactAuthorizationText))) return
+  const guidance = [
+    'For authorized public lookups, use native web search first only if actually available in this request. Respect offline requests. Cite only retrieved sources and disclose if live verification was unavailable.',
+  ]
+  if (ready && s.eligibleFallbackToolSpecs.some(isSearch) && catalog.some(isDiscovery)
+    && !s.toolsConfig?.disabled?.includes('search_tools')) {
+    s.toolSpecs = catalog.filter(spec => !isSearch(spec))
+    guidance.push('Only if native search is unavailable or insufficient, use search_tools with select:web_search to load the external API fallback. Never retry a denial through another provider.')
+  }
+  const messages = Array.isArray(s.messages) ? [...s.messages] : []
+  let insertAt = 0
+  while (messages[insertAt]?.role === 'system') insertAt += 1
+  messages.splice(insertAt, 0, { role: 'system', content: guidance.join(' ') })
+  s.messages = messages
+}
+
 export async function initializeInputs(s) {
   bindRuntimeInputs(s)
   const explicitAllowlist = Object.hasOwn(s.toolsConfig || {}, 'allowed')
@@ -154,6 +195,9 @@ export async function initializeInputs(s) {
   s.currentUserMessage = (Array.isArray(s.messages) ? s.messages : [])
       .findLast((message) => message?.role === 'user')
   s.currentUserText = userMessageText(s.currentUserMessage?.content)
+  s.artifactAuthorizationText = userMessageText(s.job?.userPrompt)
+      || s.currentUserText || userMessageText(s.job?.prompt)
+  prepareWebSearch(s)
   s.currentUserIndex = Array.isArray(s.messages) ? s.messages.lastIndexOf(s.currentUserMessage) : -1
   const resolvedPreviousUser = resolveSubstantivePreviousUserPrompt(
     s.messages,
@@ -173,8 +217,6 @@ export async function initializeInputs(s) {
   s.explicitSkillId = s.skillId
       || parseSkillIdFromPrompt(s.currentUserText)
       || parseSkillIdFromPrompt(s.job?.prompt || '')
-  s.artifactAuthorizationText = userMessageText(s.job?.userPrompt)
-      || s.currentUserText || userMessageText(s.job?.prompt)
   s.priorTurnOutcome = latestPriorTurnOutcome(s.messages)
   s.isPriorOutcomeStatusInquiry = Boolean(s.priorTurnOutcome)
       && STATUS_INQUIRY_PROMPT.test(s.artifactAuthorizationText.trim())

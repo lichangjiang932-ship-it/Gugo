@@ -32,7 +32,7 @@ export function createExecutionShortStepStopper(controller, externalSignal) {
   return {
     async stop(reader, limit, { partialFrame = false, loopError = null } = {}) {
       const error = loopError || Object.assign(new Error(`模型思考达到本次短步上限（${limit} 字），尚未输出正文或开始工具调用。`), {
-        code: 'REASONING_RUNAWAY', retryable: false,
+        code: 'REASONING_RUNAWAY', retryable: false, reasoningLimitChars: limit,
       })
       const cancelled = await cancelOpenReader(reader, error, controller.signal)
       if (controller.signal.aborted) throw controller.signal.reason

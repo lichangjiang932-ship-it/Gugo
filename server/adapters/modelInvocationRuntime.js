@@ -1,6 +1,6 @@
 import { normalizeModelPhaseProgress } from '../../shared/modelPhaseProgress.js'
 import { prepareToolLoopVision } from './modelToolLoopVision.js'
-import { logWarn } from '../utils/logger.js'
+import { logger, logWarn } from '../utils/logger.js'
 import { withRetry } from '../utils/modelRetry.js'
 import { buildUserModelEnv } from '../services/modelProviderStore.js'
 import { getRuntimeEnv } from '../utils/runtimeEnv.js'
@@ -369,10 +369,17 @@ export async function callBackgroundModelWithTools({
   }, { signal })
 }
 
-/** Publish advisory activity without releasing staged text or dispatching a tool. */
+// Keep measured provider counts separate from budget.plan estimates. Missing
+// detail stays unknown and reasoning is already included in output tokens.
 function budgetFailureFields(receipt, response) {
   if (!receipt) return {}
   const kind = classifyResponse(response)
+  logger.info('budget.result', {
+    model: receipt.plan.model, effort: receipt.plan.effort, max_tokens: receipt.plan.maxTokens,
+    reasoning_tokens: response.usage?.reasoningTokens ?? null,
+    output_tokens: response.usage?.completionTokens ?? null,
+    finish_reason: response.finishReason ?? null, classification: kind,
+  })
   return ['reasoning_exhausted', 'output_truncated'].includes(kind)
     ? { budgetFailure: { ...receipt, kind } } : {}
 }
@@ -534,6 +541,11 @@ export async function callStreamingModelWithTools({
       }
     }
   } catch (error) {
+    if (error?.code === 'REASONING_RUNAWAY' && budgetReceipt && !error.unsafeToReplay) {
+      const { plan, effortLevels } = budgetReceipt
+      error.reasoningBudget = { model: plan.model, effort: plan.effort, maxTokens: plan.maxTokens,
+        lower: effortLevels.indexOf(plan.effort) > 0 ? effortLevels[0] : null }
+    }
     retainInterruptedGeneration(error, {
       nativeContent, content, usage, config: activeConfig, fallbackConfig: config, signal,
     })

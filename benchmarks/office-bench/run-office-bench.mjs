@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   aggregateBenchmarkRuns,
-  fingerprintItems,
+  fingerprintTaskInputs,
   renderBenchmarkMarkdown,
 } from '../shared/benchmarkTelemetry.mjs'
 import {
@@ -161,6 +161,11 @@ export async function runOfficeBenchSuite({
   const discovered = await discoverOfficeBenchTasks(tasksDir)
   const tasks = limit > 0 ? discovered.slice(0, limit) : discovered
   if (tasks.length === 0) throw new Error(`No OfficeBench tasks found in ${tasksDir}`)
+  const subsetFingerprint = await fingerprintTaskInputs(tasks.map(task => ({
+    id: task.id,
+    spec: task.spec,
+    inputDir: task.testbedDir,
+  })))
 
   const runRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-officebench-run-'))
   const instances = []
@@ -217,11 +222,11 @@ export async function runOfficeBenchSuite({
     const report = aggregateBenchmarkRuns({
       benchmark: 'OfficeBench Multi-Format Document Adapter',
       adapterVersion: ADAPTER_VERSION,
-      scope,
+      scope: scope === 'third_party_public' && limit > 0 ? 'third_party_pilot' : scope,
       datasetName,
       datasetVersion,
       subsetPolicy: limit > 0 ? `first_${limit}` : 'all_discovered',
-      subsetFingerprint: fingerprintItems(tasks.map((task) => `${task.id}:${String(task.spec?.task || '').length}`)),
+      subsetFingerprint,
       provider,
       model,
       repeat,

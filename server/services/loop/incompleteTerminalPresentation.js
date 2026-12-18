@@ -288,3 +288,17 @@ export function budgetExceededCopy(locale, reason) {
     fallbackText: `(Task budget exhausted: ${normalizedReason}. Select “Retry” to continue from the checkpoint.)`,
   }
 }
+
+export function reasoningStopDetail(error, diagnostic, locale) {
+  const budget = error.reasoningBudget
+  if (!diagnostic || !budget || !Number.isSafeInteger(budget.maxTokens)) return ''
+  const model = String(budget.model).replace(/[\r\n]/g, ' ').slice(0, 160)
+  const limit = Number.isSafeInteger(error.reasoningLimitChars) ? ' limit_chars=' + error.reasoningLimitChars : ''
+  const data = 'model=' + model + ' effort=' + (budget.effort || 'none') + ' max_tokens=' + budget.maxTokens
+    + ' type=' + diagnostic + limit
+  const lower = /^[a-z_-]{1,24}$/i.test(budget.lower || '') ? '/effort ' + budget.lower : null
+  const action = locale === 'en'
+    ? (lower ? 'Use ' + lower + ' and continue the unfinished step.' : 'Choose a model with lower effort and continue the unfinished step.')
+    : (lower ? '请执行 ' + lower + '，再继续未完成的步骤。' : '请切换到支持较低思考强度的模型，再继续未完成的步骤。')
+  return data + '\n' + action
+}

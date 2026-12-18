@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import { LspError } from '../services/lspService.js'
+import { LspError } from '../core/lspError.js'
 
 export const MAX_LSP_HEADER_BYTES = 8 * 1024
 export const MAX_LSP_MESSAGE_BYTES = 1024 * 1024

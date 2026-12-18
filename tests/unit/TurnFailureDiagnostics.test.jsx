@@ -36,6 +36,17 @@ function historyView(context) {
   }
 }
 
+test('a saved step stop shows the actual model budget and next action once', async context => {
+  const render = historyView(context)
+  const detail = 'model=test effort=high max_tokens=24576 type=reasoning_step_budget limit_chars=32000\n请执行 /effort low，再继续未完成的步骤。'
+  const row = await render({ error: { code: 'REASONING_RUNAWAY' }, incompleteReason: 'reasoning_runaway',
+    missingRequirements: ['bounded_model_response', 'reasoning_step_budget', 'reasoning_recovery_spent'] }, detail, 'zh')
+  assert.equal(row.textContent.split('max_tokens=24576').length, 2)
+  assert.match(row.textContent, /limit_chars=32000/)
+  assert.match(row.textContent, /\/effort low/)
+  assert.doesNotMatch(row.textContent, /机会已用完|\/compact/)
+})
+
 test('budget stops show one explanation on reload, including legacy truncated records', async context => {
   const render = historyView(context)
   for (const [reason, content, expected, lang] of [

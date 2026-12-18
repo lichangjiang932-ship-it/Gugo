@@ -246,9 +246,11 @@ PDF 专用通道默认允许 256 MB 输入和 512 MB 输出，可通过 `PDF_TOO
 `LOCAL_CODE_EXECUTION_ENABLED=1` 才会开启；设为 `0` 可在本机模式下也彻底关闭。写入型 Shell
 命令始终需要单次审批，不能建立永久放行规则。
 
-默认的本地代码执行和共享工作区 Shell 使用 `SHELL_SANDBOX_MODE=host`，不是 OS 级沙箱。若服务会被不可信用户访问，应保持代码执行关闭，或使用受审计的容器/nsjail/seccomp 隔离。
+本地代码执行和共享工作区 Shell 默认使用 `SHELL_SANDBOX_MODE=auto`。当 Docker CLI 绝对路径指向可执行文件且镜像引用符合下述要求时，`auto` 选择 Docker。否则，在宿主策略允许时使用 `os`。显式选择 `os` 会跳过 Docker 检测，`host` 则跳过自动隔离选择。
 
-可选的 `SHELL_SANDBOX_MODE=docker` 会把每次非持久 `bash_exec` 固定封装为 `docker run`：禁止自动拉取和网络，rootfs 只读，丢弃 capabilities，启用 `no-new-privileges`，限制 CPU/内存/PID，仅将当前已授权根挂载到 `/workspace`。必须同时配置绝对本机 Docker CLI 路径 `SHELL_SANDBOX_DOCKER_BIN` 和带非 `latest` 显式 tag 或 SHA-256 digest 的现有受审计镜像 `SHELL_SANDBOX_DOCKER_IMAGE`。Docker CLI 由固定 `--host` 绑定本地 Unix socket 或 Windows named pipe；`SHELL_SANDBOX_DOCKER_HOST` 不接受 TCP/SSH daemon。镜像 ENTRYPOINT 会被固定 `/bin/sh` 覆盖。每次调用使用宿主生成的随机容器名；取消、超时、启动/隔离异常或非零退出后会通过同一本地 daemon 显式 `docker rm --force`，清理失败以 `PROCESS_TREE_CLEANUP_FAILED` fail closed，不能伪报安全取消。命令使用工作区相对路径；`session=reuse` 在此模式下被拒绝。设置 `SHELL_REQUIRE_OS_ISOLATION=1` 后，任何 host 模式调用都会以 `SHELL_OS_ISOLATION_REQUIRED` fail closed，且镜像必须改用 `name@sha256:<digest>`，普通 tag 会被拒绝。该层仍依赖 Docker daemon、内核和镜像本身的安全，不等同于对容器逃逸的形式化保证。
+`os` 按平台使用可用的限制。macOS Seatbelt 和 Linux Bubblewrap 可限制写入并默认禁网。Windows Job Object 和 POSIX `ulimit` 可限制进程或资源，但不隔离文件系统和网络。若服务会被不可信用户访问，应保持代码执行关闭，或使用受审计的容器/nsjail/seccomp 隔离。
+
+可选的 `SHELL_SANDBOX_MODE=docker` 会把每次非持久 `bash_exec` 固定封装为 `docker run`：禁止自动拉取和网络，rootfs 只读，丢弃 capabilities，启用 `no-new-privileges`，限制 CPU/内存/PID，仅将当前已授权根挂载到 `/workspace`。默认 `SHELL_SANDBOX_WORKSPACE_ACCESS=auto` 对判定为只读的命令使用只读挂载，其余使用读写挂载。必须同时配置绝对本机 Docker CLI 路径 `SHELL_SANDBOX_DOCKER_BIN` 和带非 `latest` 显式 tag 或 SHA-256 digest 的现有受审计镜像 `SHELL_SANDBOX_DOCKER_IMAGE`。Docker CLI 由固定 `--host` 绑定本地 Unix socket 或 Windows named pipe；`SHELL_SANDBOX_DOCKER_HOST` 不接受 TCP/SSH daemon。镜像 ENTRYPOINT 会被固定 `/bin/sh` 覆盖。每次调用使用宿主生成的随机容器名；取消、超时、启动/隔离异常或非零退出后会通过同一本地 daemon 显式 `docker rm --force`，清理失败以 `PROCESS_TREE_CLEANUP_FAILED` fail closed，不能伪报安全取消。命令使用工作区相对路径；`session=reuse` 在此模式下被拒绝。设置 `SHELL_REQUIRE_OS_ISOLATION=1` 后，`host`、`os` 以及未选中 Docker 的 `auto` 调用都会以 `SHELL_OS_ISOLATION_REQUIRED` fail closed，且镜像必须改用 `name@sha256:<digest>`，普通 tag 会被拒绝。该层仍依赖 Docker daemon、内核和镜像本身的安全，不等同于对容器逃逸的形式化保证。
 
 ## OAuth 公网地址与反向代理
 

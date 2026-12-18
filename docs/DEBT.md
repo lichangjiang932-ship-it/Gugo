@@ -413,8 +413,8 @@ installer and packaged application, and matching publisher/updater identities.
 It still fails closed when signing prerequisites or checks fail.
 
 On 2026-09-07 the user explicitly selected unsigned Windows distribution for
-0.11.55. Version 0.11.56 explicitly retains that choice without configuring
-certificates. The current `scripts/release/policy.json` binds 0.11.56 to
+0.11.55. Version 0.11.56 explicitly retained that choice without configuring
+certificates. The current `scripts/release/policy.json` binds 0.11.77 to
 `windowsSigning: "unsigned"`; missing credentials do not select or downgrade
 the mode. Unsigned builds require `NotSigned` on the installer and application,
 retain icon/version resources, and preserve CI, the complete five-asset set,
@@ -847,12 +847,12 @@ make arbitrary external code air-gapped.
 
 **Progress:** `SHELL_SANDBOX_MODE` now defaults to `auto` (explicit `host` opt-out),
 auto-selecting pinned Docker (`--network=none`, read-only rootfs, auto `:ro` workspace
-mounts for read-only commands) when configured, and otherwise activating native OS
-containment: macOS Apple Seatbelt (`sandbox-exec`, write-root confinement + `(deny network*)`),
+mounts for read-only commands) when configured. When host execution is allowed, `auto` otherwise uses
+available OS controls in `os` mode: macOS Apple Seatbelt (`sandbox-exec`, write-root confinement + `(deny network*)`),
 Linux Bubblewrap (`bwrap`, `--ro-bind / /`, auto `:ro`/`:rw` workspace bind + `--unshare-net`),
 Windows Job Objects (default-on process/memory/UI containment), or POSIX `rlimit`.
-Non-Docker Windows and stdio/plugin subprocesses still lack OS-level TCP/IP air-gapping,
-so this debt remains honestly open.
+Windows Job Objects and POSIX resource limits provide no network isolation.
+These Shell controls also do not cover arbitrary stdio/plugin subprocesses.
 
 **Exit criteria:** A supported, explicitly selected execution backend enforces
 and verifies OS/container network isolation for every relevant process and
@@ -879,10 +879,11 @@ credentials were later supplied or that signed distribution now works.
 
 **Current release decision:** The user subsequently chose not to configure
 signing for 0.11.55 and explicitly accepted unsigned distribution through the
-version-bound release policy; 0.11.56 explicitly retains that decision. The
+version-bound release policy; 0.11.56 explicitly retained that decision. The
 0.11.55 draft-publication failure did not configure or validate production
-certificates. This open operations risk does not block the current
-unsigned release when its CI, `NotSigned`, asset, checksum and provenance gates
+certificates. The current `scripts/release/policy.json` explicitly selects
+`windowsSigning: "unsigned"` for 0.11.77. This open operations risk does not
+block that release when its CI, `NotSigned`, asset, checksum and provenance gates
 pass. It still blocks any selected signed release until the prerequisites are
 met. Future versions must explicitly review and update the policy version;
 absence of secrets is never an implicit fallback. See `docs/DESKTOP_RELEASES.md`

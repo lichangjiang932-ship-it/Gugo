@@ -5,13 +5,14 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   aggregateBenchmarkRuns,
-  fingerprintItems,
+  fingerprintTaskInputs,
   renderBenchmarkMarkdown,
 } from '../shared/benchmarkTelemetry.mjs'
 import {
   getGitHeadCommit,
   parsePricingFlag,
   resolveRepoRoot,
+  localVerifierEnvironment,
   runGugoHeadlessTask,
   spawnCaptured,
 } from '../shared/runGugoTask.mjs'
@@ -127,26 +128,16 @@ export async function discoverTerminalBenchTasks(tasksDir) {
   return tasks
 }
 
-async function runVerifier(task, workspace, { nodeExecutable = process.execPath, timeoutMs = 120_000 } = {}) {
-  if (task.verifier.kind === 'node') {
-    const res = await spawnCaptured(nodeExecutable, [task.verifier.path, workspace], {
-      cwd: workspace,
-      timeoutMs,
-    })
-    return {
-      passed: res.code === 0 && !res.timedOut,
-      exitCode: res.code,
-      timedOut: res.timedOut,
-      stdout: res.stdout,
-      stderr: res.stderr,
-    }
-  }
+async function runVerifier(task, workspace, { dataDir, nodeExecutable, timeoutMs }) {
+  const env = await localVerifierEnvironment(dataDir)
+  const node = task.verifier.kind === 'node'
   const shellBin = process.platform === 'win32' ? 'bash' : '/bin/sh'
-  const res = await spawnCaptured(shellBin, [task.verifier.path], {
-    cwd: workspace,
-    env: { ...process.env, TEST_DIR: path.dirname(task.verifier.path), WORKSPACE_DIR: workspace },
-    timeoutMs,
-  })
+  if (!node) {
+    env.TEST_DIR = path.dirname(task.verifier.path)
+    env.WORKSPACE_DIR = workspace
+  }
+  const args = node ? [task.verifier.path, workspace] : [task.verifier.path]
+  const res = await spawnCaptured(node ? nodeExecutable : shellBin, args, { cwd: workspace, env, timeoutMs })
   return {
     passed: res.code === 0 && !res.timedOut,
     exitCode: res.code,
@@ -177,6 +168,12 @@ export async function runTerminalBenchSuite({
   const discovered = await discoverTerminalBenchTasks(tasksDir)
   const tasks = limit > 0 ? discovered.slice(0, limit) : discovered
   if (tasks.length === 0) throw new Error(`No Terminal-Bench tasks found in ${tasksDir}`)
+  const subsetFingerprint = await fingerprintTaskInputs(tasks.map(task => ({
+    id: task.id,
+    spec: task.instruction,
+    inputDir: task.workspaceDir,
+    verifier: task.verifier,
+  })))
 
   const runRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-tb-run-'))
   const instances = []
@@ -206,7 +203,7 @@ export async function runTerminalBenchSuite({
           executor,
         })
         const verification = await runVerifier(task, workspace, {
-          nodeExecutable,
+          dataDir, nodeExecutable,
           timeoutMs: Math.min(timeoutMs, 180_000),
         })
         const passed = Boolean(turn.completedCleanly && verification.passed)
@@ -254,7 +251,7 @@ export async function runTerminalBenchSuite({
       datasetName,
       datasetVersion,
       subsetPolicy: limit > 0 ? `first_${limit}` : 'all_discovered',
-      subsetFingerprint: fingerprintItems(tasks.map((task) => `${task.id}:${task.instruction.length}`)),
+      subsetFingerprint,
       provider,
       model,
       repeat,

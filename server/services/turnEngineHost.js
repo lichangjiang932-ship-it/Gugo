@@ -97,16 +97,7 @@ export function getTurnEngine() {
           ...options,
           compactionArchivePort: compactionArchiveLease.port,
         }),
-        runModel: (options = {}) => callStreamingModelWithTools({
-          ...options,
-          env: {
-            // Degenerate reasoning spirals are stopped early (<4k chars) by
-            // createReasoningLoopDetector; give healthy high-entropy multi-file
-            // engineering reasoning enough headroom (~24k tokens) before aborting.
-            MODEL_EXECUTION_REASONING_MAX_CHARS: '96000',
-            ...(options.env || process.env),
-          },
-        }),
+        runModel: callStreamingModelWithTools,
         toolSpecs: SERVER_TOOL_SPECS,
         directoryAuthorizationToolSpecs: SERVER_TOOL_SPECS,
         runMemoryModel: callBackgroundModel,

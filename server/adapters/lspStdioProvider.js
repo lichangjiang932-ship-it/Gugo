@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { LspError } from '../services/lspService.js'
+import { LspError } from '../core/lspError.js'
 import { terminateProcessTree } from '../utils/processGroup.js'
 import { sanitizeChildEnv } from '../utils/sensitiveEnv.js'
 import {

@@ -246,10 +246,10 @@ export async function searchWeb({ userId, query, maxResults = 5, connectionId, f
   if (!text) throw webSearchError('Search query is required', 'WEB_SEARCH_QUERY_REQUIRED')
   const saved = getWebSearchCredentials({ userId })
   if (!saved) {
-    throw webSearchError('联网搜索尚未配置。请前往“设置 → 联网搜索”添加至少一个搜索 API。', 'WEB_SEARCH_NOT_CONFIGURED')
+    throw webSearchError('备用搜索 API 尚未配置。如需外部搜索，可在“设置 → 联网搜索”中添加服务。', 'WEB_SEARCH_NOT_CONFIGURED')
   }
   if (!saved.enabled) {
-    throw webSearchError('联网搜索已关闭。请在“设置 → 联网搜索”中启用后重试。', 'WEB_SEARCH_DISABLED')
+    throw webSearchError('外部 API 联网搜索已关闭。', 'WEB_SEARCH_DISABLED')
   }
   let candidates = saved.connections.filter((item) => item.enabled !== false)
   if (connectionId) candidates = candidates.filter((item) => item.id === connectionId)

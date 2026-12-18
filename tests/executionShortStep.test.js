@@ -143,6 +143,10 @@ test('restricted dispatch refuses a same-name extension and does not treat an un
   assert.equal(fs.readFileSync(filename, 'utf8'), 'original\n')
 })
 
+// These fixtures deliberately exercise opt-in character cancellation and its
+// checkpoint recovery. The default streaming path is covered by the dual writer.
+process.env.MODEL_EXECUTION_ADAPTIVE_STEP_LIMITS = '1'
+
 const entropy = Array.from({ length: 1_600 }, (_, i) => createHash('sha256').update(`step-fixture-${i}`).digest('base64')).join('')
 const readResult = { ok: true, entries: [{ name: 'README.md', type: 'file' }] }
 const env = { MODEL_BASE_URL: 'https://short-step.example/v1', MODEL_NAME: 'short-step-fixture',

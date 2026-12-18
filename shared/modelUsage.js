@@ -1,6 +1,7 @@
 const TOKEN_USAGE_KEYS = Object.freeze([
   'promptTokens',
   'completionTokens',
+  'reasoningTokens',
   'totalTokens',
   'cacheHitTokens',
   'cacheMissTokens',

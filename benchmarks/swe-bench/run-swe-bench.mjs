@@ -4,7 +4,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HOST_PROJECT_TESTS_MODE } from '../../shared/turnToolAllowlist.js'
-import { sanitizeChildEnv } from '../../server/utils/sensitiveEnv.js'
 import {
   aggregateBenchmarkRuns,
   renderBenchmarkMarkdown,
@@ -13,6 +12,7 @@ import {
   getGitHeadCommit,
   parsePricingFlag,
   resolveRepoRoot,
+  localVerifierEnvironment,
   runGugoHeadlessTask,
   spawnCaptured,
 } from '../shared/runGugoTask.mjs'
@@ -53,20 +53,6 @@ const GENERATION_PROMPT_FORMAT = 'swebench_initial_prompt_sha256_v1'
 const SCORE_FLAGS = new Set(['--score-only', '--plan-only', '--dataset', '--manifest', '--predictions', '--output',
   '--python', '--eval-workers', '--timeout-ms'])
 const LOCAL_VERIFIER_ENV_POLICY = 'os_allowlist_and_attempt_profile'
-const LOCAL_VERIFIER_OS_KEYS = new Set(['COMSPEC', 'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR'])
-
-async function localVerifierEnvironment(dataDir) {
-  // Host checks run a caller-supplied command, not the credential-bearing Gugo CLI.
-  // Credential variable names are not predictable; pass only OS command lookup settings.
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => (
-    LOCAL_VERIFIER_OS_KEYS.has(process.platform === 'win32' ? key.toUpperCase() : key)
-  )))
-  const profile = await fs.mkdtemp(path.join(dataDir, 'verifier-profile-'))
-  const home = path.join(profile, 'home'), temp = path.join(profile, 'tmp')
-  await Promise.all([fs.mkdir(home), fs.mkdir(temp)])
-  return sanitizeChildEnv({ HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
-    TEMP: temp, TMP: temp, TMPDIR: temp }, { sourceEnv: inherited })
-}
 
 function validateScoreArgs(opts, seen) {
   if (!opts.scoreOnly) {

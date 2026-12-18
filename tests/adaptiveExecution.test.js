@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createJobBudget } from '../server/utils/jobBudget.js'
 import { fitEvaluationRequest } from '../server/services/loop/evaluationBudget.js'
-import { adaptiveStepWindow } from '../server/services/loop/adaptiveStepWindow.js'
+import { adaptiveStepWindow, configuredStepLimit } from '../server/services/loop/adaptiveStepWindow.js'
 import { missingRequestedCheck } from '../server/services/loop/requestedProjectCheck.js'
 
 const plan = { tool: 'edit_file', chars: 16000, groundedEdit: true }
@@ -59,4 +59,13 @@ test('explicit project checks cannot be settled by readback, another directory, 
   }
   assert.equal(missingRequestedCheck({ ...state, executionIntentText:'修改后运行 npm run lint。' }), 'lint')
   assert.equal(missingRequestedCheck({ ...state, toolsConfig: { hostVerificationHandoff:'project_tests_by_host', allowed:['read_file','edit_file'] } }), null)
+})
+
+test('planning does not impose a stream cutoff by default and operator overrides stay explicit', () => {
+  for (const chars of [8000, 12000, 32000, 64000, 80000]) {
+    const step = { ...plan, chars }
+    assert.equal(configuredStepLimit({}, step, null, {}), undefined)
+    assert.equal(configuredStepLimit({}, step, null, { MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS: '0' }), undefined)
+    assert.equal(configuredStepLimit({}, step, null, { MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS: '23000' }), 23000)
+  }
 })

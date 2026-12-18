@@ -67,7 +67,7 @@ Windows 安装包与自动更新元数据见 [GitHub Releases](https://github.co
 
 ### 工具与集成
 - 工作区文件系统：`read_file` / `write_file` / `edit_file`（缩进空白容错与原子 `edits[]` 多段编辑）/ `apply_patch`（4 级容错匹配、`@@` 锚点定位、`*** Move to:` 重命名回滚）/ `rewind_files` 快照回滚；写入后内置 `<5ms` AST / JSON / YAML 即时语法诊断
-- Shell 执行：默认开启 `SHELL_SANDBOX_MODE=auto` OS 安全隔离（命中已钉扎 Docker 时自动禁网 + 只读命令 `/workspace:ro`，否则自动启用 macOS Apple Seatbelt 写根约束与断网、Linux Bubblewrap `--ro-bind / /` 与 `--unshare-net`、Windows Job Object 进程/内存/UI 内核限流或 POSIX `ulimit`），只读 `bash_exec` 支持并行执行（`run_command` 严格保持独占审批），危险命令拦截，去 ANSI 独立 `stdout`/`stderr` 20% 头部 / 80% 尾部截断，完整日志落盘 `tool-logs/` 支持范围化只读回读
+- Shell 执行：默认 `SHELL_SANDBOX_MODE=auto`，优先使用符合配置要求的 Docker，否则按宿主策略使用平台可用的限制（详见[配置说明](docs/CONFIGURATION.md)），只读 `bash_exec` 支持并行执行（`run_command` 严格保持独占审批），危险命令拦截，去 ANSI 独立 `stdout`/`stderr` 20% 头部 / 80% 尾部截断，完整日志落盘 `tool-logs/` 支持范围化只读回读
 - 插件与 IDE 生态：全部 6 类插件（`ppt-theme` / `prompt-template` / `asset-pack` / `agent-template` / `skill-bundle` 零 JS 声明式资源槽位 + 沙箱化 `transformer`）均支持运行态 enable / hot-reload / disable / rollback / 启动恢复，内置 HTTPS-only、DNS 钉扎、Ed25519 签名目录与 SHA-256 校验的事务化远程注册表（永不自动激活）；并附带零依赖本地优先 VS Code 扩展 [extensions/gugo-vscode/](extensions/gugo-vscode/README.md)（严格 CSP nonce SSE 聊天侧栏、原生 `vscode.diff` 并排预览、实时工作区诊断修复、多文件上下文选择与侧栏交互审批）
 - Git workbench：`git_status` / `git_diff` / `git_log` / `git_blame`（只读免审批）/ `commit`
 - 代码理解：`grep_code` / `find_symbol` / `list_imports` / `lsp`
@@ -240,8 +240,8 @@ Cherry Studio 选择 `Streamable HTTP`，URL 填上述 `/mcp` 地址，并添加
 | `MAIL_SERVER/MAIL_PORT/MAIL_USERNAME/MAIL_PASSWORD` | 多用户部署必填 | 邮箱验证码服务；本地模式不需要 | — |
 | `WORKSPACE_FS_ENABLED` | 否 | 工作区文件工具开关；在「本地文件」显式授权的路径不受此开关限制 | `0` |
 | `WORKSPACE_SHELL_ENABLED` | 否 | 共享 `WORKSPACE_ROOT` 的 Shell 工具开关 | `0` |
-| `SHELL_SANDBOX_MODE` | 否 | `host` 或固定、无网络、限资源的逐调用 Docker 隔离 | `host` |
-| `SHELL_REQUIRE_OS_ISOLATION` | 否 | 设为 `1` 后拒绝 host Shell，隔离配置缺失时 fail closed | `0` |
+| `SHELL_SANDBOX_MODE` | 否 | `auto` 优先选 Docker，也可显式指定 `os`、`docker` 或 `host` | `auto` |
+| `SHELL_REQUIRE_OS_ISOLATION` | 否 | 设为 `1` 后拒绝非 Docker 执行，镜像须固定 SHA-256 摘要 | `0` |
 | `LOCAL_CODE_EXECUTION_ENABLED` | 否 | 用户授权 `read_write` 目录的代码执行开关；本机回环模式默认开启，远程/多人默认关闭 | 自动 |
 | `CODEX_APP_SERVER_ENABLED` | 否 | 仅精确值 `1` 启动外部 OpenAI Codex CLI `app-server` 子进程；该 CLI 可能按自身配置联网 | `0` |
 | `WORKSPACE_GIT_ENABLED` | 否 | Git 工具开关 | `0` |
@@ -270,7 +270,7 @@ Cherry Studio 选择 `Streamable HTTP`，URL 填上述 `/mcp` 地址，并添加
 
 > ⚠ `AUTH_MODE=local` 不提供网络访问控制，只适合绑定 `127.0.0.1` 的可信本机。任何局域网或公网监听都必须使用 `AUTH_MODE=multi_user`；公网还需要 HTTPS、SMTP、防火墙和反向代理限流。
 
-> ⚠ **Shell 信任模型**：默认 `SHELL_SANDBOX_MODE=host`。开启共享工作区的 `WORKSPACE_SHELL_ENABLED=1`，或在本机回环模式下把目录以 `read_write` 授权给代码执行，都等同于**完全信任**能调用 `bash_exec` 的用户——该用户可在 server 进程权限下执行命令。`server/utils/bashGuard.js` 的危险命令黑名单**只防手滑 / prompt-injection 一行 payload，不是安全边界**。若需容器隔离，可配置固定 Docker CLI/镜像并设 `SHELL_SANDBOX_MODE=docker` 与 `SHELL_REQUIRE_OS_ISOLATION=1`；Gugo 会禁网、禁 pull、使用只读 rootfs、降权并限制资源，并在取消/超时/异常后按宿主生成的随机容器名显式清理；清理失败会 fail closed。安全仍取决于 Docker daemon、镜像与宿主内核。
+> ⚠ **Shell 信任模型**：默认 `SHELL_SANDBOX_MODE=auto`。`host` 需显式选择。Windows Job Object 和 POSIX `ulimit` 只提供进程或资源限制，无法隔离文件系统和网络。开启共享工作区的 `WORKSPACE_SHELL_ENABLED=1`，或在本机回环模式下把目录以 `read_write` 授权给代码执行，都等同于**完全信任**能调用 `bash_exec` 的用户——宿主执行时，命令以 server 进程身份运行。`server/utils/bashGuard.js` 的危险命令黑名单**只防手滑 / prompt-injection 一行 payload，不是安全边界**。若需容器隔离，可配置固定 Docker CLI/镜像并设 `SHELL_SANDBOX_MODE=docker` 与 `SHELL_REQUIRE_OS_ISOLATION=1`；Gugo 会禁网、禁 pull、使用只读 rootfs、降权并限制资源，并在取消/超时/异常后按宿主生成的随机容器名显式清理；清理失败会 fail closed。安全仍取决于 Docker daemon、镜像与宿主内核。
 
 共享工作区的写入、Shell 与 Git 需要用户信任，并受相应全局开关限制。独立的本地文件授权中，只有明确授予 `read_write` 的目录可用于代码执行；单文件、只读和“全部文件”授权都不会获得 Shell 权限。写入型 Shell 命令仍逐次审批。`WORKSPACE_SHARED_TRUSTED=1` 仅适用于单机可信用户，不是安全沙箱。
 

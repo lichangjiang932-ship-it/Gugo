@@ -17,6 +17,7 @@ const runtimeFiles = [
   'shared/turnEventTransport.js',
   'shared/turnWebSocketProtocol.js',
   'server/core/turnWebSocketFrameCodec.js',
+  'server/services/headlessApprovalChannel.js',
   'server/core/managedAttachmentGovernancePort.js',
   'server/core/loopHostCapability.js',
   'server/core/durableAgentEventConsumerHostSupport.js',
@@ -57,8 +58,8 @@ test('the strict pilot checks real JavaScript modules and a correctly typed prod
 
 test('wrong fields, versions, parameter types and un-narrowed results fail for their intended type errors', () => {
   const result = verifyProtocolTypeFixtures()
-  assert.equal(result.fixtureCount, 20)
-  assert.equal(result.diagnosticCount, 20)
+  assert.equal(result.fixtureCount, 21)
+  assert.equal(result.diagnosticCount, 21)
   for (const name of Object.keys(PROTOCOL_NEGATIVE_FIXTURES)) {
     const source = fs.readFileSync(path.join(root, 'types/fixtures/protocol-invalid', name), 'utf8')
     assert.doesNotMatch(source, /@ts-(?:nocheck|ignore|expect-error)\b/u, name)

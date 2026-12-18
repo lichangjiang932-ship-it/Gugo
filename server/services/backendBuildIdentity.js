@@ -28,6 +28,7 @@ export const STARTUP_CORE_BUILD_INPUTS = Object.freeze([
   'server/services/backendBuildIdentity.js',
   'server/services/chatToolSelection.js',
   'server/services/checkEvidence.js',
+  'server/services/htmlDraftPolicy.js',
   'server/services/loop/compactionCheckpoint.js',
   'server/services/loop/acceptanceGate.js',
   'server/services/loop/acceptanceReview.js',

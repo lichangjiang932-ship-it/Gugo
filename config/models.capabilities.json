@@ -48,6 +48,6 @@
     "maxOutputTokens": 393216,
     "thinkingMode": "effort_only",
     "effortLevels": ["max"],
-    "defaults": {"effort": "max", "maxOutputTokens": 24576, "safetyMargin": 4096}
+    "defaults": {"effort": "max", "safetyMargin": 4096}
   }
 }

@@ -52,7 +52,7 @@ export const CORE_TOOL_SPECS = {
     type: 'function',
     function: {
       name: 'web_search',
-      description: 'Search the web; returns [{title, url, snippet}].',
+      description: 'Fallback web search API. Returns [{title, url, snippet}].',
       parameters: {
         type: 'object',
         properties: {

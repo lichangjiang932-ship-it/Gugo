@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { extractUsage } from '../server/adapters/modelProviderResponse.js'
 import { applyBudget, classifyResponse, nextBudgetOverride, planBudget, recoveryReasoningWindow } from '../server/adapters/modelBudget.js'
 
 const cap = {
@@ -72,6 +73,51 @@ test('fixed budgets respect both 70% and minimum visible output', () => {
   assert.throws(() => planBudget(fixed, 0, 'high', { maxTokens: 512 }, {}), { code: 'CONTEXT_LENGTH_EXCEEDED' })
 })
 
+test('high effort reserves reasoning separately from visible output on custom routes', () => {
+  const custom = { ...cap, modelId: 'custom', contextWindow: 128000, maxOutputTokens: 96000,
+    effortLevels: ['none', 'high', 'ultra', 'xhigh', 'max'] }
+  for (const [effort, tokens] of [['high', 16384], ['ultra', 24576], ['xhigh', 24576]]) {
+    const plan = planBudget(custom, 500, effort, {}, {})
+    assert.equal(plan.desiredOutputTokens, 8192)
+    assert.equal(plan.estimatedOutputTokens, 8192)
+    assert.equal(plan.estimatedThinkingTokens, tokens)
+    assert.equal(plan.maxTokens, 8192 + tokens)
+    assert.equal(plan.remainingTokens, 128000 - 500 - 4096 - plan.maxTokens)
+    assert.deepEqual(plan.thinkingParams, { reasoning_effort: effort })
+  }
+  const large = { ...custom, contextWindow: 1000000, maxOutputTokens: 393216 }
+  const max = planBudget(large, 55009, 'max', {}, {})
+  assert.equal(max.maxTokens, 131072)
+  assert.equal(max.estimatedThinkingTokens + max.estimatedOutputTokens, max.maxTokens)
+  assert.equal(planBudget(custom, 500, 'max', {}, {}).maxTokens, 96000)
+  assert.equal(planBudget(large, 980000, 'max', {}, {}).maxTokens, 15904)
+  assert.equal(planBudget(large, 500, 'max', {}, { AGENT_MAX_OUTPUT_TOKENS: '60000' }).maxTokens, 60000)
+  const off = planBudget(custom, 0, 'none', {}, { AGENT_DESIRED_OUTPUT_TOKENS: '3000' })
+  assert.equal(off.maxTokens, 3000)
+  assert.equal(off.estimatedThinkingTokens, 0)
+})
+
+test('fixed and adaptive allocations honor visible targets and combined limits', () => {
+  const model = { ...cap, maxOutputTokens: 32000 }
+  const fixed = { ...model, thinkingMode: 'fixed_budget', effortToBudget: { high: 12000 } }
+  const target = { desiredOutputTokens: 6000 }
+  const plan = planBudget(fixed, 0, 'high', target, { AGENT_DESIRED_OUTPUT_TOKENS: '2000' })
+  assert.equal(plan.maxTokens, 18000)
+  assert.equal(plan.thinkingParams.thinking.budget_tokens, 12000)
+  const smallTarget = planBudget(fixed, 0, 'high', { desiredOutputTokens: 2000 }, {})
+  assert.equal(smallTarget.maxTokens, Math.ceil(12000 * 10 / 7))
+  assert.equal(smallTarget.thinkingParams.thinking.budget_tokens, 12000)
+  const bounded = planBudget(fixed, 0, 'high', target, { AGENT_MAX_OUTPUT_TOKENS: '15000' })
+  assert.equal(bounded.thinkingParams.thinking.budget_tokens, 9000)
+  assert.equal(bounded.estimatedOutputTokens, 6000)
+  const adaptive = { ...model, thinkingMode: 'adaptive' }
+  const tight = planBudget(adaptive, 40000 - 4096 - 15000, 'high', target, {})
+  assert.equal(tight.remainingTokens, 0)
+  assert.equal(tight.estimatedThinkingTokens, 9000)
+  assert.equal(tight.estimatedOutputTokens, 6000)
+  assert.equal(planBudget(adaptive, 0, 'high', { ...target, maxTokens: 26000 }, {}).maxTokens, 26000)
+})
+
 test('aliases and unsupported levels warn once per adjustment', t => {
   const warn = t.mock.method(console, 'warn', () => {})
   const deep = { ...cap, effortLevels: ['low', 'high', 'max'], effortAlias: { medium: 'high', xhigh: 'invalid' } }
@@ -112,4 +158,22 @@ test('retry steps use the last effective plan and stop after two retries', () =>
   for (const kind of ['normal', 'other_error']) assert.equal(nextBudgetOverride(cap, initial, kind, 1), null)
   const limited = planBudget(cap, 35000, 'none', {}, {})
   assert.deepEqual(nextBudgetOverride(cap, limited, 'output_truncated', 2), { effort: 'none', maxTokens: 904 })
+})
+
+test('usage-only reasoning exhaustion is distinct from partial tool output and ordinary truncation', () => {
+  const usage = { input_tokens: 12, output_tokens: 8192, output_tokens_details: { reasoning_tokens: 8191 } }
+  const data = { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, usage, output: [] }
+  assert.equal(classifyResponse({ response: data }), 'reasoning_exhausted')
+  assert.equal(classifyResponse({ finishReason: 'stop', reasoning: 'thought' }), 'reasoning_exhausted')
+  assert.equal(classifyResponse({ finishReason: 'stop', refusal: 'declined', reasoning: 'thought' }), 'normal')
+  assert.equal(classifyResponse({ finishReason: 'stop', reasoning: 'thought', toolCalls: [{}] }), 'normal')
+  assert.equal(classifyResponse({ reasoning: 'thought' }), 'normal')
+  assert.equal(classifyResponse({ finishReason: 'length', usage: extractUsage(data) }), 'reasoning_exhausted')
+  assert.equal(classifyResponse({ ...data, output: [{ type: 'function_call' }] }), 'output_truncated')
+  assert.equal(classifyResponse({ ...data, usage: { ...usage, output_tokens: 9000 } }), 'other_error')
+  assert.equal(classifyResponse({ choices: [{ finish_reason: 'length', delta: { tool_calls: [{}] } }], usage }), 'output_truncated')
+  const direct = { ...cap, deepSeekThinking: true, effortLevels: ['none', 'low', 'high', 'max'] }
+  const plan = planBudget(direct, 0, 'max', {}, {})
+  assert.equal(nextBudgetOverride(direct, plan, 'reasoning_exhausted', 1).effort, 'none')
+  assert.equal(planBudget(direct, 0, 'max', { reduceEffort: true }, {}).effort, 'none')
 })

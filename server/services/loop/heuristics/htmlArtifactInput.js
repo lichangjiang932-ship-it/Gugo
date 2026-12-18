@@ -1,27 +1,13 @@
-import {
-  BATCH_FILE_TOOL_SPECS,
-} from '../../../adapters/batchFileTools.js'
-import {
-  CODING_AGENT_TOOL_SPECS,
-} from '../../../adapters/codingAgentTools.js'
+import { BUILTIN_TOOL_GROUPS } from '../../../utils/toolSchemaCatalog.js'
 import {
   FS_SHELL_TOOL_SPECS,
   readFileTool,
   resolveForFileTool,
 } from '../../../adapters/fsShellTools.js'
 import {
-  IMAGE_TOOL_SPECS,
-} from '../../../adapters/imageTools.js'
-import {
   MAX_HTML_ARTIFACT_BYTES,
 } from '../../htmlArtifactFormat.js'
 import { resolveOfficeArtifactImageInputs } from '../../officeArtifactImages.js'
-import {
-  MEDIA_TOOL_SPECS,
-} from '../../../adapters/mediaTools.js'
-import {
-  PDF_TOOL_SPECS,
-} from '../../../adapters/pdfTools.js'
 import fs from 'node:fs'
 import {
   getManagedAttachment,
@@ -35,11 +21,11 @@ import path from 'node:path'
 export const FS_SHELL_TOOL_NAMES = new Set(
   FS_SHELL_TOOL_SPECS.map((spec) => String(spec?.function?.name || '')).filter(Boolean),
 )
-export const IMAGE_TOOL_NAMES = new Set(IMAGE_TOOL_SPECS.map((spec) => spec.function.name))
-export const MEDIA_TOOL_NAMES = new Set(MEDIA_TOOL_SPECS.map((spec) => spec.function.name))
-export const PDF_TOOL_NAMES = new Set(PDF_TOOL_SPECS.map((spec) => spec.function.name))
-export const BATCH_FILE_TOOL_NAMES = new Set(BATCH_FILE_TOOL_SPECS.map((spec) => spec.function.name))
-export const CODING_AGENT_TOOL_NAMES = new Set(CODING_AGENT_TOOL_SPECS.map((spec) => spec.function.name))
+export const IMAGE_TOOL_NAMES = new Set(Object.keys(BUILTIN_TOOL_GROUPS.image))
+export const MEDIA_TOOL_NAMES = new Set(Object.keys(BUILTIN_TOOL_GROUPS.media))
+export const PDF_TOOL_NAMES = new Set(Object.keys(BUILTIN_TOOL_GROUPS.pdf))
+export const BATCH_FILE_TOOL_NAMES = new Set(Object.keys(BUILTIN_TOOL_GROUPS.batchFile))
+export const CODING_AGENT_TOOL_NAMES = new Set(Object.keys(BUILTIN_TOOL_GROUPS.codingAgent))
 export const COMMAND_EXECUTION_TOOL_NAMES = new Set(['bash_exec', 'run_command'])
 export const COMMAND_OUTPUT_TOOL_NAMES = new Set([...COMMAND_EXECUTION_TOOL_NAMES, 'docker_exec'])
 export const LOCAL_ARTIFACT_TOOL_NAMES = new Set([

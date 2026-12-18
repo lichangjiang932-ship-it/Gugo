@@ -4,7 +4,7 @@ This directory adapts Gugo's headless runtime (`bin/yma-cli.js`) to the official
 
 ## Official Harbor / Terminal-Bench 2.0 Execution
 
-Requires Harbor (`pip install harbor`) and a running Docker daemon:
+Requires Harbor (`pip install harbor`) and a running Docker daemon. The default environment mode runs inside each task container. Install the Gugo CLI with its Node runtime and dependencies in the task environment, configure its model provider there, and check that the selected endpoint is reachable from that environment. Set `container_gugo_bin` if the executable is outside PATH. Setup checks for the configured executable before starting the task.
 
 ```bash
 PYTHONPATH=benchmarks/terminal-bench harbor run \
@@ -26,6 +26,8 @@ PYTHONPATH=benchmarks/terminal-bench tb run \
 ```
 
 ## Standalone Node Runner (Local Workspace & Conformance Fixtures)
+
+Use this runner only for trusted fixtures. Node and shell verifiers run on the host with a private temporary profile and an OS command lookup environment. The host filesystem and network remain accessible. Use Harbor task containers for external task isolation.
 
 ```bash
 # Protocol conformance smoke (tagged adapter_conformance_fixture — NOT an official leaderboard score)

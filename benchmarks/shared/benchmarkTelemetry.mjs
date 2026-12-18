@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
-import { isAbsolute } from 'node:path'
+import { createReadStream } from 'node:fs'
+import { readdir, readlink } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../server/utils/toolSchemaMetadata.js'
 import { isCommandExecutionTool } from '../../server/services/loop/heuristics/htmlArtifactInput.js'
 import { officialEvidenceForInstances } from './officialEvidence.mjs'
@@ -337,6 +339,43 @@ export function fingerprintItems(items = []) {
     hash.update(`${String(item)}\n`)
   }
   return hash.digest('hex')
+}
+
+async function fingerprintFile(file) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(file)) hash.update(chunk)
+  return hash.digest('hex')
+}
+
+async function fingerprintDirectory(directory) {
+  const entries = await readdir(directory, { withFileTypes: true })
+  const records = []
+  for (const entry of entries) {
+    const file = join(directory, entry.name)
+    if (entry.isDirectory()) records.push(['directory', entry.name, await fingerprintDirectory(file)])
+    else if (entry.isFile()) records.push(['file', entry.name, await fingerprintFile(file)])
+    else if (entry.isSymbolicLink()) records.push(['link', entry.name, await readlink(file)])
+    else throw new Error(`Unsupported benchmark input: ${file}`)
+  }
+  return fingerprintItems(records.map(record => JSON.stringify(record)).sort())
+}
+
+function sortedObjectKeys(key, value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+  return Object.fromEntries(Object.keys(value).sort().map(name => [name, value[name]]))
+}
+
+export async function fingerprintTaskInputs(tasks) {
+  const directories = new Map()
+  const records = []
+  for (const { id, spec, inputDir, verifier } of tasks) {
+    // Office subtasks can share a large testbed. Hash it once per selection.
+    if (inputDir && !directories.has(inputDir)) directories.set(inputDir, await fingerprintDirectory(inputDir))
+    const inputs = directories.get(inputDir) ?? null
+    const check = verifier ? [verifier.kind, await fingerprintFile(verifier.path)] : null
+    records.push(JSON.stringify({ id, spec, inputs, check }, sortedObjectKeys))
+  }
+  return fingerprintItems(records)
 }
 
 export function aggregateBenchmarkRuns({

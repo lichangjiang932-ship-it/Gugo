@@ -17,6 +17,7 @@ import {
   createManagedAttachmentGovernancePort,
 } from '../../server/core/managedAttachmentGovernancePort.js'
 import { prepareLoopHostCapability } from '../../server/core/loopHostCapability.js'
+import { normalizeApprovalDecision, resolveHeadlessApprovalDecision } from '../../server/services/headlessApprovalChannel.js'
 import {
   createPhaseStateSurface,
   scopePhaseDependencies,
@@ -45,6 +46,9 @@ import type {
 
 type Assert<T extends true> = T
 type IsChecked<T> = 0 extends (1 & T) ? false : true
+type ApprovalResult = Awaited<ReturnType<typeof resolveHeadlessApprovalDecision>>
+type _DecisionIsChecked = Assert<IsChecked<ApprovalResult['decision']>>
+type _OwnerIsChecked = Assert<IsChecked<ApprovalResult['decidedBy']>>
 type _EventIsChecked = Assert<IsChecked<TurnEvent>>
 type _EventInputIsChecked = Assert<IsChecked<Parameters<typeof createTurnEvent>[0]>>
 type _FrameInputIsChecked = Assert<IsChecked<Parameters<typeof encodeTurnWebSocketServerFrame>[0]>>
@@ -85,6 +89,15 @@ const activity = createTurnActivity({
 })
 encodeTurnWebSocketServerFrame(createTurnWebSocketFrame('turn.activity', { activity }))
 createTurnWebSocketFrame('approval.decide', { approvalId: 'approval-1', decision: 'approve' })
+const approval: Promise<{ decision: 'approve' | 'deny'; decidedBy: string }> = resolveHeadlessApprovalDecision({
+  interactive: true,
+  userId: 'user-1',
+  approvalId: 'approval-1',
+  event: { payload: { approvalId: 'approval-1', toolName: 'write_file' } },
+  onApproval: async (event) => ({ decision: event?.payload.toolName ? 'approve' : 'deny' }),
+  onDiagnostic: (message) => message.trim(),
+})
+const normalized: 'approve' | 'deny' = normalizeApprovalDecision({ decision: 'edit' })
 
 const governanceAdapter: ManagedAttachmentGovernanceAdapter = {
   apiVersion: 1,

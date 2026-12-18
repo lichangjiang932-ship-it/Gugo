@@ -37,6 +37,10 @@ function runToolsLoop(options) {
       ? hostPdfLayoutExecutor(options.executeTool) : options.executeTool,
   })
 }
+// These scripts exercise the direct generator and recovery paths, including
+// providers with no checklist tool. Full-catalog planning and publication run
+// in existingHtmlDeliveryHost.test.js under both guided and light policies.
+const DIRECT_GENERATION_SPECS = SERVER_TOOL_SPECS.filter(spec => spec.function.name !== 'manage_todos')
 const ARTIFACT_GENERATOR_NAMES = [
   'create_docx',
   'create_html_app',
@@ -2990,7 +2994,7 @@ test('an existing-image gallery request completes after the HTML artifact withou
     },
     step: { id: 'existing-image-gallery-html-only', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
     executeTool: async ({ name }) => {
@@ -3105,7 +3109,7 @@ for (const scenario of [
       step: { id: turnId, kind: 'chat' },
       messages: [{ role: 'user', content: scenario.prompt }],
       intentMode: 'execute',
-      toolSpecs: SERVER_TOOL_SPECS,
+      toolSpecs: DIRECT_GENERATION_SPECS,
       enableToolHooks: false,
       requestToolApproval: approveToolCall,
       executeTool: async ({ name }) => {
@@ -3186,7 +3190,7 @@ test('a real webpage and new-image request still blocks completion until both ar
     },
     step: { id: 'html-and-new-image-delivery', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
     executeTool: async ({ name }) => {
@@ -3279,7 +3283,7 @@ test('text tool protocol from a local model becomes a real webpage artifact call
     step: { id: 'webpage-text-protocol', kind: 'chat' },
     messages: [{ role: 'user', content: '/webpage 帮我生成一个网页' }],
     skillId: 'webpage',
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
     onModelDelta: async ({ text }) => deltas.push(text),
@@ -3337,7 +3341,7 @@ test('chat auto checkpoints the direct single-file HTML obligation without mount
       origin: 'chat', prompt: singleHtmlDrawingPrompt, userPrompt: singleHtmlDrawingPrompt },
     step: { id: turnId, kind: 'chat' },
     messages: [{ role: 'user', content: singleHtmlDrawingPrompt }],
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     intentMode: 'auto', loopPolicyMode: 'guided', approvalMode: 'normal', enableToolHooks: false,
     saveCheckpoint: async (state) => { checkpoints.push(structuredClone(state?.state || state)) },
     requestToolApproval: approveToolCall,
@@ -3412,7 +3416,7 @@ test('webpage delivery retries natural-language fallback until a real artifact e
     step: { id: 'webpage-delivery-guard', kind: 'chat' },
     messages: [{ role: 'user', content: '/webpage build a product page' }],
     skillId: 'webpage',
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
     onModelDelta: async ({ text }) => deltas.push(text),
@@ -3492,7 +3496,7 @@ test('webpage delivery rejects handoff prose disguised as HTML and accepts the c
     step: { id: 'webpage-invalid-html-retry', kind: 'chat' },
     messages: [{ role: 'user', content: '/webpage build a product page' }],
     skillId: 'webpage',
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
     executeTool: async ({ name, args }) => {
@@ -3570,7 +3574,7 @@ test('webpage slash skill does not require a docx for quarterly report content',
     step: { id: 'webpage-quarterly-report', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],
     skillId: 'webpage',
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
     executeTool: async ({ name }) => {
@@ -3636,7 +3640,7 @@ test('a multi-file request without a slash skill still requires every requested 
     },
     step: { id: 'multi-artifact-request', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
     executeTool: async ({ name }) => {
@@ -3748,7 +3752,7 @@ test('forced artifact recovery falls back when a compatible provider rejects nam
     step: { id: turnId, kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],
     skillId: 'webpage',
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     maxIters: 5,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
@@ -3947,7 +3951,7 @@ test('artifact recovery diagnoses a failed generator before forcing it again', a
     step: { id: turnId, kind: 'chat' },
     messages: [{ role: 'user', content: '/webpage 创建一个可下载的产品介绍网页' }],
     skillId: 'webpage',
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     maxIters: 8,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
@@ -4315,7 +4319,7 @@ test('an image artifact cannot satisfy a webpage delivery requirement', async ()
     step: { id: 'webpage-image-bypass', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],
     skillId: 'webpage',
-    toolSpecs: SERVER_TOOL_SPECS,
+    toolSpecs: DIRECT_GENERATION_SPECS,
     enableToolHooks: false,
     requestToolApproval: approveToolCall,
     onModelDelta: async ({ text }) => deltas.push(text),

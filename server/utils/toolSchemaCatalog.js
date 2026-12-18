@@ -28,6 +28,16 @@ function specsByName(specs) {
     .map((spec) => [String(spec?.function?.name || '').trim(), spec])
     .filter(([name]) => Boolean(name)))
 }
+
+// Keep dispatch groups tied to the same specs registered in the catalog.
+export const BUILTIN_TOOL_GROUPS = Object.freeze({
+  image: specsByName(IMAGE_TOOL_SPECS),
+  media: specsByName(MEDIA_TOOL_SPECS),
+  pdf: specsByName(PDF_TOOL_SPECS),
+  batchFile: specsByName(BATCH_FILE_TOOL_SPECS),
+  codingAgent: specsByName(CODING_AGENT_TOOL_SPECS),
+})
+
 /**
  * 服务端工具 Schema 目录与动态注册表。
  *
@@ -387,14 +397,14 @@ export const BUILTIN_TOOL_SCHEMA_CATALOG = {
   // Media/PDF/image adapters own their schemas. The registry and TurnEngine
   // consume those same objects so adding a capability does not create another
   // hand-maintained model-facing contract.
-  ...specsByName(IMAGE_TOOL_SPECS),
-  ...specsByName(MEDIA_TOOL_SPECS),
-  ...specsByName(PDF_TOOL_SPECS),
-  ...specsByName(BATCH_FILE_TOOL_SPECS),
+  ...BUILTIN_TOOL_GROUPS.image,
+  ...BUILTIN_TOOL_GROUPS.media,
+  ...BUILTIN_TOOL_GROUPS.pdf,
+  ...BUILTIN_TOOL_GROUPS.batchFile,
   ...specsByName(FS_SHELL_TOOL_SPECS),
   ...specsByName(GIT_TOOL_SPECS),
   ...specsByName(GIT_HISTORY_TOOL_SPECS),
-  ...specsByName(CODING_AGENT_TOOL_SPECS),
+  ...BUILTIN_TOOL_GROUPS.codingAgent,
   ...specsByName(CODE_SEARCH_TOOL_SPECS),
   ...specsByName(LSP_TOOL_SPECS),
   ...specsByName(APPLY_PATCH_TOOL_SPECS),

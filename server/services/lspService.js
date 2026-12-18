@@ -6,6 +6,10 @@
  * and publishes immutable semantic results to callers.
  */
 
+import { LspError } from '../core/lspError.js'
+
+export { LspError }
+
 export const LSP_OPERATIONS = Object.freeze([
   'goToDefinition',
   'findReferences',
@@ -16,15 +20,6 @@ export const LSP_OPERATIONS = Object.freeze([
 const LSP_OPERATION_SET = new Set(LSP_OPERATIONS)
 const NAVIGATION_OPERATIONS = new Set(LSP_OPERATIONS.slice(0, 3))
 const EXTENSION_RE = /^\.[^./\\\s]+$/u
-
-export class LspError extends Error {
-  constructor(code, message, { cause } = {}) {
-    super(message, cause === undefined ? undefined : { cause })
-    this.name = 'LspError'
-    this.code = code
-    this.retryable = false
-  }
-}
 
 function lspError(code, message, cause) {
   return new LspError(code, message, cause === undefined ? undefined : { cause })

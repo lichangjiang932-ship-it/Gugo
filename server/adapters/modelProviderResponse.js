@@ -203,6 +203,7 @@ export function extractUsage(data) {
   return normalizeModelUsage({
     promptTokens,
     completionTokens,
+    reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens ?? usage?.output_tokens_details?.reasoning_tokens,
     totalTokens,
     ...cacheReadUsage,
     ...(cacheCreationTokens !== null ? { cacheCreationTokens } : {}),

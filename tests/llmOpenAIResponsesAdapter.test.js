@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { classifyResponse } from '../server/adapters/modelBudget.js'
 import { callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
 import { runToolLoop } from '../server/services/loop/index.js'
 
@@ -323,4 +324,14 @@ test('native untracked EOF remains truncated with no canonical tool batch', asyn
   assert.equal(responses[0].finishReason, 'truncated')
   assert.deepEqual(responses[0].toolCalls, [])
   assert.equal(requests.length, 1)
+})
+
+test('native Responses usage identifies thinking-only exhaustion even when no summary is returned', () => {
+  const response = { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [],
+    usage: { input_tokens: 88, output_tokens: 8192, output_tokens_details: { reasoning_tokens: 8192 } } }
+  assert.equal(classifyResponse(parseOpenAIResponsesResponse(response)), 'reasoning_exhausted')
+  const state = createOpenAIResponsesStreamState()
+  consumeOpenAIResponsesStreamPayload({ type: 'response.incomplete', response }, state)
+  assert.equal(state.usage.reasoningTokens, 8192)
+  assert.equal(state.usage.totalTokens, 8280)
 })

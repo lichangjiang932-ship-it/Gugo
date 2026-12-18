@@ -18,6 +18,22 @@ import useChatContextUsage from './useChatContextUsage.js'
 import useTurnCompletionAlert from './useTurnCompletionAlert.js'
 
 export { ChatRightPanels }
+
+export function ChatApprovalDock({ approvalNotice, onDismissApprovalNotice, permRequest, toolApproval,
+  onPermAllow, onPermDeny, onNavigatePermissions, onToolApproval, t }) {
+  const confirmedAllow = approvalNotice?.state === 'resolved' && ['approved', 'edited'].includes(approvalNotice.outcome)
+  const visibleNotice = confirmedAllow ? null : approvalNotice
+  if (!permRequest && !toolApproval.open && !visibleNotice) return null
+
+  return (
+    <div className="chat-notice-dock mx-auto flex w-full min-w-0 max-w-[780px] flex-col gap-2 px-4 pb-2 sm:px-6" data-testid="chat-approval-dock">
+      <ApprovalDecisionNotice notice={visibleNotice} onDismiss={onDismissApprovalNotice} />
+      <PermissionRequestCard request={permRequest} onAllow={onPermAllow} onDeny={onPermDeny} onNavigate={onNavigatePermissions} t={t} />
+      <ToolApprovalCard open={toolApproval.open} request={toolApproval.request} busy={toolApproval.busy} onDecide={onToolApproval} />
+    </div>
+  )
+}
+
 export default function ChatSplitView({
   activeSession,
   activeSessionId,
@@ -122,11 +138,6 @@ export default function ChatSplitView({
   const setViewTab = (nextTab) => setViewTabState({ sessionKey: sessionTabKey, tab: nextTab })
   const toggleContextPanel = () => setShowContextPanel((current) => !current)
   const hasWorkspace = Boolean(selectedWorkspacePath || activeSession?.workspacePath)
-  const approvalCompleted = approvalNotice?.turnId && approvalNotice.state === 'resolved'
-    && ['approved', 'edited'].includes(approvalNotice.outcome)
-    && messages.some(({ meta }) => meta?.serverTurnId === approvalNotice.turnId && meta.turnCompletedAt
-      && !meta.streaming && !meta.failed && !meta.cancelled && !meta.interrupted && !meta.paused)
-  const visibleApprovalNotice = approvalCompleted ? null : approvalNotice
   const todos = Array.isArray(sessionTodos) ? sessionTodos : (activeSession?.todos || [])
   useTurnCompletionAlert({ isGenerating, sessionTitle: activeSession?.title || '' })
 
@@ -188,13 +199,9 @@ export default function ChatSplitView({
             error={directoryApproval.error} onAuthorize={onAuthorizeDirectory} onReject={onDirectoryReject}
           />
         )}
-        {(state.permRequest || toolApproval.open || visibleApprovalNotice) && (
-          <div className="chat-notice-dock mx-auto flex w-full min-w-0 max-w-[780px] flex-col gap-2 px-4 pb-2 sm:px-6" data-testid="chat-approval-dock">
-            <ApprovalDecisionNotice notice={visibleApprovalNotice} onDismiss={onDismissApprovalNotice} />
-            <PermissionRequestCard request={state.permRequest} onAllow={onPermAllow} onDeny={onPermDeny} onNavigate={onNavigatePermissions} t={t} />
-            <ToolApprovalCard open={toolApproval.open} request={toolApproval.request} busy={toolApproval.busy} onDecide={onToolApproval} />
-          </div>
-        )}
+        <ChatApprovalDock approvalNotice={approvalNotice} onDismissApprovalNotice={onDismissApprovalNotice}
+          permRequest={state.permRequest} onPermAllow={onPermAllow} onPermDeny={onPermDeny}
+          onNavigatePermissions={onNavigatePermissions} toolApproval={toolApproval} onToolApproval={onToolApproval} t={t} />
         <ChatNoticeDocks
           continueSameTaskAvailable={continueSameTaskAvailable}
           handleContinueSameTask={handleContinueSameTask}

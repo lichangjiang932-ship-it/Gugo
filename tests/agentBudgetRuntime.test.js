@@ -99,13 +99,14 @@ test('reasoning-only length responses have distinct fenced requests and open the
   assert.deepEqual(resumed.requests.map(body => body.reasoning_effort), ['low'])
 })
 
-test('a fixed-effort endpoint never repeats an identical request after exhausting its budget', async () => {
-  const f = fixture('fixed-max', [exhausted, exhausted, done], { levels: ['max'] })
+test('a fixed-effort endpoint already at the ceiling stops without prompt-only retries', async () => {
+  const f = fixture('fixed-max', [exhausted], { levels: ['max'] })
   const result = await f.run()
-  assert.equal(result.text, done.content)
-  assert.equal(f.requests.length, 3)
-  assert.equal(new Set(f.requests.map(body => JSON.stringify(body))).size, 3)
-  assert.ok(f.requests.every(body => body.reasoning_effort === 'max'))
+  assert.equal(result.reason, 'reasoning_exhausted')
+  assert.equal(f.requests.length, 1)
+  assert.equal(f.requests[0].reasoning_effort, 'max')
+  assert.match(result.partialText, /max_tokens=8192 type=reasoning_exhausted/)
+  assert.doesNotMatch(result.partialText, /\/compact|\/effort/)
 })
 
 test('truncated text is replaced and an explicit effort setting is isolated to its session', async () => {
@@ -141,8 +142,8 @@ test('a settled draft budget stop can resume the owned HTML once without repeati
   const f = fixture('page-retry', [exhausted, exhausted, exhausted], { levels: ['max'] })
   const parts = {
     page_head: '<!doctype html><html><head><title>Scene</title></head><body>',
-    page_body: '<svg viewBox="0 0 90 60">', page_background: '<rect width="90" height="60"/>',
-    page_subject: '<circle r="20"/>', page_details: '</svg>', page_behavior: '<style>circle{fill:red}</style>',
+    page_body: '<svg viewBox="0 0 90 60">', page_section_1: '<rect width="90" height="60"/>',
+    page_section_2: '<circle r="20"/>', page_section_3: '</svg>', page_section_4: '<style>circle{fill:red}</style>',
     page_end: '</body></html>',
   }
   const proposed = []

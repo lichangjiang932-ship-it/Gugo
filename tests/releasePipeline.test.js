@@ -310,7 +310,7 @@ test('Web release includes the transitive artifact and skill runtime closure wit
   for (const entry of runtimeFrontendEntries) {
     assert.equal(WEB_RELEASE_ENTRIES.includes(entry), true, `missing runtime parser dependency ${entry}`)
   }
-  const roots = ['server/services/loop/heuristics/artifactPublishing.js', 'server/services/skillRegistry.js']
+  const roots = ['server/services/loop/heuristics/artifactPublishing.js', 'server/services/skillRegistry.js', 'server/adapters/modelCapabilityRegistry.js']
   const graphs = roots.map((entry) => collectStaticModuleGraph(path.join(ROOT, entry)))
   const relative = (file, root = ROOT) => path.relative(root, file).split(path.sep).join('/')
   const files = new Set(graphs.flatMap((graph) => [...graph.files].map((file) => relative(file))))
@@ -342,6 +342,9 @@ test('Web release includes the transitive artifact and skill runtime closure wit
   for (const entry of forbidden.filter((entry) => entry.endsWith('.js'))) {
     assert.equal(fs.existsSync(path.join(stageDir, entry)), false, `browser barrel leaked into the release: ${entry}`)
   }
+  const registry = await import(pathToFileURL(path.join(stageDir, 'server/adapters/modelCapabilityRegistry.js')).href)
+  const capabilities = JSON.parse(read('config/models.capabilities.json'))
+  assert.deepEqual(registry.snapshotCapability('group/deepseek').effortLevels, capabilities['group/deepseek'].effortLevels)
   const compatibility = await import(pathToFileURL(path.join(stageDir, 'server/services/pptxMarkdownCompatibility.js')).href)
   assert.deepEqual(compatibility.canonicalPptxMarkdownSlides('# Ordinary page\n- Complete evidence')[0].bullets, ['Complete evidence'])
   const skills = await import(pathToFileURL(path.join(stageDir, 'src/data/skillCatalog.js')).href)

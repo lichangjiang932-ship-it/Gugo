@@ -14,6 +14,10 @@ import { isProductiveExecutionOutcome } from '../server/services/loop/heuristics
 import { recordVerificationObservations } from '../server/services/loop/runtime-initializeTerminalCompletion.js'
 import { createToolLoopGuard } from '../server/utils/toolLoopGuard.js'
 
+// These fixtures deliberately exercise opt-in character cancellation and its
+// checkpoint recovery. The default streaming path is covered by the dual writer.
+process.env.MODEL_EXECUTION_ADAPTIVE_STEP_LIMITS = '1'
+
 const plan={tool:'checkpoint_progress',chars:12000,cycle:{mode:'observe',active:true}}
 const render={ok:true,path:'result.png',renderer:'direct-image',width:800,height:600,bytes:4096,image:{captured:true}}
 const goodWrite={ok:true,path:'out.js',changed:true,bytes:900,sha256:'2'.repeat(64)}
@@ -50,6 +54,32 @@ test('post-action reasoning receives headroom only after fresh work, bounded by 
   s.modelContextUsage.inputTokens=64300
   assert.ok(turnReasoningWindow(s,plan,previous)<12000)
   assert.equal(allowProgressContinuation(s,plan,{}),false)
+})
+
+test('fresh research survives a mixed batch and checkpoint without counting failures or repeated sources', () => {
+  const work = createTaskWork()
+  const result = { ok: true, url: 'https://example.org/report#one', markdown: 'Published research findings' }
+  for (const patch of [{ ok: false }, { truncated: true }, { interrupted: true }, { markdown: ' ' }, { url: 'file:///tmp/x' }]) {
+    observe(work, 'fetch_url', { ...result, ...patch }, 5)
+  }
+  assert.equal(work.progressMark(), 0)
+  observe(work, 'fetch_url', result, 5)
+  observe(work, 'fetch_url', { ok: false, error: 'HTTP 403' }, 5)
+  const restored = createTaskWork({ guards: work.snapshot() })
+  observe(restored, 'fetch_url', { ...result, url: 'https://example.org/report#two' }, 6)
+  assert.equal(restored.progressMark(), 1)
+  assert.equal(restored.milestoneIteration(), 5)
+  const s = { iter: 6, taskWork: restored, budget: { snapshot: () => budget }, contextWindow: 1000000 }
+  assert.equal(turnReasoningWindow(s, plan, null), 32000)
+  assert.equal(turnReasoningWindow(s, plan, { tool: plan.tool, iteration: 6, afterMilestone: true }), 48000)
+  assert.doesNotMatch(JSON.stringify(work.snapshot().workMilestones), /example.org|Published/)
+  const hit = { title: 'Report', url: 'https://example.org/other', snippet: 'Summary' }
+  observe(restored, 'web_search', { ok: true, results: [] }, 7)
+  assert.equal(restored.progressMark(), 1)
+  observe(restored, 'web_search', { ok: true, results: [hit] }, 7)
+  observe(restored, 'web_search', { ok: true, results: [hit] }, 8)
+  assert.equal(restored.progressMark(), 2)
+  assert.equal(restored.milestoneIteration(), 7)
 })
 
 test('bookkeeping, plain reads, repeated captures and unknown outcomes cannot buy another recovery',()=>{
@@ -238,4 +268,69 @@ test('a stopped request followed by real work can recover a distinct later step,
   assert.ok(crash)
   const restored=await runToolsLoop({...options,loadCheckpoint:async()=>crash,runModel:()=>assert.fail('no third attempt')})
   assert.equal(restored.code,'REASONING_RUNAWAY')
+})
+
+test('PPT research with a failed final URL checkpoints findings on retry and returns to the writer', async () => {
+  const userPrompt = '请先调研公开资料，然后制作一份 PPT 报告，最后核对来源。'
+  const modelName = 'research-model'
+  const todos = ['核对资料', '制作演示文稿', '交付'].map((content, i) => ({
+    content, activeForm: content, status: i ? 'pending' : 'in_progress',
+  }))
+  const requests = [], executed = []
+  const reply = (...toolCalls) => ({ content: '', toolCalls })
+  const options = {
+    job: { id: 'research-step', sessionId: 'research', userId: 'fixture', origin: 'chat', modelName,
+      prompt: userPrompt, userPrompt, actionProfile: { model: modelName, fixedEffort: 'max' } },
+    step: { id: 'report', kind: 'chat' }, messages: [{ role: 'user', content: userPrompt }],
+    toolSpecs: SERVER_TOOL_SPECS, loopPolicyMode: 'light', intentMode: 'execute', contextWindow: 1000000,
+    enableToolHooks: false, maxIters: 16, saveCheckpoint: async () => true,
+    requestToolApproval: async ({ args }) => ({ proceed: true, args, approvalId: 'test' }),
+    executeTool: async ({ name, args }) => {
+      executed.push(name)
+      if (name === 'fetch_url') return args.url.endsWith('/article')
+        ? { ok: true, url: args.url, markdown: 'Public reference material', truncated: false }
+        : { ok: false, error: 'HTTP 403' }
+      return { ok: true, ...args }
+    },
+    runModel: async req => {
+      const names = req.tools.map(tool => tool.function.name)
+      requests.push({ names, chars: req.reasoningStepMaxChars, single: req.singlePhysicalAttempt })
+      if (requests.length === 1) return reply(call('plan', 'manage_todos', { todos, next_tool: 'auto', update: '核对资料。' }))
+      if (requests.length === 2) return reply(call('discover', 'search_tools', { query: 'fetch_url' }))
+      if (requests.length === 3) return reply(call('one', 'fetch_url', { url: 'https://example.org/article' }),
+        call('two', 'fetch_url', { url: 'https://example.org/missing' }))
+      if (requests.length === 4) return stop(req)
+      if (requests.length === 5) return reply(call('update', 'manage_todos', { todos, next_tool: 'auto', update: '一个来源可读，另一个被拒绝。' }))
+      return stop(req)
+    },
+  }
+  const result = await runToolsLoop(options)
+  assert.equal(result.code, 'REASONING_RUNAWAY')
+  assert.equal(requests.length, 6, JSON.stringify(requests))
+  assert.ok(requests[3].chars >= 32000)
+  assert.deepEqual(requests[4].names, ['manage_todos'])
+  assert.equal(requests[4].single, true)
+  assert.ok(requests[5].names.includes('create_pptx'))
+  assert.ok(requests[5].chars >= 32000)
+  assert.equal(executed.filter(name => name === 'fetch_url').length, 2)
+})
+
+test('fresh host skill activation after a recovered probe enables one bounded synthesis recovery', () => {
+  const s = sample()
+  const call = { name: 'load_skill', args: { skill_id: 'ppt' } }
+  const result = { ok: true, activated: true, skillId: 'ppt' }
+  const writer = { ...plan, chars: 32000, fixedEffortWriter: true }
+  s.contextWindow = 1000000
+  for (const patch of [{ activated: false }, { alreadyLoaded: true }, { skillId: 'other' }, { interrupted: true }]) {
+    s.taskWork.observe(call, { ...result, ...patch }, { executed: true, iteration: 15 })
+  }
+  assert.equal(allowProgressContinuation(s, writer, {}), false)
+  s.taskWork.observe(call, result, { executed: true, iteration: 15 })
+  assert.equal(allowProgressContinuation(s, writer, {}), true)
+  assert.equal(turnReasoningWindow(s, writer, s.executionShortStepContinuation), 64000)
+  assert.equal(turnReasoningWindow(s, writer, { iteration: 16, afterMilestone: true }), 80000)
+  const restored = createTaskWork({ guards: s.taskWork.snapshot() })
+  restored.observe(call, result, { executed: true, iteration: 16 })
+  assert.equal(restored.milestoneIteration(), 15)
+  assert.equal(allowProgressContinuation({ ...s, reasoningRunawayRetries: 2 }, writer, {}), false)
 })

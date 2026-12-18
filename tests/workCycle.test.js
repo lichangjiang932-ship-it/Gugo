@@ -63,6 +63,62 @@ test('explicit single short-text creation with readback takes the fast path, not
   ]) assert.equal(needsPlan(prompt), true, prompt)
 })
 
+function pageCycle(prompt, entries, remaining = 12, overrides = {}) {
+  const parts = new Map(entries)
+  const job = { ...state().job, modelName: 'example', actionProfile: { model: 'example', fixedEffort: 'max' } }
+  const [key, text] = entries.at(-1) || []
+  const last = { role: 'tool', name: 'draft_text', content: JSON.stringify(storeDraft({ key, text }, job.id)) }
+  return workCycle({ ...state(), job, executionIntentText: prompt, iter: entries.length ? entries.length + 1 : 0,
+    maxIters: 40, budget: { snapshot: () => ({ maxModelCalls: 20, modelCalls: 20 - remaining }) },
+    expectedArtifactTools: new Set(['create_html_app']), requiresPersistedArtifact: true,
+    artifactDelivery: { target: 'standalone' }, convo: [last],
+    taskWork: { todos: () => entries.length ? todos : [], draftParts: () => parts }, ...overrides,
+  }, specs)
+}
+
+test('a bound standalone deliverable drives planning and drafting independently of language or medium', () => {
+  const head = [['page_head', '<html><body>']]
+  const prompt = '生成一个独立 HTML 网站，只用 Canvas，禁止使用 SVG'
+  const part = pageCycle(prompt, head).pagePart
+  assert.equal(part.key, 'page_body')
+  assert.doesNotMatch(part.task, /svg|viewBox/i)
+  assert.equal(pageCycle('離線の作品を作ってください', []).mode, 'plan')
+  assert.deepEqual(pageCycle('離線の作品を作ってください', head).pagePart, part)
+  assert.equal(pageCycle('生成 HTML 页面，不要列计划', []), null)
+  const complete = [...head, ['page_body', '<main>Done</main></body></html>']]
+  assert.equal(pageCycle(prompt, complete).pagePart, null)
+  assert.deepEqual(pageCycle(prompt, complete).pageKeys, ['page_head', 'page_body'])
+})
+
+test('draft stages leave publication room and only advance on a matching private receipt', () => {
+  const prompt = '生成独立 HTML 页面，用 SVG 绘制示意图'
+  const entries = [['page_head', '<html><body>'], ['page_body', '<svg>'], ['page_background', '<rect/>']]
+  const next = pageCycle(prompt, entries)
+  assert.equal(next.pagePart.key, 'page_section_2')
+  assert.equal(matchesCycleScope(next, [{ name: 'draft_text' }, { name: 'draft_text' }]), false)
+  assert.equal(pageCycle(prompt, entries, 4).pagePart.key, 'page_end')
+  assert.equal(pageCycle(prompt, entries, 3).pagePart, null)
+  for (const patch of [{ viewOnly: true }, { executed: false }, { digest: 'changed' }, { denied: true }]) {
+    const receipt = { ...storeDraft({ key: 'page_background', text: '<rect/>' }, 'turn-a'), ...patch }
+    const convo = [{ role: 'tool', name: 'draft_text', content: JSON.stringify(receipt) }]
+    assert.equal(pageCycle(prompt, entries, 10, { convo }).pagePart, null)
+  }
+})
+
+test('a failed plan or insufficient budget cannot force another private draft call', () => {
+  const start = (remaining, result) => pageCycle('生成一个 HTML 网页', [], remaining, {
+    iter: 1, taskWork: { todos: () => todos, draftParts: () => new Map() },
+    convo: [{ role: 'tool', name: 'manage_todos', content: JSON.stringify(result) }],
+  })
+  const plan = { ok: true, next_tool: 'draft_text' }
+  assert.equal(start(5, plan).pagePart.key, 'page_head')
+  for (const cycle of [start(4, plan), start(9, { ...plan, interrupted: true }), start(9, { ok: false })]) {
+    assert.equal(cycle.pagePart, null)
+    assert.equal(cycle.focus, null)
+    assert.ok(cycleTools(specs, cycle).some(spec => spec.function.name === 'write_file'))
+  }
+})
+
 test('short SVG website order plans first, drafts one part and observes the receipt before publishing', async () => {
   const prompt = '用svg画一个鹈鹕骑自行车的html网站'
   const profile = { model: 'example', baseUrl: 'https://example.invalid', effort: 'none' }
@@ -97,7 +153,7 @@ test('short SVG website order plans first, drafts one part and observes the rece
   assert.deepEqual(requests[0].names, ['manage_todos'])
   assert.equal(requests[0].choice, 'manage_todos')
   assert.deepEqual(requests[0].profile, profile)
-  assert.ok(requests[0].limit <= 8000)
+  assert.equal(requests[0].limit, undefined)
   assert.deepEqual(requests[1].names, ['draft_text'])
   assert.deepEqual(calls.slice(0, 2), ['manage_todos', 'draft_text'])
   assert.ok(requests[2].names.includes('create_html_app'))

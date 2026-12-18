@@ -244,7 +244,7 @@ async function executeTrackedInvocation(s, context, preparedRequest) {
           ...preparedRequest,
           ...(context.reasoningStepMaxChars ? { reasoningStepMaxChars: context.reasoningStepMaxChars } : {}),
           ...(context.singlePhysicalAttempt ? { singlePhysicalAttempt: true } : {}),
-          ...(context.singlePhysicalAttempt && context.reasoningStepMaxChars && currentExecutionShortStepReservation(s)
+          ...(context.singlePhysicalAttempt && currentExecutionShortStepReservation(s)
             ? { shortStepRecovery: s.executionShortStepContinuation.repetition ? 'repetition' : 'limit' } : {}),
           onBufferedReasoningProgress: context.heartbeat.recordDelta && (async () => {
             context.assertActive()
@@ -419,13 +419,17 @@ async function invokeModelWithCompatibilityFallback(s, context, modelRequest) {
     if (s.signal?.aborted) throw s.signal.reason
     const { kind, plan, provider, revision } = failure
     const attempt = failure.attempt + 1
+    const tool = modelRequest.tools?.length === 1 ? modelRequest.tools[0].function : null
+    const compactDraft = kind === 'reasoning_exhausted' && failure.effortLevels.length === 1
+      && failure.effortLevels[0] === 'max' && tool?.name === 'draft_text'
+      && tool.parameters?.properties?.key?.enum?.length === 1 && tool.parameters.properties.text?.maxLength >= 10
+    // At the provider ceiling a smaller named section is still a different
+    // task. A prompt-only continuation with identical limits is not useful.
     const override = nextBudgetOverride(failure, plan, kind, attempt)
+      ?? (compactDraft && attempt <= 2 ? { effort: plan.effort, maxTokens: plan.maxTokens } : null)
     context.resetGeneration?.()
     if (!override || context.singlePhysicalAttempt) throw budgetStopError(failure, s.locale)
-    retry = { attempt, model: plan.model, provider, revision, override,
-      ...(kind === 'reasoning_exhausted' && failure.effortLevels.length === 1 && failure.effortLevels[0] === 'max'
-        && modelRequest.tools?.length === 1 && modelRequest.tools[0].function?.name === 'draft_text'
-        ? { compactDraft: true } : {}) }
+    retry = { attempt, model: plan.model, provider, revision, override, ...(compactDraft ? { compactDraft: true } : {}) }
     await s.onModelPhase?.({ phase: 'retrying', iteration: s.iter, modelName: plan.model })
   }
 }

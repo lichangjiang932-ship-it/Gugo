@@ -245,9 +245,13 @@ class GugoHarborAgent(_HarborBaseAgent):
 
     async def setup(self, environment: Any) -> None:
         self.logs_dir.mkdir(parents=True, exist_ok=True)
-        if self.execution_mode == "environment" and hasattr(environment, "exec"):
-            # Probe container runtime availability without failing setup prematurely.
-            await environment.exec("command -v gugo || command -v node || true")
+        if self.execution_mode == "host":
+            return
+        if not callable(getattr(environment, "exec", None)):
+            raise RuntimeError("Harbor environment must provide exec() for the Gugo CLI")
+        probe = await environment.exec(_shell_join(["command", "-v", self.container_gugo_bin]))
+        if getattr(probe, "return_code", getattr(probe, "exit_code", None)) != 0:
+            raise RuntimeError(f"Install {self.container_gugo_bin} in the Harbor environment before running tasks")
 
     async def run(self, instruction: str, environment: Any, context: Any) -> None:
         self.logs_dir.mkdir(parents=True, exist_ok=True)

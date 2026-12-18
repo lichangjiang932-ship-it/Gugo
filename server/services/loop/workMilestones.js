@@ -10,10 +10,31 @@ export function restoreMilestones(raw) {
   const ids = raw?.ids
   if (!Array.isArray(ids) || ids.length > MAX_MARKS || !ids.every(id => typeof id === 'string' && hashPattern.test(id))
     || new Set(ids).size !== ids.length || !Number.isSafeInteger(raw.iteration) || raw.iteration < 0) return {ids:[],iteration:-1}
-  return {ids:[...ids],iteration:raw.iteration}
+  const marks = { ids: [...ids], iteration: raw.iteration }
+  if (ids.length && raw.researchIteration === raw.iteration) marks.researchIteration = raw.iteration
+  return marks
+}
+
+// Keep network results as pacing signals only. Never persist source text,
+// query strings or URLs in the progress counter, or count a fragment twice.
+function sourceUrl(value) {
+  if (typeof value !== 'string') return null
+  const url = URL.parse(value)
+  if (!url || !['http:', 'https:'].includes(url.protocol)) return null
+  url.hash = ''
+  return url.href
 }
 
 function proof(name, result, epoch) {
+  if (name === 'fetch_url') {
+    const url = sourceUrl(result.url)
+    return url && typeof result.markdown === 'string' && result.markdown.trim() ? ['source', url] : null
+  }
+  if (name === 'web_search' && Array.isArray(result.results)) {
+    const urls = result.results.filter(hit => typeof hit?.title === 'string' && hit.title.trim())
+      .map(hit => sourceUrl(hit.url)).filter(Boolean)
+    return urls.length ? ['search', ...new Set(urls.sort())] : null
+  }
   const target = result.absolutePath || result.path
   if (['write_file','edit_file'].includes(name) && target && result.changed !== false && hashPattern.test(result.sha256)) {
     return ['version',target,result.sha256]
@@ -38,15 +59,23 @@ export function recordMilestone(marks,call,result,observation,epoch,savedDraft =
     || call.dynamicToolRegistrationId || typeof call.name !== 'string' || marks.ids.length >= MAX_MARKS
     || result?.ok !== true || result.executed === false || result.dryRun || result.dry_run || result.denied
     || result.cancelled || result.interrupted || result.requiresUserVerification || result.truncated || result._truncated) return
+  // Only an activated host skill changes the instructions for the next step.
+  // A discovery result or repeated activation cannot buy another retry.
+  let key = proof(call.name, result, epoch)
+  if (call.name === 'load_skill' && result.activated === true && !result.alreadyLoaded
+    && typeof result.skillId === 'string' && result.skillId.trim() && result.skillId === call.args?.skill_id) {
+    key = ['skill', result.skillId]
+  }
   // The ledger checked the turn owner and digest. Re-keying identical bytes
   // does not create new work. This never counts as a write or publication.
-  const key = savedDraft && call.name === 'draft_text' && call.args.text.trim()
-    ? ['draft', call.args.text] : proof(call.name,result,epoch)
+  if (savedDraft && call.name === 'draft_text' && call.args.text.trim()) key = ['draft', call.args.text]
   if (!key) return
   const id = createHash('sha256').update(JSON.stringify(key)).digest('hex')
   if (marks.ids.includes(id)) return
   marks.ids.push(id)
   marks.iteration = observation.iteration
+  if (call.name === 'fetch_url' || call.name === 'web_search') marks.researchIteration = marks.iteration
+  else delete marks.researchIteration
 }
 
 export function hasNewMilestone(s, plan) {

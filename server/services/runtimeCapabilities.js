@@ -40,7 +40,7 @@ export function buildRuntimeCapabilityBlock({
     'If the user challenges a prior claim that you cannot make an unfinished change, re-check this turn\'s schemas and continue the change when the required tools are present. Do not repeat the prior capability claim from memory.',
     isPlanMode
       ? 'Plan mode is a policy boundary. Only exposed local read tools may be used; file-mutation, command-execution, network, connector, browser-action, and other side-effect schemas are intentionally omitted. If execution is requested, say that plan mode blocks it and ask to switch to acceptEdits or normal.'
-      : 'When the user asks for a concrete change or deliverable and a relevant tool is exposed, make progress with the appropriate tool for the current step. Do not substitute copy-paste code, shell commands, or manual instructions for execution.',
+      : 'For a requested change or deliverable, follow the active plan. When the current step has its required inputs and an authorized tool, call the tool now. Do not substitute copy-paste code, shell commands, or manual instructions for execution.',
     'If a tool fails, use its code, error, and hint to diagnose the cause, change the arguments or inspect state with another exposed tool, and continue. Do not repeat the identical failed call; ask the user only for a real permission, approval, or indispensable input blocker.',
     'Before claiming completion, verify changed or generated outputs with an exposed read, inspect, probe, diff, or check tool.',
   ]
@@ -77,10 +77,12 @@ export function buildRuntimeCapabilityBlock({
     '- Artifacts: use the exposed create_*, generate_image, or render_pdf_pages tool only when the user requested that deliverable. Existing files are inputs to the matching deterministic file tool; generate_image is only for a genuinely new AI-created image.')
   add(lines, names.has('inspect_visual_artifact'),
     '- Visual verification: after generating or editing .pptx, .docx, .pdf, or .html files, call inspect_visual_artifact (with page=1, 2, ...) to render slides/pages/webpages to PNG and inspect layout, typography, overlap, and alignment directly before final delivery.')
-  add(lines, hasAny(names, ['web_search', 'fetch_url']),
-    isPlanMode
-      ? '- Web: unavailable while plan mode is active because network access is excluded.'
-      : '- Web: search or fetch current public information when those tools are exposed.')
+  add(lines, isPlanMode && hasAny(names, ['web_search', 'fetch_url']),
+    '- Web: unavailable while plan mode is active because network access is excluded.')
+  add(lines, !isPlanMode && names.has('web_search'),
+    '- Web: prefer native web search if available in this request. Use web_search only as an external fallback for authorized public queries. Respect offline requests and denials. Cite only sources actually retrieved.')
+  add(lines, !isPlanMode && names.has('fetch_url'),
+    '- Web: use fetch_url to read a known public URL when authorized.')
   add(lines, names.has('file_download'),
     '- Downloads: stream public HTTP/HTTPS binary files into authorized local paths with size and optional SHA-256 verification.')
   add(lines, [...names].some((name) => name.startsWith('browser_')),

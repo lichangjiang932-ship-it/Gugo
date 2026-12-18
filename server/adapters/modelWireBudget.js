@@ -51,11 +51,13 @@ function applyProtocolBudget(body, plan, protocol) {
 export function applyModelWireBudget(request, { budgetContext, config, env, tools }, protocol) {
   const { capability, effort, override, onPlan } = budgetContext
   const limits = { ...override }
-  limits.maxTokens ??= initialStepLimit(capability, tools)
+  limits.desiredOutputTokens ??= budgetContext.desiredOutputTokens ?? config.desiredOutputTokens
+  const initial = limits.maxTokens == null ? initialStepLimit(capability, tools) : undefined
   const configured = Number(config.maxTokens)
-  if (Number.isFinite(configured) && configured > 0) {
-    limits.maxTokens = Math.min(configured, limits.maxTokens ?? Infinity)
-  }
+  limits.outputLimit = Math.min(
+    limits.outputLimit ?? Infinity, initial ?? Infinity,
+    Number.isFinite(configured) && configured > 0 ? configured : Infinity,
+  )
   // Keep the request identity used by registered adapters and replay state.
   const body = JSON.parse(request.init.body)
   const plan = planBudget(capability, estimateWireInput(body), effort, limits, env)

@@ -118,6 +118,8 @@ function usageFrom(raw) {
   if (Number.isFinite(prompt)) usage.promptTokens = Math.floor(prompt)
   Object.assign(usage, normalizeCacheReadUsage({ promptTokens: usage.promptTokens, cacheHitTokens: raw.input_tokens_details?.cached_tokens }))
   if (Number.isFinite(completion)) usage.completionTokens = Math.floor(completion)
+  const thinking = raw.output_tokens_details?.reasoning_tokens
+  if (Number.isSafeInteger(thinking) && thinking >= 0) usage.reasoningTokens = thinking
   const total = Number(raw.total_tokens)
   if (Number.isFinite(total)) usage.totalTokens = Math.floor(total)
   else if (usage.promptTokens !== undefined) usage.totalTokens = usage.promptTokens + (usage.completionTokens || 0)

@@ -1,6 +1,8 @@
+import '../scripts/testEnvironment.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildModelProviderRequest } from '../server/adapters/modelRequestBuilder.js'
+import { callBackgroundModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
 import { getModelWireDiagnostics } from '../server/adapters/modelWireDiagnostics.js'
 import { registerOpenAIResponsesAdapter } from '../server/llm/adapters/openaiResponses.js'
 import { estimateContextTokens } from '../server/services/contextCompactionMetrics.js'
@@ -57,6 +59,20 @@ for (const [kind, model, field] of [
   })
 }
 
+test('a visible target reaches the wire once and stays inside the configured total', () => {
+  const plans = []
+  const context = {
+    capability: { ...capability, thinkingMode: 'fixed_budget', effortToBudget: { high: 4000 } },
+    effort: 'high', desiredOutputTokens: 3000, onPlan: plan => plans.push(plan),
+  }
+  const body = build('anthropic', context, 9000)
+  assert.equal(body.max_tokens, 7000)
+  assert.equal(body.thinking.budget_tokens, 4000)
+  assert.equal(plans[0].estimatedOutputTokens, 3000)
+  assert.equal(build('anthropic', context, 6000).max_tokens, 6000)
+  assert.equal(plans[1].estimatedThinkingTokens, 3000)
+})
+
 test('retry and configured caps use the smaller limit without modifying the override', () => {
   const override = Object.freeze({ maxTokens: 5000, effort: 'low' })
   const context = { capability, effort: 'high', override }
@@ -87,6 +103,30 @@ test('a max-only control request uses a bounded first allowance and leaves room 
   assert.equal(send().max_tokens, 24576)
   assert.equal(send().tools[0].function.parameters.properties.text.maxLength, 1300)
   assert.equal(send({ maxTokens: 3000 }).max_tokens, 3000)
+})
+
+test('subagent background requests allocate custom model reasoning inside explicit caps', async () => {
+  const modelName = 'custom-reasoner'
+  const env = {
+    MODEL_BASE_URL: 'http://127.0.0.1:3425/v1', MODEL_NAME: modelName, MODEL_API_KEY: 'test',
+    AGENT_EFFORT_LEVEL: 'high', AGENT_DESIRED_OUTPUT_TOKENS: '4096', MODEL_MAX_TOKENS: '30000',
+  }
+  const requests = []
+  const fetchImpl = async (url, init) => {
+    if (url.endsWith('/models')) return Response.json({ data: [{
+      id: modelName, context_length: 128000, max_output_tokens: 64000, reasoning_levels: ['low', 'high'],
+    }] })
+    requests.push(JSON.parse(init.body))
+    return Response.json({ choices: [{ message: { content: 'done' }, finish_reason: 'stop' }] })
+  }
+  for (const maxTokens of [undefined, 9000]) {
+    await callBackgroundModelWithTools({
+      budgetScope: { userId: 'budget-test', sessionId: 'subagent' }, env, modelName, maxTokens, fetchImpl,
+      messages: [{ role: 'user', content: 'Summarize.' }], tools: [],
+    })
+  }
+  assert.deepEqual(requests.map(body => body.max_tokens), [20480, 9000])
+  assert.ok(requests.every(body => body.reasoning_effort === 'high'))
 })
 
 test('legacy requests retain protocol defaults and action effort independently of Agent env', () => {

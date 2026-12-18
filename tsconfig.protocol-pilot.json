@@ -18,6 +18,7 @@
     "shared/turnEventTransport.js",
     "shared/turnWebSocketProtocol.js",
     "server/core/turnWebSocketFrameCodec.js",
+    "server/services/headlessApprovalChannel.js",
     "server/core/managedAttachmentGovernancePort.js",
     "server/core/loopHostCapability.js",
     "server/core/durableAgentEventConsumerHostSupport.js",

@@ -44,7 +44,7 @@ export async function sessionBudget({ userId, sessionId = '', modelName, modelPr
     state.plan = undefined
   }
   const level = selectedEffort(state, cap, runtime, null, config)
-  const plan = state.plan || planBudget(cap, 0, level, { maxTokens: config.maxTokens || undefined }, runtime)
+  const plan = state.plan || planBudget(cap, 0, level, { outputLimit: config.maxTokens || undefined }, runtime)
   return { ok: true, model: cap.modelId, effort: cap.effortLevels.includes(level) ? level : plan.effort || 'none',
     effortLevels: cap.effortLevels, plan, source: state.plan ? state.source : cap.source }
 }
@@ -80,6 +80,8 @@ export async function requestBudgetContext({ config, env, scope, actionProfile, 
     catalogUserId: scope.userId, catalogProviderId: config.providerId || scope.modelProviderId,
     modelConfigRevision: scope.revision, fetchImpl,
   })
+  const ceilings = [config.maxTokens, env.AGENT_MAX_OUTPUT_TOKENS].map(Number)
+    .filter(limit => Number.isSafeInteger(limit) && limit > 0)
   const state = stateFor(scope.userId, scope.sessionId, config)
   const revision = state.revision
   const sameBinding = retry?.model === config.modelName && retry.provider === (config.providerId || '')
@@ -96,7 +98,8 @@ export async function requestBudgetContext({ config, env, scope, actionProfile, 
       logger.info('budget.plan', { model: plan.model, inputTokens: plan.estimatedInputTokens,
         maxTokens: plan.maxTokens, thinking: plan.thinkingParams, summary: plan.budgetSummary })
       onReceipt({ plan, revision, provider: config.providerId || '', effortLevels: capability.effortLevels,
-        maxOutputTokens: capability.maxOutputTokens, attempt: effortChanged ? 0 : (retry?.attempt ?? 0) })
+        ...(capability.deepSeekThinking ? { deepSeekThinking: true } : {}),
+        maxOutputTokens: Math.min(capability.maxOutputTokens, ...ceilings), attempt: effortChanged ? 0 : (retry?.attempt ?? 0) })
     },
   }
 }

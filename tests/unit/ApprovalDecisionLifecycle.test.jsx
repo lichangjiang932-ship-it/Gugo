@@ -5,7 +5,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import useChatApprovals from '../../src/pages/ChatSplit/useChatApprovals.js'
 import ToolApprovalCard from '../../src/components/ToolApprovalCard.jsx'
-import ApprovalDecisionNotice from '../../src/components/ApprovalDecisionNotice.jsx'
+import { ChatApprovalDock } from '../../src/pages/ChatSplit/ChatSplitView.jsx'
 import { I18nProvider } from '../../src/i18n/I18nProvider.jsx'
 const owner = { sessionId: 'session-a', turnId: 'turn-a' }
 const request = { id: 'approval-a', name: 'write_file', risk: 'low', args: { path: 'fixture.txt' } }
@@ -22,8 +22,8 @@ async function setup(context) {
   })
   function Harness({ scope = 'owner-a/session-a' }) {
     latest = useChatApprovals({ presentationScope: scope, setWorkbenchMessage: m => messages.push(m), toast: {}, t: key => key })
-    return <I18nProvider><ToolApprovalCard {...latest.toolApproval} onDecide={latest.resolveToolApproval} />
-      <ApprovalDecisionNotice notice={latest.approvalNotice} onDismiss={latest.dismissApprovalNotice} /></I18nProvider>
+    return <I18nProvider><ChatApprovalDock toolApproval={latest.toolApproval} onToolApproval={latest.resolveToolApproval}
+      approvalNotice={latest.approvalNotice} onDismissApprovalNotice={latest.dismissApprovalNotice} /></I18nProvider>
   }
   const root = createRoot(document.getElementById('root'))
   const render = async scope => act(async () => root.render(<Harness scope={scope} />))
@@ -31,11 +31,11 @@ async function setup(context) {
   context.after(async () => { await act(async () => root.unmount()); dom.window.close() })
   return { root, render, latest: () => latest, posts, messages, reply: value => reply(response(value)), replyFailure: status => reply(new Response(JSON.stringify({ error: { code: 'APPROVAL_DECISION_FAILED', message: 'PRIVATE_CREDENTIAL_BODY' } }), { status, headers: { 'Content-Type': 'application/json' } })) }
 }
-for (const status of ['approved', 'denied']) test(`a confirmed ${status} receipt is visible without claiming tool execution or replaying`, async context => {
+for (const status of ['approved', 'edited', 'denied']) test(`chat shows only denial among confirmed decisions: ${status}`, async context => {
   const f = await setup(context); let pending
   await act(async () => { pending = f.latest().requestServerToolApproval(request, owner) })
   await act(async () => {
-    assert.equal(f.latest().resolveToolApproval({ approved: status === 'approved' }), true)
+    assert.equal(f.latest().resolveToolApproval({ approved: status !== 'denied' }), true)
     assert.equal(f.latest().resolveToolApproval({ approved: true }), false)
   })
   assert.equal(f.posts.length, 1)
@@ -43,9 +43,16 @@ for (const status of ['approved', 'denied']) test(`a confirmed ${status} receipt
   assert.equal(document.querySelector('[data-testid=tool-approval-card]').getAttribute('data-decision-state'), 'submitting')
   await act(async () => { f.reply({ ok: true, approval: { id: request.id, status, sessionId: owner.sessionId } }); await pending })
   const notice = document.querySelector('[data-testid=approval-decision-notice]')
+  assert.equal(f.latest().approvalNotice.outcome, status)
+  assert.equal(document.querySelector('[data-testid=tool-approval-card]'), null)
+  if (status !== 'denied') {
+    assert.equal(notice, null)
+    assert.equal(document.querySelector('[data-testid=chat-approval-dock]'), null)
+    assert.equal(f.posts.length, 1)
+    return
+  }
   assert.equal(notice?.dataset.decisionOutcome, status)
   assert.match(notice.textContent, /不代表|not.*execution/i)
-  assert.equal(document.querySelector('[data-testid=tool-approval-card]'), null)
   await act(async () => f.latest().clearToolApprovalForOwner(owner))
   assert.equal(!!document.querySelector('[data-testid=approval-decision-notice]'), true, 'normal turn cleanup does not erase the receipt')
   await act(async () => f.latest().dismissApprovalNotice())
@@ -74,8 +81,8 @@ for (const [status, expected] of [[403, 'error'], [503, 'unknown']]) test(`HTTP 
 
 test('a recorded receipt is hidden immediately after the active presentation scope changes', async context => {
   const f = await setup(context); let pending
-  await act(async () => { pending = f.latest().requestServerToolApproval(request, owner); f.latest().resolveToolApproval({ approved: true }) })
-  await act(async () => { f.reply({ ok: true, approval: { id: request.id, status: 'approved' } }); await pending })
+  await act(async () => { pending = f.latest().requestServerToolApproval(request, owner); f.latest().resolveToolApproval({ approved: false }) })
+  await act(async () => { f.reply({ ok: true, approval: { id: request.id, status: 'denied' } }); await pending })
   assert.equal(!!document.querySelector('[data-testid=approval-decision-notice]'), true)
   await f.render('other-backend/other-user/session-a')
   assert.equal(document.querySelector('[data-testid=approval-decision-notice]'), null)

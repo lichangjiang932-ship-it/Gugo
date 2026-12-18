@@ -352,6 +352,7 @@ export function createTaskWork({ job, guards, workspaceRoot = '', maxFailures, l
     steer: () => { drafts.clear(); recorder.clear(); milestones = restoreMilestones(); progress = { ...restoreProgress(), todos: [] } },
     progressMark: () => milestones.ids.length,
     milestoneIteration: () => milestones.iteration,
+    researchIteration: () => milestones.researchIteration,
     todos: () => progress.todos && structuredClone(progress.todos),
     verificationSnapshot: () => serializeTaskVerificationRepair(checks),
     snapshot: () => structuredClone({ ...drafts.snapshot(), taskProgress: progress, taskVerificationRepair: serializeTaskVerificationRepair(checks),

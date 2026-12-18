@@ -113,3 +113,49 @@ test('only a fresh, matching read can support a subjective verdict and it cannot
   assert.ok(gate.reviewPending())
   assert.deepEqual([1,2,3,4].map(() => gate.requestReview()), [true,true,true,false])
 })
+
+function judge(gate, evidence_id, verdict = 'passed') {
+  const ac_id = gate.report().find(row => row.check_type === 'llm_judge').id
+  const reviews = [{ ac_id, evidence_id, verdict, reason: '检查输出中的布局和命名' }]
+  gate.observe({ name: 'manage_todos', id: 'judge', args: { reviews } },
+    { toolExecutionAttempted: true, result: { ok: true } })
+}
+
+for (const [name, output, missing, visible] of [
+  ['inspect_visual_artifact', { path: 'page.html', renderer: 'browser', bytes: 100 },
+    { imageOmittedReason: 'exceeds_vision_max_bytes' }, { image: { data: 'iVBORw==' } }],
+  ['read_artifact_source', { artifactId: 'a', filename: 'page.html' },
+    { content: '', returnedChars: 0 }, { content: '<main>Title</main>' }],
+  ['read_file', { path: 'page.html' },
+    { content: 'partial', interrupted: true }, { content: '<main>Title</main>' }],
+]) {
+  test(name + ' requires a usable readback for subjective review', () => {
+    const { s, gate } = task('修改页面。验收标准：布局清晰。')
+    s.requestedMutationContract = null
+    const read = (id, payload) => gate.observe({ name, id }, {
+      toolExecutionAttempted: true, result: { ok: true, ...output, ...payload },
+    })
+    read('missing', missing)
+    judge(gate, 'missing')
+    assert.ok(gate.reviewPending())
+    read('visible', visible)
+    judge(gate, 'visible')
+    assert.equal(gate.reviewPending(), false)
+  })
+}
+
+test('after a failed review an older receipt cannot reverse the verdict across restore', () => {
+  const { gate, save } = task('修改 app.js。验收标准：命名清晰。')
+  const read = (target, id) => target.observe({ name: 'read_file', id }, {
+    toolExecutionAttempted: true, result: { ok: true, path: 'app.js', content: 'const total = 0' },
+  })
+  read(gate, 'old')
+  read(gate, 'latest')
+  judge(gate, 'latest', 'failed')
+  const restored = task('继续', save()).gate
+  judge(restored, 'old')
+  assert.equal(restored.report().find(row => row.check_type === 'llm_judge').status, 'failed')
+  read(restored, 'fresh')
+  judge(restored, 'fresh')
+  assert.equal(restored.reviewPending(), false)
+})

@@ -278,6 +278,12 @@ export function collectStaticModuleGraph(entry) {
     if (files.has(file)) continue
     files.add(file)
     const source = readFileSync(file, 'utf8')
+    // createRequire can also load data files. Validate and retain them as
+    // deployment dependencies without parsing JSON as JavaScript.
+    if (path.extname(file) === '.json') {
+      JSON.parse(source.replace(/^\uFEFF/u, ''))
+      continue
+    }
     const extracted = extractStaticModuleLoads(source, { file, sourceType: sourceTypeFor(file) })
     unresolvedLoads.push(...extracted.unresolvedLoads)
     for (const load of extracted.loads) {

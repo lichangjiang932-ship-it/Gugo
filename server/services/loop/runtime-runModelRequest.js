@@ -6,7 +6,7 @@ import { emitContextPreparation } from './runtimeContextDiagnostics.js'
 import { hostEditHandoffIssue, refreshRepairReadbackCue } from './hostPatchReadback.js'
 import { HOST_EDIT_HANDOFF_REPLY_INVALID } from '../../../shared/finalAnswerAuditCodes.js'
 import { contextUsageObservation, observeContextTextDeltas } from './runtimeContextDiagnostics.js'
-import { localizedTerminalModelText, budgetExceededCopy, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
+import { reasoningStopDetail, localizedTerminalModelText, budgetExceededCopy, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { modelAssistantHistoryMessage, mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
 import { MODEL_PROVIDER_STOP_REASON_ERROR_CODE } from '../../../shared/modelProviderStopDiagnostic.js'
 import { applyReadEvidenceGuards, hasLocalReadEvidenceInConversation } from './localReadEvidenceGate.js'
@@ -20,7 +20,7 @@ import { matchesPendingToolScope } from './compactionCheckpoint.js'
 import { isExecutionShortStepStop } from '../../adapters/modelShortStepStop.js'
 import { grossEvaluation } from './evaluationBudget.js'
 import { allowProgressContinuation, hasNewMilestone } from './workMilestones.js'
-import { turnReasoningWindow } from './adaptiveStepWindow.js'
+import { configuredStepLimit } from './adaptiveStepWindow.js'
 import { currentExecutionShortStepReservation, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from './executionShortStep.js'
 
 export { HOST_EDIT_HANDOFF_MARKER, HOST_PATCH_READBACK_MARKER } from './hostPatchReadback.js'
@@ -163,9 +163,7 @@ function prepareExecutionStepRequest(s, context, modelTools) {
     ...((cycle?.mode === 'plan' || cycle?.active || plan?.firstAction || reservation) && s.job?.actionProfile
       ? { actionProfile: s.job.actionProfile } : {}),
     ...(choice ? { toolChoice: { type: 'function', function: { name: choice } } } : {}),
-    // A successful read on the reserved attempt advances the iteration. Keep
-    // its learned window for the same kind of work, never its retry allowance.
-    ...(plan && !plan.firstAction ? { reasoningStepMaxChars: turnReasoningWindow(s, plan, reservation || s.executionShortStepContinuation) } : {}),
+    reasoningStepMaxChars: configuredStepLimit(s, plan, reservation || s.executionShortStepContinuation),
     ...(reservation ? { singlePhysicalAttempt: true } : {}),
   }
 }
@@ -396,7 +394,9 @@ async function finishReasoningRunaway(s, error) {
   const diagnostic = error?.reasoningLoopDetected ? 'reasoning_repetition'
     : isExecutionShortStepStop(error) ? 'reasoning_step_budget'
     : error?.reasoningHardLimit === true ? 'reasoning_hard_budget' : null
+  const detail = reasoningStopDetail(error, diagnostic, s.locale)
   const terminal = await s.finishTerminalResult({
+    ...(detail ? { partialText: detail } : {}),
     ...(diagnostic ? { missingRequirements: ['bounded_model_response', diagnostic,
       ...(s.reasoningRunawayRetries > 0 ? ['reasoning_recovery_spent'] : [])] } : {}),
     text: formatIncompleteTerminalText('reasoning_runaway', { locale: s.locale }),
@@ -409,7 +409,7 @@ async function finishReasoningRunaway(s, error) {
     manualRetryable,
     recovery: s.recovery,
   }, {
-    finalMetadata: { code: 'REASONING_RUNAWAY', reasoningRunaway: true },
+    finalMetadata: { code: 'REASONING_RUNAWAY', reasoningRunaway: true, ...(detail ? { partialText: detail } : {}) },
     appendTextToConversation: false,
     deferForSteering: false,
   })

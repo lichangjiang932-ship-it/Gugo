@@ -25,6 +25,21 @@ const OUTSIDE_ATTEMPT_ENV_KEYS = new Set([
   'GIT_IMPLICIT_WORK_TREE', 'GIT_NAMESPACE', 'GIT_PREFIX',
 ])
 
+const LOCAL_VERIFIER_OS_KEYS = new Set(['COMSPEC', 'PATH', 'PATHEXT', 'SYSTEMROOT', 'WINDIR'])
+
+export async function localVerifierEnvironment(dataDir) {
+  // Host checks run a caller-supplied command, not the credential-bearing Gugo CLI.
+  // Credential variable names are not predictable; pass only OS command lookup settings.
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => (
+    LOCAL_VERIFIER_OS_KEYS.has(process.platform === 'win32' ? key.toUpperCase() : key)
+  )))
+  const profile = await fs.mkdtemp(path.join(dataDir, 'verifier-profile-'))
+  const home = path.join(profile, 'home'), temp = path.join(profile, 'tmp')
+  await Promise.all([fs.mkdir(home), fs.mkdir(temp)])
+  return sanitizeChildEnv({ HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home,
+    TEMP: temp, TMP: temp, TMPDIR: temp }, { sourceEnv: inherited })
+}
+
 export function resolveRepoRoot() {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 }

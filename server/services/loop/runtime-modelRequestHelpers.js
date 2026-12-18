@@ -53,9 +53,7 @@ export function budgetRetryRequest(modelRequest, retry) {
     const fragment = { ...tool, parameters: { ...tool.parameters, properties: {
       ...tool.parameters.properties, text: { ...text, maxLength },
     } } }
-    const focus = draftKey === 'page_body' && /opening SVG tag/iu.test(tool.description)
-      ? 'Emit just the opening container and SVG tag with a viewBox. Stop at the opening tag. All shapes are separate steps.'
-      : 'Use a compact implementation of this section. Defer optional details to the next section.'
+    const focus = 'Keep the same section boundary. Follow the tool description and simplify optional details.'
     const content = 'Call draft_text now for ' + JSON.stringify(draftKey) + ' in at most ' + maxLength + ' characters. ' + focus
     return { ...modelRequest, budgetRetry: retry, tools: [{ ...modelRequest.tools[0], function: fragment }],
       messages: [...modelRequest.messages, { role: 'system', content }] }
