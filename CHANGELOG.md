@@ -4,6 +4,61 @@ All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases
 follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.78] - 2026-12-18
+
+Unsigned Windows release (`0.11.78`). Refines the adaptive work cycle, makes output and
+reasoning budgets explicit, and prefers an explicitly declared native web search before the
+external API fallback, on top of `0.11.77`.
+
+### Added
+
+- **Native web search preference**: when the provider catalog explicitly declares native web
+  search for the live model binding, turns prefer it and keep the external `web_search` API
+  behind the `search_tools` fallback; otherwise the external tool is only advertised when it
+  is configured and the request is a web lookup. Plan and tool-free turns keep no search tools.
+- **Output and reasoning budgets**: `modelBudget` separates the desired visible output from the
+  combined ceiling, accounts provider-reported `reasoning_tokens`
+  (`completion_tokens_details` / `output_tokens_details`), and `reasoningStopDetail` reports
+  the model, effort, `max_tokens`, step limit and a lower-effort hint when reasoning stops early.
+- **HTML draft policy**: `htmlDraftPolicy.js` splits a standalone page into bounded draft
+  sections (head → body → sections → end) sized by remaining model calls, keeping three calls
+  for creation, deliverable selection and the final answer.
+- **Research milestones**: fetched sources and search result sets count as pacing milestones
+  (hash-only; no query or URL text is persisted) and widen the next step window after a
+  research update.
+- **Configuration**: `.env.example` documents `AGENT_DESIRED_OUTPUT_TOKENS` and the adaptive
+  step-limit switches; the web package includes `config/models.capabilities.json`.
+
+### Changed
+
+- `modelInvocationRuntime` records `budget.result` (measured prompt/completion/reasoning tokens,
+  finish reason, classification) and attaches `reasoningBudget` to `REASONING_RUNAWAY` errors.
+- `executionShortStep` keeps the writer's allowance for unfocused artifact steps and preserves
+  the `checkpoint_progress` identity for recovery; the turn host no longer hard-codes a 96k
+  reasoning character ceiling.
+- `chatToolSelection` leaves `manage_todos` out of a single-script edit unless planning was
+  requested; `needsPlan` receives the standalone-page decision at both disclosure and dispatch.
+- `acceptanceGate` requires a newer receipt than the failed attempt when re-submitting a failed
+  criterion and accepts `inspect_visual_artifact` image payloads as readback.
+- Headless approval frames accept `{ decision }`; LSP errors live in `server/core/lspError.js`;
+  artifact heuristics read builtin tool names from the `toolSchemaCatalog` groups.
+- Shell sandbox documentation and defaults now describe `SHELL_SANDBOX_MODE=auto` (Docker
+  first, then available OS controls; explicit `host` opts out).
+- Web search messages and error copy now describe the external API as the fallback
+  (`zh`/`en` i18n updated); the runtime capability block explains native-first search.
+
+### Fixed
+
+- Benchmark task-input fingerprints now hash input directories and verifier files once per
+  selection, and local verifier commands run with an OS-only sanitized environment.
+- Incomplete-turn presentation shows the reasoning-stop cause (model, effort, `max_tokens`,
+  step limit, lower-effort hint) separately from generic budget exhaustion (`zh`/`en`).
+
+### Docs
+
+- Updated `ADAPTIVE_WORK_CYCLE.md`, `CONFIGURATION.md`, `DEBT.md`, `DESKTOP_RELEASES.md`,
+  `WORKTREE_REVIEW.md`, `README.md` and `.env.example`.
+
 ## [0.11.77] - 2026-12-18
 
 Unsigned Windows release (`0.11.77`). Carries the adaptive work cycle, evidence-backed task
