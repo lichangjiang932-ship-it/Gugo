@@ -60,14 +60,13 @@ function execute(workerUrl, { operation, args, bytes, sourceBytes, onRenderPage 
       if (child.pid && !child.killed) child.kill('SIGKILL')
     }
     const stop = () => fail(cancelled())
-    // Cover startup, stdin, native processing and shutdown. A result alone
-    // cannot release the slot: the old worker may still own native buffers.
+    // Keep the deadline referenced until close. Either the IPC pipe or the
+    // process handle can disappear first, with the other still draining.
     const deadline = setTimeout(() => {
       fail(Object.assign(new Error('PDF/image worker exceeded its 120 second deadline'), {
         code: 'PDF_IMAGE_WORKER_TIMEOUT', statusCode: 504, timeoutMs: WORKER_TIMEOUT_MS,
       }))
     }, WORKER_TIMEOUT_MS)
-    deadline.unref?.()
     child.on('error', fail)
     child.stdin.on('error', fail)
     child.on('message', message => {

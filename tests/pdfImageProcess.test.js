@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { channel } from 'node:diagnostics_channel'
+import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { PDFDocument } from 'pdf-lib'
 import { runPdfImageProcess } from '../server/adapters/pdfImageProcess.js'
@@ -26,6 +27,30 @@ async function samplePdf() {
   document.addPage([64, 32])
   return Buffer.from(await document.save())
 }
+
+test('worker IPC keeps a standalone host alive until the final reply and close', async () => {
+  const bytes = await samplePdf()
+  // Model the interval after the process handle stops keeping the host alive.
+  // A large request forces the asynchronous IPC write path on all platforms.
+  const worker = new URL('../server/services/generatedArtifactValidationWorker.js', import.meta.url)
+  const host = new URL('../server/utils/pdfImageProcess.js', import.meta.url)
+  const code = `
+    import { channel } from 'node:diagnostics_channel'
+    import { withPdfImageWorker } from ${JSON.stringify(host.href)}
+    channel('child_process').subscribe(({ process: child }) => child.once('spawn', () => child.unref()))
+    const result = await withPdfImageWorker(new URL(${JSON.stringify(worker.href)}), run => run({
+      operation: 'validatePdf', args: { padding: 'x'.repeat(1024 * 1024) },
+      bytes: Buffer.from('${bytes.toString('base64')}', 'base64'),
+    }))
+    process.stdout.write(String(result.pageCount))
+  `
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', code], {
+    encoding: 'utf8', windowsHide: true, timeout: 30000,
+  })
+  assert.ifError(child.error)
+  assert.equal(child.status, 0, child.stderr)
+  assert.equal(child.stdout, '1')
+})
 
 test('PDF and image jobs share one slot through process close and preserve validation errors', async t => {
   const bytes = await samplePdf()
