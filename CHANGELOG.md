@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file. The format is
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and releases
 follow [Semantic Versioning](https://semver.org/).
 
+## [0.11.79] - 2026-12-20
+
+### Changed
+
+- Long conversations load recent messages first. Older messages load on demand.
+- PDF, image and Office validation use isolated workers with cancellation and timeouts.
+- Desktop memory reports now include renderer heap usage. Streaming benchmarks report
+  zoom latency separately for round trips that required a retry.
+
+### Fixed
+
+- Artifact selection respects corrections and distinguishes input files from requested
+  outputs. Multi-file delivery checks the verified publication batch.
+- Reduced-motion mode avoids unnecessary CSS transitions when zooming the conversation.
+- Startup failures identify the failing phase, and pre-push checks cover changes to
+  artifact rules, build identity inputs, document workflows and desktop benchmarks.
+
 ## [0.11.78] - 2026-12-18
 
 Unsigned Windows release (`0.11.78`). Refines the adaptive work cycle, makes output and
