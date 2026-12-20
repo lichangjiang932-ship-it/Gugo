@@ -627,4 +627,5 @@ if (failed) {
 }
 
 rmSync(testDataRoot, { recursive: true, force: true })
-process.exit(failed ? 1 : 0)
+// Let Node flush piped TAP output and the final receipt before terminating.
+process.exitCode = failed ? 1 : 0

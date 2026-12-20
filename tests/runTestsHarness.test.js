@@ -522,6 +522,24 @@ test('normal test mode continues to honor the configured batch size', () => {
   assert.match(output, /finished batch 2\/2 \(1 files\).*status=0/u)
 })
 
+test('the runner flushes queued dispatch output and the final status before exit', () => {
+  for (const status of [0, 1]) {
+    const preloadSource = fakeSpawnPreload({ status, recordArgs: true }) + `
+      process.stdout.cork()
+      process.stderr.cork()
+      setImmediate(() => {
+        process.stdout.uncork()
+        process.stderr.uncork()
+      })
+    `
+    const result = runRunner([ISOLATED_PROBE], { preloadSource })
+    const output = combinedOutput(result)
+    assert.equal(result.status, status, output)
+    assert.match(output, /SPAWN_ARGS/u)
+    assert.match(output, status ? /final result: FAIL/u : /final result: PASS/u)
+  }
+})
+
 function inspectTestDispatch(args) {
   const result = runRunner(args, {
     preloadSource: fakeSpawnPreload({ status: 0, recordArgs: true }),
