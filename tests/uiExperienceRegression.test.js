@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { useChatSendActions } from '../src/pages/ChatSplit/chatSendActions.js'
 
 const read = (path) => fs.readFileSync(new URL(path, import.meta.url), 'utf8')
 
@@ -113,12 +116,33 @@ test('chat output defaults to a compact layout with optional context usage', () 
   assert.match(styles, /@media \(hover: none\), \(pointer: coarse\)[\s\S]*?\.chat-message-actions/)
 })
 
+test('empty drafts stop before authentication while text and attachments reach it', async () => {
+  const prompts = []
+  async function submit(input, attachments) {
+    let actions
+    function Composer() {
+      actions = useChatSendActions({
+        state: { activeSessionId: null }, input, attachments,
+        showAuthenticationRequired: () => prompts.push(input),
+      })
+      return null
+    }
+    renderToStaticMarkup(createElement(Composer))
+    await actions.handleSend()
+  }
+  await submit('', [])
+  await submit('  \n ', [])
+  assert.deepEqual(prompts, [])
+  await submit('hello', [])
+  await submit('', [{ name: 'notes.txt' }])
+  assert.deepEqual(prompts, ['hello', ''])
+})
+
 test('chat chrome stays focused on conversations and essential composer controls', () => {
   const rail = read('../src/components/LeftRail.jsx')
   const sessions = read('../src/components/leftRail/SessionList.jsx')
   const account = read('../src/components/leftRail/AccountArea.jsx')
   const chat = read('../src/pages/ChatSplit/index.jsx')
-  const chatSendActions = read('../src/pages/ChatSplit/chatSendActions.js')
   const sendFlow = read('../src/pages/ChatSplit/useChatSendFlow.js')
   const chatView = read('../src/pages/ChatSplit/ChatSplitView.jsx')
   const headerBar = read('../src/pages/ChatSplit/chatSplitView/ChatSessionHeaderBar.jsx')
@@ -156,7 +180,6 @@ test('chat chrome stays focused on conversations and essential composer controls
   assert.doesNotMatch(`${chat}\n${chatView}`, /<TodoTracker|<CodingWorkbench/)
   assert.doesNotMatch(chat, /if \(!state\.activeSessionId\) \{\s*dispatch\(\{ type: 'NEW_SESSION'/)
   assert.match(sendFlow, /if \(!activeSession\) \{[\s\S]*?type: 'NEW_SESSION'/)
-  assert.match(chatSendActions, /const handleSend[\s\S]*?if \(!typedContent && attachments\.length === 0\) return/)
   assert.doesNotMatch(messages, /EXAMPLE_QUESTIONS/)
   assert.match(welcome, /data-testid="new-conversation-welcome"/)
   assert.match(welcome, /welcome\.title/)

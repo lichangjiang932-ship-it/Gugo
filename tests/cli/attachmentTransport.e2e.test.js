@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
+import { respondToModelCatalog } from './helpers/modelCatalog.js'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -13,6 +14,8 @@ const guard = new URL('./helpers/artifactCompletionNetworkGuard.mjs', import.met
 const marker = 'CLI_ATTACHMENT_BYTES_731'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
 
+const MODEL_NAME = 'gpt-cli-attachment-fixture'
+
 async function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'gugo-attachment-wire-'))
   const paths = Object.fromEntries(['workspace', 'data', 'temp', 'profile', 'artifacts', 'config'].map((name) => [name, join(root, name)]))
@@ -21,6 +24,7 @@ async function fixture(t) {
   writeFileSync(join(paths.workspace, 'pixel.png'), png)
   const bodies = []
   const server = createServer((request, response) => {
+    if (respondToModelCatalog(request, response, MODEL_NAME)) return
     let raw = ''
     request.setEncoding('utf8').on('data', (chunk) => { raw += chunk })
     request.once('end', () => {
@@ -48,8 +52,8 @@ async function fixture(t) {
     APP_DATA_DIR: paths.data, APP_DB_PATH: join(paths.data, 'app.db'), ARTIFACT_DIR: paths.artifacts,
     APP_CONFIG_PATH: join(paths.config, 'runtime.json'), GUGO_LOAD_DOTENV: '0', AUTH_MODE: 'local',
     WORKSPACE_FS_ENABLED: '1', WORKSPACE_SHELL_ENABLED: '0', WORKSPACE_ROOT: paths.workspace,
-    MODEL_NAME: 'gpt-cli-attachment-fixture', MODEL_PROVIDERS: 'fixture',
-    MODEL_PROVIDER_FIXTURE_BASE_URL: `http://127.0.0.1:${port}/v1`, MODEL_PROVIDER_FIXTURE_MODELS: 'gpt-cli-attachment-fixture',
+    MODEL_NAME, MODEL_PROVIDERS: 'fixture',
+    MODEL_PROVIDER_FIXTURE_BASE_URL: `http://127.0.0.1:${port}/v1`, MODEL_PROVIDER_FIXTURE_MODELS: MODEL_NAME,
     MODEL_PROVIDER_FIXTURE_PROFILE: JSON.stringify({ kind: 'openai-compatible', supportsTools: true, supportsVision: true, supportsPdf: true, contextWindow: 16384 }),
     GUGO_CLI_TEST_PROVIDER_PORT: String(port), JOB_MAX_ITERS: '3', NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' }
   t.after(async () => {

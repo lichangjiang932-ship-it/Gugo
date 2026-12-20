@@ -85,7 +85,10 @@ const engine = new TurnEngine({
   toolSpecs,
   resolveToolSpecs: async () => toolSpecs,
   resolveToolImplementationRevisions: () => ({ version: 1, builtinRevision: `sha256-${'a'.repeat(64)}`, connectorRevision: null, mcpTools: [] }),
-  readFileAccessStatus: () => ({ grants: [] }),
+  readFileAccessStatus: () => ({
+    projectDirectory: root,
+    grants: [{ id: 'fixture-root', path: root, resourceType: 'directory', accessMode: 'read_write', scope: 'session', available: true }],
+  }),
   readRuntimePluginStates: () => [],
   preparePromptContext: async () => ({ messages: [], skillIds: [], memoryIds: [] }),
   dispatchHooks: async () => ({ allow: true }),

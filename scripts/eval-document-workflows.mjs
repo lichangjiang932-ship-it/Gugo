@@ -134,7 +134,11 @@ if (maxVisualSkips !== undefined && !['0', '1'].includes(maxVisualSkips)) {
 }
 
 const originalCwd = process.cwd()
-const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-doc-eval-'))
+// Linux Chrome creates a SingletonSocket under TMPDIR. Nested test roots can
+// exceed the 108-byte Unix socket address limit before Chrome draws a frame.
+const tempParent = process.platform === 'linux' && Buffer.byteLength(os.tmpdir()) > 36
+  ? '/tmp' : os.tmpdir()
+const tmpRoot = fs.mkdtempSync(path.join(tempParent, 'gugo-doc-eval-'))
 let closeDb
 function cleanup() {
   try {

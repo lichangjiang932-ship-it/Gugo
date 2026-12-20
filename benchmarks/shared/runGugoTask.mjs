@@ -121,13 +121,22 @@ export function spawnCaptured(command, args, {
   shell = false,
 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(command, args, {
-      cwd,
-      env,
-      shell,
-      windowsHide: true,
-      stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    })
+    let child
+    try {
+      child = spawn(command, args, {
+        cwd,
+        env,
+        shell,
+        windowsHide: true,
+        stdio: [input === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      })
+    } catch (failure) {
+      // A non-directory path component can fail before spawn returns a child on POSIX.
+      if (failure.code !== 'ENOTDIR' && failure.code !== 'ENOENT') throw failure
+      resolve({ code: null, signal: null, stdout: '', stderr: '', timedOut: false,
+        error: failure.code, stdoutTruncated: false, stderrTruncated: false })
+      return
+    }
     const stdout = captureOutput(child.stdout)
     const stderr = captureOutput(child.stderr)
     let timedOut = false

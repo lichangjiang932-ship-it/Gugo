@@ -1,4 +1,3 @@
-import { monitorServerMemory } from './server/utils/processMemory.js'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { realpathSync } from 'node:fs'
@@ -188,6 +187,7 @@ export function developmentHttpCapabilityPlugin({
   createHttpCapabilityRegistry,
   healthCheck,
   healthCheckFull,
+  monitorServerMemory,
   registerBuiltinHttpCapabilities,
   requireAuth,
   runtimeCwd,
@@ -223,7 +223,7 @@ export function developmentHttpCapabilityPlugin({
         registry.disposeAll()
         return true
       }
-      server.httpServer?.once('listening', () => monitorServerMemory(server.httpServer))
+      server.httpServer?.once('listening', () => monitorServerMemory?.(server.httpServer))
       server.httpServer?.once('close', dispose)
 
       server.middlewares.use((req, res, next) => enforceLocalRequestBoundary(req, res, () => {
@@ -280,6 +280,7 @@ async function loadDevelopmentRuntime({ runtimeCwd, startupEnv }) {
     localRequestPolicy,
     toolRevision,
     credentialVault,
+    memory,
   ] = await Promise.all([
     import('./server/appServer.js'),
     import('./server/core/builtinHttpCapabilities.js'),
@@ -295,6 +296,7 @@ async function loadDevelopmentRuntime({ runtimeCwd, startupEnv }) {
     import('./server/utils/localRequestPolicy.js'),
     import('./server/services/toolImplementationRevision.js'),
     import('./server/utils/credentialVault.js'),
+    import('./server/utils/processMemory.js'),
   ])
 
   pluginRegistry.initializeRuntimePluginConfig({ cwd: runtimeCwd, env: runtimeEnv })
@@ -317,6 +319,7 @@ async function loadDevelopmentRuntime({ runtimeCwd, startupEnv }) {
         createHttpCapabilityRegistry: httpCapabilityRegistry.createHttpCapabilityRegistry,
         healthCheck: appServer.healthCheck,
         healthCheckFull: appServer.healthCheckFull,
+        monitorServerMemory: memory.monitorServerMemory,
         registerBuiltinHttpCapabilities: builtinHttpCapabilities.registerBuiltinHttpCapabilities,
         requireAuth: middleware.requireAuth,
         runtimeCwd,

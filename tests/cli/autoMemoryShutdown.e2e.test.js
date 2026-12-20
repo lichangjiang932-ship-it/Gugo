@@ -8,6 +8,7 @@ import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 import { CLI_PATH, NETWORK_GUARD, MODEL_NAME, isolatedEnvironment, seedProvider, modelReply } from './helpers/artifactCompletionHarness.js'
+import { respondToModelCatalog } from './helpers/modelCatalog.js'
 
 test('real CLI closes promptly after final output without waiting for optional memory', { timeout: 65_000 }, async (t) => {
   const parent = realpathSync(tmpdir())
@@ -21,6 +22,7 @@ test('real CLI closes promptly after final output without waiting for optional m
   const memoryRequests = []
   const finalText = 'CLI_COMPLETE_WITHOUT_WAITING_FOR_OPTIONAL_MEMORY'
   const server = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, MODEL_NAME)) return
     let raw = ''
     req.setEncoding('utf8').on('data', (chunk) => { raw += chunk })
     req.on('end', () => {

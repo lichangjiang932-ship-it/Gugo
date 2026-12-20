@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { threadId } from 'node:worker_threads'
@@ -11,13 +11,16 @@ const root = configuredRoot
 
 mkdirSync(root, { recursive: true })
 if (ownsRoot) {
-  process.env.YMA_TEST_DATA_ROOT = root
   process.once('exit', () => {
     try { rmSync(root, { recursive: true, force: true }) } catch { /* best-effort test cleanup */ }
   })
 }
 
-const workerDir = mkdtempSync(path.join(root, `${process.pid}-${threadId}-`))
+// Windows runners expose TEMP as an 8.3 alias. Use the same physical path
+// for test workspaces that Git and filesystem authorization will report.
+const workerRoot = process.platform === 'win32' ? realpathSync.native(root) : root
+process.env.YMA_TEST_DATA_ROOT = workerRoot
+const workerDir = mkdtempSync(path.join(workerRoot, `${process.pid}-${threadId}-`))
 const artifactDir = path.join(workerDir, 'artifacts')
 const outputDir = path.join(workerDir, 'output')
 mkdirSync(artifactDir, { recursive: true })

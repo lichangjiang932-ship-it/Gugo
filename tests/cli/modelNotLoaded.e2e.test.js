@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { respondToModelCatalog } from './helpers/modelCatalog.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -44,6 +45,7 @@ async function fixture(t) {
   writeFileSync(join(paths.config, 'runtime.json'), JSON.stringify({ env: {} }), 'utf8')
   const requests = []
   const server = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, MODEL_NAME)) return
     let raw = ''
     req.setEncoding('utf8').on('data', (chunk) => { raw += chunk })
     req.once('end', () => {

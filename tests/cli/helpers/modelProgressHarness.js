@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { respondToModelCatalog } from './modelCatalog.js'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -150,6 +151,7 @@ function createProvider(paths, scenario) {
     send()
   }
   const server = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, MODEL_NAME)) return
     res.once('close', () => { state.closedAt = Date.now() })
     let raw = ''
     req.setEncoding('utf8').on('data', (chunk) => { raw += chunk })

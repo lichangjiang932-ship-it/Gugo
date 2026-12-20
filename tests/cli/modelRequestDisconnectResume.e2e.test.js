@@ -2,6 +2,7 @@ import '../../scripts/testEnvironment.mjs'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { respondToModelCatalog } from './helpers/modelCatalog.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -45,6 +46,7 @@ async function createDisconnectFixture(t) {
 
   const wire = { posts: 0, fullyReceived: 0, unexpected: 0 }
   const server = createServer((request, response) => {
+    if (respondToModelCatalog(request, response, MODEL_NAME)) return
     if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
       wire.unexpected += 1
       response.writeHead(404).end()

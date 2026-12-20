@@ -19,7 +19,7 @@ test('the daily document workflow propagates the eval:docs exit code', () => {
   assert.ok(!job.if && !job['continue-on-error'])
   assert.ok(gate && !gate.if && !gate['continue-on-error'])
   const install = job.steps.find(step => step.run?.includes('libreoffice-impress'))
-  assert.ok(install && job.steps.indexOf(install) < job.steps.indexOf(gate))
+  assert.ok(install && !install.if)
   assert.match(install.run, /fonts-noto-cjk/u)
   assert.equal(gate.env?.GUGO_DOCS_MAX_VISUAL_SKIPS, '0')
   assert.equal(gate.shell, 'bash')
@@ -27,7 +27,21 @@ test('the daily document workflow propagates the eval:docs exit code', () => {
   const summary = job.steps.find(step => step.name === 'Summarize document results')
   assert.equal(summary?.if, 'always()')
   assert.match(summary.run, /GITHUB_STEP_SUMMARY/u)
-  assert.ok(job.steps.indexOf(summary) > job.steps.indexOf(gate))
+
+  // Simulate a failed evaluation: only always() steps can still run.
+  let ready = false
+  let failed = false
+  let summarizedFailure = false
+  for (const step of job.steps) {
+    if (failed && step.if !== 'always()') continue
+    if (step === install) ready = true
+    if (step === gate) {
+      assert.ok(ready, 'renderer must be ready for evaluation')
+      failed = true
+    }
+    if (step === summary) summarizedFailure = failed
+  }
+  assert.ok(summarizedFailure)
 })
 
 test('nightly runs record setup, dependency and evaluation time even on early failure', () => {

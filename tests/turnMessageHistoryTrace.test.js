@@ -47,7 +47,10 @@ test('persisted history keeps writes, commands and failed checks ahead of succes
     checkpointMessages, baselineToolCallIds: new Set(['prior']), verifiedLocalFiles: [], referencedLocalFiles: [],
   })
   assert.deepEqual(resultIds(modelContext.toolTrace), ['write', failed.id, 'test', read(19).id, read(20).id])
-  assert.deepEqual(JSON.parse(modelContext.toolTrace[3].content), failed.result)
+  const savedFailure = JSON.parse(modelContext.toolTrace[3].content)
+  assert.match(savedFailure.hint, /offset.*limit/u)
+  assert.deepEqual(savedFailure, { ...failed.result, hint: savedFailure.hint })
+  assert.equal(modelContext.toolTrace[3].content, original.find(message => message.tool_call_id === failed.id).content)
   assert.deepEqual(checkpointMessages, original)
   const replay = expandStoredMessages([{ id: 'saved', role: 'assistant', content: 'done', modelContext }])
   assert.deepEqual(replay.slice(0, -1), modelContext.toolTrace)

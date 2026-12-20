@@ -140,8 +140,16 @@ export function extractFileTargetReferences(prompt = '') {
   FILE_TARGET_REFERENCE.lastIndex = 0
   const references = []
   const seen = new Set()
+  let previousEnd = 0
   for (const match of text.matchAll(FILE_TARGET_REFERENCE)) {
-    const path = normalizeFileTargetPath(match[0])
+    // The token matcher stops at whitespace. Recover a drive-qualified
+    // directory prefix without crossing a previous file or clause boundary.
+    const prefix = /[\\/]/u.test(match[0]) && !/^[a-z]:/iu.test(match[0])
+      ? text.slice(previousEnd, match.index).match(/[a-z]:[\\/][^\r\n"'`“”‘’<>|?*,;:，。；：！？]* $/iu)?.[0]
+      : ''
+    const raw = (prefix || '') + match[0]
+    previousEnd = match.index + match[0].length
+    const path = normalizeFileTargetPath(raw)
     const type = fileTargetType(path)
     if (!path || !type) continue
     const normalized = path.replace(/\\/g, '/').toLowerCase()
@@ -151,9 +159,9 @@ export function extractFileTargetReferences(prompt = '') {
       path,
       filename: path.split(/[\\/]/).pop() || path,
       type,
-      index: match.index,
-      length: match[0].length,
-      raw: match[0],
+      index: previousEnd - raw.length,
+      length: raw.length,
+      raw,
     })
   }
   FILE_TARGET_REFERENCE.lastIndex = 0

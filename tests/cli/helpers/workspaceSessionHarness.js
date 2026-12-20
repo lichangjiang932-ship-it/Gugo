@@ -5,7 +5,8 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import Database from 'better-sqlite3'
-import { CLI_PATH, NETWORK_GUARD, isolatedEnvironment, seedProvider, modelReply } from './artifactCompletionHarness.js'
+import { CLI_PATH, NETWORK_GUARD, MODEL_NAME, isolatedEnvironment, seedProvider, modelReply } from './artifactCompletionHarness.js'
+import { respondToModelCatalog } from './modelCatalog.js'
 
 export const moduleUrl = (file) => new URL(`../../../${file}`, import.meta.url).href
 export const PROMPT = 'Do not call tools. Only reply WORKSPACE_READY.'
@@ -40,6 +41,7 @@ export async function workspaceSessionFixture(t) {
   writeFileSync(join(paths.other, 'AGENTS.md'), 'OTHER_WORKSPACE_INSTRUCTIONS: respond normally.\n')
   const requests = []
   const server = createServer((request, response) => {
+    if (respondToModelCatalog(request, response, MODEL_NAME)) return
     let raw = ''
     request.setEncoding('utf8').on('data', (chunk) => { raw += chunk })
     request.once('end', () => {

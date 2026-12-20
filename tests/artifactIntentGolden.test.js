@@ -171,6 +171,16 @@ for (const [id, example] of Object.entries(goldenCases)) {
   })
 }
 
+test('Windows directories with spaces retain their full target without absorbing adjacent files', () => {
+  const file = 'C:/Users/Test Account/Client Work/output/index.html'
+  for (const prompt of ['请新建 ' + file, '请新建 "' + file + '"', '请新建 ' + file.replaceAll('/', '\\')]) {
+    const { localFileTargets } = resolveArtifactDeliveryTargets(prompt)
+    assert.deepEqual(localFileTargets.map(item => item.path.replaceAll('\\', '/')), [file])
+  }
+  const pair = resolveArtifactDeliveryTargets('修改 C:/a/page.html 和 ' + file)
+  assert.deepEqual(pair.localFileTargets.map(item => item.path), ['C:/a/page.html', file])
+})
+
 // Keep priority independent of the examples attached to each rule.
 const ruleOrder = {
   file: ['deniedFilename', 'localPath', 'renderedImage', 'referencedArtifact', 'newFilename'],

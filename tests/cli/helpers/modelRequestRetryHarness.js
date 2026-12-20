@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { respondToModelCatalog } from './modelCatalog.js'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -161,6 +162,7 @@ function providerFor(paths, scenario, idleMs) {
     }, 100)
   }
   const server = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, MODEL_NAME)) return
     let raw = ''
     req.setEncoding('utf8').on('data', (chunk) => { raw += chunk })
     req.once('end', () => {
@@ -284,6 +286,7 @@ export async function createModelRequestRetryHarness(t, scenario, { idleMs = RET
   })
   const port = provider.server.address().port
   const env = { ...isolatedEnvironment(paths, port), WORKSPACE_SHELL_ENABLED: '0',
+    MODEL_CONTEXT_WINDOW: '32768',
     MODEL_FIRST_TOKEN_TIMEOUT_MS: '2400', MODEL_IDLE_TIMEOUT_MS: String(idleMs) }
   const providerId = await seedIsolatedProvider(t, paths, env, port)
   return { paths, provider: provider.state, snapshot: () => snapshot(paths),

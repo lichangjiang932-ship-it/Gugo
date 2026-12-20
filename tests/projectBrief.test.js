@@ -42,7 +42,8 @@ test('brief carries bounded recorded work and no assistant prose, secrets, faile
   assert.match(brief.text, /src\/cart.js/)
   assert.doesNotMatch(brief.text, /PRIVATE_|HIDDEN|other.js|outside.js|dry.js|uncertain.js|Task 6/)
   assert.match(brief.text, /fresh run: 1/u)
-  assert.ok(brief.text.indexOf('Check price') < brief.text.indexOf('Task 0'))
+  const tasks = brief.text.split('\n').filter(line => /^• (?:Check price|Task )/u.test(line))
+  assert.deepEqual(tasks, ['• Check price', '• Task 0', '• Task 1', '• Task 2', '• Task 3'])
   assert.equal(brief.text, projectBrief({ ...project, title: 'token=HIDDEN', messages, todos }, t, 'en').text)
 })
 

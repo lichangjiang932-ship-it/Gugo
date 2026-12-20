@@ -431,7 +431,7 @@ function createProvider(paths, pptBytes, repairBytes = null, leaseFaultScope = n
           contentBytes: Buffer.byteLength(String(message.content || '')),
         }))
         assert.ok(requests.length <= 24, 'artifact recovery must be bounded')
-        if (presentationRepair) {
+        if (presentationRepair && body.tool_choice?.function?.name !== 'manage_todos') {
           const reply = presentationRepair.reply(body, requests.length)
           if (reply.toolCall) emittedTools.push(reply.toolCall.name)
           modelReply(res, reply, observation)
@@ -584,7 +584,7 @@ export async function createCliArtifactHarness(t, pptBytes, {
   const port = provider.server.address().port
   const env = isolatedEnvironment(paths, port)
   // Only the argument-repair fixture exercises real context compaction.
-  if (!presentationArgumentRepair) env.MODEL_CONTEXT_WINDOW = '32768'
+  env.MODEL_CONTEXT_WINDOW = presentationArgumentRepair ? '16384' : '32768'
   if (presentationPreToolHook) Object.assign(env, { HOOKS_SHELL_ENABLED: '1', HOOKS_SHELL_ALLOWED_COMMANDS: process.execPath })
   const providerId = seedProvider(env, paths, port, { presentationPreToolHook })
   return {

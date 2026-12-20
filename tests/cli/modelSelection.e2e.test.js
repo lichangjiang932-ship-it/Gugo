@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { respondToModelCatalog } from './helpers/modelCatalog.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -82,9 +83,10 @@ function baseEnv({ dataDir, homeDir }) {
   }
 }
 
-function modelServer({ onRequest = () => {}, content = 'selection completed' } = {}) {
+function modelServer({ modelName = 'shared-model', onRequest = () => {}, content = 'selection completed' } = {}) {
   const requests = []
   const server = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, modelName)) return
     let body = ''
     req.setEncoding('utf8')
     req.on('data', (chunk) => { body += chunk })
@@ -216,7 +218,7 @@ test('--provider disambiguates the same-name model and receives the request', wi
 test('--cwd selects the tool workspace and its project instructions', withIsolation('cwd', async ({ env, workspace }) => {
   const marker = 'CLI_CWD_INSTRUCTION_MARKER_9f3a'
   writeFileSync(join(workspace, 'AGENTS.md'), `# Workspace\n\n${marker}\n`)
-  const model = modelServer({ content: 'workspace answered' })
+  const model = modelServer({ modelName: 'cwd-model', content: 'workspace answered' })
   const port = await listen(model.server)
   try {
     seedProviders(env, [
@@ -237,7 +239,7 @@ test('--cwd selects the tool workspace and its project instructions', withIsolat
 }))
 
 test('a failing local Provider never fails over to an unauthorized cloud Provider', withIsolation('no-failover', async ({ env, workspace }) => {
-  const cloud = modelServer({ content: 'cloud provider answered' })
+  const cloud = modelServer({ modelName: 'cloud-model', content: 'cloud provider answered' })
   const cloudPort = await listen(cloud.server)
   const failingLocal = createServer((req, res) => { req.resume(); res.destroy() })
   const localPort = await listen(failingLocal)
