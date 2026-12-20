@@ -21,7 +21,7 @@ const {
   STABLE_LIGHT_CORE_TOOL_NAMES,
 } = await import('../server/services/chatToolSelection.js')
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
-const { trustedInternalLoopPrincipal } = await import('../server/services/loop/internalExecutionPrincipal.js')
+const { trustedInternalLoopPrincipal } = await import('../server/services/loop/executionScope.js')
 const {
   applyRollingToolResultBudget,
   calibrateTokenEstimate,

@@ -46,6 +46,7 @@ files:
   - src/lib/presentationExport/presentationParseHelpers.js
   - src/lib/presentationExport/presentationParser.js
   - desktop/main.js
+  - desktop/memory.js
   - desktop/clipboardIpc.js
   - desktop/desktopMenu.js
   - desktop/mainWindowSecurity.js

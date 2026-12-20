@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { planVerificationObservation } from '../server/services/loop/verificationObservationStage.js'
-import { consumeVerificationObservation } from '../server/services/loop/verificationObservationConsumer.js'
+import { consumeVerificationObservation } from '../server/services/loop/verificationObservationStage.js'
 import { createLoopExecutionScope } from '../server/services/loop/executionScope.js'
 const input = Object.freeze({ call: Object.freeze({ name: 'read_file', args: Object.freeze({ path: '/w/index.html' }) }), result: Object.freeze({ content: '<main>Actual file</main>', path: '/w/index.html' }), succeeded: true,
   htmlTargets: Object.freeze(['/w/index.html']), executionScope: createLoopExecutionScope({ job: {}, step: {} }) })

@@ -134,6 +134,29 @@ test('local HTML delivery can validate complete readback text when a mocked exec
   }
 })
 
+test('oversized authorized entry is rejected before reading even with supplied source', async (t) => {
+  const root = temporarySite()
+  try {
+    const filePath = write(root, 'index.html', '<main>Original</main>')
+    const target = write(root, 'target.html', '')
+    fs.truncateSync(target, 16 * 1024 * 1024 + 1)
+    const read = t.mock.method(fs, 'readFileSync', () => '<main>Unexpected read</main>')
+    const operations = []
+    await assert.rejects(validateLocalHtmlDelivery({
+      filePath,
+      source: '<main>Fallback</main>',
+      resolveReadPath(candidate, { operation }) {
+        operations.push(operation)
+        return operation === 'readFile' ? target : candidate
+      },
+    }), { code: 'HTML_DELIVERY_FILE_TOO_LARGE', statusCode: 422, htmlDeliveryValidationFailure: true })
+    assert.deepEqual(operations, ['realpath', 'readFile'])
+    assert.equal(read.mock.callCount(), 0)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('local HTML delivery authorizes every filesystem read step and preserves authorization errors', async () => {
   const root = temporarySite()
   try {

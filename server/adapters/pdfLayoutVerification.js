@@ -1,12 +1,7 @@
-import fs from 'node:fs'
 import { createHash } from 'node:crypto'
-import { createCanvas } from '@napi-rs/canvas'
-import sharp from 'sharp'
 import { resolveForFileTool } from './fsShellSupport.js'
-import {
-  loadPdfJs, PDFJS_STANDARD_FONT_DATA_URL, readPdfInput, selectedPages, pdfError,
-  throwIfPdfAborted, MAX_RENDER_PAGE_PIXELS, MAX_RENDER_TOTAL_PIXELS,
-} from './pdfToolSupport.js'
+import { readPdfInput, selectedPages, pdfError, throwIfPdfAborted } from './pdfToolSupport.js'
+import { withPdfImageSlot } from './pdfImageProcess.js'
 import { issuePdfLayoutReceipt } from '../utils/pdfLayoutReceipt.js'
 
 const digest = (value) => createHash('sha256').update(value).digest('hex')
@@ -26,77 +21,23 @@ function inRectangle(item, rectangle) {
     && item.y + item.height <= rectangle.y + rectangle.height + 1
 }
 
-async function renderer(input, signal) {
-  const pdfjs = await loadPdfJs()
-  const task = pdfjs.getDocument({
-    data: new Uint8Array(input.bytes), disableWorker: true, isEvalSupported: false,
-    standardFontDataUrl: PDFJS_STANDARD_FONT_DATA_URL, useWorkerFetch: false,
-  })
-  const document = await task.promise
-  let pixels = 0
-  return {
-    async page(number, scale = 1) {
-      throwIfPdfAborted(signal)
-      const page = await document.getPage(number)
-      const viewport = page.getViewport({ scale })
-      const width = Math.ceil(viewport.width)
-      const height = Math.ceil(viewport.height)
-      pixels += width * height
-      if (width * height > MAX_RENDER_PAGE_PIXELS || pixels > MAX_RENDER_TOTAL_PIXELS) {
-        fail('PDF layout rendering exceeds the existing image resource limits.')
-      }
-      const canvas = createCanvas(width, height)
-      const context = canvas.getContext('2d')
-      await page.render({ canvasContext: context, viewport }).promise
-      throwIfPdfAborted(signal)
-      const image = context.getImageData(0, 0, width, height)
-      page.cleanup()
-      return { width, height, pixels: Buffer.from(image.data) }
-    },
-    async close() { await document.destroy() },
-  }
-}
-
-async function verifyVisualEvidence({ input, source, pages, previews, userId, signal, checks }) {
+async function verifyVisualEvidence({ input, source, pages, previews, userId, run, checks }) {
   if (!source && previews.length === 0) return []
-  const outputRenderer = await renderer(input, signal)
-  let sourceRenderer
-  const evidence = []
-  try {
-    if (source) {
-      sourceRenderer = await renderer(source, signal)
-      for (let page = 1; page <= input.pageCount; page += 1) {
-        if (pages.includes(page)) continue
-        const before = await sourceRenderer.page(page)
-        const after = await outputRenderer.page(page)
-        if (before.width !== after.width || before.height !== after.height
-          || !before.pixels.equals(after.pixels)) fail(`Non-target PDF page ${page} changed.`)
-      }
-      checks.push({ kind: 'untargeted_pages_unchanged', passed: true })
-    }
-    for (const preview of previews) {
-      if (!Number.isInteger(preview.page) || preview.page < 1 || preview.page > input.pageCount) {
-        fail('Preview page is outside the output PDF.')
-      }
-      const resolved = resolveForFileTool(preview.path, { userId })
-      const bytes = fs.readFileSync(resolved.fullPath)
-      const metadata = await sharp(bytes, { limitInputPixels: MAX_RENDER_PAGE_PIXELS }).metadata()
-      if (metadata.format !== 'png' || !metadata.width || !metadata.height) fail('Preview must be a real PNG.')
-      const page = input.pages[preview.page - 1]
-      const pageWidth = page.rotation % 180 === 0 ? page.width : page.height
-      const rendered = await outputRenderer.page(preview.page, metadata.width / pageWidth)
-      const actual = await sharp(bytes, { limitInputPixels: MAX_RENDER_PAGE_PIXELS })
-        .flatten({ background: '#ffffff' }).ensureAlpha().raw().toBuffer()
-      if (metadata.width !== rendered.width || metadata.height !== rendered.height
-        || !actual.equals(rendered.pixels)) fail(`Preview for page ${preview.page} is not a fresh rendering.`)
-      evidence.push({ path: resolved.fullPath, page: preview.page, sha256: digest(bytes) })
-    }
-    if (previews.length) checks.push({ kind: 'fresh_page_previews', passed: true })
-    return evidence
-  } finally {
-    await sourceRenderer?.close()
-    await outputRenderer.close()
-  }
+  const result = await run({
+    operation: 'visual', bytes: input.bytes, sourceBytes: source?.bytes,
+    args: {
+      outputSize: input.bytes.length, pageCount: input.pageCount, pages,
+      dimensions: input.pages.map(({ width, height, rotation }) => ({ width, height, rotation })),
+      previews: previews.map(({ page, path }) => {
+        if (!Number.isInteger(page) || page < 1 || page > input.pageCount) {
+          fail('Preview page is outside the output PDF.')
+        }
+        return { page, path: resolveForFileTool(path, { userId }).fullPath }
+      }),
+    },
+  })
+  checks.push(...result.checks)
+  return result.evidence
 }
 
 /**
@@ -106,6 +47,10 @@ async function verifyVisualEvidence({ input, source, pages, previews, userId, si
 export async function verifyPdfLayout(args, binding = {}, {
   readText, readInput = readPdfInput,
 } = {}) {
+  return withPdfImageSlot(run => checkLayout(args, binding, { readText, readInput, run }), binding.signal)
+}
+
+async function checkLayout(args, binding, { readText, readInput, run }) {
   const { userId = null, signal = null } = binding
   throwIfPdfAborted(signal)
   const rule = args.verifyLayout
@@ -113,7 +58,7 @@ export async function verifyPdfLayout(args, binding = {}, {
     fail('PDF layout verification requires explicit expectedText.')
   }
   const input = readInput(args.path || args.input, { userId })
-  const parsed = await readText({ path: args.path || args.input, includeItems: true }, { userId, signal })
+  const parsed = await readText(input, run)
   if (parsed.pages.length !== parsed.pageCount) fail('Layout verification requires every output page.')
   input.pageCount = parsed.pageCount
   input.pages = parsed.pages
@@ -131,7 +76,7 @@ export async function verifyPdfLayout(args, binding = {}, {
   if (rule.source) {
     source = readInput(rule.source, { userId })
     if (source.fullPath === input.fullPath) fail('Source must preserve the PDF before this output was written.')
-    sourceText = await readText({ path: rule.source, includeItems: true }, { userId, signal })
+    sourceText = await readText(source, run)
     if (sourceText.pageCount !== parsed.pageCount || sourceText.pages.length !== parsed.pageCount) {
       fail('Source and output page trees do not match.')
     }
@@ -163,7 +108,7 @@ export async function verifyPdfLayout(args, binding = {}, {
   }
   checks.push({ kind: 'glyph_bounds', passed: true })
   const previews = await verifyVisualEvidence({
-    input, source, pages, previews: rule.previews || [], userId, signal, checks,
+    input, source, pages, previews: rule.previews || [], userId, run, checks,
   })
   throwIfPdfAborted(signal)
   // Re-read through the same permission boundary after async parsing/rendering.

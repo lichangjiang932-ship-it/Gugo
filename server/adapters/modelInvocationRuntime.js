@@ -421,6 +421,32 @@ function recordStreamingCost(config, usage, env, ownerId) {
   return cost
 }
 
+async function prepareStreamingCandidates({
+  userId, env: runtimeEnv, modelName, modelProviderId, messages, maxTokens, singlePhysicalAttempt, fetchImpl,
+}) {
+  const config = assertModelConfigured(loadModelConfig(runtimeEnv))
+  const selectedModel = pickAllowedModel({
+    requestedModel: modelName,
+    requestedProviderId: modelProviderId,
+    config,
+    env: runtimeEnv,
+  })
+  const { messages: preparedMessages, candidates } = await prepareToolLoopVision({
+    messages,
+    candidates: resolveModelFailoverConfigs({
+      modelName: selectedModel,
+      providerId: modelProviderId,
+      env: runtimeEnv,
+    }).map((candidate) => withOutputTokenLimit(candidate, maxTokens)),
+    requiresVision: hasVisionContent(messages),
+    singlePhysicalAttempt,
+    supportsVision: (candidate) => profileForConfig(candidate, runtimeEnv).supportsVision,
+    userId, env: runtimeEnv, fetchImpl, modelName: selectedModel,
+    onAssistError: (error) => logWarn('vision.assist.tool_loop', error, { userId, modelName: selectedModel }),
+  })
+  return { config, preparedMessages, candidates }
+}
+
 export async function callStreamingModelWithTools({
   budgetScope,
   budgetRetry,
@@ -450,25 +476,8 @@ export async function callStreamingModelWithTools({
   onProviderAttempt,
 } = {}) {
   const runtimeEnv = buildUserModelEnv({ userId, env })
-  const config = assertModelConfigured(loadModelConfig(runtimeEnv))
-  const selectedModel = pickAllowedModel({
-    requestedModel: modelName,
-    requestedProviderId: modelProviderId,
-    config,
-    env: runtimeEnv,
-  })
-  const { messages: preparedMessages, candidates } = await prepareToolLoopVision({
-    messages,
-    candidates: resolveModelFailoverConfigs({
-      modelName: selectedModel,
-      providerId: modelProviderId,
-      env: runtimeEnv,
-    }).map((candidate) => withOutputTokenLimit(candidate, maxTokens)),
-    requiresVision: hasVisionContent(messages),
-    singlePhysicalAttempt,
-    supportsVision: (candidate) => profileForConfig(candidate, runtimeEnv).supportsVision,
-    userId, env: runtimeEnv, fetchImpl, modelName: selectedModel,
-    onAssistError: (error) => logWarn('vision.assist.tool_loop', error, { userId, modelName: selectedModel }),
+  const { config, preparedMessages, candidates } = await prepareStreamingCandidates({
+    userId, env: runtimeEnv, modelName, modelProviderId, messages, maxTokens, singlePhysicalAttempt, fetchImpl,
   })
   let activeConfig = candidates[0] || null
   let nativeContent = isNativeProviderKind(profileForConfig(activeConfig || config, runtimeEnv).kind)

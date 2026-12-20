@@ -44,7 +44,7 @@ import {
 } from './htmlArtifactInput.js'
 import {
   markSideEffectOutcomeKnownFailed,
-} from '../sideEffectExecution.js'
+} from '../runtimeToolStop.js'
 
 export function artifactDeliveryError(expectedTools) {
   const names = [...expectedTools].join(', ')
@@ -124,7 +124,7 @@ async function publishNewGeneratedArtifact({ name, artifact, args, job, step }) 
  * artifact in place. The original database identity and filename remain
  * stable so existing chat cards continue to point at the revised file.
  */
-export async function publishGeneratedArtifact({ name, artifact, args, job, step }) {
+export async function publishGeneratedArtifact({ name, artifact, args, job, step, signal }) {
   if (name !== 'create_html_app') {
     try {
       await validateGeneratedArtifactFile({
@@ -132,6 +132,7 @@ export async function publishGeneratedArtifact({ name, artifact, args, job, step
         filename: artifact?.filename,
         artifactType: artifact?.type,
         toolName: name,
+        signal,
       })
     } catch (error) {
       discardInvalidGeneratedArtifactFile({
@@ -377,7 +378,7 @@ export function cleanupGeneratedArtifactBatch({ artifacts = [], deliveries = [] 
  * transaction and explicit filesystem rollback prevent a later-page failure
  * from leaking an earlier page as a deliverable.
  */
-export async function publishGeneratedArtifactBatch({ name, entries, job, step, requiresLocalArtifactDelivery }) {
+export async function publishGeneratedArtifactBatch({ name, entries, job, step, signal, requiresLocalArtifactDelivery }) {
   const batch = Array.isArray(entries) ? entries : []
   const artifacts = batch.map((entry) => entry.artifact)
   const deliveries = []
@@ -388,6 +389,7 @@ export async function publishGeneratedArtifactBatch({ name, entries, job, step, 
         filename: artifact?.filename,
         artifactType: artifact?.type,
         toolName: name,
+        signal,
       })
     }
     getDb().transaction(() => {

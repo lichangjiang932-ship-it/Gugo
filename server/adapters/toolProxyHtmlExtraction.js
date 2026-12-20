@@ -1,11 +1,22 @@
-import { JSDOM } from 'jsdom'
+import { createDocumentDom } from '../utils/documentDom.js'
 
 const MAX_NODE_DEPTH = 128
 const MAX_MARKDOWN_CHARS = 12000
 
+function withDocument(html, options, extract) {
+  const { window } = createDocumentDom(html, options)
+  try {
+    return extract(window.document)
+  } finally {
+    window.close()
+  }
+}
+
 export function parseDdgHtml(html, limit) {
-  const dom = new JSDOM(html)
-  const doc = dom.window.document
+  return withDocument(html, {}, (doc) => extractDdgResults(doc, limit))
+}
+
+function extractDdgResults(doc, limit) {
   const items = []
   const links = doc.querySelectorAll('a.result-link')
   for (const a of links) {
@@ -30,8 +41,10 @@ export function parseDdgHtml(html, limit) {
 }
 
 export function parseBingHtml(html, limit) {
-  const dom = new JSDOM(html)
-  const doc = dom.window.document
+  return withDocument(html, {}, (doc) => extractBingResults(doc, limit))
+}
+
+function extractBingResults(doc, limit) {
   const items = []
   for (const item of doc.querySelectorAll('li.b_algo')) {
     if (items.length >= limit) break
@@ -113,8 +126,10 @@ function nodeToMarkdown(node, depth = 0) {
 }
 
 export function extractHtmlToMarkdown({ html, url }) {
-  const dom = new JSDOM(html, { url })
-  const doc = dom.window.document
+  return withDocument(html, { url }, (doc) => extractMarkdown(doc, url))
+}
+
+function extractMarkdown(doc, url) {
   const title = doc.querySelector('title')?.textContent?.trim()
     || doc.querySelector('h1')?.textContent?.trim()
     || url

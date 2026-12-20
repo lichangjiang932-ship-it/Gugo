@@ -3,7 +3,7 @@ import { isLocalMutationCall } from './heuristics/mutationClassification.js'
 import { blockedExistingCopy, observeExistingHtml } from './existingHtmlDelivery.js'
 import { TOOL_OUTSIDE_ALLOWLIST } from '../../../shared/turnToolAllowlist.js'
 import { existingFileEditPolicyActive } from '../../core/existingFileEditPolicy.js'
-import { usesScopedReadReference } from './scopedEditVersionReference.js'
+import { usesScopedReadReference } from './steering.js'
 import { bindSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
 import { createTruncatedToolCallResult } from '../../core/toolLoopAdapter.js'
 

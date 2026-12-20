@@ -284,12 +284,106 @@ function compactAgentResult(value, limit) {
   return JSON.stringify({ ...receipt, runs })
 }
 
+// A failed path lookup cannot establish a replacement path. An empty window
+// beyond EOF says nothing about whether the file itself is empty.
+function readFileRecoveryHint(value) {
+  if (!value || value.denied || value.cancelled || value.requiresUserVerification
+    || value.status === 401 || value.status === 403 || value.requiredAccessMode) return null
+  if (value.ok === true) {
+    const { offset, returnedLines, totalLines } = value
+    if (!value.hint && returnedLines === 0 && Number.isSafeInteger(totalLines) && totalLines > 0
+      && Number.isSafeInteger(offset) && offset >= totalLines) {
+      return `本次读取已越过文件末尾。有效 offset 为 0 到 ${totalLines - 1}，增大 limit 无效。`
+    }
+    return null
+  }
+  if (value.ok !== false) return null
+  const pathHint = 'path 必须是非空字符串。使用用户提供或已授权范围内查得的确切文件路径，缺少依据时询问用户，不要猜测。'
+  if (value.code === 'tool_arguments_validation_failed' && Array.isArray(value.issues)) {
+    const issue = value.issues[0]
+    if (typeof issue !== 'string') return null
+    if (issue.startsWith('$.path ')) return pathHint
+    if (issue.startsWith('$.offset ')) return 'offset 是从 0 开始的整数行号。修正该字段或省略它从首行读取。'
+    if (issue.startsWith('$.limit ')) return 'limit 是整数行数。分段读取时使用正整数，保留已确认的路径。'
+  }
+  if (value.hint) return null
+  if (value.code === 'PATH_REQUIRED') return pathHint
+  if (['PATH_NOT_FOUND', 'ENOENT', 'ENOTDIR'].includes(value.code)) {
+    return '路径不存在或无法访问，改变 offset 或 limit 无效。仅依据已授权目录的列表或搜索结果核对路径；无法确认时询问用户，不要猜测重试。'
+  }
+  return null
+}
+
+// read_file offsets count lines, so a head/tail preview cannot be resumed.
+// Bound the index by the wire budget even for files with millions of short lines.
+function clipReadFile(value, limit, originalChars) {
+  const { content, offset, returnedLines } = value
+  const ends = []
+  let start = 0
+  while (start <= limit && ends.length < returnedLines) {
+    const newline = content.indexOf('\n', start)
+    const end = newline < 0 ? content.length : newline
+    if (end > limit) break
+    ends.push(end)
+    if (newline < 0) break
+    start = newline + 1
+  }
+
+  const metadata = truncatedToolResultMetadata(value, limit)
+  const flags = { truncated: true, _truncated: true, originalChars, _originalChars: originalChars }
+  const compact = {
+    ok: true, offset, totalLines: value.totalLines, largeFileSlice: value.largeFileSlice,
+    sha256: value.sha256, path: value.path,
+  }
+  const minimal = { ok: true, offset, sha256: /^[a-f0-9]{64}$/iu.test(value.sha256) ? value.sha256 : undefined }
+
+  function render(count, fields) {
+    const next = offset + count
+    const more = count > 0 && (count < returnedLines || value.hasMore === true || next < value.totalLines)
+    return safeStringify({
+      ...fields, ...flags,
+      content: count ? content.slice(0, ends[count - 1]) : '',
+      returnedLines: count,
+      hasMore: more,
+      nextOffset: more ? next : undefined,
+      hint: count === 0 ? '首行超出结果预算，无法按行续读。请改用定向搜索，不要重复读取同一行。'
+        : more ? '请从 offset=' + next + ' 继续读取。' : undefined,
+      [TRUNCATED_TOOL_RESULT_METADATA_KEY]: fields === value
+        ? { ...metadata, returnedLines: count, contentPresent: count > 0 } : undefined,
+    })
+  }
+
+  // Measure the actual JSON, including escaped line breaks, quotes and cursor digits.
+  for (const fields of [value, compact, minimal]) {
+    let low = ends.length ? 1 : 0
+    let best = render(low, fields)
+    if (best.length > limit) continue
+    let high = ends.length
+    while (low < high) {
+      const mid = Math.ceil((low + high) / 2)
+      const candidate = render(mid, fields)
+      if (candidate.length <= limit) {
+        low = mid
+        best = candidate
+      } else high = mid - 1
+    }
+    return best
+  }
+  return render(0, minimal)
+}
+
 /** 始终返回合法 JSON，优先保留子代理的结构化结果和交付状态。 */
 export function serializeToolResult(value, { maxChars = DEFAULT_TOOL_OUTPUT_CHARS, toolName } = {}) {
   const limit = Math.max(MIN_TOOL_OUTPUT_CHARS, Number(maxChars) || DEFAULT_TOOL_OUTPUT_CHARS)
-  const json = safeStringify(value) ?? 'null'
+  const recoveryHint = toolName === 'read_file' ? readFileRecoveryHint(value) : null
+  const json = safeStringify(recoveryHint ? { ...value, hint: recoveryHint } : value) ?? 'null'
   if (json.length <= limit) return json
   if (toolName === 'Agent' || (!toolName && value?.batchOutcome)) return compactAgentResult(value, limit)
+  if (toolName === 'read_file' && value?.ok === true && typeof value.content === 'string'
+    && Number.isSafeInteger(value.offset) && value.offset >= 0
+    && Number.isSafeInteger(value.returnedLines) && value.returnedLines > 0) {
+    return clipReadFile(value, limit, json.length)
+  }
 
   const metadata = truncatedToolResultMetadata(value, limit)
   const deliveryAcceptance = restoreDeliveryAcceptance(value?.deliveryAcceptance)
@@ -309,9 +403,16 @@ export function serializeToolResult(value, { maxChars = DEFAULT_TOOL_OUTPUT_CHAR
     _originalChars: json.length,
     ...(metadata ? { [TRUNCATED_TOOL_RESULT_METADATA_KEY]: metadata } : {}),
     ...acceptanceFields,
-    hint: deliveryAcceptance ? deliveryAcceptanceHint(deliveryAcceptance) : hint,
+    ...(recoveryHint && value.ok === false ? { code: value.code } : {}),
+    ...(recoveryHint && typeof value.retryable === 'boolean' ? { retryable: value.retryable } : {}),
+    hint: deliveryAcceptance ? deliveryAcceptanceHint(deliveryAcceptance) : recoveryHint || hint,
   }
   const baseChars = (safeStringify({ ...base, preview: '' }) || '').length
+  // A long path can exceed the whole receipt budget. Keep the bounded read
+  // outcome and its correction instead of collapsing to truncation flags.
+  if (recoveryHint && !deliveryAcceptance && baseChars > limit) {
+    return safeStringify({ ...base, [TRUNCATED_TOOL_RESULT_METADATA_KEY]: undefined })
+  }
   const maxPreviewChars = Math.max(0, limit - baseChars - 8)
   const hasShellStreams = value && typeof value === 'object' && !Array.isArray(value)
     && (typeof value.stdout === 'string' || typeof value.stderr === 'string')

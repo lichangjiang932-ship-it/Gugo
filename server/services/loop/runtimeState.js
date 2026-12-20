@@ -1,23 +1,16 @@
+import { PRIOR_TURN_OUTCOME_MARKER } from './controlMarkers.js'
 import { shouldInheritExecutionIntent } from '../chatToolSelection.js'
 import { cloneProviderReplay, geminiReplayParts } from '../../adapters/providerReplayState.js'
 import { STATUS_INQUIRY_PROMPT } from '../../utils/executionIntent.js'
 import { LIVE_STEERING_GUARD_MARKER } from './heuristics/directoryReview.js'
-import { cleanupHints } from './heuristics/deletionTargets.js'
-import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
-import { temporaryHtmlPath } from './existingHtmlDelivery.js'
-import { matchesCleanupHint } from './mutationCleanup.js'
-import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
 import {
-  extractMutationTargets,
-  isLocalMutationCall,
-  isMutationExecutionCall,
-  isReadOnlyPowerShellVerificationCall,
-  isSuccessfulToolResult,
-  looksLikeDeletionCommand,
-  staticDeletionTargets,
-} from '../toolLoopHeuristics.js'
-
-const PRIOR_TURN_OUTCOME_MARKER = '[PRIOR TURN OUTCOME]'
+  isLocalMutationCall, isMutationExecutionCall, isReadOnlyPowerShellVerificationCall,
+  normalizeMutationTarget, targetsMatch,
+} from './heuristics/mutationClassification.js'
+import { temporaryHtmlPath, matchesCleanupHint } from './existingHtmlDelivery.js'
+import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
+import { cleanupHints, extractMutationTargets, looksLikeDeletionCommand, staticDeletionTargets } from './heuristics/deletionTargets.js'
+import { isSuccessfulToolResult } from './heuristics/capabilityChecks.js'
 
 export { STATUS_INQUIRY_PROMPT }
 const TERSE_COMPLETION_CLAIM = String.raw`(?:(?:yes[\s,，:：-]*)?(?:done|complete|completed|finished)|yes[\s,，:：-]+it\s+(?:is|was))`
@@ -106,8 +99,15 @@ export function restoreNamedToolSpecs(currentSpecs = [], fallbackSpecs = [], nam
 }
 
 export function isForcedToolChoiceCompatibilityError(error) {
+  if (error?.unsafeToReplay || error?.partialModelResult || error?.name === 'AbortError'
+    || error?.code === 'MODEL_REQUEST_OUTCOME_UNKNOWN'
+    || (error?.modelRequestOutcome && !['failed', 'not_sent', 'rejected'].includes(error.modelRequestOutcome))) return false
   const status = Number(error?.status ?? error?.statusCode)
-  if (Number.isFinite(status) && ![400, 422].includes(status)) return false
+  // Transport messages can quote the rejected parameter even when the
+  // provider outcome is unknown. Only a definite rejection permits fallback.
+  if (Number.isFinite(status)) {
+    if (![400, 422].includes(status)) return false
+  } else if (!['not_sent', 'rejected'].includes(error?.modelRequestOutcome)) return false
 
   const parameter = String(error?.param || error?.parameter || error?.error?.param || '')
   const code = String(error?.code || error?.type || error?.error?.code || error?.error?.type || '')
@@ -121,7 +121,8 @@ export function isForcedToolChoiceCompatibilityError(error) {
   const namesToolChoice = /tool[_ -]?choice|function[_ -]?(?:choice|call)|specific[_ -]?function/i.test(message)
     || /tool[_ -]?choice/i.test(parameter)
   const rejectsForcedChoice = /(?:not|isn't|is not)\s+supported|unsupported|invalid|unknown|unrecognized|not allowed|only\s+(?:auto|none)|must\s+be\s+(?:auto|none)|extra inputs?|不支持|无效|非法|未知|不允许|仅支持|只能/i.test(message)
-  return namesToolChoice && rejectsForcedChoice
+  const incompatibleChoice = /tool[_ -]?choice.{0,80}cannot be used with|does not support (?:forced |named )?tool[_ -]?choice/i.test(message)
+  return namesToolChoice && (rejectsForcedChoice || incompatibleChoice)
 }
 
 export function sanitizeIncompleteTerminalText(value, fallback = '') {

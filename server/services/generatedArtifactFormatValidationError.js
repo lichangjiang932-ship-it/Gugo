@@ -66,6 +66,17 @@ export function invalid(code, message, cause = null) {
   throw new GeneratedArtifactFormatError(code, message, cause)
 }
 
+export function isArtifactValidationInterruption(error) {
+  return error?.name === 'AbortError' || error?.code === 'PDF_IMAGE_WORKER_TIMEOUT'
+}
+
+export function assertArtifactValidationActive(signal) {
+  if (!signal?.aborted) return
+  throw Object.assign(new Error('Operation cancelled'), {
+    name: 'AbortError', code: 'ABORT_ERR', statusCode: 499, cancelled: true,
+  })
+}
+
 export function isGeneratedArtifactFormatError(error) {
   return error?.artifactValidationFailure === true
     || /^ARTIFACT_FORMAT_/.test(String(error?.code || ''))

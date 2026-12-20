@@ -41,6 +41,7 @@ import { filterLiveJobDirectoryAuthorizationCheckpoint } from './jobCheckpointAu
 import { getScopedJobProjectDirectory } from './localFileAccessService.js'
 
 async function executeFinalizeJobStep({
+  signal,
   job,
   step,
   createDocxImpl,
@@ -65,6 +66,7 @@ async function executeFinalizeJobStep({
     })
     try {
       await validateGeneratedArtifact({
+        signal,
         filePath: artifact?.fullPath,
         filename: artifact?.filename,
         toolName: 'create_docx',
@@ -246,6 +248,7 @@ export function createDefaultExecuteStep({
 
     if (step.kind === 'finalize') {
       return executeFinalizeJobStep({
+        signal,
         job,
         step,
         createDocxImpl,

@@ -1,3 +1,4 @@
+import { monitorServerMemory } from './server/utils/processMemory.js'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { realpathSync } from 'node:fs'
@@ -222,12 +223,13 @@ export function developmentHttpCapabilityPlugin({
         registry.disposeAll()
         return true
       }
+      server.httpServer?.once('listening', () => monitorServerMemory(server.httpServer))
       server.httpServer?.once('close', dispose)
 
       server.middlewares.use((req, res, next) => enforceLocalRequestBoundary(req, res, () => {
         const pathname = new URL(String(req.url || '/'), 'http://localhost').pathname
         if (pathname === '/api/health') {
-          healthCheck(req, res)
+          healthCheck(req, res, { getEnv })
           return
         }
         if (pathname === '/api/health/full') {
@@ -378,6 +380,7 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
       watch: {
         ignored: [
           '**/.tmp/**',
+          '**/server-data/**',
           '**/output/**',
           '**/release/**',
           '**/release-*/**',

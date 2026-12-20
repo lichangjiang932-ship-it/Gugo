@@ -6,6 +6,7 @@ import {
   isExplicitCodeSnippetRequest,
   stripRemoteUrlReferences,
   DIRECT_NEGATION,
+  artifactDenialText,
   STRONG_ARTIFACT_FORMAT,
 } from './artifactIntentSupport.js'
 import { ARTIFACT_FILE_OUTPUT_DENIAL } from './artifactRedoIntent.js'
@@ -51,16 +52,16 @@ export function classifySingleFileHtmlIntent(prompt = '', { intentMode = 'auto',
   if (!pageOrder && !SINGLE_FILE_HTML_TARGET.test(text)) return null
   if (readOnly || String(intentMode).trim().toLowerCase() === 'answer'
     || SINGLE_HTML_DISCUSSION_LEAD.test(order) || SINGLE_HTML_REPLY_ONLY.test(text)
-    || SINGLE_HTML_WRITE_DENIAL.test(text) || ARTIFACT_FILE_OUTPUT_DENIAL.test(text)
+    || SINGLE_HTML_WRITE_DENIAL.test(artifactDenialText(text)) || ARTIFACT_FILE_OUTPUT_DENIAL.test(artifactDenialText(text))
     || isToolFreeResponseRequest(text)
     || isExplicitCodeSnippetRequest(text)) return 'response'
 
-  if (pageOrder && !DIRECT_NEGATION.test(pageOrder[0])) return 'create'
+  if (pageOrder && !DIRECT_NEGATION.test(artifactDenialText(pageOrder[0]))) return 'create'
   const firstSentence = order.split(/[。！？!?；;\r\n]|\.(?=\s|$)/u, 1)[0]
   const target = SINGLE_FILE_HTML_TARGET.exec(firstSentence)
   if (!target) return null
   const before = firstSentence.slice(Math.max(0, target.index - 48), target.index)
-  if (DIRECT_NEGATION.test(before)) return 'response'
+  if (DIRECT_NEGATION.test(artifactDenialText(before))) return 'response'
   if (target.index === 0) {
     const after = firstSentence.slice(target[0].length).replace(/^[\s，,:：]+/u, '')
     return SINGLE_HTML_CREATION_LEAD.test(after) ? 'create' : null

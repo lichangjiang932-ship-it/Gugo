@@ -7,10 +7,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const PROTOCOL_PILOT_CONFIG = path.join(ROOT, 'tsconfig.protocol-pilot.json')
 export const PROTOCOL_NEGATIVE_FIXTURES = Object.freeze({
   'activity-field.ts': 2322,
+  'activity-owner.ts': 2322,
   'approval-decision.ts': 2322,
   'codec-input.ts': 2345,
   'durable-store-method.ts': 2322,
   'event-kind.ts': 2322,
+  'event-legacy-reason.ts': 2322,
+  'event-missing-code.ts': 2345,
+  'event-nested-reason.ts': 2322,
   'event-payload.ts': 2322,
   'execution-scope-owner.ts': 2322,
   'execution-scope-project.ts': 2322,

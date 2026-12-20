@@ -40,8 +40,8 @@ import {
   resolveLocalReadEvidenceRequirement,
 } from '../server/services/loop/localReadEvidenceGate.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
-import { trustedInternalLoopPrincipal } from '../server/services/loop/internalExecutionPrincipal.js'
-import { validateReadBeforeOverwrite } from '../server/services/loop/readBeforeWriteGuard.js'
+import { trustedInternalLoopPrincipal } from '../server/services/loop/executionScope.js'
+import { validateReadBeforeOverwrite } from '../server/services/loop/localReadEvidenceGate.js'
 import { prepareBackgroundPromptContext } from '../server/services/turnPromptContext.js'
 import {
   collectExpectedMutationDigests,

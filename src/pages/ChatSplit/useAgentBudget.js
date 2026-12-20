@@ -20,7 +20,7 @@ function describeBudget(data, command, invalid, copy) {
 
 export default function useAgentBudget({ state, dispatch, modelName, modelProviderId, revision, lang }) {
   const sessionId = state.activeSessionId || state.draftSessionId || ''
-  const scope = JSON.stringify([chatSendScope(state), modelName, modelProviderId, revision])
+  const scope = JSON.stringify([chatSendScope(state), modelName, modelProviderId, revision, lang])
   const [display, setDisplay] = useState(null)
   const [picker, setPicker] = useState(null)
   if (picker && picker.scope !== scope) setPicker(null)
@@ -39,7 +39,7 @@ export default function useAgentBudget({ state, dispatch, modelName, modelProvid
     const target = { sessionId: sessionId || context.reservedId || '', modelName: modelName || '', modelProviderId: modelProviderId || '' }
     try {
       const fromPicker = command === 'picker'
-      let data = fromPicker && level ? context.latest : await requestAgentBudget(target)
+      let data = fromPicker && level ? context.latest : await requestAgentBudget(target, { locale: lang })
       if (current.current !== context) return
       if (!data || (fromPicker && level && data.effortLevels.length < 2)) return
       const effort = level && data.effortLevels.find(value => value.toLowerCase() === level.toLowerCase())
@@ -50,7 +50,7 @@ export default function useAgentBudget({ state, dispatch, modelName, modelProvid
           target.sessionId = context.reservedId
           dispatch({ type: 'SET_DRAFT_SESSION_ID', payload: { sessionId: target.sessionId } })
         }
-        data = await requestAgentBudget(target, { effort })
+        data = await requestAgentBudget(target, { effort, locale: lang })
       }
       if (current.current === context) {
         context.latest = data

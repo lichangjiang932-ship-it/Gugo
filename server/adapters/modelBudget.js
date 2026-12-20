@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { normalizeTurnLocale } from '../../shared/turnLocale.js'
 
 const effortOrder = ['none', 'minimal', 'low', 'medium', 'high', 'ultra', 'xhigh', 'max']
 
@@ -31,8 +32,10 @@ function envTokens(value, minimum) {
   return Number.isSafeInteger(count) && count >= minimum ? count : undefined
 }
 
-function insufficientSpace() {
-  const error = new RangeError('可用输出预算不足，请用 /compact 压缩上下文，或用 /effort low 降低思考强度。')
+function insufficientSpace(locale) {
+  const error = new RangeError(normalizeTurnLocale(locale) === 'en'
+    ? 'Insufficient output budget. Use /compact to shorten the context or /effort low to reduce reasoning effort.'
+    : '可用输出预算不足，请用 /compact 压缩上下文，或用 /effort low 降低思考强度。')
   error.code = 'CONTEXT_LENGTH_EXCEEDED'
   error.status = 413
   error.modelRequestOutcome = 'not_sent'
@@ -42,6 +45,8 @@ function insufficientSpace() {
 
 const MAX_EFFORT_OUTPUT = 128 * 1024
 const MAX_THINKING_SHARE = 0.8
+const MAX_VISIBLE_TARGET_SHARE = 0.8
+const MAX_FIXED_THINKING_SHARE = 0.7
 const thinkingAllowances = new Map([
   ['minimal', 1024], ['low', 2048], ['medium', 8192],
   ['high', 16384], ['ultra', 24576], ['xhigh', 24576],
@@ -54,19 +59,26 @@ function allocateOutput(cap, effort, ceiling, override, env) {
   // At max effort target 128 Ki combined tokens. Keep at least one fifth
   // available for visible content and tool arguments in the estimate.
   const fullEffort = level === 'max' || level === 'persistent'
-  const allowance = fullEffort ? Math.floor(MAX_EFFORT_OUTPUT * MAX_THINKING_SHARE) : thinkingAllowances.get(level)
-  const desiredOutputTokens = desired ?? (fullEffort ? MAX_EFFORT_OUTPUT - allowance : allowance ? 8192 : undefined)
+  const fixed = cap.thinkingMode === 'fixed_budget'
+  const thinkingLimit = Math.floor(ceiling * (fixed ? MAX_FIXED_THINKING_SHARE : MAX_THINKING_SHARE))
+  const nominalAllowance = fullEffort ? Math.floor(MAX_EFFORT_OUTPUT * MAX_THINKING_SHARE) : thinkingAllowances.get(level)
+  const allowance = nominalAllowance == null ? undefined : Math.min(nominalAllowance, thinkingLimit)
+  // Clamp each target before combining them. The wire ceiling already includes
+  // the remaining context, provider limits and any smaller retry override.
+  const visibleTarget = desired ?? (fullEffort ? MAX_EFFORT_OUTPUT - nominalAllowance : allowance ? 8192 : undefined)
+  const desiredOutputTokens = visibleTarget == null ? undefined
+    : Math.min(visibleTarget, Math.floor(ceiling * MAX_VISIBLE_TARGET_SHARE))
   let requestedThinking = 0
   if (effort && level !== 'none') {
-    if (cap.thinkingMode === 'fixed_budget') {
+    if (fixed) {
       const fallback = cap.defaults?.maxOutputTokens ? cap.defaults.maxOutputTokens / 2 : ceiling / 2
-      requestedThinking = cap.effortToBudget?.[effort] ?? (allowance >= 16384 ? allowance : fallback)
+      requestedThinking = cap.effortToBudget?.[effort] ?? (nominalAllowance >= 16384 ? allowance : fallback)
     } else {
-      requestedThinking = allowance ?? (desired ? Math.ceil(desired * 2 / 3) : ceiling * 0.4)
+      requestedThinking = allowance ?? (desiredOutputTokens ? Math.ceil(desiredOutputTokens * 2 / 3) : ceiling * 0.4)
     }
+    requestedThinking = Math.min(requestedThinking, thinkingLimit)
   }
   // Retry overrides already specify a combined total. Never add reasoning twice.
-  const fixed = cap.thinkingMode === 'fixed_budget'
   let maxTokens = ceiling
   if (desiredOutputTokens && override.maxTokens == null) {
     // Leave enough room for the provider's fixed budget under the 70% guard.
@@ -75,7 +87,7 @@ function allocateOutput(cap, effort, ceiling, override, env) {
   }
   // On a tight request keep the 40% estimate, then give extra space to
   // reasoning once the visible target fits. Fixed defaults follow the model.
-  const target = fixed ? desired : desiredOutputTokens
+  const target = fixed && !desired ? undefined : desiredOutputTokens
   if (target) {
     const room = Math.max(maxTokens * 0.4, maxTokens - target)
     requestedThinking = Math.min(requestedThinking, room)
@@ -83,12 +95,12 @@ function allocateOutput(cap, effort, ceiling, override, env) {
   return { maxTokens, desiredOutputTokens, requestedThinking }
 }
 
-function planThinking(cap, effort, maxTokens, requestedThinking) {
+function planThinking(cap, effort, maxTokens, requestedThinking, locale) {
   if (!effort) return { thinkingParams: {}, estimatedThinkingTokens: 0 }
   if (cap.thinkingMode === 'fixed_budget') {
     if (!requestedThinking) return { thinkingParams: { thinking: { type: 'disabled' } }, estimatedThinkingTokens: 0 }
     const budget = Math.max(1, Math.floor(Math.min(requestedThinking, maxTokens * 7 / 10)))
-    if (maxTokens - budget < 256) insufficientSpace()
+    if (maxTokens - budget < 256) insufficientSpace(locale)
     assert(Number.isSafeInteger(budget) && budget < maxTokens && maxTokens - budget >= 256)
     return {
       thinkingParams: { thinking: { type: 'enabled', budget_tokens: budget } },
@@ -104,7 +116,9 @@ function planThinking(cap, effort, maxTokens, requestedThinking) {
 }
 
 export function planBudget(cap, inputTokens, effort, override = {}, env = process.env) {
-  const safetyMargin = envTokens(env.AGENT_BUDGET_SAFETY_MARGIN, 0) ?? cap.defaults?.safetyMargin ?? 4096
+  // A static 4K reserve can consume the entire window of a local model.
+  const safetyMargin = envTokens(env.AGENT_BUDGET_SAFETY_MARGIN, 0)
+    ?? Math.min(cap.defaults?.safetyMargin ?? 4096, Math.floor(cap.contextWindow / 8))
   const estimatedInputTokens = Math.ceil(inputTokens)
   assert(Number.isSafeInteger(estimatedInputTokens) && inputTokens >= 0)
   assert(Number.isSafeInteger(safetyMargin) && safetyMargin >= 0)
@@ -113,7 +127,7 @@ export function planBudget(cap, inputTokens, effort, override = {}, env = proces
     cap.maxOutputTokens, available, override.maxTokens ?? Infinity, override.outputLimit ?? Infinity,
     envTokens(env.AGENT_MAX_OUTPUT_TOKENS, 1) ?? Infinity,
   ))
-  if (ceiling < 512) insufficientSpace()
+  if (ceiling < 512) insufficientSpace(override.locale)
 
   const requested = override.effort ?? effort ?? (normalize(env.AGENT_EFFORT_LEVEL) || cap.defaults?.effort) ?? 'medium'
   const selected = resolveEffort(cap, requested)
@@ -121,7 +135,7 @@ export function planBudget(cap, inputTokens, effort, override = {}, env = proces
   const { maxTokens, desiredOutputTokens, requestedThinking } = allocateOutput(cap, level, ceiling, override, env)
   assert(Number.isSafeInteger(maxTokens) && maxTokens > 0 && maxTokens <= cap.maxOutputTokens)
   assert(estimatedInputTokens + maxTokens + safetyMargin <= cap.contextWindow)
-  const thinking = planThinking(cap, level, maxTokens, requestedThinking)
+  const thinking = planThinking(cap, level, maxTokens, requestedThinking, override.locale)
   const estimatedOutputTokens = maxTokens - thinking.estimatedThinkingTokens
   const percent = (100 * estimatedInputTokens / cap.contextWindow).toFixed(1)
   const detail = cap.thinkingMode === 'fixed_budget'
@@ -232,15 +246,16 @@ export function draftReasoningWindow(chars, capability, tools, env) {
 }
 
 export function budgetStopError({ plan, kind, effortLevels }, locale) {
+  const english = normalizeTurnLocale(locale) === 'en'
   const index = effortLevels.indexOf(plan.effort)
   const contextBound = plan.remainingTokens === 0
   const action = index > 0 ? '/effort ' + effortLevels[0] : contextBound ? '/compact' : null
   const reasoning = kind === 'reasoning_exhausted'
   const detail = 'model=' + plan.model + ' effort=' + (plan.effort || 'none') + ' max_tokens=' + plan.maxTokens + ' type=' + kind
-  const next = locale === 'en'
+  const next = english
     ? (action ? 'Try ' + action + '.' : 'Choose a model with lower reasoning effort or a larger output allowance.')
     : (action ? '请使用 ' + action + ' 后重试。' : '请切换到支持更低思考强度或更大输出预算的模型。')
-  const message = locale === 'en'
+  const message = english
     ? (reasoning ? 'Reasoning exhausted the output budget.' : 'Output was truncated.') + ' ' + detail + '. ' + next
     : (reasoning ? '推理耗尽了输出预算。' : '输出达到长度上限。') + detail + '。' + next
   return Object.assign(new Error(message), { code: 'AGENT_BUDGET_EXHAUSTED', kind, retryable: false })

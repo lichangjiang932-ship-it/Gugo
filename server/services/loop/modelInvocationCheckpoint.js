@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { normalizeModelInvocationUsage } from './modelGenerationRecovery.js'
 import { assertValidCompletedModelResponse } from '../../utils/modelResponseValidation.js'
-import { snapshotModelResponse } from './modelGenerationRecovery.js'
-import { normalizeStoredModelRequestDiagnostics, publicModelRequestDiagnostics } from './modelGenerationRecovery.js'
-export { snapshotModelResponse } from './modelGenerationRecovery.js'
+import {
+  normalizeModelInvocationUsage, normalizeStoredModelRequestDiagnostics,
+  publicModelRequestDiagnostics, snapshotModelResponse,
+} from './runtimeContextDiagnostics.js'
+export { snapshotModelResponse } from './runtimeContextDiagnostics.js'
 
 export const MODEL_REQUEST_OUTCOME_UNKNOWN = 'MODEL_REQUEST_OUTCOME_UNKNOWN'
 export const MODEL_REQUEST_CONTEXT_DRIFT = 'MODEL_REQUEST_CONTEXT_DRIFT'

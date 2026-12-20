@@ -64,6 +64,43 @@ jobs:
       - name: Frozen verification receipt contract
         run: npm run verify:receipt:check
 
+      - name: Pre-push and release gate tests
+        run: npm run test:push-gates
+
+  release-receipt:
+    name: Freeze and verify the pinned release commit
+    if: ${{ inputs.checkout_ref != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      RELEASE_COMMIT: ${{ inputs.checkout_ref }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.x
+          cache: npm
+      - run: npm ci
+      - name: Set isolated receipt path
+        run: echo "RECEIPT_DIR=$RUNNER_TEMP/release-receipt" >> "$GITHUB_ENV"
+      - name: Generate fresh evidence outside the checkout
+        run: |
+          test "$(git rev-parse --verify 'HEAD^{commit}')" = "$RELEASE_COMMIT"
+          npm run verify:receipt -- --out-dir "$RECEIPT_DIR"
+      - name: Verify the exact bundle against the release SHA and source digest
+        run: |
+          test "$(git rev-parse --verify 'HEAD^{commit}')" = "$RELEASE_COMMIT"
+          node scripts/verify-frozen-release.mjs --verify "$RECEIPT_DIR" --strict-head
+      - name: Retain verified release evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-receipt-${{ inputs.checkout_ref }}
+          path: ${{ runner.temp }}/release-receipt
+          if-no-files-found: error
+
   test:
     name: test (${{ matrix.os }}, Node ${{ matrix.node-version }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}

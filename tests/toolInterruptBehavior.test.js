@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { runToolsLoop } from '../server/services/jobTools.js'
-import { trustedInternalLoopPrincipal } from '../server/services/loop/internalExecutionPrincipal.js'
+import { trustedInternalLoopPrincipal } from '../server/services/loop/executionScope.js'
 import { userCancellationError } from '../server/utils/toolCancellation.js'
 
 const INTERNAL_APPROVAL_PRINCIPAL = trustedInternalLoopPrincipal()

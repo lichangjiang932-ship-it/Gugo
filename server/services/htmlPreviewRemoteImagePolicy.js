@@ -1,4 +1,4 @@
-import { JSDOM, VirtualConsole } from 'jsdom'
+import { createDocumentDom } from '../utils/documentDom.js'
 import { isPureLocalModeEnabled } from '../utils/outboundNetworkGuard.js'
 
 export const HTML_PREVIEW_REMOTE_IMAGE_ORIGINS_ENV = 'HTML_PREVIEW_REMOTE_IMAGE_ORIGINS'
@@ -80,7 +80,7 @@ export function maskAllowedHtmlPreviewRemoteImages(source, origins = htmlPreview
   if (!Array.isArray(origins) || origins.length === 0) return String(source || '')
   let dom
   try {
-    dom = new JSDOM(String(source || ''), { virtualConsole: new VirtualConsole() })
+    dom = createDocumentDom(String(source || ''), {}, true)
     const { document } = dom.window
     for (const [selector, attribute] of IMAGE_ATTRIBUTES) {
       for (const element of document.querySelectorAll(selector)) maskAttribute(element, attribute, origins)

@@ -1,13 +1,11 @@
-import { createDraftLedger } from './draftLedger.js'
-import { recordMilestone, restoreMilestones } from './workMilestones.js'
+import { createDraftLedger } from './textDraft.js'
+import { recordMilestone, restoreMilestones, rememberSearch, restoreSearchMemory } from './workMilestones.js'
 import { checklistUpdate, TODO_LIMIT } from '../../../shared/taskChecklist.js'
 import { restoreBatchSummary, summarizeBatch, withDeliveryAcceptance } from '../../../shared/subagentOutcome.js'
 import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
-import { rememberSearch, restoreSearchMemory } from './taskSearchMemory.js'
-import { createRepairRecorder } from './verifiedRepair.js'
-import { repairStrategy } from './repairProgression.js'
+import { createRepairRecorder, repairStrategy } from './repairProgression.js'
 import { recoveryDecision, repairAction } from './taskWorkPolicy.js'
 import {
   buildTaskVerificationRepairPrompt, hasPendingTaskVerificationRepair,
@@ -217,6 +215,17 @@ function verificationStop(checks, locale, steeringLeaseId = null) {
   }
 }
 
+function taskProgressFields(progress, { unresolved, decision, pending }) {
+  const openItems = progress.todos?.filter(item => item.status !== 'completed').length || 0
+  const openSteps = progress.goal?.remaining ?? openItems
+  return {
+    ...(decision ? { nextAction: decision.action } : {}),
+    ...(decision?.action === 'change_hypothesis' ? { repairStrategy: repairStrategy(pending[decision.index]) } : {}),
+    ...(openSteps ? { openSteps } : {}),
+    ...(unresolved.size ? { pendingChecks: unresolved.size } : {}),
+  }
+}
+
 /** One instance per execution. The mutable verification maps never leave this
  * closure. All projections are disposable, bounded copies of host observations. */
 export function createTaskWork({ job, guards, workspaceRoot = '', maxFailures, locale, userId, acceptance } = {}) {
@@ -224,6 +233,8 @@ export function createTaskWork({ job, guards, workspaceRoot = '', maxFailures, l
   const recorder = createRepairRecorder({ userId, workspaceRoot, checks })
   const scope = { projectDirectory: workspaceRoot }
   let progress = restoreProgress(guards?.taskProgress)
+  let planning = ['skipped', 'triggered', 'succeeded'].includes(guards?.workCyclePlanning)
+    ? guards.workCyclePlanning : null
   const drafts = createDraftLedger(job,guards?.draftLedger)
   let milestones = restoreMilestones(guards?.workMilestones)
   const wasRead = (target, line) => progress.reads.some(read => targetsMatch(read.path, target, scope)
@@ -245,6 +256,10 @@ export function createTaskWork({ job, guards, workspaceRoot = '', maxFailures, l
     } else if (call.name === 'manage_todos') {
       const update = checklistUpdate(result, call.args)
       if (update) progress.todos = todosFrom(update)
+      if (planning === 'triggered' && observation?.iteration === 0 && observation.executed === true
+        && !call.dynamicToolRegistrationId && !result.truncated && !result._truncated
+        && update?.length && progress.todos.length === update.length
+        && progress.todos.some(item => item.status !== 'completed')) planning = 'succeeded'
     } else if (call.name === 'read_file' && !result.truncated && !result._truncated && typeof result.content === 'string') {
       const read = readWindow({ path: result.absolutePath || result.path || call.args?.path,
         offset: result.offset ?? call.args?.offset, returnedLines: result.returnedLines || result.content.split('\n').length })
@@ -332,21 +347,11 @@ export function createTaskWork({ job, guards, workspaceRoot = '', maxFailures, l
     }
   }
 
-  function progressFields() {
-    const { unresolved, decision, pending } = recovery()
-    const openItems = progress.todos?.filter(item => item.status !== 'completed').length || 0
-    const openSteps = progress.goal?.remaining ?? openItems
-    return {
-      ...(decision ? { nextAction: decision.action } : {}),
-      ...(decision?.action === 'change_hypothesis' ? { repairStrategy: repairStrategy(pending[decision.index]) } : {}),
-      ...(openSteps ? { openSteps } : {}),
-      ...(unresolved.size ? { pendingChecks: unresolved.size } : {}),
-    }
-  }
-
   return Object.freeze({
     acceptance,
-    observe, mutation, inspection, missingTarget, project, progressFields, verificationStop: lease => verificationStop(checks,locale,lease),
+    observe, mutation, inspection, missingTarget, project,
+    progressFields: () => taskProgressFields(progress, recovery()),
+    verificationStop: lease => verificationStop(checks,locale,lease),
     verifiedRepair: recorder.current,
     draftParts: drafts.read,
     steer: () => { drafts.clear(); recorder.clear(); milestones = restoreMilestones(); progress = { ...restoreProgress(), todos: [] } },
@@ -354,8 +359,13 @@ export function createTaskWork({ job, guards, workspaceRoot = '', maxFailures, l
     milestoneIteration: () => milestones.iteration,
     researchIteration: () => milestones.researchIteration,
     todos: () => progress.todos && structuredClone(progress.todos),
+    recordPlanning(triggered) {
+      planning ??= triggered ? 'triggered' : 'skipped'
+    },
+    planningStatus: () => planning,
     verificationSnapshot: () => serializeTaskVerificationRepair(checks),
     snapshot: () => structuredClone({ ...drafts.snapshot(), taskProgress: progress, taskVerificationRepair: serializeTaskVerificationRepair(checks),
+      ...(planning && { workCyclePlanning: planning }),
       ...(milestones.ids.length ? {workMilestones:milestones} : {}) }),
     verify: (call, result, options) => recorder.observe(observeTaskVerificationRepair(checks, call, result, { ...options, workspaceRoot, testLinks: progress.testLinks })),
     mutationEpochs: () => [...checks.mutationTargets],

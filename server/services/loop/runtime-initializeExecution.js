@@ -1,7 +1,7 @@
 import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { snapshotDynamicToolSpecRegistrations } from '../toolRegistry.js'
 import { missingRequestedCheck } from './requestedProjectCheck.js'
-import { observeLoopEvent } from './events.js'
+import { observeLoopEvent } from './context.js'
 import { hasUnverifiedExternalAppLaunch } from './runtime-recordMutationEvidence.js'
 import { serializeArtifactFormatRejections } from './artifactIntent.js'
 import { installGoalPlanExecutionGate } from '../goalPlanExecutionPolicy.js'
@@ -9,14 +9,13 @@ import { COMPLETION_POLICY_VERSION } from './completionPolicy.js'
 import { assertRuntimeStage } from './runtimeContract.js'
 import { restoreModelInvocationCheckpoint } from './modelInvocationCheckpoint.js'
 import { MUTATION_VERIFICATION_CHECKPOINT_VERSION, hasSuccessfulDeliverableSelectionCall, normalizeCompactionRecovery, synchronizeCheckpointToolCallMessages, sourceHandoffViolation } from './runtimeState.js'
-import { restoreOutputContinuation } from './steering.js'
+import { restoreOutputContinuation, createSteeringController } from './steering.js'
 import { restoreCompactionCheckpoint, snapshotCompactionCheckpoint } from './compactionCheckpoint.js'
 import { createRepeatCallGuard } from '../../utils/repeatCallGuard.js'
 import { normalizeToolResult } from '../../utils/toolCallHarness.js'
 import { observeToolCalls, recordToolProgress, restoreToolProgress, serializeToolProgress, toolProgressPayload } from '../../utils/toolProgress.js'
 import { FAILURE_RECOVERY_THRESHOLD, buildJobToolIdempotencyKey, isSuccessfulToolResult, progressChangesFor, restoreFailureRecovery, serializeExecutionConvergence, serializeFailureRecovery, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE } from '../toolLoopHeuristics.js'
 import { resolveIterationWindow } from './guards.js'
-import { createSteeringController } from './steering.js'
 
 function initializeExecutionState(s) {
   const { MAX_ITERS } = s.d
@@ -123,7 +122,7 @@ function installArtifactRecoveryRuntime(s) {
     s.convo.push({
       role: 'system',
       content: [
-        ARTIFACT_RECOVERY_DIAGNOSIS_MARKER,
+        ARTIFACT_RECOVERY_DIAGNOSIS_MARKER.wire,
         `The required generator (${toolName}) just failed or returned no verified deliverable.`,
         'Read the concrete tool result already present in this conversation and diagnose the cause before retrying.',
         'The full tool set is available in this phase. Use list_directory, read_file, or other discovery/input tools when they are needed to obtain real source data, paths, attachment references, or valid arguments.',
@@ -135,7 +134,7 @@ function installArtifactRecoveryRuntime(s) {
     s.convo.push({
       role: 'system',
       content: [
-        ARTIFACT_RECOVERY_FORCE_MARKER,
+        ARTIFACT_RECOVERY_FORCE_MARKER.wire,
         `Diagnosis/input collection is complete. Call ${toolName} now with corrected, complete arguments.`,
         'Only a successful tool result containing a verified deliverable artifact can complete this recovery attempt.',
       ].join(' '),
@@ -188,6 +187,8 @@ function restoreExecutionProgress(s) {
     })
   }
   s.emitTurnStopping = async (result, phase = 'turn-stopping') => {
+    const workCyclePlanning = s.taskWork?.planningStatus()
+    if (workCyclePlanning) result = { ...result, workCyclePlanning }
     const report = result.acceptanceReport ?? s.taskWork?.acceptance?.report()
     if (report?.length) result = { ...result, acceptanceReport: report }
     await observeLoopEvent({
@@ -227,6 +228,12 @@ async function restoreTerminalExecution(s) {
     && !s.restoredFinalIsInterrupted
     && (!s.requiresSourceHandoffProtection || !sourceHandoffViolation(s.restoredState.final.text))
   if (reusable && !s.restoredFinalIsTerminal) {
+    // A matching inventory does not prove the saved subset covers the current request.
+    if (s.requiresPersistedArtifact && s.hasCurrentDeliverableSelection()
+      && !s.selectDeliverables({ artifact_ids: s.deliveryArtifactIds }).ok) {
+      s.invalidateDeliverableSelection()
+      return null
+    }
     s.restoredLocalHtmlDeliveryFailure = await s.validateLocalHtmlDeliveries()
   }
   if (!reusable || !(s.restoredFinalIsTerminal || (
@@ -358,6 +365,7 @@ function buildExecutionCheckpointState(s, { final = null, checkpointWriteSequenc
         artifactId,
         toolName: provenance.toolName,
         verified: provenance.verified === true,
+        ...(provenance.deliveryBatchId ? { deliveryBatchId: provenance.deliveryBatchId } : {}),
         ...(provenance.artifactType ? { artifactType: provenance.artifactType } : {}),
         ...(provenance.validation ? { validation: provenance.validation } : {}),
       })),

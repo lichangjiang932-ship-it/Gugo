@@ -65,7 +65,7 @@ test('real CLI bypass auto-verifies a PPT production turn without user resume or
   assert.equal(run.timedOut, false, diagnosis)
   assert.equal(run.status, 0, diagnosis)
   assert.deepEqual(harness.provider.failures, [], diagnosis)
-  assert.deepEqual(harness.provider.emittedTools, ['write_file', 'run_command', 'set_deliverables'])
+  assert.deepEqual(harness.provider.emittedTools, ['manage_todos', 'write_file', 'run_command', 'set_deliverables'])
   assert.ok(harness.provider.requests.some((body) => body.tools?.some((tool) => tool.function?.name === 'create_pptx')),
     'the real user remake prompt must authorize PPT tools through the real CLI')
   const toolEvents = completedTools(run.events)
@@ -111,7 +111,7 @@ test('real CLI refuses a corrupt PPT even when its shell exits zero and the mode
   assert.equal(run.timedOut, false, diagnosis)
   assert.equal(run.status, 1, diagnosis)
   assert.deepEqual(harness.provider.failures, [], diagnosis)
-  assert.deepEqual(harness.provider.emittedTools, ['write_file', 'run_command'])
+  assert.deepEqual(harness.provider.emittedTools, ['manage_todos', 'write_file', 'run_command'])
   const tools = completedTools(run.events)
   const generated = tools.find((event) => event.payload.name === 'run_command')
   assert.equal(generated?.payload.result.ok, true, diagnosis)
@@ -152,7 +152,7 @@ test('real CLI repairs a rejected PPT in the same turn and auto-verifies the fre
   assert.equal(run.status, 0, diagnosis)
   assert.deepEqual(harness.provider.failures, [], diagnosis)
   assert.deepEqual(harness.provider.emittedTools, [
-    'write_file', 'run_command', 'write_file', 'run_command', 'set_deliverables',
+    'manage_todos', 'write_file', 'run_command', 'write_file', 'run_command', 'set_deliverables',
   ], 'the provider must repair with fresh producing calls, never issue a readback or resume')
   const tools = completedTools(run.events)
   const generations = tools.filter((event) => event.payload.name === 'run_command')
@@ -213,7 +213,7 @@ test('real CLI expires the exact execution lease after a verified PPT and exits 
   assert.equal(run.timedOut, false, diagnosis)
   assert.equal(run.status, 1, diagnosis)
   assert.deepEqual(harness.provider.failures, [], diagnosis)
-  assert.deepEqual(harness.provider.emittedTools, ['write_file', 'run_command'], 'loss must not cause a producing tool to repeat')
+  assert.deepEqual(harness.provider.emittedTools, ['manage_todos', 'write_file', 'run_command'], 'loss must not cause a producing tool to repeat')
   assert.equal(harness.provider.observedLeaseExpirations.length, 1, diagnosis)
   const fault = harness.provider.observedLeaseExpirations[0]
   assert.equal(fault.updatedLeaseCount, 1)
@@ -235,7 +235,7 @@ test('real CLI expires the exact execution lease after a verified PPT and exits 
   assert.equal(run.events.some(isSuccessfulTurnCompletedEvent), false, diagnosis)
   assert.equal(run.events.some((event) => event.type === 'turn.resumed'), false, diagnosis)
   const durableTools = completedTools(durable)
-  assert.deepEqual(durableTools.map((event) => event.payload.name), ['write_file', 'run_command'])
+  assert.deepEqual(durableTools.map((event) => event.payload.name), ['manage_todos', 'write_file', 'run_command'])
   const produced = durableTools.find((event) => event.payload.name === 'run_command')
   assert.equal(produced.sequence, fault.afterEventSequence, 'the lease fault must follow the actual committed producing outcome')
   assert.equal(produced.payload.toolCallId, fault.toolCallId)

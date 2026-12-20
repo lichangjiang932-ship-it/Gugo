@@ -5,7 +5,7 @@ import { modelAuthoredTurnEvidenceText } from '../../../shared/turnEvidenceText.
 import { normalizePublicTurnTimeline } from '../../../shared/publicTurnTimeline.js'
 import { removeVerifiedLocalFilesFromRetained } from '../localFileReferences.js'
 import { DEFAULT_SNAPSHOT_PAGE_SIZE, DEFAULT_SNAPSHOT_REVISION_ATTEMPTS } from './turnTransport.js'
-import { fetchServerSessionSnapshotPages } from './sessionSnapshotFetch.js'
+import { fetchServerSessionSnapshotPages, fetchSnapshotWindow } from './sessionSnapshotFetch.js'
 import {
   finiteTimestamp,
   importedToolTrace,
@@ -359,8 +359,48 @@ function activeTurnRecoveryStub(rawMessages) {
   }
 }
 
-export function normalizeServerSessionSnapshot(snapshot) {
-  if (!snapshot || snapshot.complete !== true) return null
+function snapshotArtifacts(message) {
+  const serverDeliveryArtifactIds = message.role === 'assistant'
+    ? optionalContextArtifactIds(message?.modelContext, 'deliveryArtifactIds')
+    : undefined
+  const serverArtifactIds = message.role === 'assistant'
+    ? optionalContextArtifactIds(message?.modelContext, 'artifactIds')
+    : undefined
+  const persistedArtifacts = message.role === 'assistant' && Array.isArray(message?.artifacts)
+    ? message.artifacts.filter((artifact) => artifact?.id && artifact?.url && artifact?.filename)
+    : []
+  const serverArtifacts = persistedArtifacts.length > 0
+    ? persistedArtifacts
+    : recoverSelectedToolArtifacts(message?.modelContext, serverDeliveryArtifactIds)
+  const hasAuthoritativeArtifactCollection = message.role === 'assistant'
+    && (serverArtifactIds !== undefined || Object.hasOwn(message, 'artifacts'))
+  const verifiedLocalFiles = message.role === 'assistant'
+    ? optionalContextVerifiedLocalFiles(message?.modelContext)
+    : undefined
+  const retainedLocalFiles = message.role === 'assistant'
+    ? removeVerifiedLocalFilesFromRetained(
+        optionalContextRetainedLocalFiles(message?.modelContext),
+        verifiedLocalFiles,
+      )
+    : undefined
+  const referencedLocalFiles = message.role === 'assistant'
+    ? optionalContextReferencedLocalFiles(message?.modelContext)
+    : undefined
+  return {
+    ...(hasAuthoritativeArtifactCollection || serverArtifacts.length
+      ? { serverArtifacts }
+      : {}),
+    ...(serverArtifactIds !== undefined ? { serverArtifactIds } : {}),
+    ...(serverDeliveryArtifactIds !== undefined ? { serverDeliveryArtifactIds } : {}),
+    ...(verifiedLocalFiles !== undefined ? { verifiedLocalFiles } : {}),
+    ...(retainedLocalFiles !== undefined ? { retainedLocalFiles } : {}),
+    ...(referencedLocalFiles !== undefined ? { referencedLocalFiles } : {}),
+    ...acceptanceReportFields(message.modelContext?.acceptanceReport),
+  }
+}
+
+export function normalizeServerSessionSnapshot(snapshot, { window = false, earlier = false } = {}) {
+  if (!snapshot || (!window && snapshot.complete !== true)) return null
   const activeTurnId = String(snapshot.activeTurnId || '').trim()
   const rawMessages = Array.isArray(snapshot.messages) ? snapshot.messages : []
   const resultRows = new Map()
@@ -381,7 +421,19 @@ export function normalizeServerSessionSnapshot(snapshot) {
     resultRows.set(callId, entries)
   })
   const consumedRows = new Set()
-  const messages = rawMessages
+  const messages = normalizeSnapshotRows(rawMessages, activeTurnId, resultRows, consumedRows, legacyTurnStartedAt)
+  const recoveryStub = earlier ? null : activeTurnRecoveryStub(rawMessages)
+  if (recoveryStub && !messages.some((message) => message.id === recoveryStub.id)) {
+    messages.push(recoveryStub)
+  }
+  return {
+    ...snapshot,
+    messages,
+  }
+}
+
+function normalizeSnapshotRows(rawMessages, activeTurnId, resultRows, consumedRows, legacyTurnStartedAt) {
+  return rawMessages
     .map((message, index) => ({ message, index }))
     .filter(({ message }) => message.role === 'user' || message.role === 'assistant')
     .map(({ message, index: messageIndex }) => {
@@ -405,32 +457,7 @@ export function normalizeServerSessionSnapshot(snapshot) {
         ? normalizePublicTurnTimeline(message.modelContext?.publicTimeline, {
             turnId: message.modelContext?.turnId, canonicalText: message.content,
           }) : null
-      const serverDeliveryArtifactIds = message.role === 'assistant'
-        ? optionalContextArtifactIds(message?.modelContext, 'deliveryArtifactIds')
-        : undefined
-      const serverArtifactIds = message.role === 'assistant'
-        ? optionalContextArtifactIds(message?.modelContext, 'artifactIds')
-        : undefined
-      const persistedArtifacts = message.role === 'assistant' && Array.isArray(message?.artifacts)
-        ? message.artifacts.filter((artifact) => artifact?.id && artifact?.url && artifact?.filename)
-        : []
-      const serverArtifacts = persistedArtifacts.length > 0
-        ? persistedArtifacts
-        : recoverSelectedToolArtifacts(message?.modelContext, serverDeliveryArtifactIds)
-      const hasAuthoritativeArtifactCollection = message.role === 'assistant'
-        && (serverArtifactIds !== undefined || Object.hasOwn(message, 'artifacts'))
-      const verifiedLocalFiles = message.role === 'assistant'
-        ? optionalContextVerifiedLocalFiles(message?.modelContext)
-        : undefined
-      const retainedLocalFiles = message.role === 'assistant'
-        ? removeVerifiedLocalFilesFromRetained(
-            optionalContextRetainedLocalFiles(message?.modelContext),
-            verifiedLocalFiles,
-          )
-        : undefined
-      const referencedLocalFiles = message.role === 'assistant'
-        ? optionalContextReferencedLocalFiles(message?.modelContext)
-        : undefined
+
       const modelUsage = message.role === 'assistant'
         ? normalizeModelUsage(message?.modelContext?.usage)
         : null
@@ -506,15 +533,7 @@ export function normalizeServerSessionSnapshot(snapshot) {
             ...publicRequestDiagnostics(message.modelContext),
             ...(publicTimeline ? { publicTimeline } : {}),
             ...(toolTrace.length ? { toolTrace } : {}),
-            ...(hasAuthoritativeArtifactCollection || serverArtifacts.length
-              ? { serverArtifacts }
-              : {}),
-            ...(serverArtifactIds !== undefined ? { serverArtifactIds } : {}),
-            ...(serverDeliveryArtifactIds !== undefined ? { serverDeliveryArtifactIds } : {}),
-            ...(verifiedLocalFiles !== undefined ? { verifiedLocalFiles } : {}),
-            ...(retainedLocalFiles !== undefined ? { retainedLocalFiles } : {}),
-            ...(referencedLocalFiles !== undefined ? { referencedLocalFiles } : {}),
-            ...acceptanceReportFields(message.modelContext?.acceptanceReport),
+            ...snapshotArtifacts(message),
             ...(modelUsage ? {
               modelUsage,
               actualPromptTokens: modelUsage.promptTokens,
@@ -545,19 +564,16 @@ export function normalizeServerSessionSnapshot(snapshot) {
         } : {}),
       }
     })
-  const recoveryStub = activeTurnRecoveryStub(rawMessages)
-  if (recoveryStub && !messages.some((message) => message.id === recoveryStub.id)) {
-    messages.push(recoveryStub)
-  }
-  return {
-    ...snapshot,
-    messages,
-  }
+}
+
+export function fetchServerSessionWindow(options) {
+  return fetchSnapshotWindow(options, normalizeServerSessionSnapshot)
 }
 
 export async function fetchServerSessionSnapshot({
   sessionId,
   signal,
+  isCurrent,
   fetchImpl = fetch,
   pageSize = DEFAULT_SNAPSHOT_PAGE_SIZE,
   revisionAttempts = DEFAULT_SNAPSHOT_REVISION_ATTEMPTS,
@@ -565,6 +581,7 @@ export async function fetchServerSessionSnapshot({
   return fetchServerSessionSnapshotPages({
     sessionId,
     signal,
+    isCurrent,
     fetchImpl,
     pageSize,
     revisionAttempts,

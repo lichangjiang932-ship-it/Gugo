@@ -58,7 +58,9 @@ run_project_check 支持已配置的 `test`、`lint`、`build`、`check`、`type
 
 ## 宿主阶段接口
 
-verificationObservationStage 只接受 VerificationStageInput 与 VerificationStagePorts。它没有 s、s.d、数据库、模型和 Shell 端口；返回只读效果。verificationObservationConsumer 是严格检查的生产 consumer。旧 runtime-recordVerificationObservations 仅负责适配和应用效果，PDF 验证仍走既有处理。
+[`verificationObservationStage.js`](../server/services/loop/verificationObservationStage.js) 同时定义规划器和生产调用方。规划器 `planVerificationObservation` 只接受 `VerificationStageInput` 与 `VerificationStagePorts`，返回只读效果。`runtime-initializeTerminalCompletion.js` 调用 `consumeVerificationObservation`，通过四个宿主操作应用效果。两者均受严格类型检查。PDF 布局验证由独立回执处理。
+
+推理字符窗口按需启用。`MODEL_EXECUTION_ADAPTIVE_STEP_LIMITS=1` 启用自适应窗口，显式设置 `MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS` 优先。默认使用模型输出预算、请求超时和停滞检测，规划提示独立生成。
 
 全部 14 个循环阶段均通过 `server/services/loop/runtimePhaseSurface.js` 窄化端口与 AST 依赖门禁（`deps:check`），`s.d` 已由 243 项收敛至 19 项声明端口，`DEBT-COUPLING-001` 已于 2026-12-05 关闭。
 

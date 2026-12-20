@@ -1,9 +1,7 @@
-import { observeLoopEvent } from './events.js'
+import { observeLoopEvent } from './context.js'
 import { nextBudgetOverride, budgetStopError } from '../../adapters/modelBudget.js'
-import { emitWirePreparation } from './runtimeContextDiagnostics.js'
-import { projectPriorDiscovery, projectRepeatedDraftHistory } from './discoveryProjection.js'
-import { fitEvaluationRequest, grossEvaluation } from './evaluationBudget.js'
-import { contextUsageObservation, publishContextUsage } from './runtimeContextDiagnostics.js'
+import { emitWirePreparation, contextUsageObservation, publishContextUsage, publicModelRequestDiagnostics, snapshotInterruptedModelRequest } from './runtimeContextDiagnostics.js'
+import { prepareWorkRequest, grossEvaluation, runModelStep, applyTimeoutRecoveryHintToRequest, budgetRetryRequest } from './step.js'
 import {
   appendModelProviderAttempt,
   createModelInvocation,
@@ -20,46 +18,17 @@ import {
   installSteeringMessageRuntime,
 } from './steering.js'
 import { assertContextRecoveryActive } from '../contextCompactionState.js'
-import { publicModelRequestDiagnostics, snapshotInterruptedModelRequest } from './modelGenerationRecovery.js'
 import { SEMANTIC_SUMMARY_CACHE_HIT, semanticSummaryError } from '../contextSemanticSummaryPolicy.js'
 import { normalizeModelUsage } from '../../../shared/modelUsage.js'
 import { isContextOverflowWithoutGeneration } from '../../adapters/modelContextOverflow.js'
-import { assertCompactionRequestSettled, assertMainRequestSettled, cachedCompactionResponse, cacheCompactionResponse, compactionInvocationState, createCompactionRecoveryCheckpoint, restoreCompactionCheckpoint } from './compactionCheckpoint.js'
-import { getTodoStatuses } from '../todoTracker.js'
+import { createSummaryReuse, snapshotActiveCompactionState, assertCompactionRequestSettled, assertMainRequestSettled, cachedCompactionResponse, cacheCompactionResponse, compactionInvocationState, createCompactionRecoveryCheckpoint, restoreCompactionCheckpoint } from './compactionCheckpoint.js'
 import { isContextLengthError } from '../../adapters/modelProxy.js'
 import { recordRecoveredModelResult, runWithModelBudget } from '../../utils/jobBudget.js'
 import { stripEphemeralToolMediaMessages } from '../../utils/toolCallHarness.js'
 import { callModelWithContextRecovery } from '../contextCompactionRuntime.js'
 import { createModelPhaseHeartbeat } from '../modelPhaseHeartbeat.js'
 import { isForcedToolChoiceCompatibilityError } from './runtimeState.js'
-import { runModelStep } from './step.js'
-import { applyTimeoutRecoveryHintToRequest, budgetRetryRequest } from './runtime-modelRequestHelpers.js'
 import { currentExecutionShortStepReservation, projectScopedEditInstruction, SCOPED_VISIBLE_EDIT_CUE } from './executionShortStep.js'
-
-function snapshotActiveCompactionState(s) {
-  const pendingMutations = s?.pendingMutationTargets instanceof Set ? [...s.pendingMutationTargets] : []
-  const pendingDeletions = s?.pendingDeletionTargets instanceof Set ? [...s.pendingDeletionTargets] : []
-  const repairRequired = s.taskWork?.pending() ? s.taskWork.blocker() : ''
-  let todos = s.taskWork?.todos()
-  if (todos == null && s.recoverySessionId) {
-    const statuses = getTodoStatuses(s.recoverySessionId)
-    if (statuses.size) todos = [...statuses].map(([content, status]) => ({ content, status }))
-  }
-  // Old in-flight requests predate this projection. Rebuilding them with an
-  // extra message would change the fingerprint before reconciliation.
-  const legacyRequest = s.restoredModelInvocation && !s.restoredState?.completionGuards?.taskProgress
-  const work = legacyRequest ? null : s.taskWork?.project({
-    // Reconstruct the exact pre-hint request when resuming older invocations.
-    suggestTests: !s.restoredModelInvocation || Boolean(s.restoredState?.completionGuards?.taskProgress?.search),
-    missing: s.requestedMutationContract?.missing() || [],
-    unverified: [...pendingMutations, ...pendingDeletions],
-    changed: s.progressState?.changedFiles,
-    count: s.progressState?.completedCallIds.size || 0,
-  })
-  if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos && !work?.toolResults) return null
-  const legacyBrief = Boolean(s.restoredModelInvocation && !Object.hasOwn(s.restoredState?.completionGuards?.taskProgress || {}, 'delegation'))
-  return { pendingMutations, pendingDeletions, repairRequired, todos, work, legacyBrief }
-}
 
 export function resolveExecutionBudgetOptions(job, restoredBudget) {
   if (!restoredBudget || typeof restoredBudget !== 'object') return grossEvaluation() ? { countCachedInput: true } : restoredBudget
@@ -75,22 +44,7 @@ async function prepareTrackedInvocation(s, context, preparedRequest, attempt) {
       code: 'REASONING_RUNAWAY', retryable: false,
     })
   }
-  if (context.actionProfile && !context.consumeSummaryBudget && preparedRequest.requestPurpose !== 'context_summary') {
-    preparedRequest = { ...preparedRequest, actionProfile:context.actionProfile }
-  }
-  let messages = !context.consumeSummaryBudget && s.job?.origin === 'chat' && s.mutationExecutionObserved
-    && s.taskWork?.progressMark?.() > 0
-    ? projectPriorDiscovery(preparedRequest.messages) : preparedRequest.messages
-  if (!context.consumeSummaryBudget && context.actionProfile?.fixedEffort === 'max'
-    && preparedRequest.tools?.length === 1 && preparedRequest.tools[0].function?.name === 'draft_text') {
-    messages = projectRepeatedDraftHistory(messages)
-  }
-  if (messages !== preparedRequest.messages) preparedRequest = {...preparedRequest, messages}
-  preparedRequest = fitEvaluationRequest(s, preparedRequest)
-  if (!context.consumeSummaryBudget && preparedRequest.requestPurpose !== 'context_summary') {
-    const pinned = s.taskWork?.acceptance?.prompt()
-    if (pinned) preparedRequest = { ...preparedRequest, messages: [...preparedRequest.messages, { role: 'system', content: pinned }] }
-  }
+  preparedRequest = prepareWorkRequest(s, context, preparedRequest)
   const requestFingerprint = fingerprintModelRequest(preparedRequest, {
     jobId: s.job?.id,
     stepId: s.step?.id,
@@ -434,7 +388,7 @@ async function invokeModelWithCompatibilityFallback(s, context, modelRequest) {
   }
 }
 
-async function callTrackedModel(s, options) {
+async function callTrackedModel(s, options, summaries) {
   const {
     messages,
     tools = [],
@@ -522,6 +476,14 @@ async function callTrackedModel(s, options) {
         const cached = cachedCompactionResponse(s, modelRequest)
         if (cached) return { ...cached, [SEMANTIC_SUMMARY_CACHE_HIT]: true }
         assertMainRequestSettled(s)
+        const previous = summaries.lookup(s, modelRequest)
+        if (previous) {
+          // Save under this iteration's identity before any subsequent summary
+          // can reach the provider. A restart still uses the original fence.
+          await cacheCompactionResponse(s, modelRequest, previous)
+          assertSummaryActive()
+          return { ...previous, [SEMANTIC_SUMMARY_CACHE_HIT]: true }
+        }
         const summaryContext = { ...context, assertActive: assertSummaryActive, budgetOptions: { allowOverBudget: false }, consumeSummaryBudget: consumeBudget, preparedInvocation: null, forcedFallbackUsed: false, heartbeat: { beginRequest: async () => {} } }
         const response = await invokeModelWithCompatibilityFallback(compactionInvocationState(s), summaryContext, modelRequest)
         assertSummaryActive()
@@ -569,6 +531,7 @@ async function callTrackedModel(s, options) {
     }
     // The completed model-response checkpoint already contains the recipe.
     // A subsequent logical request in this live iteration starts a new scope.
+    summaries.remember(s, request.recovery)
     s.compactionCheckpoint = restoreCompactionCheckpoint()
     return { ...request, messages: stripEphemeralToolMediaMessages(request.messages) }
   } finally {
@@ -584,7 +547,8 @@ export async function initializeSteering(s) {
     applyResumeSteering(s, s.restoredState.pendingResumeSteering.content)
   }
   initializeExecutionBudget(s, resolveExecutionBudgetOptions)
-  s.callTrackedModel = (options) => callTrackedModel(s, options)
+  const summaries = createSummaryReuse()
+  s.callTrackedModel = (options) => callTrackedModel(s, options, summaries)
   installConvergenceRuntime(s)
   if (s.restoredLocalHtmlDeliveryFailure) {
     const recovery = await s.handleLocalHtmlDeliveryFailure({

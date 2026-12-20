@@ -5,7 +5,7 @@ import { createTurnEvidenceMessage } from '../server/services/turnEvidenceMessag
 import { TURN_EVENT_PAYLOAD_SCHEMAS } from '../shared/turnEvents.js'
 import { normalizeServerSessionSnapshot } from '../src/lib/turnClient/sessionSnapshot.js'
 import { dispatchTurnEvent } from '../src/lib/turnClient/turnEventDispatch.js'
-import { flushCheckpoint } from '../server/services/loop/checkpoint.js'
+import { flushCheckpoint } from '../server/services/loop/compactionCheckpoint.js'
 
 const scope = { userId: 'user-1', sessionId: 'session-1', turnId: 'turn-1' }
 
@@ -70,15 +70,18 @@ for (const type of ['turn.completed', 'turn.failed']) {
       scope, state, evidence, signal: new AbortController().signal,
       result: {
         text: 'result', iterations: 1, incomplete: type === 'turn.failed',
+        workCyclePlanning: 'triggered',
         acceptanceReport: report.map(item => ({ ...item, raw: 'private evidence' })),
       },
       recordCanaryTerminal: async () => {},
     })
     const [[, eventType, payload]] = events
     assert.equal(eventType, type)
+    assert.equal(payload.workCyclePlanning, 'triggered')
     assert.deepEqual(payload.acceptanceReport, expected)
     const schema = TURN_EVENT_PAYLOAD_SCHEMAS[type]
     schema.parse(payload)
+    assert.equal(schema.safeParse({ ...payload, workCyclePlanning: 'unknown' }).success, false)
     assert.equal(schema.safeParse({ ...payload, acceptanceReport: report }).success, false)
     assert.equal(schema.safeParse({ ...payload, acceptanceReport: [{ ...report[0], status: 'unknown' }] }).success, false)
     const actions = []

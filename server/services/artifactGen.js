@@ -9,16 +9,12 @@ import crypto from 'node:crypto'
 import { resolveHtmlArtifactSource } from './htmlArtifactFormat.js'
 import { prepareOfficeArtifactImages } from './officeArtifactImages.js'
 import { buildDocxArtifactBuffer } from './docxArtifactFormat.js'
-import {
-  buildPdfArtifactBuffer,
-  normalizePdfArtifactInput,
-} from './pdfArtifactFormat.js'
 import { buildPptxArtifactBuffer } from './pptxArtifactFormat.js'
 import { buildXlsxArtifactBuffer } from './xlsxArtifactFormat.js'
 import { snapshotXlsxSheets } from './xlsxArtifactContract.js'
 import { writeGeneratedArtifactAtomically } from './artifactAtomicWriter.js'
 import { artifactNameExists } from './artifactLocalPublicationPaths.js'
-import { markSideEffectOutcomeKnownFailed } from './loop/sideEffectExecution.js'
+import { markSideEffectOutcomeKnownFailed } from './loop/runtimeToolStop.js'
 import {
   ensureArtifactDir,
   hasWindowsReservedDeviceBasename,
@@ -228,6 +224,7 @@ export async function createPdf({
   userId = null,
 } = {}) {
   const { pdfInput, officeImages, buffer, pageCount } = await runBeforeArtifactWrite(async () => {
+    const { buildPdfArtifactBuffer, normalizePdfArtifactInput } = await import('./pdfArtifactFormat.js')
     const normalizedInput = normalizePdfArtifactInput({ title, blocks })
     const preparedImages = await prepareOfficeArtifactImages(images, { userId })
     const built = await buildPdfArtifactBuffer({

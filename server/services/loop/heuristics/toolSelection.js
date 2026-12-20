@@ -4,7 +4,7 @@ import path from 'node:path'
 import { CONNECTOR_TOOL_SPECS } from '../../connectorTools.js'
 import { allowedArtifactTools, isFileArtifactTool } from '../../artifactIntent.js'
 import { createLocalFileArtifact, createLocalFileArtifactAsync } from '../../artifactGen.js'
-import { validateGeneratedArtifactFile } from '../../generatedArtifactFormatValidation.js'
+import { isArtifactValidationInterruption, validateGeneratedArtifactFile } from '../../generatedArtifactFormatValidation.js'
 import { getBuiltinSpec, listBuiltinSpecs } from '../../toolRegistry.js'
 import { resolveInWorkspace } from '../../../adapters/fsShellTools.js'
 import { hasEffectiveReadOnlyBoundary, isArtifactOnlyRequest, selectChatToolSpecs } from '../../chatToolSelection.js'
@@ -146,10 +146,10 @@ function localArtifactValidationType(filename) {
   return ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? 'image' : ext.slice(1)
 }
 
-async function validateLocalArtifactFile(filePath, filename) {
+async function validateLocalArtifactFile(filePath, filename, signal) {
   const artifactType = localArtifactValidationType(filename)
   if (!artifactType) return null
-  const validation = await validateGeneratedArtifactFile({ filePath, filename, artifactType })
+  const validation = await validateGeneratedArtifactFile({ filePath, filename, artifactType, signal })
   const digest = createHash('sha256')
   for await (const chunk of fs.createReadStream(filePath)) digest.update(chunk)
   return { verified: true, format: validation.format, byteLength: validation.byteLength, sha256: digest.digest('hex'), verifier: 'bounded_structure_parser', verifierVersion: 1 }
@@ -186,7 +186,7 @@ export function persistLocalToolArtifacts({ call, result, job, step }) {
   return persisted
 }
 
-export async function persistLocalToolArtifactsAsync({ call, result, job, step, toolCallId = '', includeOutput }) {
+export async function persistLocalToolArtifactsAsync({ call, result, job, step, toolCallId = '', includeOutput, signal }) {
   if (result?.ok !== true || !LOCAL_ARTIFACT_TOOL_NAMES.has(call?.name)) return attachLocalArtifactMetadata([], [], [])
   const persisted = []
   const publicationFailures = []
@@ -205,12 +205,12 @@ export async function persistLocalToolArtifactsAsync({ call, result, job, step, 
       seen.add(key)
       const sourceFilename = path.basename(sourcePath)
       let validation = null
-      try { validation = await validateLocalArtifactFile(sourcePath, sourceFilename) } catch (error) {
+      try { validation = await validateLocalArtifactFile(sourcePath, sourceFilename, signal) } catch (error) {
         if (!['ENOENT', 'ENOTDIR'].includes(String(error?.cause?.code || error?.code || ''))) throw error
       }
       const publicationKey = localArtifactPublicationKey({ call, job, step, candidateIndex, toolCallId })
       artifact = await createLocalFileArtifactAsync({ sourcePath, filename: sourceFilename, publicationKey })
-      if (localArtifactValidationType(sourceFilename)) validation = await validateLocalArtifactFile(artifact.fullPath, artifact.filename)
+      if (localArtifactValidationType(sourceFilename)) validation = await validateLocalArtifactFile(artifact.fullPath, artifact.filename, signal)
       try {
         persistGeneratedArtifact({ artifact, args: { title: artifact.title }, job, step })
         persisted.push(artifact)
@@ -234,6 +234,7 @@ export async function persistLocalToolArtifactsAsync({ call, result, job, step, 
       if (artifact?.fullPath && !artifact.idempotentPublication) {
         try { await fs.promises.unlink(artifact.fullPath) } catch { /* orphan cleanup */ }
       }
+      if (isArtifactValidationInterruption(error)) throw error
       publicationFailures.push(localArtifactPublicationFailure(error, { candidateIndex, sourcePath }))
     }
   }

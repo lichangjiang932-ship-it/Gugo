@@ -85,8 +85,12 @@ test('unsigned packaging uses a detached child environment with all certificate 
   assert.match(read('scripts/release/package-unsigned-windows.mjs'), /windowsHide:\s*true/u)
 })
 
-test('the unsigned override passes the installed electron-builder schema and retains resource editing and updater verification', async () => {
-  const { getConfig, validateConfiguration } = require('app-builder-lib/out/util/config/config.js')
+test('the unsigned override passes the installed electron-builder schema and retains resource editing and updater verification', async (t) => {
+  const configModule = require.resolve('app-builder-lib/out/util/config/config.js')
+  const { getConfig, validateConfiguration } = require(configModule)
+  // Route builder's multi-write stdout log through node:test's diagnostic channel.
+  const { log } = createRequire(configModule)('builder-util')
+  t.mock.method(log, 'info', (fields, message) => t.diagnostic(message ?? String(fields)))
   const configPath = path.join(ROOT, 'scripts/release/electron-builder-unsigned.cjs')
   const config = await getConfig(ROOT, configPath, null)
   const debugLogger = { isEnabled: false, add: () => {} }
@@ -184,7 +188,7 @@ function Get-AuthenticodeSignature {
     }
   }
   $timestamp = if ($entry.timestamp) { [pscustomobject]@{ Subject = 'Fixture timestamp' } } else { $null }
-  [pscustomobject]@{ Status = $entry.status; SignerCertificate = $certificate; TimeStamperCertificate = $timestamp }
+  [pscustomobject]@{ Status = $entry.status; SignatureType = $entry.type; SignerCertificate = $certificate; TimeStamperCertificate = $timestamp }
 }
 foreach ($item in $cases) {
   $global:GugoSigningCurrent = $item
@@ -203,7 +207,7 @@ ConvertTo-Json -InputObject @($results) -Depth 8 -Compress
 `
 
 function signature(overrides = {}) {
-  return { status: 'Valid', signer: true, timestamp: true, thumbprint: 'AB'.repeat(20), publisher: 'Fixture Publisher', ...overrides }
+  return { status: 'Valid', type: 'Authenticode', signer: true, timestamp: true, thumbprint: 'AB'.repeat(20), publisher: 'Fixture Publisher', ...overrides }
 }
 
 function verifyScenarios(t, scenarios) {
@@ -217,7 +221,7 @@ function verifyScenarios(t, scenarios) {
     fs.writeFileSync(path.join(directory, 'win-unpacked', 'Gugo.exe'), Buffer.from([0, 1, 2, 3]))
     if (scenario.extraInstaller) fs.writeFileSync(path.join(directory, scenario.extraInstaller), 'fixture')
     if (!scenario.missingMetadata) fs.writeFileSync(path.join(resourceDir, 'app-update.yml'), scenario.metadata ?? (scenario.mode === 'unsigned' ? 'provider: github\n' : 'publisherName:\n  - Fixture Publisher\n'))
-    const unsigned = signature({ status: 'NotSigned', signer: false, timestamp: false })
+    const unsigned = signature({ status: 'NotSigned', type: 'None', signer: false, timestamp: false })
     return {
       name: scenario.name, directory, mode: scenario.mode ?? 'signed', version: scenario.version ?? '1.2.3',
       omitMode: scenario.omitMode === true, publisher: scenario.publisher ?? 'Fixture Publisher',
@@ -257,6 +261,10 @@ test('PowerShell unsigned verification checks both files and rejects corrupt or 
 test('PowerShell signed verification retains signer, timestamp, matching-certificate and exact publisher requirements', { skip: !POWERSHELL && 'PowerShell is required for the Windows signing verifier' }, (t) => {
   const scenarios = [
     { name: 'valid signed pair' },
+    { name: 'catalog-signed installer', installer: signature({ type: 'Catalog' }) },
+    { name: 'catalog-signed app', app: signature({ type: 'Catalog' }) },
+    { name: 'missing signature type', installer: signature({ type: null }) },
+    { name: 'missing installer thumbprint', installer: signature({ thumbprint: null }) },
     { name: 'missing signer', installer: signature({ signer: false }) },
     { name: 'installer hash mismatch', installer: signature({ status: 'HashMismatch' }) },
     { name: 'application hash mismatch', app: signature({ status: 'HashMismatch' }) },

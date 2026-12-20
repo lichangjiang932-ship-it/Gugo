@@ -1,3 +1,4 @@
+import { hasHistory } from '../sessionSnapshotHistory.js'
 import { mergeServerSessionMessages } from '../sessionServerSync.js'
 
 function applyWorkspacePath(target, metadata) {
@@ -15,6 +16,7 @@ function applyTurnEventRevision(target, metadata) {
 }
 
 function clearServerTranscriptStale(target) {
+  delete target.historyCursor
   delete target.serverTranscriptStale
   return target
 }
@@ -84,6 +86,7 @@ function serverSessionProjection(
     && (serverWatermarkChanged || localSession?.serverTranscriptStale === true)) {
     projected.serverTranscriptStale = true
   } else if (!keepLocalTranscript) {
+    delete projected.historyCursor
     delete projected.serverTranscriptStale
   }
   return applyWorkspacePath(projected, metadata)
@@ -170,6 +173,38 @@ export function reconcileServerSessionCatalog(
   return { ...state, sessions, activeSessionId, sessionDrafts }
 }
 
+function applySessionSnapshot(state, action) {
+  const { sessionId, snapshot, before } = action.payload || {}
+  if (!sessionId || !Array.isArray(snapshot?.messages)) return state
+  if (!before && snapshot.complete !== true && !hasHistory(snapshot)) return state
+  const revision = Math.max(0, Number(snapshot.revision) || 0)
+  return {
+    ...state,
+    sessions: state.sessions.map((session) => {
+      if (session.id !== sessionId || revision < (Number(session.serverRevision) || 0)) return session
+      if (revision === session.serverRevision && snapshot.turnEventRevision < session.serverTurnEventRevision) return session
+      if (before) {
+        if (session.historyCursor !== before || snapshot.nextOffset !== before.offset
+          || revision !== session.serverRevision || snapshot.turnEventRevision !== before.turnEventRevision) return session
+        const ids = new Set(session.messages.map(message => message.id))
+        const earlier = snapshot.messages.filter(message => !ids.has(message.id))
+        return { ...session, messages: [...earlier, ...session.messages], historyCursor: snapshot.historyCursor }
+      }
+      const updated = clearServerTranscriptStale(applyTurnEventRevision(applyWorkspacePath({
+        ...session,
+        messages: mergeServerSessionMessages(session.messages, snapshot.messages),
+        ...(Object.prototype.hasOwnProperty.call(snapshot.session || {}, 'pinnedAt')
+          ? { pinnedAt: snapshot.session.pinnedAt }
+          : {}),
+        serverRevision: revision,
+        updatedAt: Math.max(Number(session.updatedAt) || 0, revision),
+      }, snapshot.session), snapshot))
+      if (hasHistory(snapshot)) updated.historyCursor = snapshot.historyCursor
+      return updated
+    }),
+  }
+}
+
 export function reduceServerSessionState(state, action) {
   switch (action.type) {
     case 'RECONCILE_SERVER_SESSION_CATALOG': {
@@ -199,26 +234,8 @@ export function reduceServerSessionState(state, action) {
       }
     }
 
-    case 'APPLY_SERVER_SESSION_SNAPSHOT': {
-      const { sessionId, snapshot } = action.payload || {}
-      if (!sessionId || snapshot?.complete !== true || !Array.isArray(snapshot.messages)) return state
-      const revision = Math.max(0, Number(snapshot.revision) || 0)
-      return {
-        ...state,
-        sessions: state.sessions.map((session) => {
-          if (session.id !== sessionId || revision < (Number(session.serverRevision) || 0)) return session
-          return clearServerTranscriptStale(applyTurnEventRevision(applyWorkspacePath({
-            ...session,
-            messages: mergeServerSessionMessages(session.messages, snapshot.messages),
-            ...(Object.prototype.hasOwnProperty.call(snapshot.session || {}, 'pinnedAt')
-              ? { pinnedAt: snapshot.session.pinnedAt }
-              : {}),
-            serverRevision: revision,
-            updatedAt: Math.max(Number(session.updatedAt) || 0, revision),
-          }, snapshot.session), snapshot))
-        }),
-      }
-    }
+    case 'APPLY_SERVER_SESSION_SNAPSHOT':
+      return applySessionSnapshot(state, action)
 
     case 'APPLY_SERVER_SESSION_METADATA': {
       const { sessionId, session: metadata } = action.payload || {}

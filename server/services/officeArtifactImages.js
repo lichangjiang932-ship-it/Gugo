@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import sharp from 'sharp'
 
 import { resolveForFileTool } from '../adapters/fsShellTools.js'
 
@@ -159,6 +158,7 @@ export async function prepareOfficeArtifactImages(images = [], { userId = null }
         await handle.close()
       }
 
+      const { default: sharp } = await import('sharp')
       const pipeline = sharp(inputBytes, { animated: false, limitInputPixels: MAX_OFFICE_IMAGE_PIXELS }).rotate()
       const metadata = await pipeline.metadata()
       if (!metadata.width || !metadata.height || !SUPPORTED_RASTER_FORMATS.has(String(metadata.format || '').toLowerCase())) {

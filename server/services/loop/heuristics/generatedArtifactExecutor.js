@@ -31,10 +31,10 @@ import {
   resolveHtmlArtifactArgs,
   resolveOfficeArtifactArgs,
 } from './htmlArtifactInput.js'
-import { attachVisionFeedback } from './constants.js'
+import { attachVisionFeedback, resolveVisionFeedbackMaxBytes } from './constants.js'
 import {
   markSideEffectOutcomeKnownFailed,
-} from '../sideEffectExecution.js'
+} from '../runtimeToolStop.js'
 import { nativePptxPreflightResult } from '../../pptxPreflightResult.js'
 
 const GENERATED_ARTIFACT_TOOL_NAMES = new Set([
@@ -59,49 +59,50 @@ async function executeRenderedPdfPages({
   signal,
   requiresLocalArtifactDelivery,
 }) {
-  const rendered = await dispatchPdfTool(name, args || {}, {
-    userId: job?.userId || null,
-    signal,
-  })
-  if (String(args?.replace_artifact_id || '').trim() && rendered.pages.length !== 1) {
-    throw artifactReplacementError(
-      'artifact_replacement_requires_single_page',
-      'Replacing one existing image requires exactly one rendered PDF page.',
-    )
-  }
-  const inputName = path.basename(String(rendered.input || args?.input || 'document.pdf'))
-  const baseTitle = String(args?.title || path.parse(inputName).name || 'PDF-page').trim()
+  const replacing = Boolean(String(args?.replace_artifact_id || '').trim())
   const stagedPages = []
+  let feedbackBuffer = null
+  let rendered
   try {
-    for (const page of rendered.pages) {
-      const pageTitle = rendered.pages.length === 1 && args?.title
-        ? String(args.title)
-        : `${baseTitle}-page-${page.page}`
-      const pageArgs = { ...args, title: pageTitle, pages: [page.page] }
-      const artifact = createImageArtifact({
-        title: pageTitle,
-        buffer: page.buffer,
-        mimeType: page.mimeType,
-      })
-      stagedPages.push({
-        page,
-        artifact,
-        args: pageArgs,
-        extra: {
-          page: page.page, width: page.width, height: page.height,
-          dpi: page.dpi, imageMime: page.mimeType,
-        },
-      })
-    }
+    rendered = await dispatchPdfTool(name, args || {}, {
+      userId: job?.userId || null,
+      signal,
+      onRenderPage(page, buffer, { input, renderedPageCount }) {
+        if (replacing && renderedPageCount !== 1) {
+          throw artifactReplacementError(
+            'artifact_replacement_requires_single_page',
+            'Replacing one existing image requires exactly one rendered PDF page.',
+          )
+        }
+        const inputName = path.basename(String(input || args?.input || 'document.pdf'))
+        const baseTitle = String(args?.title || path.parse(inputName).name || 'PDF-page').trim()
+        const title = renderedPageCount === 1 && args?.title
+          ? String(args.title)
+          : `${baseTitle}-page-${page.page}`
+        const artifact = createImageArtifact({ title, buffer, mimeType: page.mimeType })
+        if (!stagedPages.length && buffer.length <= resolveVisionFeedbackMaxBytes()) {
+          feedbackBuffer = buffer
+        }
+        stagedPages.push({
+          page,
+          artifact,
+          args: { ...args, title, pages: [page.page] },
+          extra: {
+            page: page.page, width: page.width, height: page.height,
+            dpi: page.dpi, imageMime: page.mimeType,
+          },
+        })
+      },
+    })
   } catch (error) {
     cleanupGeneratedArtifactBatch({ artifacts: stagedPages.map(({ artifact }) => artifact) })
     throw error
   }
   let publishedPages
-  if (String(args?.replace_artifact_id || '').trim()) {
+  if (replacing) {
     const [{ page, artifact: stagedArtifact, args: pageArgs, extra }] = stagedPages
     const artifact = await publishGeneratedArtifact({
-      name, artifact: stagedArtifact, args: pageArgs, job, step,
+      name, artifact: stagedArtifact, args: pageArgs, job, step, signal,
     })
     const delivery = publishedArtifactResult({
       name, artifact, args: pageArgs, job, requiresLocalArtifactDelivery, extra,
@@ -111,7 +112,7 @@ async function executeRenderedPdfPages({
     let deliveries
     try {
       deliveries = await publishGeneratedArtifactBatch({
-        name, entries: stagedPages, job, step, requiresLocalArtifactDelivery,
+        name, entries: stagedPages, job, step, signal, requiresLocalArtifactDelivery,
       })
     } catch (error) {
       cleanupGeneratedArtifactBatch({ artifacts: stagedPages.map(({ artifact }) => artifact) })
@@ -157,7 +158,7 @@ async function executeRenderedPdfPages({
   return attachVisionFeedback({
     name,
     result,
-    buffer: publishedPages[0]?.page?.buffer || null,
+    buffer: feedbackBuffer,
   })
 }
 
@@ -203,7 +204,7 @@ export async function executeGeneratedArtifactTool({
       buffer: generated.buffer,
       mimeType: generated.mimeType,
     })
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args, job, step })
+    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args, job, step, signal })
     return await attachVisionFeedback({
       name,
       buffer: generated.buffer,
@@ -251,7 +252,7 @@ export async function executeGeneratedArtifactTool({
       }
       throw error
     }
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step })
+    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
     return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_docx') {
@@ -264,7 +265,7 @@ export async function executeGeneratedArtifactTool({
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step })
+    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
     return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_xlsx') {
@@ -277,7 +278,7 @@ export async function executeGeneratedArtifactTool({
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step })
+    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
     return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_pdf') {
@@ -290,7 +291,7 @@ export async function executeGeneratedArtifactTool({
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step })
+    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
     return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_html_app') {
@@ -316,7 +317,7 @@ export async function executeGeneratedArtifactTool({
         retryable: error?.retryable === true,
       })
     }
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step })
+    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
     return publishedArtifactResult({
       name,
       artifact,

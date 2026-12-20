@@ -1,6 +1,6 @@
 // @ts-check
 /**
- * @typedef {Readonly<{reason: string, requiredEpoch: number, failureEpoch: number, sameFailureCount: number, alternating?: boolean}>} Check
+ * @typedef {Readonly<{reason: string, requiredEpoch: number, failureEpoch: number, sameFailureCount: number, alternating?: boolean, compareSymptoms?: boolean}>} Check
  * @typedef {Readonly<{nextStepId: string, blockedSteps: readonly string[], waitingSteps?: readonly string[]}>} Goal
  * @typedef {Readonly<{
  *   pending: readonly Check[], indeterminate: boolean, overflow: boolean,
@@ -11,7 +11,7 @@
 /** @param {Check} entry */
 export function repairAction(entry) {
   if (entry.reason !== 'verification_failed' || entry.requiredEpoch > entry.failureEpoch) return 'rerun_check'
-  return entry.sameFailureCount > 1 || entry.alternating ? 'change_hypothesis' : 'diagnose_failure'
+  return entry.sameFailureCount > 1 || entry.alternating || entry.compareSymptoms ? 'change_hypothesis' : 'diagnose_failure'
 }
 
 /** One priority order for the model, user-visible progress and host recovery.

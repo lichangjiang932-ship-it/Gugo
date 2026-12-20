@@ -216,6 +216,41 @@ test('complete galleries count only visibly rendered image slots', () => {
   assert.deepEqual(htmlArtifactVisibleImageAssetIds(html), ['visible-image', 'visible-background'])
 })
 
+test('offline expansion streams short reads and distinguishes repeated ids with a shared prefix', async (t) => {
+  const artifactId = 'offline-chunks'
+  const payload = Buffer.alloc(512 * 1024 + 2)
+  for (let i = 0; i < payload.length; i++) payload[i] = i % 251
+  const stage = await stageHtmlArtifactAssets({
+    artifactDirectory,
+    artifactId,
+    parentFilename: 'video.html',
+    requiredAssetIds: ['clip', 'clip-long'],
+    sources: [
+      { id: 'clip', sourcePath: source('short.mp4', Buffer.from('abc')) },
+      { id: 'clip-long', sourcePath: source('long.mp4', payload) },
+    ],
+  })
+  finishHtmlArtifactAssetInstall(beginHtmlArtifactAssetInstall(stage))
+  const readFile = fs.readFileSync
+  const read = fs.readSync
+  let bytesRead = 0
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    assert.notEqual(path.extname(String(file)), '.mp4')
+    return readFile(file, ...args)
+  })
+  t.mock.method(fs, 'readSync', (fd, buffer, offset, length, position) => {
+    const count = read(fd, buffer, offset, Math.min(length, 8191), position)
+    bytesRead += count
+    return count
+  })
+  const video = (src) => `<video src="${src}"></video>`
+  const long = video(`data:video/mp4;base64,${payload.toString('base64')}`)
+  const html = video('gugo-asset://clip') + video('gugo-asset://clip-long').repeat(2)
+  assert.equal(expandHtmlArtifactAssets({ artifactDirectory, artifactId, html }),
+    video('data:video/mp4;base64,YWJj') + long.repeat(2))
+  assert.ok(bytesRead >= payload.length && bytesRead < payload.length * 2)
+})
+
 test('hashing is chunked and offline expansion rejects dangerous repeated growth before reading media', async () => {
   const pngPayload = await rasterBytes('png', { large: true })
   const payload = source('bounded.png', pngPayload)
@@ -245,7 +280,7 @@ test('hashing is chunked and offline expansion rejects dangerous repeated growth
     artifactDirectory,
     artifactId: 'bounded-offline',
     html: repeated,
-  }), (error) => error?.code === 'HTML_ASSET_OFFLINE_TOO_LARGE' && /128 MB/.test(error.message))
+  }), (error) => error?.code === 'HTML_ASSET_OFFLINE_TOO_LARGE' && /32 MB/.test(error.message))
 })
 
 test('cleanup helpers never replace the original staging or tool error', async () => {

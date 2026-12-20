@@ -39,9 +39,13 @@ function format(level, args) {
   return [`[${ts}] [${level}]`, ...args]
 }
 
+// Symbol keys stay out of structured log metadata.
+export const LOG_TO_STDERR = Symbol('logToStderr')
+
 function emit(level, sink, args) {
   if (LEVELS[level] < resolveThreshold()) return
-  sink(...format(level, args))
+  const output = sink === console.log && getLogContext()[LOG_TO_STDERR] ? console.error : sink
+  output(...format(level, args))
 }
 
 export const logger = {

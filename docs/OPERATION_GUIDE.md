@@ -269,6 +269,12 @@ Invoke-WebRequest http://127.0.0.1:5175/api/health
 
 需要覆盖原文时，先用 `pdf_text` 取得定位项，再把左下角原点的 PDF 点坐标传给 `pdf_transform` 的 `overlay_text`。它覆盖指定矩形后以随应用捆绑的 CJK 字体绘制一行文字，不会修改底层文本流、自动换行或重排段落。OCR、PDF→Word、Word→PDF 和任意文本重排不是内建 PDF 能力；有 LibreOffice 和 `bash_exec` 时只能做需视觉复核的尽力转换。自定义字体同样是依赖外部 FontForge 或 Python `fontTools` 的脚本 Skill，不是内建编辑器。
 
+### HTML 离线兼容与工作进程
+
+旧版 HTML 资产包仍按原清单读取。离线导出要求每个内嵌资产不超过 16 MiB，展开后整个 HTML 不超过 32 MiB。超限时可打开托管预览，或先缩小资源再导出。单份预览 HTML 本身限制为 8 MiB。
+
+PDF、图片工具与产物验证的原生子进程每次执行限时 120 秒，从进程创建开始计时，排队时间另计。超时会返回 `PDF_IMAGE_WORKER_TIMEOUT`，系统等待子进程退出后释放槽位。默认共享单槽，进程环境变量 `GUGO_PDF_IMAGE_WORKERS=2` 可将工具与产物校验分开运行，每类同时运行一个，峰值内存可能上升。
+
 ## 6. 日常开发与检查
 
 ```bash
@@ -362,6 +368,24 @@ npm run serve
 ### 网页能打开，但 `/api/health` 返回 503
 
 `/api/health` 不检查模型配置；503 表示服务初始化或 SQLite 数据库不可用。检查服务日志、`APP_DATA_DIR` / `APP_DB_PATH` 权限、磁盘空间和数据库迁移错误，并确认从仓库根目录启动。模型 API 是否可用请进入“设置 → 系统诊断”，或使用已认证请求访问 `/api/health/full`。
+
+### 桌面内存占用升高
+
+用任务管理器“详细信息”中的 PID 对照 Electron 用户数据目录的 `memory.jsonl`（Windows 默认 `%APPDATA%\Gugo\memory.jsonl`）。程序启动后每 30 秒记录一次，独立后端结束任务时也会上报。每份约 1 MiB，上一份保存在 `memory.jsonl.previous`。日志只含时间、采样原因、PID、进程角色与内存数字。页面与 GPU 的数值来自 Electron，后端和主进程还记录 V8 堆、外部内存和历史工作集峰值。
+
+- `totalMiB` 按 PID 去重求和，共享映射可能重复计算。短时工具子进程、外部浏览器和独立模型服务可能不在采样范围内。
+- 本机回环单用户模式下，请求 `/api/health` 时加 `X-Gugo-Memory: 1` 可读取实时后端内存（字节）。`arrayBuffers` 已包含在 `external` 内。已认证的 `/api/health/full` 也包含这些数据。
+- 对比同一任务前、处理中和完成后空闲几分钟的 `rssMiB` 与 `heapMiB`。`peakRssMiB` 是进程生命周期内的峰值，回收后也不会下降。
+- 开发环境完成前端构建后，运行 `npm run desktop:soak -- 60 --restart` 测冷启动和重启。空闲缩放场景默认要求采样峰值不超过 1024 MiB、末次相对初始增量不超过 256 MiB。环境变量见 `.env.example`。这两项只决定压测结果，不会结束用户任务。
+- 聊天和宠物窗口的 `heapSource=electron-v8` 表示沙箱预加载脚本读取的 V8 堆用量和上限。窗口无响应时仍保留操作系统工作集。窗口退出时查看 `render-process-gone` 行的 `exitReason`、`exitCode` 和最近可用的 `lastSample`。`oom` 表示 Chromium 报告内存耗尽。
+- 运行 `npm run desktop:soak -- 35 --long-chat --restart` 检查长对话缩放与重启。桌面堆配置 `GUGO_DESKTOP_HEAP_MIB` 接受 512 到 8192 的整数；无效值触发 `GUGO_INVALID_HEAP_LIMIT` 警告并回退至 2048 MiB。
+
+### 长会话流式压测与文档视觉检查
+
+- `npm run desktop:soak -- 120 --stream` 在隔离数据库中写入 512 条历史消息。从桌面输入框发送一次请求，本机回环端点每秒返回 10 段 SSE。检查中途文字增长、最终显示条数、完成事件和已保存文本的完整顺序。加 `--restart` 可复用数据库，验证上一轮末条回复并发起第二轮。加 `--steady-window` 可固定窗口尺寸和缩放比例，单独测量流式更新。
+- 每轮报告中的 `zoomReapplications` 是重设操作数。`longChat.reappliedZoomChecks` 按受影响的往返计数，放大和复原都重设时只算一次。`meanZoomRoundTripMs` 保留全部往返耗时，性能对比使用 `cleanZoomChecks` 和 `meanCleanZoomRoundTripMs`，剔除包含重设的整次往返，避免把恢复等待误计为正常渲染时间。没有正常样本时均值为 `null`。两类样本都须通过比例和末条可见检查。
+- 同机对照使用 `npm run desktop:soak -- 120 --stream --default-semi-space`，依次执行两种配置，保持前端构建与时长一致。该选项让 Electron 主进程与渲染进程使用 V8 默认半空间，独立后端仍使用项目配置。比较 `longChat` 中的堆、工作集、私有内存峰值与缩放耗时，查看 `stream` 的首段可见耗时、完整输出耗时和持久化检查。固定速率回放主要衡量渲染和状态同步。
+- `npm run eval:docs` 分开报告文件生成与视觉检查。每日 Ubuntu 工作流安装 LibreOffice Impress 和中文字体，设置 `GUGO_DOCS_MAX_VISUAL_SKIPS=0`，要求 PDF、HTML 和 PPTX 全部渲染通过。GitHub Actions 摘要会记录渲染器及字体安装、npm ci 和文档评测各自的秒数与退出码。对照前两次定时运行的分项耗时、任务总时长、15 分钟超时状态和 Visual 三项结果。若主机在写出摘要前终止，查看运行页中的步骤和作业状态。安装失败或评测提前退出时，查看对应步骤日志。本机可设为 `1` 仅允许 PPTX 跳过，省略时可按渲染器可用性和 Office 会话保护跳过。渲染错误始终导致失败。
 
 ### 模型返回 401、404 或没有流式输出
 

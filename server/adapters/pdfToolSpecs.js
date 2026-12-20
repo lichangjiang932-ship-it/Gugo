@@ -4,7 +4,7 @@ import {
   MAX_RENDER_PAGES,
   MIN_RENDER_DPI,
   SUPPORTED_OPERATIONS,
-} from './pdfToolSupport.js'
+} from './pdfReaderSupport.js'
 
 const pageSelectionProperties = {
   pages: {

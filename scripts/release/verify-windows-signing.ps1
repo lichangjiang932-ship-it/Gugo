@@ -40,6 +40,12 @@ foreach ($executable in @($installers[0].FullName, $application)) {
   if ($signature.Status -ne 'Valid' -or $null -eq $signature.SignerCertificate) {
     throw "Executable signature is not valid: $executable ($($signature.Status))"
   }
+  if ([string]$signature.SignatureType -ne 'Authenticode') {
+    throw "Executable requires an embedded Authenticode signature: $executable"
+  }
+  if ($signature.SignerCertificate.Thumbprint -notmatch '^[0-9A-Fa-f]{40}$') {
+    throw "Missing or invalid signer certificate thumbprint: $executable"
+  }
   if ($null -eq $signature.TimeStamperCertificate) { throw "Executable signature has no trusted timestamp: $executable" }
   if ($null -eq $signerThumbprint) {
     $signerThumbprint = $signature.SignerCertificate.Thumbprint

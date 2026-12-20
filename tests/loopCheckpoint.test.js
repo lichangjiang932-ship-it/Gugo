@@ -6,7 +6,7 @@ import {
   CheckpointFlushError,
   createCheckpointBarrier,
   flushCheckpoint,
-} from '../server/services/loop/checkpoint.js'
+} from '../server/services/loop/compactionCheckpoint.js'
 
 test('unconfigured checkpoint barriers are compatible no-ops', async () => {
   let stateFactoryCalls = 0

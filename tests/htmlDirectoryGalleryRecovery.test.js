@@ -50,6 +50,19 @@ async function createJpegFixtures(directory, count) {
   return files
 }
 
+function galleryTool(id, name, args) {
+  return {
+    content: '',
+    toolCalls: [{ id, type: 'function', function: { name, arguments: JSON.stringify(args) } }],
+  }
+}
+
+const todos = [
+  { content: '检查 JPG 目录', activeForm: '正在检查 JPG 目录', status: 'in_progress' },
+  { content: '打包全部 JPG', activeForm: '正在打包全部 JPG', status: 'pending' },
+  { content: '核对输出目录中的离线图库', activeForm: '正在核对离线图库', status: 'pending' },
+]
+
 test('a failed local-path gallery call self-corrects, bundles every JPG, and exposes only the verified HTML', async () => {
   const userId = 'gallery-recovery-user'
   const sessionId = 'gallery-recovery-session'
@@ -78,43 +91,35 @@ test('a failed local-path gallery call self-corrects, bundles every JPG, and exp
     toolSpecs: SERVER_TOOL_SPECS,
     maxIters: 8,
     enableToolHooks: false,
-    runModel: async ({ messages, toolChoice }) => {
+    runModel: async ({ messages, toolChoice, tools }) => {
       modelCalls += 1
       if (modelCalls === 1) {
-        return {
-          content: '',
-          toolCalls: [{
-            id: 'invalid-local-html',
-            type: 'function',
-            function: {
-              name: 'create_html_app',
-              arguments: JSON.stringify({
-                title: 'Broken gallery draft',
-                output_directory: outputDirectory,
-                html: `<!doctype html><html><body><img src="file:///${fixtures[0].fullPath.replaceAll('\\', '/')}"></body></html>`,
-              }),
-            },
-          }],
-        }
+        assert.deepEqual(tools.map((tool) => tool.function.name), ['manage_todos'])
+        return galleryTool('plan-gallery', 'manage_todos', {
+          update: '我会整理目录中的全部 JPG，生成图库并核对离线文件。',
+          next_tool: 'list_directory',
+          todos,
+        })
       }
       if (modelCalls === 2) {
+        assert.deepEqual(tools.map((tool) => tool.function.name), ['list_directory'])
+        return galleryTool('sample-gallery-directory', 'list_directory', { path: sourceDirectory, limit: 1 })
+      }
+      if (modelCalls === 3) {
+        return galleryTool('invalid-local-html', 'create_html_app', {
+          title: 'Broken gallery draft',
+          output_directory: outputDirectory,
+          html: `<!doctype html><html><body><img src="file:///${fixtures[0].fullPath.replaceAll('\\', '/')}"></body></html>`,
+        })
+      }
+      if (modelCalls === 4) {
         assert.ok(messages.some((message) => (
           message?.role === 'tool'
             && /local disk path|gugo-asset:\/\//i.test(String(message.content || ''))
         )))
-        return {
-          content: '',
-          toolCalls: [{
-            id: 'scan-gallery-directory',
-            type: 'function',
-            function: {
-              name: 'list_directory',
-              arguments: JSON.stringify({ path: sourceDirectory, limit: 500 }),
-            },
-          }],
-        }
+        return galleryTool('scan-gallery-directory', 'list_directory', { path: sourceDirectory, limit: 500 })
       }
-      if (modelCalls === 3) {
+      if (modelCalls === 5) {
         assert.ok(messages.some((message) => (
           message?.role === 'tool'
             && message?.name === 'list_directory'
@@ -123,29 +128,19 @@ test('a failed local-path gallery call self-corrects, bundles every JPG, and exp
         const imageMarkup = fixtures
           .map(({ id, filename }) => `<figure><img src="gugo-asset://${id}" alt="${filename}"><figcaption>${filename}</figcaption></figure>`)
           .join('')
-        return {
-          content: '',
-          toolCalls: [{
-            id: 'corrected-gallery-html',
-            type: 'function',
-            function: {
-              name: 'create_html_app',
-              arguments: JSON.stringify({
-                title: 'Complete gallery',
-                output_directory: outputDirectory,
-                asset_collection: {
-                  directory: sourceDirectory,
-                  extensions: ['jpg'],
-                  recursive: true,
-                },
-                assets: fixtures.map(({ id, fullPath }) => ({ id, path: fullPath })),
-                html: `<!doctype html><html><body><main>${imageMarkup}</main></body></html>`,
-              }),
-            },
-          }],
-        }
+        return galleryTool('corrected-gallery-html', 'create_html_app', {
+          title: 'Complete gallery',
+          output_directory: outputDirectory,
+          asset_collection: {
+            directory: sourceDirectory,
+            extensions: ['jpg'],
+            recursive: true,
+          },
+          assets: fixtures.map(({ id, fullPath }) => ({ id, path: fullPath })),
+          html: `<!doctype html><html><body><main>${imageMarkup}</main></body></html>`,
+        })
       }
-      if (modelCalls === 4) {
+      if (modelCalls === 6) {
         assert.deepEqual(toolChoice, {
           type: 'function',
           function: { name: 'set_deliverables' },
@@ -153,17 +148,14 @@ test('a failed local-path gallery call self-corrects, bundles every JPG, and exp
         const artifactId = JSON.parse(messages.findLast((message) => (
           message?.role === 'tool' && message?.name === 'create_html_app'
         )).content).artifactId
-        return {
-          content: '',
-          toolCalls: [{
-            id: 'select-verified-gallery',
-            type: 'function',
-            function: {
-              name: 'set_deliverables',
-              arguments: JSON.stringify({ artifact_ids: [artifactId] }),
-            },
-          }],
-        }
+        return galleryTool('select-verified-gallery', 'set_deliverables', { artifact_ids: [artifactId] })
+      }
+      if (modelCalls === 7) {
+        assert.ok(tools.some((tool) => tool.function.name === 'manage_todos'))
+        return galleryTool('complete-gallery', 'manage_todos', {
+          todos: todos.map((todo) => ({ ...todo, status: 'completed' })),
+          update: '已打包全部 JPG 并选定验证通过的图库。',
+        })
       }
       return { content: '图片网站已生成并验证。', toolCalls: [] }
     },
@@ -172,12 +164,16 @@ test('a failed local-path gallery call self-corrects, bundles every JPG, and exp
 
   assert.equal(result.incomplete, undefined, JSON.stringify(result))
   assert.equal(result.text, '图片网站已生成并验证。')
-  assert.equal(modelCalls, 5)
+  assert.equal(result.workCyclePlanning, 'succeeded')
+  assert.equal(modelCalls, 8)
   assert.deepEqual(calls.map((call) => call.name), [
+    'manage_todos',
+    'list_directory',
     'create_html_app',
     'list_directory',
     'create_html_app',
     'set_deliverables',
+    'manage_todos',
   ])
   assert.equal(result.deliveryArtifactIds.length, 1)
 

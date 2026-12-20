@@ -1,4 +1,4 @@
-import { observeLoopEvent } from './events.js'
+import { observeLoopEvent } from './context.js'
 import { isSubstantiveToolCall } from '../../utils/toolCallHarness.js'
 import { FAILURE_RECOVERY_MARKER, FAILURE_RECOVERY_THRESHOLD, isSuccessfulToolResult, restoreFailureRecovery, shouldReflectOnFailure, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
 

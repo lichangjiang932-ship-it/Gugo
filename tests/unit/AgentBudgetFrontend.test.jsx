@@ -37,6 +37,7 @@ async function mount(t, respond) {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const request = new URL(url, 'http://localhost')
     assert.equal(request.pathname, '/api/agent/budget')
+    assert.equal(options.headers['Accept-Language'], 'zh')
     const body = options.body && JSON.parse(options.body)
     const params = body || Object.fromEntries(request.searchParams)
     requests.push({ method: options.method || 'GET', params, signal: options.signal })

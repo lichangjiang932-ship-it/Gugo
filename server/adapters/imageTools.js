@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import sharp from 'sharp'
+import { withPdfImageSlot } from './pdfImageProcess.js'
 
 import { resolveForFileTool } from './fsShellTools.js'
 
@@ -255,36 +255,6 @@ function normalizeTransformArgs(args = {}) {
   }
 }
 
-function createPipeline(inputPath) {
-  return sharp(inputPath, {
-    failOn: 'error',
-    limitInputPixels: MAX_INPUT_PIXELS,
-    sequentialRead: true,
-  })
-}
-
-async function awaitSharp(pipeline, operation, signal) {
-  throwIfAborted(signal)
-  const task = Promise.resolve().then(operation)
-  if (!signal) return task
-  return new Promise((resolve, reject) => {
-    let settled = false
-    const finish = (callback, value) => {
-      if (settled) return
-      settled = true
-      signal.removeEventListener('abort', onAbort)
-      callback(value)
-    }
-    const onAbort = () => {
-      try { pipeline.destroy(abortError()) } catch { /* sharp may already be closed */ }
-      finish(reject, abortError())
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-    if (signal.aborted) onAbort()
-    task.then((value) => finish(resolve, value), (error) => finish(reject, error))
-  })
-}
-
 function mapProcessingError(error, action) {
   if (error?.name === 'AbortError' || error?.code === 'ABORT_ERR') return error
   if (error?.statusCode) return error
@@ -304,19 +274,18 @@ async function resolveReadableImage(rawPath, userId) {
   return { resolved, stat }
 }
 
-async function imageInfo(args, { userId, signal }) {
+async function imageInfo(args, { userId, signal, run }) {
   const rawPath = String(args?.path || '').trim()
   if (!rawPath) throw imageError('path 必填', 400, 'IMAGE_INPUT_REQUIRED')
   throwIfAborted(signal)
   const { resolved, stat } = await resolveReadableImage(rawPath, userId)
-  const pipeline = createPipeline(resolved.fullPath)
   let metadata
   try {
-    metadata = await awaitSharp(pipeline, () => pipeline.metadata(), signal)
+    metadata = await run({
+      operation: 'imageInfo', args: { maxPixels: MAX_INPUT_PIXELS, inputPath: resolved.fullPath },
+    })
   } catch (error) {
     throw mapProcessingError(error, '读取图片元数据')
-  } finally {
-    pipeline.destroy()
   }
   throwIfAborted(signal)
   return {
@@ -341,22 +310,6 @@ async function imageInfo(args, { userId, signal }) {
     isProgressive: !!metadata.isProgressive,
     chromaSubsampling: metadata.chromaSubsampling || null,
   }
-}
-
-function applyFormat(pipeline, format, quality) {
-  const options = quality == null ? {} : { quality }
-  if (format === 'jpeg') return pipeline.jpeg(options)
-  if (format === 'png') return pipeline.png(options)
-  if (format === 'webp') return pipeline.webp(options)
-  if (format === 'avif') return pipeline.avif(options)
-  if (format === 'tiff') return pipeline.tiff(options)
-  if (format === 'gif') {
-    if (quality != null) {
-      throw imageError('GIF 输出不支持 quality 参数', 400, 'IMAGE_QUALITY_UNSUPPORTED')
-    }
-    return pipeline.gif()
-  }
-  throw imageError(`不支持的输出格式: ${format}`, 400, 'IMAGE_FORMAT_UNSUPPORTED')
 }
 
 function temporaryOutputPath(outputPath) {
@@ -384,7 +337,7 @@ async function commitAtomic(tempPath, outputPath, overwrite) {
   }
 }
 
-async function imageTransform(args, { userId, signal }) {
+async function imageTransform(args, { userId, signal, run }) {
   const options = normalizeTransformArgs(args)
   throwIfAborted(signal)
   const [{ resolved: input, stat: inputStat }, output] = await Promise.all([
@@ -406,26 +359,12 @@ async function imageTransform(args, { userId, signal }) {
   }
   await fs.promises.mkdir(path.dirname(outputPath), { recursive: true })
   const tempPath = temporaryOutputPath(outputPath)
-  const pipeline = createPipeline(input.fullPath)
   try {
-    if (options.rotate != null && options.rotate !== 0) pipeline.rotate(options.rotate)
-    if (options.flip) pipeline.flip()
-    if (options.flop) pipeline.flop()
-    if (options.crop) pipeline.extract(options.crop)
-    if (options.resize) pipeline.resize(options.resize.width, options.resize.height, {
-      fit: options.resize.fit,
-      position: options.resize.position,
-      withoutEnlargement: options.resize.withoutEnlargement,
-    })
-    if (options.grayscale) pipeline.grayscale()
-    if (options.blur) options.blur === true ? pipeline.blur() : pipeline.blur(options.blur)
-    if (options.sharpen) options.sharpen === true ? pipeline.sharpen() : pipeline.sharpen(options.sharpen)
-    if (options.normalize) pipeline.normalize()
-    applyFormat(pipeline, format, options.quality)
-
     let info
     try {
-      info = await awaitSharp(pipeline, () => pipeline.toFile(tempPath), signal)
+      info = await run({
+        operation: 'imageTransform', args: { maxPixels: MAX_INPUT_PIXELS, inputPath: input.fullPath, options, format, tempPath },
+      })
     } catch (error) {
       throw mapProcessingError(error, '图片转换')
     }
@@ -457,7 +396,6 @@ async function imageTransform(args, { userId, signal }) {
       changes: [{ path: output.displayPath, status: outputExists ? 'updated' : 'created' }],
     }
   } finally {
-    pipeline.destroy()
     try { await fs.promises.unlink(tempPath) } catch (error) {
       if (error?.code !== 'ENOENT') { /* best-effort cleanup */ }
     }
@@ -465,8 +403,8 @@ async function imageTransform(args, { userId, signal }) {
 }
 
 export async function dispatchImageTool(name, args = {}, { userId = null, signal = null } = {}) {
-  if (name === 'image_info') return imageInfo(args, { userId, signal })
-  if (name === 'image_transform') return imageTransform(args, { userId, signal })
+  if (name === 'image_info') return withPdfImageSlot(run => imageInfo(args, { userId, signal, run }), signal)
+  if (name === 'image_transform') return withPdfImageSlot(run => imageTransform(args, { userId, signal, run }), signal)
   throw imageError(`未知图片工具: ${name}`, 400, 'IMAGE_TOOL_UNKNOWN')
 }
 

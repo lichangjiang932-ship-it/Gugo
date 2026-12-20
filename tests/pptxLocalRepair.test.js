@@ -11,7 +11,7 @@ import { createArtifactReplacementGuard } from '../server/services/loop/guards.j
 import { BUILTIN_ARTIFACT_TOOL_SPECS, PPTX_FULL_AUTHORING_PARAMETERS } from '../server/services/builtinArtifactToolSpecs.js'
 import { validateToolCall } from '../server/utils/toolCallArguments.js'
 import { closeDb } from '../server/db.js'
-import { createSideEffectExecution } from '../server/services/loop/sideEffectExecution.js'
+import { createSideEffectExecution } from '../server/services/loop/runtimeToolStop.js'
 import { createSideEffectScope, getSideEffectExecutionLedger, sideEffectRecoveryBlock,
   SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN } from '../server/services/sideEffectExecutionLedger.js'
 

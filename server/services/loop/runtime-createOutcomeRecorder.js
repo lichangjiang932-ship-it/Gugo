@@ -11,7 +11,7 @@ import { toolStopBoundary } from './runtimeToolStop.js'
 import { activateSearchedTools } from './toolDiscovery.js'
 import { targetIsWithinDirectory } from './heuristics/mutationClassification.js'
 import { cleanupHints, extractPatchDeletionTargets } from './heuristics/deletionTargets.js'
-import { canVerifyCleanup, forgetVerifiedCleanup, isRequiredRequestedTarget, matchesCleanupHint } from './mutationCleanup.js'
+import { canVerifyCleanup, forgetVerifiedCleanup, isRequiredRequestedTarget, matchesCleanupHint } from './existingHtmlDelivery.js'
 import { buildToolResultMessageBundle, isSubstantiveToolCall, normalizeToolResult } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
@@ -143,7 +143,7 @@ function recordDynamicFailureRecovery(s, outcome, executedCall, succeeded) {
   s.iteration.deferredPostBatchMessages.push({
     role: 'system',
     content: [
-      DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER,
+      DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER.wire,
       `The trusted execution tool ${executedCall.name} failed; this is recoverable runtime feedback, not a final answer.`,
       'Inspect the structured tool result, correct the arguments or switch to an equivalent available mutation tool, and continue the original task now.',
       alternatives.length > 0 ? `Equivalent mutation tools available: ${alternatives.join(', ')}.` : '',
@@ -199,9 +199,7 @@ function clearAbsentDeletedMutationTargets(s, executedCall, result) {
   return true
 }
 
-function recordMutationExecution(s, outcome, executedCall, succeeded, execution) {
-
-  const mutationSucceeded = recordMutationEvidence(s, outcome, executedCall, succeeded, execution)
+function recordExpectedPatchWrite(s, outcome, executedCall, succeeded) {
   if (succeeded && s.patchOnlyWorkspaceIntent
     && PATCH_WRITE_TOOL_NAMES.has(String(executedCall?.name || ''))) {
     const targets = extractMutationTargets(executedCall, outcome.result)
@@ -215,6 +213,12 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
       s.clearArtifactRecovery()
     }
   }
+}
+
+function recordMutationExecution(s, outcome, executedCall, succeeded, execution) {
+
+  const mutationSucceeded = recordMutationEvidence(s, outcome, executedCall, succeeded, execution)
+  recordExpectedPatchWrite(s, outcome, executedCall, succeeded)
   if (mutationSucceeded && isLocalMutationCall(executedCall, s.executionScope)) {
     const hadProjectScope = s.pendingMutationTargets.has(PROJECT_SCOPE_TARGET)
     if (s.requiresPdfLayoutVerification) s.pdfLayoutVerificationObserved = false
@@ -242,8 +246,9 @@ function recordMutationExecution(s, outcome, executedCall, succeeded, execution)
       : null
     // A move changes both paths in one epoch. Only surviving writes need readback.
     const affectedTargets = new Set([...currentTargets, ...patchDeletions, ...(deletions || [])])
-    const repair = s.taskWork.mutation(affectedTargets)
-    if (repair.changed) {
+    const receipt = outcome.result
+    const changed = receipt.changed !== false && receipt.executed !== false && !receipt.dryRun && !receipt.dry_run
+    if (changed && s.taskWork.mutation(affectedTargets).changed) {
       s.iteration.deferredPostBatchMessages.push({
         role: 'system', content: s.taskWork.repairPrompt(),
       })
@@ -367,11 +372,17 @@ function recordArtifactOutcome(s, outcome, succeeded) {
   const ids = Array.isArray(outcome.artifactIds)
     ? outcome.artifactIds
     : outcome.artifactId ? [outcome.artifactId] : []
+  const siblingCalls = artifactVerified
+    ? s.iteration.toolCalls?.filter(call => call.name === outcome.call.name) : null
+  const deliveryBatchId = siblingCalls?.length > 1
+    ? 'batch:' + s.iter + ':' + siblingCalls[0].id
+    : ids.length > 1 ? ids[0] : null
   for (const artifactId of ids) {
     const receipt = receipts.find((candidate) => candidate?.artifactId === artifactId)
     s.recordArtifactIds([artifactId], {
       toolName: outcome.call?.name,
       verified: artifactVerified || validatedIds.has(artifactId),
+      deliveryBatchId,
       artifactType: metadataById.get(String(artifactId))?.type,
       validation: receipt || null,
     })

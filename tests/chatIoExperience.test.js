@@ -1,3 +1,5 @@
+import { missingArtifactBlocker } from '../server/services/loop/runtime-initializeCompletion.js'
+import { ARTIFACT_DELIVERY_INCOMPLETE_REASON } from '../server/services/turnTerminalProjection.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
@@ -105,7 +107,9 @@ test('only the streaming assistant hides copy actions while completed messages r
 test('local mutation receipts stay visible when managed-artifact acceptance fails', () => {
   assert.doesNotMatch(runtimeCompletionSource, /未通过验证的中间文件不会交付/)
   assert.doesNotMatch(runtimeCompletionSource, /文件工具连续纠错|所需文件尚未通过完整性验证/)
-  assert.match(runtimeCompletionSource, /ARTIFACT_DELIVERY_INCOMPLETE_REASON/)
+  assert.deepEqual(missingArtifactBlocker(['create_html_app']), {
+    reason: ARTIFACT_DELIVERY_INCOMPLETE_REASON, missingRequirements: ['deliverable_html'],
+  })
   assert.match(incompleteTerminalPresentationSource, /已提交到本地的文件仍会保留并显示其验证状态/)
   assert.match(incompleteTerminalPresentationSource, /未通过验证的受管理产物不会作为最终交付/)
   assert.match(incompleteTerminalPresentationSource, /Files written locally are preserved with their verification status/)

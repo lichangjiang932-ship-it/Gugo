@@ -16,7 +16,7 @@ import {
   SIDE_EFFECT_OUTCOME_UNKNOWN,
   sideEffectRecoveryBlock,
 } from '../server/services/sideEffectExecutionLedger.js'
-import { createSideEffectExecution } from '../server/services/loop/sideEffectExecution.js'
+import { createSideEffectExecution } from '../server/services/loop/runtimeToolStop.js'
 
 import {
   assertToolCall,
@@ -32,7 +32,7 @@ import { executeServerTool as compatibilityExecutor } from '../server/services/t
 import { createTurnExecutionToolContextRuntime } from '../server/services/turnExecutionToolContextRuntime.js'
 import { projectToolSpecsForRuntimePolicy, resolveTurnToolSpecs } from '../server/services/turnToolSpecs.js'
 import { runToolsLoop } from '../server/services/jobTools.js'
-import { createLoopEvents } from '../server/services/loop/events.js'
+import { createLoopEvents } from '../server/services/loop/context.js'
 import { registerDynamicTool, unregisterDynamicTool } from '../server/utils/toolSchemaCatalog.js'
 import { classifyToolRisk } from '../server/utils/approvalPolicy.js'
 

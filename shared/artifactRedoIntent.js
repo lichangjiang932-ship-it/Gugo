@@ -5,7 +5,18 @@ export const ARTIFACT_REDO_VERB = /(?:重新\s*(?:制作|生成|创建|设计|�
 const ARTIFACT_REDO_COMMAND = new RegExp(String.raw`(?:^|[\n。.!?！？；;，,])\s*(?:(?:请|帮我|麻烦(?:你)?|直接|继续|我想让你|我需要你|我希望你)\s*|please\s+|(?:can|could|would)\s+you\s+|i\s+(?:want|need|would\s+like)\s+you\s+to\s+)*(?<action>${ARTIFACT_REDO_VERB.source})(?<target>[^\n。.!?！？；;，,]{0,96})`, 'gi')
 const ARTIFACT_REDO_IMPLICIT_TARGET = /^\s*(?:(?:一|1)(?:个|份|版|张|遍|套)|一?下|它|这个|这份|这版|上一版|(?:it|this|that|them|one|(?:a\s+)?(?:new|another)\s+(?:one|version)|the\s+(?:previous\s+version|whole\s+thing|layout|design|theme|style|typography|colou?r\s+scheme))\b)(?=$|[\s，,。.!！；;])|^\s*$/i
 const ARTIFACT_REDO_SUBJECT_PREFIX = /^\s*(?:(?:(?:这|那|该|此)(?:个|份|张|套|版)?|(?:当前|刚才|上一版)(?:的)?)\s*|(?:the|this|that|these|those|current|previous|last)\s+)*$/i
-export const ARTIFACT_SOFTWARE_SUBJECT_AFTER = /^\s*(?:(?:文件|文档|工作簿|file|document|workbook)\s*)?(?:的\s*)?(?:解析器|生成器|转换器|渲染器|工具|函数|接口|代码|识别逻辑|(?:parser|generator|renderer|adapter|tool|function|api|code|logic)\b)/i
+// Shared by new-file routing and follow-up edits. A format qualifying a
+// software component describes its purpose, not an additional output file.
+const SOFTWARE_SUBJECTS = [
+  /(?:解析|生成|转换|渲染|导入|导出|阅读|编辑)器/,
+  /(?:导入|导出)(?:网页|页面|工具|接口)/,
+  /工具|函数|接口|代码|识别逻辑/,
+  /(?:parser|generator|converter|renderer|adapter|importer|exporter|reader|editor|tool|function|api|code|logic)\b/,
+]
+export const ARTIFACT_SOFTWARE_SUBJECT_AFTER = new RegExp(
+  /^\s*(?:(?:文件|文档|工作簿|file|document|workbook)\s*)?(?:的\s*)?/.source
+    + '(?:' + SOFTWARE_SUBJECTS.map(pattern => pattern.source).join('|') + ')', 'i',
+)
 export const ARTIFACT_REDO_DISCUSSION = new RegExp(String.raw`(?:^|[\n。.!?！？；;])\s*(?:请|先|只|仅|please\s+)?(?:解释|说明|讨论|explain\b|describe\b|discuss\b|how\b|why\b)[^\n]{0,96}${ARTIFACT_REDO_VERB.source}|(?:告诉我|tell\s+me)[^。！？!?\n]{0,40}(?:怎么|如何|how\b|why\b)[^。！？!?\n]{0,32}${ARTIFACT_REDO_VERB.source}|${ARTIFACT_REDO_VERB.source}[^。！？!?\n]{0,48}(?:代码(?:示例|逻辑|片段)?|源码|提示词识别|code\s+(?:example|logic|snippet)|prompt\s+(?:parser|logic))`, 'i')
 // A format can precede feedback and an imperative: "This PPT is ugly, redo
 // it". Bind only the adjacent subject to that command, never every earlier

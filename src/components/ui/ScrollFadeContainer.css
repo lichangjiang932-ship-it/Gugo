@@ -20,3 +20,32 @@
 /* Never dim keyboard focus, and keep floating controls outside the masked node. */
 .gugo-scroll-fade:not([data-scroll-faded="true"]),
 .gugo-scroll-fade:focus-within { mask-image: none; }
+
+/* Masking the entire transcript creates a large raster surface at high DPI.
+   Paint just the two viewport edges and leave the native scrollbar outside. */
+.gugo-scroll-fade.chat-scroll-region {
+  mask-image: none;
+}
+
+.gugo-scroll-fade.chat-scroll-region:not(:focus-within)::before,
+.gugo-scroll-fade.chat-scroll-region:not(:focus-within)::after {
+  content: '';
+  display: block;
+  position: sticky;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.gugo-scroll-fade.chat-scroll-region::before {
+  top: 0;
+  height: var(--scroll-fade-top);
+  margin-bottom: calc(-1 * var(--scroll-fade-top));
+  background: linear-gradient(to bottom, rgb(var(--color-paper-rgb)), transparent);
+}
+
+.gugo-scroll-fade.chat-scroll-region::after {
+  bottom: 0;
+  height: var(--scroll-fade-bottom);
+  margin-top: calc(-1 * var(--scroll-fade-bottom));
+  background: linear-gradient(to top, rgb(var(--color-paper-rgb)), transparent);
+}

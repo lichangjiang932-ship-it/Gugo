@@ -1,67 +1,29 @@
+// @ts-check
 // Validation helpers for legacy persisted terminal presentation fields.
 // Extracted from turnEvents.js so the event schema module stays focused on
 // schema composition and public constructors.
 import { z } from 'zod'
 import { modelProviderStopDiagnostic } from './modelProviderStopDiagnostic.js'
 
-const CODE_ONLY_TERMINAL_EVENT_TYPES = new Set([
-  'turn.interrupted',
-  'turn.blocked',
-  'turn.cancelled',
-  'turn.failed',
-])
-/** @type {Readonly<Record<string, readonly string[]>>} */
-const LEGACY_PRESENTATION_FIELDS = Object.freeze({
-  'turn.interrupted': ['message', 'hint', 'reason'],
-  'turn.blocked': ['message', 'hint', 'reason'],
-  'turn.cancelled': ['message', 'hint', 'reason'],
-  'turn.failed': ['message', 'hint', 'reason'],
-  'turn.paused': ['reason'],
-})
-const STABLE_EVENT_CODE = /^[A-Z][A-Z0-9_]{0,127}$/u
+const stableCodeMessage = 'new terminal events require a stable code; missing codes are accepted only in persisted legacy events'
+export const stableTerminalCode = z.string({ error: stableCodeMessage })
+  .regex(/^[A-Z][A-Z0-9_]{0,127}$/u, stableCodeMessage)
 
-/** @param {string} field @param {unknown} value */
-function isProviderDiagnosticReason(field, value) {
-  if (!value || typeof value !== 'object' || !('reason' in value)) return false
-  const candidate = /** @type {{ reason?: unknown }} */ (value)
-  const diagnostic = field === 'reason' ? modelProviderStopDiagnostic(candidate) : ''
-  return diagnostic !== '' && candidate.reason === diagnostic
-}
+export const legacyOnly = z.never({ error: 'field is accepted only when reading persisted legacy events' }).optional()
 
 /**
- * @param {{ type?: unknown, payload?: unknown }} event
+ * The code and diagnostic must come from the same record, including nested failures.
+ * @param {{ code?: string, reason?: string }} record
  * @param {import('zod').RefinementCtx} context
  */
-export function addLegacyTerminalIssues(event, context) {
-  const raw = event.payload && typeof event.payload === 'object' ? event.payload : {}
-  const payload = /** @type {Record<string, unknown>} */ (raw)
-  if (CODE_ONLY_TERMINAL_EVENT_TYPES.has(String(event.type ?? ''))
-    && !STABLE_EVENT_CODE.test(String(payload.code || ''))) {
+export function checkTerminalWrite(record, context) {
+  for (const field of ['message', 'hint', 'reason']) {
+    if (!Object.hasOwn(record, field)) continue
+    if (field === 'reason' && record.reason && record.reason === modelProviderStopDiagnostic(record)) continue
     context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['payload', 'code'],
-      message: 'new terminal events require a stable code',
+      code: 'custom',
+      path: [field],
+      message: field + ' is accepted only when reading persisted legacy events',
     })
-  }
-  const legacyFields = LEGACY_PRESENTATION_FIELDS[String(event.type ?? '')] || []
-  for (const field of legacyFields) {
-    if (Object.hasOwn(payload, field) && !isProviderDiagnosticReason(field, payload[field])) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['payload', field],
-        message: `${field} is accepted only when reading persisted legacy events`,
-      })
-    }
-    const nested = payload.error
-    if (nested && typeof nested === 'object') {
-      const nestedRecord = /** @type {Record<string, unknown>} */ (nested)
-      if (Object.hasOwn(nestedRecord, field) && !isProviderDiagnosticReason(field, nestedRecord[field])) {
-        context.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['payload', 'error', field],
-          message: `${field} is accepted only when reading persisted legacy events`,
-        })
-      }
-    }
   }
 }

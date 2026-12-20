@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   mergeGenerationText, publicModelRequestDiagnostics, snapshotInterruptedModelRequest, snapshotPartialGeneration,
-} from '../server/services/loop/modelGenerationRecovery.js'
+} from '../server/services/loop/runtimeContextDiagnostics.js'
 import { normalizeModelInvocation } from '../server/services/loop/modelInvocationCheckpoint.js'
 import { runToolLoop } from '../server/services/loop/index.js'
 import { normalizeTurnFailure } from '../server/services/turnTerminalProjection.js'

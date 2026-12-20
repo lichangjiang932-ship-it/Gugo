@@ -1,0 +1,45 @@
+#!/bin/sh
+set -eu
+
+# Git supplies one line per update, including annotated tags and deletions.
+# Decide once for the whole push, before any child can consume stdin.
+check=false
+release=false
+GUGO_PUSH_REMOTE=${1:-origin}
+# Git can supply a URL in place of a named remote. Keep it out of child environments.
+case "$GUGO_PUSH_REMOTE" in *[!a-zA-Z0-9._-]*) GUGO_PUSH_REMOTE= ;; esac
+GUGO_PUSH_BASES=
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+while read -r local_ref local_oid remote_ref remote_oid extra
+do
+  if [ -z "$remote_oid" ] || [ -n "$extra" ]; then
+    echo 'pre-push: malformed ref update' >&2
+    exit 1
+  fi
+  [ "$local_oid" != "$zero" ] || continue
+  if [ "$check" = false ]; then
+    head=$(git rev-parse --verify 'HEAD^{commit}')
+    check=true
+  fi
+  case "$remote_ref" in
+    refs/tags/v*.*.*) release=true ;;
+  esac
+  GUGO_PUSH_BASES="$GUGO_PUSH_BASES $remote_oid"
+  if [ "$(git rev-parse --verify --end-of-options "$local_oid^{commit}")" != "$head" ]; then
+    echo 'pre-push: check out the commit being pushed before running the gates' >&2
+    exit 1
+  fi
+done
+
+[ "$check" = true ] || exit 0
+local_vars=$(git rev-parse --local-env-vars)
+unset $local_vars
+export GUGO_PUSH_REMOTE GUGO_PUSH_BASES
+npm run prepush
+if [ "$release" = true ]; then
+  npm run verify:receipt:current || {
+    echo 'pre-push: run npm run verify:receipt on the clean release commit, then retry' >&2
+    exit 1
+  }
+fi
+[ "$(git rev-parse --verify 'HEAD^{commit}')" = "$head" ]

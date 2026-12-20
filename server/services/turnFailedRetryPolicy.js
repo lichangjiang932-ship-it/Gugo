@@ -1,6 +1,7 @@
+import { isLegacyReasoningBudgetStop } from '../../shared/turnFailureCodes.js'
 import { resetMutationVerificationRecovery } from './loop/mutationVerificationRecovery.js'
 import { normalizeModelInvocation } from './loop/modelInvocationCheckpoint.js'
-import { createDraftLedger } from './loop/draftLedger.js'
+import { createDraftLedger } from './loop/textDraft.js'
 
 export const MAX_FAILED_TURN_RETRIES = 1
 
@@ -48,7 +49,7 @@ export function isDraftBudgetFailure(payload) {
     || failure.retryable !== false || failure.incompleteReason !== payload.incompleteReason) return false
   return (failure.incompleteReason === 'reasoning_exhausted' && failure.manualRetryable === true)
     || (failure.incompleteReason === 'model_output_truncated'
-      && /^(?:推理耗尽了输出预算。|Reasoning exhausted the output budget\.)/u.test(payload.partialText || ''))
+      && isLegacyReasoningBudgetStop(payload.partialText))
 }
 
 export function canResumeDraftBudget(state, scope) {

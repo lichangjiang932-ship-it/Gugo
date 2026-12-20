@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { createToolLoop, runToolLoop } from '../server/services/loop/index.js'
-import { trustedInternalLoopPrincipal } from '../server/services/loop/internalExecutionPrincipal.js'
+import { trustedInternalLoopPrincipal } from '../server/services/loop/executionScope.js'
 import { processModelResult } from '../server/services/loop/runtime-processModelResult.js'
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopRuntime.js'
 import {

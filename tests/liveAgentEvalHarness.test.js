@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { aggregateLiveEval } from '../scripts/liveEvalMetrics.mjs'
 
 import {
   compareWithBaseline,
@@ -40,7 +41,7 @@ if (followup) {
 }
 emit('tool.call', { toolCallId: 'fixture-call', name: 'write_file', args: { path: 'result.txt' } })
 emit('tool.completed', { toolCallId: 'fixture-call', name: 'write_file', result: { ok: true } })
-emit('turn.completed', { text: 'done', turnModelUsage: { promptTokens: 10, completionTokens: 5 } })
+emit('turn.completed', { text: 'done', workCyclePlanning: 'succeeded', turnModelUsage: { promptTokens: 10, completionTokens: 5 } })
 `)
   const verifier = path.join(root, 'verify.mjs')
   await fs.writeFile(verifier, `
@@ -502,6 +503,7 @@ test('repeated runs are strict: every repetition must pass', async () => {
     const report = await runLiveEvaluation({
       datasetPath: value.dataset,
       cliPath: value.cli,
+      outputPath: path.join(value.root, 'planning.json'),
       repeat: 2,
       env: { ...process.env, GUGO_LIVE_EVAL: '1' },
     })
@@ -512,6 +514,12 @@ test('repeated runs are strict: every repetition must pass', async () => {
     assert.equal(report.results[0].passed, true)
     // Aggregate metrics cover every repetition, not just the first.
     assert.equal(report.metrics.modelRequests, 2)
+    const saved = JSON.parse(await fs.readFile(path.join(value.root, 'planning.json'), 'utf8'))
+    assert.deepEqual(saved.results[0].runs.map(run => run.workCyclePlanning), ['succeeded', 'succeeded'])
+    assert.deepEqual(saved.summary.planningRates, {
+      eligible: 2, triggered: 2, succeeded: 2, triggerRate: 1, successRate: 1,
+    })
+    assert.deepEqual(aggregateLiveEval({ results: saved.results }).planningRates, saved.summary.planningRates)
   } finally {
     await fs.rm(value.root, { recursive: true, force: true })
   }

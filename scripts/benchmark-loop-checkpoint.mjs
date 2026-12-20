@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 
-import { createCheckpointBarrier } from '../server/services/loop/checkpoint.js'
+import { createCheckpointBarrier } from '../server/services/loop/compactionCheckpoint.js'
 
 function boundedInteger(value, fallback, { min, max }) {
   const parsed = Number(value)

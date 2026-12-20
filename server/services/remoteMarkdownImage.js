@@ -1,4 +1,3 @@
-import sharp from 'sharp'
 import { fetchSafeOutbound, isPureLocalModeEnabled } from '../utils/outboundNetworkGuard.js'
 
 export const MAX_REMOTE_MARKDOWN_IMAGE_BYTES = 5 * 1024 * 1024
@@ -67,6 +66,7 @@ export async function fetchRemoteMarkdownImage(url, {
     await response.body?.cancel()
     throw imageError('REMOTE_IMAGE_TYPE_UNSUPPORTED', 'Only raster image responses are supported', 415)
   }
+  const { default: sharp } = await import('sharp')
   const buffer = await readImageBody(response)
   let metadata
   try { metadata = await sharp(buffer, { limitInputPixels: MAX_IMAGE_PIXELS }).metadata() }

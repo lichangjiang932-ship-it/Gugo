@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
+  TURN_EVENT_PAYLOAD_SCHEMAS,
   TURN_EVENT_TRANSPORT_VERSION,
   createTurnActivity,
   createTurnEvent,
@@ -370,6 +371,50 @@ test('new terminal events are code-only while persisted legacy copy remains read
     payload: { code: 'TURN_CANCELLED' },
   })
   assert.deepEqual(current.payload, { code: 'TURN_CANCELLED' })
+})
+
+test('terminal schemas reject legacy copy in payloads and v1 writes but retain replay', () => {
+  const inputs = {
+    'turn.interrupted': { code: 'INTERRUPTED', retryable: true },
+    'turn.blocked': { code: 'BLOCKED', retryable: false, manualRetryable: true, recoveryStatus: 'dead_letter' },
+    'turn.failed': { code: 'FAILED' },
+    'turn.cancelled': { code: 'TURN_CANCELLED' },
+    'turn.paused': { text: '', clarification: 'Choose a file' },
+  }
+  for (const [type, payload] of Object.entries(inputs)) {
+    const schema = TURN_EVENT_PAYLOAD_SCHEMAS[type]
+    assert.deepEqual(schema.parse(payload), payload)
+    const legacy = {
+      id: 'e', turnId: 't', sessionId: 's', sequence: 0, createdAt: 1,
+      type, payload: { ...payload, reason: 'legacy copy' },
+    }
+    assert.deepEqual(parsePersistedTurnEvent(legacy), legacy)
+    assert.equal(schema.safeParse(legacy.payload).success, false, type)
+    assert.throws(() => createTurnEvent(legacy), /persisted legacy events/u)
+    assert.throws(() => parseTurnEventTransportPayload({ v: 1, type: 'turn.event', event: legacy }))
+  }
+})
+
+test('provider diagnostics require the matching code on the same failure record', () => {
+  const code = 'MODEL_PROVIDER_STOP_REASON_ERROR'
+  const reason = 'Provider declined the request.'
+  const error = { code, retryable: false, reason }
+  const schema = TURN_EVENT_PAYLOAD_SCHEMAS['turn.failed']
+  const payload = { code, reason, error }
+  const event = createTurnEvent({ id: 'e', turnId: 't', sessionId: 's', sequence: 0, type: 'turn.failed', payload })
+  assert.deepEqual(parseTurnEventTransportPayload(createTurnEventTransportEnvelope(event)).payload, payload)
+  for (const invalid of [
+    { ...payload, code: 'OTHER' },
+    { ...payload, error: { ...error, code: 'OTHER' } },
+    { ...payload, reason: '<think>private</think>public' },
+    { ...payload, error: { ...error, reason: ' leading space' } },
+    { ...payload, error: { ...error, hint: 'legacy' } },
+    { ...payload, message: 'legacy' },
+  ]) {
+    assert.equal(schema.safeParse(invalid).success, false)
+    assert.throws(() => parseTurnEvent({ ...event, payload: invalid }))
+    assert.deepEqual(parsePersistedTurnEvent({ ...event, payload: invalid }).payload, invalid)
+  }
 })
 
 test('turn blocked events are strict manual-repair recovery boundaries', () => {

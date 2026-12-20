@@ -15,7 +15,7 @@ export function* modelProviderResponseEvents(data, profile, options = {}) {
   }
   const parsed = parseModelProviderResponse(data, profile, options)
   if (parsed.usage) yield { type: 'usage', usage: parsed.usage }
-  if (parsed.finishReason !== 'length' && parsed.reasoning && !parsed.content && parsed.toolCalls.length === 0) {
+  if (parsed.reasoning && !parsed.content && parsed.toolCalls.length === 0) {
     const detector = createReasoningLoopDetector()
     const hit = detector.observe(parsed.reasoning)
     if (hit?.detected) {

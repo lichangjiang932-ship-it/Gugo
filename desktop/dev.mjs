@@ -1,3 +1,4 @@
+import { desktopV8Flags } from './memory.js'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -63,13 +64,13 @@ process.once('SIGTERM', stopAll)
 process.once('exit', stopAll)
 
 try {
-  const vite = start(process.execPath, [viteEntry, '--configLoader', 'native'], { env: desktopEnv })
+  const vite = start(process.execPath, [...desktopV8Flags(desktopEnv), viteEntry, '--configLoader', 'native'], { env: desktopEnv })
   await Promise.race([
     waitForServer(devUrl),
     new Promise((_, reject) => vite.once('error', reject)),
   ])
 
-  const electron = start(electronBinary, ['.'], {
+  const electron = start(electronBinary, ['--js-flags=' + desktopV8Flags(desktopEnv).join(' '), '.'], {
     env: desktopEnv,
   })
   const [code] = await onceExit(electron)

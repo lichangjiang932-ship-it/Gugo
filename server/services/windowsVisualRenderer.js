@@ -4,9 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { createCanvas } from '@napi-rs/canvas'
 import { captureHtmlScreenshot, checkHtmlRenderCancellation, htmlRenderError } from '../adapters/htmlScreenshot.js'
-import { loadPdfJs, PDFJS_STANDARD_FONT_DATA_URL } from '../adapters/pdfToolSupport.js'
+import { loadPdfJs, PDFJS_STANDARD_FONT_DATA_URL } from '../adapters/pdfReaderSupport.js'
 import { sanitizeChildEnv } from '../utils/sensitiveEnv.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
 import { resolveVisionFeedbackMaxBytes } from './loop/heuristics/constants.js'
@@ -162,6 +161,7 @@ export async function renderPdfBytesPageToPng({ bytes, page = 1, dpi = 144, sign
       const viewport = pdfPage.getViewport({ scale: Math.max(72, Math.min(200, dpi)) / 72 })
       const width = Math.max(1, Math.ceil(viewport.width))
       const height = Math.max(1, Math.ceil(viewport.height))
+      const { createCanvas } = await import('@napi-rs/canvas')
       const canvas = createCanvas(width, height)
       const context = canvas.getContext('2d')
       context.fillStyle = '#ffffff'

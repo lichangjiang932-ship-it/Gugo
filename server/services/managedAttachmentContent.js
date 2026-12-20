@@ -5,11 +5,11 @@ import {
   getManagedAttachment,
   validateManagedAttachmentsForTurn,
 } from './managedAttachmentStore.js'
+import { MAX_INLINE_BYTES as MAX_INLINE_MEDIA_BYTES } from '../core/managedAttachmentRuntimeLimits.js'
 import { textTokens } from '../../shared/textTokenEstimate.js'
 
 const MAX_EXTRACTED_CHARS = 256 * 1024
 const MAX_EXTRACTION_BYTES = 25 * 1024 * 1024
-const MAX_INLINE_MEDIA_BYTES = 20 * 1024 * 1024
 const MAX_ARCHIVE_ENTRIES = 2_000
 const MAX_ARCHIVE_ENTRY_BYTES = 16 * 1024 * 1024
 const MAX_ARCHIVE_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
@@ -35,7 +35,12 @@ function readPrefix(fullPath, maxBytes = MAX_EXTRACTION_BYTES) {
   const buffer = Buffer.alloc(size)
   const descriptor = fs.openSync(fullPath, 'r')
   try {
-    fs.readSync(descriptor, buffer, 0, size, 0)
+    let offset = 0
+    while (offset < size) {
+      const bytes = fs.readSync(descriptor, buffer, offset, size - offset, offset)
+      if (!bytes) throw new Error('Managed attachment ended before its recorded size')
+      offset += bytes
+    }
   } finally {
     fs.closeSync(descriptor)
   }
@@ -293,8 +298,11 @@ export async function extractManagedAttachmentContent({ userId, id, maxChars = M
     error.code = 'ATTACHMENT_NOT_FOUND'
     throw error
   }
+  return extractAttachmentPrefix(attachment, readPrefix(attachment.fullPath), maxChars)
+}
+
+async function extractAttachmentPrefix(attachment, { buffer, truncated }, maxChars) {
   const extension = path.extname(attachment.name).toLowerCase()
-  const { buffer, truncated } = readPrefix(attachment.fullPath)
   let text = ''
   let extractionStatus = 'unsupported'
   let requiresVision = false
@@ -437,41 +445,49 @@ export async function prepareManagedAttachmentsForModel({
         pushTextFallback(attachment, metadata, '', false)
         continue
       }
-      const data = fs.readFileSync(attachment.fullPath).toString('base64')
       const metadataPart = { type: 'text', text: metadata }
-      const imagePart = { type: 'image_url', image_url: { url: `data:${attachment.mimeType};base64,${data}` } }
-      const inlineTokens = projectedTokens(metadataPart) + projectedTokens(imagePart)
+      const imagePart = { type: 'image_url', image_url: { url: 'data:' + attachment.mimeType + ';base64,' } }
+      // Four ASCII base64 characters per three bytes, including the last padded group.
+      const inlineTokens = projectedTokens(metadataPart) + projectedTokens(imagePart) + Math.ceil(attachment.size / 3)
       if (inlineTokens > remainingTokens) {
         pushTextFallback(attachment, metadata, '', false)
         continue
       }
+      const image = readPrefix(attachment.fullPath, attachment.size)
+      if (image.truncated || image.buffer.length !== attachment.size) {
+        throw new Error('Managed image size changed during preparation')
+      }
+      imagePart.image_url.url += image.buffer.toString('base64')
       content.push(metadataPart, imagePart)
       if (Number.isFinite(remainingTokens)) remainingTokens -= inlineTokens
       continue
     }
-    const extracted = remainingTokens > 0
-      ? await extractManagedAttachmentText({
-          userId,
-          id: attachment.id,
-          maxChars: extractionCharLimit(remainingTokens),
-        })
-      : ''
-    const fallbackText = `${metadata}\n${extracted}`
-    if (attachment.mimeType === 'application/pdf' && attachment.size <= MAX_INLINE_MEDIA_BYTES) {
-      if (inlineMediaTokenProjection(attachment, metadata) <= remainingTokens) {
-        const data = fs.readFileSync(attachment.fullPath).toString('base64')
-        const pdfPart = {
-          type: 'yma_pdf',
-          filename: attachment.name,
-          file_data: `data:application/pdf;base64,${data}`,
-          fallback_text: fallbackText,
-        }
-        const inlineTokens = projectedTokens(pdfPart)
-        if (inlineTokens <= remainingTokens) {
-          content.push(pdfPart)
-          if (Number.isFinite(remainingTokens)) remainingTokens -= inlineTokens
-          continue
-        }
+    if (remainingTokens <= 0) {
+      pushTextFallback(attachment, metadata)
+      continue
+    }
+    const prefix = readPrefix(attachment.fullPath)
+    const { text: extracted } = await extractAttachmentPrefix(attachment, prefix, extractionCharLimit(remainingTokens))
+    if (
+      attachment.mimeType === 'application/pdf'
+      && attachment.size <= MAX_INLINE_MEDIA_BYTES
+      && inlineMediaTokenProjection(attachment, metadata) <= remainingTokens
+    ) {
+      if (prefix.truncated || prefix.buffer.length !== attachment.size) {
+        throw new Error('Managed PDF size changed during preparation')
+      }
+      const pdfPart = {
+        type: 'yma_pdf',
+        filename: attachment.name,
+        file_data: 'data:application/pdf;base64,',
+        fallback_text: [metadata, extracted].join('\n'),
+      }
+      const inlineTokens = projectedTokens(pdfPart) + Math.ceil(attachment.size / 3)
+      if (inlineTokens <= remainingTokens) {
+        pdfPart.file_data += prefix.buffer.toString('base64')
+        content.push(pdfPart)
+        if (Number.isFinite(remainingTokens)) remainingTokens -= inlineTokens
+        continue
       }
     }
     pushTextFallback(attachment, metadata, extracted, !!extracted)

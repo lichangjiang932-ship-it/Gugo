@@ -50,6 +50,10 @@ test('Web release staging contains a complete runnable distribution and is repea
   const first = stageWebRelease({ rootDir, outputDir })
 
   assert.equal(first.packageDirectoryName, 'gugo-1.2.3-web')
+  const prepare = JSON.parse(read('package.json')).scripts.prepare
+  assert.equal(prepare, 'node scripts/install-git-hooks.mjs')
+  const hookScript = prepare.slice('node '.length)
+  assert.equal(fs.existsSync(path.join(first.stageDir, hookScript)), true, 'npm ci needs the prepare script')
   for (const entry of WEB_RELEASE_ENTRIES) {
     assert.equal(fs.existsSync(path.join(first.stageDir, entry)), true, `missing ${entry}`)
   }

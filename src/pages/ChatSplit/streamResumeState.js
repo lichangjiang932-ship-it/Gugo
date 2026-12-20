@@ -1,4 +1,4 @@
-import { PERMANENT_FAILED_RETRY_REJECTION_CODES } from '../../../shared/turnFailureCodes.js'
+import { isLegacyReasoningBudgetStop, PERMANENT_FAILED_RETRY_REJECTION_CODES } from '../../../shared/turnFailureCodes.js'
 import { FINAL_ANSWER_EVIDENCE_CONTRADICTION } from '../../../shared/finalAnswerAuditCodes.js'
 
 const RESUMABLE_TRUNCATION_CODES = new Set([
@@ -24,7 +24,7 @@ export function allowsManualTurnRetry(error) {
   if (!error || requiresSeparateResolution(error)) return false
   // Legacy budget stops are rechecked against the owned draft in the server transaction.
   if (error.code === 'AGENT_BUDGET_EXHAUSTED' && error.incompleteReason === 'model_output_truncated'
-    && /^(?:推理耗尽了输出预算。|Reasoning exhausted the output budget\.)/u.test(error.partialText || '')) return true
+    && isLegacyReasoningBudgetStop(error.partialText)) return true
   if (error.manualRetryable === false) return false
   if (error.manualRetryable === true) return true
   // The server still validates the original event and checkpoint atomically.

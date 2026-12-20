@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createJobBudget } from '../server/utils/jobBudget.js'
-import { fitEvaluationRequest } from '../server/services/loop/evaluationBudget.js'
-import { adaptiveStepWindow, configuredStepLimit } from '../server/services/loop/adaptiveStepWindow.js'
+import { fitEvaluationRequest } from '../server/services/loop/step.js'
+import { adaptiveStepWindow, configuredStepLimit } from '../server/services/loop/executionShortStep.js'
 import { missingRequestedCheck } from '../server/services/loop/requestedProjectCheck.js'
 
 const plan = { tool: 'edit_file', chars: 16000, groundedEdit: true }

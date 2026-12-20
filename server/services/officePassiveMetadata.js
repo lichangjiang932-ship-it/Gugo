@@ -83,7 +83,7 @@ export function validateOfficePassiveMetadataBindings({
   }
 }
 
-export async function validateOfficePassiveMetadataImages({ entries, format, reject }) {
+export async function validateOfficePassiveMetadataImages({ entries, format, reject, signal }) {
   if (format !== 'pptx') return
   for (const [name, bytes] of entries) {
     const match = THUMBNAIL_PART.exec(name)
@@ -91,7 +91,7 @@ export async function validateOfficePassiveMetadataImages({ entries, format, rej
     try {
       await validateGeneratedArtifactImage(bytes, match[1] === 'jpeg' ? 'jpg' : match[1], {
         maxDimension: 4096, maxPixels: 4096 * 4096,
-      })
+      }, signal)
     } catch (error) {
       if (error?.code === 'ARTIFACT_FORMAT_IMAGE_LIMIT_EXCEEDED') {
         rejectMetadata(reject, 'The PPTX thumbnail dimensions exceed the bounded metadata image size.')

@@ -123,9 +123,12 @@ test('TurnEngine publishes each budget before generation, and the terminal diagn
   const f = fixture('terminal', [{ content: 'discard me' }, exhausted, exhausted])
   const engine = new TurnEngine({
     persistence: createTestTurnEnginePersistence(),
-    runModel: request => callStreamingModelWithTools({ ...request, userId: null, modelName, env, fetchImpl: f.fetchImpl }),
+    runModel: request => {
+      assert.equal(request.budgetScope.locale, 'en')
+      return callStreamingModelWithTools({ ...request, userId: null, modelName, env, fetchImpl: f.fetchImpl })
+    },
   })
-  await engine.startTurn({ ...f.scope, content: prompt })
+  await engine.startTurn({ ...f.scope, content: prompt, locale: 'en' })
   await engine.waitForTurn(f.scope)
   const events = await engine.listEvents({ ...f.scope, after: -1, limit: 500 })
   const last = events.at(-1)
@@ -147,6 +150,7 @@ test('a settled draft budget stop can resume the owned HTML once without repeati
     page_end: '</body></html>',
   }
   const proposed = []
+  let planPrompt
   let resumed = false
   function call(name, args) {
     proposed.push(args.key || name)
@@ -168,6 +172,13 @@ test('a settled draft budget stop can resume the owned HTML once without repeati
     runModel: async request => {
       const tool = request.tools?.length === 1 && request.tools[0].function
       assert.ok(request.tools?.length || proposed.length, 'expected mounted draft tool')
+      if (tool?.name === 'manage_todos' && !proposed.length) {
+        planPrompt = request.messages.map(message => message.content).join(' ')
+        return call('manage_todos', {
+          todos: [{ content: '制作页面', activeForm: '制作页面', status: 'in_progress' }],
+          update: '先搭建页面，再核对成品。', next_tool: 'draft_text',
+        })
+      }
       if (tool?.name === 'draft_text') {
         const key = tool.parameters.properties.key.enum[0]
         if (key === 'page_body' && !resumed) return callStreamingModelWithTools({ ...request, userId: null, modelName, env, fetchImpl: f.fetchImpl })
@@ -184,9 +195,10 @@ test('a settled draft budget stop can resume the owned HTML once without repeati
   await engine.waitForTurn(f.scope)
   const events = () => engine.listEvents({ ...f.scope, after: -1, limit: 500 })
   const failure = (await events()).at(-1)
+  assert.match(planPrompt, /Suggested page milestones/)
   assert.equal(failure.payload.incompleteReason, 'reasoning_exhausted', JSON.stringify(failure.payload).slice(0, 350))
   assert.equal(failure.payload.error.manualRetryable, true)
-  assert.deepEqual(proposed, ['page_head'])
+  assert.deepEqual(proposed, ['manage_todos', 'page_head'])
   assert.deepEqual(f.requests.map(body => body.tools[0].function.parameters.properties.text.maxLength), [1300, 910, 650])
   const checkpoint = getTurnCheckpoint(f.scope)
   assert.equal(validDraftBudgetCheckpoint(checkpoint, failure.sequence, f.scope), true)
@@ -208,7 +220,7 @@ test('a settled draft budget stop can resume the owned HTML once without repeati
   await engine.waitForTurn(f.scope)
   const terminal = (await events()).at(-1)
   assert.equal(terminal.type, 'turn.completed', JSON.stringify(terminal.payload).slice(0, 350))
-  assert.deepEqual(proposed.slice(0, 7), Object.keys(parts))
+  assert.deepEqual(proposed.slice(0, 8), ['manage_todos', ...Object.keys(parts)])
   assert.equal(listTurnArtifacts(f.scope).length, 1)
 })
 
@@ -311,7 +323,8 @@ test('an Agent receives the buffered end of a split response even after its loca
 })
 
 test('overfull wire requests are blocked before a generation request', async () => {
-  const f = fixture('overfull', [], { window: 4300 })
+  const messages = [{ role: 'user', content: 'large input '.repeat(3000) }]
+  const f = fixture('overfull', [], { window: 4300, messages })
   await assert.rejects(f.run(), { code: 'CONTEXT_UNRECOVERABLE' })
   assert.equal(f.requests.length, 0)
 })

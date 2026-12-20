@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { JSDOM } from 'jsdom'
-import sharp from 'sharp'
+import { localPreviewReferences, parsePreviewReferences } from './htmlPreviewReferences.js'
 import {
   htmlPreviewRemoteImageOrigins,
   isAllowedHtmlPreviewRemoteImage,
@@ -9,7 +8,6 @@ import {
 import {
   WINDOWS_PATH_PATTERN,
   scriptReferences,
-  srcsetReferences,
   stripQueryAndFragment,
 } from './localHtmlReferenceSyntax.js'
 
@@ -44,24 +42,6 @@ const EXECUTABLE_SCRIPT_TYPES = new Set([
   'text/x-javascript',
 ])
 
-const HTML_RESOURCE_ATTRIBUTES = Object.freeze([
-  ['audio', 'src', 'media'],
-  ['embed', 'src', 'resource'],
-  ['iframe', 'src', 'html'],
-  ['img', 'src', 'image'],
-  ['input[type="image"]', 'src', 'image'],
-  ['object', 'data', 'resource'],
-  ['script', 'src', 'script'],
-  ['source', 'src', 'resource'],
-  ['track', 'src', 'resource'],
-  ['video', 'src', 'media'],
-  ['video', 'poster', 'image'],
-  ['svg image', 'href', 'image'],
-  ['svg image', 'xlink:href', 'image'],
-  ['svg use', 'href', 'resource'],
-  ['svg use', 'xlink:href', 'resource'],
-])
-
 export class LocalHtmlDeliveryValidationError extends Error {
   constructor(code, message, details = {}) {
     super(message)
@@ -78,10 +58,10 @@ function invalid(code, message, details = {}) {
   throw new LocalHtmlDeliveryValidationError(code, message, details)
 }
 
-function bytesWithinLimit(value, limit, code, label) {
-  const bytes = Buffer.byteLength(value, 'utf8')
-  if (bytes > limit) invalid(code, `${label} exceeds the bounded validation limit.`)
-  return bytes
+function checkEntryBytes(bytes) {
+  if (bytes > MAX_HTML_BYTES) {
+    invalid('HTML_DELIVERY_FILE_TOO_LARGE', 'The final HTML file exceeds the bounded validation limit.')
+  }
 }
 
 function isPathInside(root, candidate) {
@@ -322,39 +302,13 @@ function cssReferences(source) {
 }
 
 function htmlReferences(source) {
-  const document = new JSDOM(source).window.document
-  const references = []
-  for (const [selector, attribute, kind] of HTML_RESOURCE_ATTRIBUTES) {
-    for (const element of document.querySelectorAll(selector)) {
-      const value = element.getAttribute(attribute)
-      if (value) references.push({ value, kind })
-    }
-  }
-  for (const element of document.querySelectorAll('img[srcset], source[srcset]')) {
-    const kind = element.closest('picture') ? 'image' : 'resource'
-    for (const value of srcsetReferences(element.getAttribute('srcset'))) references.push({ value, kind })
-  }
-  for (const element of document.querySelectorAll('link[href]')) {
-    const rel = String(element.getAttribute('rel') || '').toLowerCase().split(/\s+/)
-    const kind = rel.includes('stylesheet') ? 'style'
-      : rel.some((value) => ['icon', 'apple-touch-icon', 'mask-icon'].includes(value)) ? 'image'
-        : rel.some((value) => ['preload', 'modulepreload', 'manifest'].includes(value)) ? 'resource'
-          : null
-    if (kind) references.push({ value: element.getAttribute('href'), kind })
-  }
-  for (const element of document.querySelectorAll('[style]')) {
-    references.push(...cssReferences(element.getAttribute('style')))
-  }
-  for (const element of document.querySelectorAll('style')) references.push(...cssReferences(element.textContent))
-  for (const element of document.querySelectorAll('script:not([src])')) {
-    const type = String(element.getAttribute('type') || '').trim().toLowerCase().split(';', 1)[0].trim()
-    if (!type || EXECUTABLE_SCRIPT_TYPES.has(type)) references.push(...scriptReferences(element.textContent))
-  }
-  return references
+  const document = parsePreviewReferences(source)
+  return localPreviewReferences(document, cssReferences, scriptReferences, EXECUTABLE_SCRIPT_TYPES)
 }
 
 async function assertDecodableImage(file, label) {
   try {
+    const { default: sharp } = await import('sharp')
     const options = { animated: true, failOn: 'error', limitInputPixels: MAX_IMAGE_PIXELS }
     const metadata = await sharp(file.canonical, options).metadata()
     const width = Number(metadata.width)
@@ -451,8 +405,10 @@ export async function validateLocalHtmlDelivery({
       reference: null,
       sourceLabel: 'HTML',
     })
+    checkEntryBytes(fs.statSync(readPath).size)
     source = fs.readFileSync(readPath, 'utf8')
   } catch (cause) {
+    if (cause instanceof LocalHtmlDeliveryValidationError) throw cause
     rethrowPathAuthorization(cause)
     if (typeof suppliedSource !== 'string') {
       invalid('HTML_DELIVERY_FILE_UNREADABLE', 'The final HTML file cannot be reopened for delivery validation.', {
@@ -463,7 +419,7 @@ export async function validateLocalHtmlDelivery({
     source = suppliedSource
   }
   if (!source.trim()) invalid('HTML_DELIVERY_FILE_EMPTY', 'The final HTML file is empty.')
-  bytesWithinLimit(source, MAX_HTML_BYTES, 'HTML_DELIVERY_FILE_TOO_LARGE', 'The final HTML file')
+  checkEntryBytes(Buffer.byteLength(source, 'utf8'))
   if (!completeHtmlSource(source)) {
     invalid('HTML_DELIVERY_DOCUMENT_INCOMPLETE', 'The final HTML does not contain a complete webpage structure.')
   }

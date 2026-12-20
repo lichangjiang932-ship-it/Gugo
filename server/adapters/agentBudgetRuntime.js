@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { normalizeTurnLocale } from '../../shared/turnLocale.js'
 import { buildUserModelEnv } from '../services/modelProviderStore.js'
 import { logger } from '../utils/logger.js'
 import { getModelProviders, resolveModelConfigForModel } from './modelProviderConfig.js'
@@ -28,7 +29,7 @@ function selectedEffort(state, cap, env, actionProfile, config) {
   return cap.defaults.effort
 }
 
-export async function sessionBudget({ userId, sessionId = '', modelName, modelProviderId, effort, env = process.env, fetchImpl }) {
+export async function sessionBudget({ userId, sessionId = '', modelName, modelProviderId, effort, locale, env = process.env, fetchImpl }) {
   const runtime = buildUserModelEnv({ userId, env })
   const config = resolveModelConfigForModel({ modelName, providerId: modelProviderId, env: runtime })
   const cap = await resolveModelCapability({ userId, modelName: config.modelName, modelProviderId, env: runtime, fetchImpl })
@@ -36,7 +37,10 @@ export async function sessionBudget({ userId, sessionId = '', modelName, modelPr
   if (effort !== undefined) {
     const selected = cap.effortLevels.find(level => level.toLowerCase() === effort.trim().toLowerCase())
     if (!selected) {
-      const message = cap.effortLevels.length ? '可选思考档位为 ' + cap.effortLevels.join(', ') : '该模型不支持选择思考档位。'
+      const english = normalizeTurnLocale(locale) === 'en'
+      const message = cap.effortLevels.length
+        ? (english ? 'Available reasoning levels: ' : '可选思考档位为 ') + cap.effortLevels.join(', ')
+        : (english ? 'This model does not support reasoning effort selection.' : '该模型不支持选择思考档位。')
       throw Object.assign(new Error(message), { statusCode: 400 })
     }
     state.effort = selected
@@ -44,7 +48,7 @@ export async function sessionBudget({ userId, sessionId = '', modelName, modelPr
     state.plan = undefined
   }
   const level = selectedEffort(state, cap, runtime, null, config)
-  const plan = state.plan || planBudget(cap, 0, level, { outputLimit: config.maxTokens || undefined }, runtime)
+  const plan = state.plan || planBudget(cap, 0, level, { outputLimit: config.maxTokens || undefined, locale }, runtime)
   return { ok: true, model: cap.modelId, effort: cap.effortLevels.includes(level) ? level : plan.effort || 'none',
     effortLevels: cap.effortLevels, plan, source: state.plan ? state.source : cap.source }
 }
@@ -88,7 +92,7 @@ export async function requestBudgetContext({ config, env, scope, actionProfile, 
   const effortChanged = sameBinding && Boolean(revision) && retry.revision !== revision
   const matching = sameBinding && !effortChanged
   return {
-    capability, effort: selectedEffort(state, capability, env, actionProfile, config),
+    capability, locale: scope.locale, effort: selectedEffort(state, capability, env, actionProfile, config),
     override: matching ? retry.override : {},
     onPlan(plan) {
       if (revision === state.revision) {

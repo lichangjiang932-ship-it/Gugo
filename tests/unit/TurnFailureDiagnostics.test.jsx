@@ -280,3 +280,17 @@ test('diagnostics and copyable reports redact credentials without losing public 
   assert.doesNotMatch(JSON.stringify(value), /private-command-value|private-diagnostic-value/u)
   assert.equal(JSON.stringify(failure), original)
 })
+
+test('a zero-round startup failure has one explanation on reload, including the legacy two-event shape', async context => {
+  const render = historyView(context)
+  const record = { serverLastSequence: 1, iterations: 0, toolTrace: [] }
+  for (const [code, incompleteReason, pattern] of [
+    ['TURN_FAILED', 'turn_incomplete', /没有记录到模型请求或工具执行/],
+    ['TURN_LOOP_START_FAILED', 'turn_loop_start_failed', /启动执行循环/],
+    ['TURN_ENVIRONMENT_SETUP_FAILED', 'turn_environment_setup_failed', /准备执行环境/],
+  ]) {
+    const row = await render({ ...record, error: { code, incompleteReason, retryable: false } }, '')
+    assert.match(row.textContent, pattern)
+    assert.doesNotMatch(row.textContent, /未保留更具体|请先核对执行记录/)
+  }
+})

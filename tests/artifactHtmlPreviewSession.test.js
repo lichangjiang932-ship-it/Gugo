@@ -335,6 +335,21 @@ test('preview tickets expire absolutely even when the artifact still exists', ()
   )
 })
 
+test('successful document reads refresh the owner LRU and oversized HTML preserves existing tickets', () => {
+  const { userId } = issueTestSession()
+  const { id } = registerArtifact({ body: '<p>preview</p>', filename: 'lru.html', userId })
+  const open = () => createArtifactHtmlPreviewSession({ userId, artifactSelector: id })
+  const tickets = Array.from({ length: 8 }, open)
+  getArtifactHtmlPreviewDocument(tickets[0])
+  assert.equal(isArtifactHtmlPreviewTicketActive(tickets[1].ticket), true)
+  open()
+  assert.equal(isArtifactHtmlPreviewTicketActive(tickets[0].ticket), true)
+  assert.equal(isArtifactHtmlPreviewTicketActive(tickets[1].ticket), false)
+  fs.truncateSync(path.join(artifactDir, 'lru.html'), 8 * 1024 * 1024 + 1)
+  assert.throws(open, { code: 'ARTIFACT_HTML_PREVIEW_TOO_LARGE', statusCode: 413 })
+  assert.equal(isArtifactHtmlPreviewTicketActive(tickets[2].ticket), true)
+})
+
 test.after(() => {
   clearArtifactHtmlPreviewSessions()
   closeDb()

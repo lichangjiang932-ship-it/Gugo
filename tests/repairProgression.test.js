@@ -9,6 +9,28 @@ const fail = (work, batchId, stdout, command = check) => work.verify(command, {
 const resume = work => createTaskWork({ maxFailures: 6, guards: JSON.parse(JSON.stringify(work.snapshot())) })
 const symptom = value => 'AssertionError: expected 0, got ' + value
 
+test('guided repair compares two different symptoms before spending its last attempt', () => {
+  const work = createTaskWork({ maxFailures: 3 })
+  work.mutation(['src/price.js'])
+  fail(work, 'first', symptom(1))
+  work.mutation(['src/price.js'])
+  fail(work, 'second', symptom(2))
+  const saved = work.snapshot()
+  const resumed = createTaskWork({ guards: saved, maxFailures: 3 })
+  assert.equal(resumed.exhausted(), false)
+  assert.equal(resumed.progressFields().repairStrategy, 'compare_regressions')
+  assert.equal(resumed.project().next.action, 'change_hypothesis')
+  assert.equal(resumed.project().next.sameFailureCount, 1)
+  assert.match(resumed.repairPrompt(), /both cases/iu)
+  assert.doesNotMatch(resumed.repairPrompt(), /alternating symptoms|got 1|got 2/iu)
+  resumed.mutation(['src/price.js'])
+  assert.equal(resumed.project().next.action, 'rerun_check')
+  fail(resumed, 'third', symptom(1))
+  assert.match(resumed.repairPrompt(), /alternating symptoms/iu)
+  assert.equal(resumed.verificationStop().reason, 'task_verification_repair_exhausted')
+  assert.equal(resumed.verificationSnapshot().consecutiveFailures, 3)
+})
+
 test('separate batches that reopen an earlier symptom switch strategy across checkpoints without changing attempts', () => {
   let work = createTaskWork({ maxFailures: 6 })
   work.mutation(['src/order.js'])

@@ -25,6 +25,7 @@ export const WEB_RELEASE_ENTRIES = Object.freeze([
   'plugins',
   'resources/licenses',
   'scripts/healthcheck.js',
+  'scripts/install-git-hooks.mjs',
   'src/data.js',
   'src/data/skillCatalog.js',
   'src/i18n/domains/skillsMarket.js',

@@ -240,7 +240,7 @@ function recoverAuditCodes(db, row, userId, sessionId) {
   return { ...row, payload_json: JSON.stringify({ ...payload, missingRequirements, error: { ...error, missingRequirements } }) }
 }
 
-export function latestTurnBoundaries(db, { userId, sessionId, turnIds = null }) {
+export function latestTurnBoundaries(db, { userId, sessionId, turnIds = null, includeBoundary = null }) {
   const scopedTurnIds = Array.isArray(turnIds)
     ? [...new Set(turnIds.map((value) => String(value || '').trim()).filter(Boolean))]
     : null
@@ -248,8 +248,8 @@ export function latestTurnBoundaries(db, { userId, sessionId, turnIds = null }) 
   const turnFilter = scopedTurnIds
     ? ` AND event.turn_id IN (${scopedTurnIds.map(() => '?').join(', ')})`
     : ''
-  return db.prepare(`
-    SELECT event.turn_id, event.sequence, event.type, event.payload_json,
+  const metadata = db.prepare(`
+    SELECT event.id AS event_id, event.turn_id, event.sequence, event.type,
       event.created_at,
       EXISTS(
         SELECT 1 FROM messages
@@ -293,9 +293,22 @@ export function latestTurnBoundaries(db, { userId, sessionId, turnIds = null }) 
           AND latest.session_id = event.session_id
           AND latest.turn_id = event.turn_id
       )
-  `).all(userId, sessionId, ...(scopedTurnIds || []))
-    .filter((row) => SNAPSHOT_BOUNDARY_TYPES.has(row.type))
-    .map(row => recoverAuditCodes(db, row, userId, sessionId))
+  `).iterate(userId, sessionId, ...(scopedTurnIds || []))
+  // Count virtual rows across the transcript before hydrating only the selected events.
+  // Keep metadata order for ties in the recovery projection.
+  const selected = new Map()
+  for (const { event_id: eventId, ...row } of metadata) {
+    if (!SNAPSHOT_BOUNDARY_TYPES.has(row.type)) continue
+    if (includeBoundary && !includeBoundary(row)) continue
+    selected.set(eventId, row)
+  }
+  if (!selected.size) return []
+  const payloads = db.prepare(`
+    SELECT id, payload_json FROM turn_events
+    WHERE user_id = ? AND session_id = ? AND id IN (SELECT value FROM json_each(?))
+  `).iterate(userId, sessionId, JSON.stringify([...selected.keys()]))
+  for (const { id, payload_json } of payloads) selected.get(id).payload_json = payload_json
+  return Array.from(selected.values(), row => recoverAuditCodes(db, row, userId, sessionId))
 }
 
 function eventFailure(payload, type) {

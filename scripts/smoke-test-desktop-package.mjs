@@ -61,7 +61,7 @@ export function createDesktopSmokeEnvironment({
   }
 }
 
-function reserveFreePort() {
+export function reserveFreePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer()
     server.unref()

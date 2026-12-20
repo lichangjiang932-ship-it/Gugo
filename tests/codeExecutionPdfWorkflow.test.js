@@ -25,7 +25,7 @@ function runToolsLoop(options) {
       ? hostPdfLayoutExecutor(options.executeTool) : options.executeTool,
   })
 }
-const { trustedInternalLoopPrincipal } = await import('../server/services/loop/internalExecutionPrincipal.js')
+const { trustedInternalLoopPrincipal } = await import('../server/services/loop/executionScope.js')
 const { resolveTurnToolSpecs } = await import('../server/services/turnToolSpecs.js')
 
 const INTERNAL_APPROVAL_PRINCIPAL = trustedInternalLoopPrincipal()

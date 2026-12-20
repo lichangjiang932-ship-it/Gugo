@@ -42,6 +42,52 @@ test('environment limits apply to overrides and explicit effort wins over enviro
   assert.equal(planBudget(cap, 0, 'high', { effort: 'MEDIUM' }, env).effort, 'medium')
 })
 
+test('small windows scale the default reserve and respect explicit margins', () => {
+  for (const contextWindow of [1024, 2048, 4096, 8192]) {
+    const small = { ...cap, contextWindow, defaults: { safetyMargin: 4096 } }
+    const plan = planBudget(small, 256, 'low', {}, {})
+    assert.equal(plan.safetyMargin, contextWindow / 8)
+    assert.equal(plan.maxTokens + plan.safetyMargin + 256, contextWindow)
+    assert.throws(() => planBudget(small, contextWindow - 511, 'low', {}, {}), { code: 'CONTEXT_LENGTH_EXCEEDED' })
+    assert.throws(() => planBudget(small, 256, 'low', {}, { AGENT_BUDGET_SAFETY_MARGIN: String(contextWindow) }),
+      { code: 'CONTEXT_LENGTH_EXCEEDED' })
+  }
+})
+
+test('8K and 16K windows clamp visible targets and reasoning to the effective ceiling', () => {
+  for (const contextWindow of [8192, 16384]) {
+    const input = 1025
+    const ceiling = contextWindow - contextWindow / 8 - input
+    for (const thinkingMode of ['adaptive', 'effort_only', 'fixed_budget']) {
+      const model = { ...cap, contextWindow, thinkingMode, maxOutputTokens: 131072,
+        effortLevels: ['high', 'max'], effortToBudget: { high: 65536, max: 131072 } }
+      for (const effort of ['high', 'max']) {
+        for (const override of [{}, { desiredOutputTokens: 100000 }, { maxTokens: 2049 }]) {
+          const plan = planBudget(model, input, effort, override, {})
+          const limit = override.maxTokens ?? ceiling
+          assert.equal(plan.maxTokens, limit)
+          assert.ok(plan.desiredOutputTokens > 0 && plan.desiredOutputTokens <= Math.floor(limit * 0.8))
+          const share = thinkingMode === 'fixed_budget' ? 0.7 : 0.8
+          assert.ok(plan.estimatedThinkingTokens <= Math.floor(limit * share))
+          assert.equal(plan.estimatedThinkingTokens + plan.estimatedOutputTokens, limit)
+          assert.ok(plan.estimatedOutputTokens >= 256)
+        }
+      }
+    }
+  }
+})
+
+test('local budget errors preserve rejection metadata and use the request locale', () => {
+  const fixed = { ...cap, thinkingMode: 'fixed_budget', effortToBudget: { high: 16000 } }
+  for (const maxTokens of [511, 512]) {
+    for (const [locale, message] of [['en-US', /output budget.*compact/i], ['zh-CN', /输出预算不足.*compact/]]) {
+      assert.throws(() => planBudget(fixed, 0, 'high', { maxTokens, locale }, {}), {
+        code: 'CONTEXT_LENGTH_EXCEEDED', status: 413, modelRequestOutcome: 'not_sent', retryable: false, message,
+      })
+    }
+  }
+})
+
 test('context and override must allow at least 512 output tokens', () => {
   for (const input of [39000, 40000 - 4096 - 511]) {
     assert.throws(() => planBudget(cap, input, 'low', {}, {}), { code: 'CONTEXT_LENGTH_EXCEEDED', message: /compact/ })

@@ -1,71 +1,34 @@
 import { toolNameFromSpec } from '../toolLoopHeuristics.js'
-import { modelRequestSourceSchema } from '../../../shared/modelRequestSource.js'
-import { readSessionToolDisclosures, unionDisclosedToolNames, writeSessionToolDisclosures } from '../sessionToolDisclosureStore.js'
-import { normalizeOptionalUsageNumber } from '../../../shared/modelUsage.js'
-import { emitContextPreparation } from './runtimeContextDiagnostics.js'
+import { modelRequestAttribution, modelPhaseUsage, emitContextPreparation, contextUsageObservation, observeContextTextDeltas } from './runtimeContextDiagnostics.js'
 import { hostEditHandoffIssue, refreshRepairReadbackCue } from './hostPatchReadback.js'
 import { HOST_EDIT_HANDOFF_REPLY_INVALID } from '../../../shared/finalAnswerAuditCodes.js'
-import { contextUsageObservation, observeContextTextDeltas } from './runtimeContextDiagnostics.js'
 import { reasoningStopDetail, localizedTerminalModelText, budgetExceededCopy, formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { modelAssistantHistoryMessage, mergeCompactionRecovery, sourceHandoffViolation } from './runtimeState.js'
 import { MODEL_PROVIDER_STOP_REASON_ERROR_CODE } from '../../../shared/modelProviderStopDiagnostic.js'
 import { applyReadEvidenceGuards, hasLocalReadEvidenceInConversation } from './localReadEvidenceGate.js'
-import { isFileArtifactTool } from '../artifactIntent.js'
+import { recordDisclosedDynamicTools } from './toolDiscovery.js'
 import { rethrowUnsettledSummaryFailure } from './steering.js'
 import { canResumeDraftBudget, hasSettledReasoningRunaway } from '../turnFailedRetryPolicy.js'
 import { refreshDeliveryCue, publicationHandoff, publicationTools } from './deliverySource.js'
-import { coalescePlanningProposals } from './planningProposals.js'
-import { workCycle, cycleTools, matchesCycleScope, localPagePlan } from './workCycle.js'
+import { canCorrectEmptyPlan, coalescePlanningProposals, workCycle, cycleTools, matchesCycleScope, planningEligible } from './workCycle.js'
 import { matchesPendingToolScope } from './compactionCheckpoint.js'
 import { isExecutionShortStepStop } from '../../adapters/modelShortStepStop.js'
-import { grossEvaluation } from './evaluationBudget.js'
+import { grossEvaluation } from './step.js'
 import { allowProgressContinuation, hasNewMilestone } from './workMilestones.js'
-import { configuredStepLimit } from './adaptiveStepWindow.js'
-import { currentExecutionShortStepReservation, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from './executionShortStep.js'
+import { EXECUTION_SHORT_STEP_MARKER, configuredStepLimit, currentExecutionShortStepReservation, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from './executionShortStep.js'
 
 export { HOST_EDIT_HANDOFF_MARKER, HOST_PATCH_READBACK_MARKER } from './hostPatchReadback.js'
 
-const recordedDisclosuresByRuntime = new WeakMap()
+// The current step's cue is checkpointed with the request and removed by
+// setExecutionShortStepInstruction at the next step, including after restore.
+const PLAN_CORRECTION = EXECUTION_SHORT_STEP_MARKER + ' No checklist call was received.'
+  + ' Call manage_todos once with todos, update and next_tool.'
+  + ' Mark one step in_progress and the rest pending. Use the user’s language.'
 
-/** Use the actual fenced physical route, including failover and restored responses. */
-function modelRequestAttribution(state) {
-  const invocation = state.modelInvocation
-  const attempt = invocation?.providerAttempts?.at(-1)
-  if (!attempt || !/^[A-Za-z0-9._:-]{1,200}$/u.test(invocation.id || '')) return {}
-  const source = modelRequestSourceSchema.safeParse({
-    version: 1, providerId: attempt.providerId,
-    endpointFingerprint: attempt.endpointFingerprint, configFingerprint: attempt.configFingerprint,
-  })
-  return source.success ? { modelRequestId: invocation.id, physicalAttempt: attempt.sequence, modelSource: source.data } : {}
-}
-
-/** A cache hint for the schemas being offered, never an authorization receipt. */
-function recordDisclosedDynamicTools(s) {
-  const userId = s.job?.userId
-  const sessionId = s.job?.sessionId
-  if (!userId || !sessionId) return
-  const names = [...(s.dynamicallyMountedToolNames || [])].map(String)
-    .filter((name) => name && !isFileArtifactTool(name))
-  const recorded = recordedDisclosuresByRuntime.get(s) || new Set()
-  if (!names.some((name) => !recorded.has(name))) return
-  const written = writeSessionToolDisclosures({
-    userId,
-    sessionId,
-    names: unionDisclosedToolNames({
-      disclosed: readSessionToolDisclosures({ userId, sessionId }), selected: names,
-    }),
-  })
-  for (const name of written) recorded.add(name)
-  recordedDisclosuresByRuntime.set(s, recorded)
-}
-
-function modelPhaseUsage(result) {
-  const usage = result?.usage
-  if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return usage || null
-  const tokenUsage = { ...usage }
-  delete tokenUsage.costUsd
-  const costUsd = normalizeOptionalUsageNumber(result?.costUsd)
-  return costUsd === null ? tokenUsage : { ...tokenUsage, costUsd }
+async function rejectCycleResponse(s) {
+  const result = await s.finishIncomplete({ reason: 'plan_response_invalid', code: 'PLAN_RESPONSE_INVALID',
+    steeringLeaseId: s.iteration.steeringLeaseId })
+  return result.deferredForSteering ? { kind: 'continue' } : { kind: 'return', value: result }
 }
 
 async function prepareModelRequestIteration(s) {
@@ -148,9 +111,12 @@ function prepareExecutionStepRequest(s, context, modelTools) {
   context.executionShortStep = plan
   // The definitively failed first request permits a fresh prompt, possibly
   // with new steering. In-flight and completed fingerprints must not change.
-  if (shouldRefreshExecutionShortStep(s.restoredModelInvocation, reservation)) {
+  if (!context.correctingPlan && shouldRefreshExecutionShortStep(s.restoredModelInvocation, reservation)) {
     refreshDeliveryCue(s)
-    setExecutionShortStepInstruction(s.convo, plan, { continuing: Boolean(reservation), repetition: reservation?.repetition })
+    setExecutionShortStepInstruction(s.convo, plan, {
+      continuing: Boolean(reservation), repetition: reservation?.repetition,
+      suggestPlanning: s.iter === 0 && !forcedTool && !cycle && planningEligible(s) && offers('manage_todos'),
+    })
     if (reservation) s.executionShortStepContinuation = {
       iteration: reservation.iteration, priorInvocationId: reservation.priorInvocationId, tool: reservation.tool,
       ...(Number.isSafeInteger(reservation.progressMark) ? {progressMark:reservation.progressMark} : {}),
@@ -162,9 +128,9 @@ function prepareExecutionStepRequest(s, context, modelTools) {
   return {
     ...((cycle?.mode === 'plan' || cycle?.active || plan?.firstAction || reservation) && s.job?.actionProfile
       ? { actionProfile: s.job.actionProfile } : {}),
-    ...(choice ? { toolChoice: { type: 'function', function: { name: choice } } } : {}),
+    ...(choice && !context.correctingPlan ? { toolChoice: { type: 'function', function: { name: choice } } } : {}),
     reasoningStepMaxChars: configuredStepLimit(s, plan, reservation || s.executionShortStepContinuation),
-    ...(reservation ? { singlePhysicalAttempt: true } : {}),
+    ...(reservation || context.correctingPlan ? { singlePhysicalAttempt: true } : {}),
   }
 }
 
@@ -229,16 +195,16 @@ async function executeModelRequestRound(s, context) {
   i.hostAnswerOnly = hostAnswerOnly
   i.publication = hostAnswerOnly ? null : context.publication
   const requestTools = hostAnswerOnly ? [] : publicationTools(cycleTools(modelTools, context.cycle),i.publication)
-  const hostPlan = !hostAnswerOnly && localPagePlan(s, context.cycle)
-  if (hostPlan && requestTools.length === 1 && toolNameFromSpec(requestTools[0]) === hostPlan.function.name) {
-    setExecutionShortStepInstruction(s.convo, null)
-    i.modelResult = { content: '', toolCalls: [hostPlan] }
-    return
+  if (s.iter === 0 && planningEligible(s)) {
+    s.taskWork.recordPlanning(!hostAnswerOnly && context.cycle?.mode === 'plan')
   }
   // The model runner consumes one-shot media. Keep a live, same-iteration
   // reference only for a certified pre-action retry, never in the checkpoint.
   context.pendingMedia = s.pendingEphemeralToolMessages?.slice()
   await emitContextPreparation(s, requestTools)
+  const restoring = Boolean(s.restoredModelInvocation)
+  if (context.correctingPlan && !restoring && (context.cycle?.mode !== 'plan'
+    || requestTools.length !== 1 || toolNameFromSpec(requestTools[0]) !== 'manage_todos')) return rejectCycleResponse(s)
   const request = await s.callTrackedModel({
     messages: s.convo,
     tools: requestTools,
@@ -292,9 +258,11 @@ async function executeModelRequestRound(s, context) {
   // A provider can ignore tool_choice. A planning-only request must never
   // dispatch a write, including one mixed into a batch of valid proposals.
   if (!matchesCycleScope(context.cycle,returnedToolCalls)) {
-    const result = await s.finishIncomplete({reason:'plan_response_invalid', code:'PLAN_RESPONSE_INVALID',
-      steeringLeaseId: i.steeringLeaseId})
-    return result.deferredForSteering ? {kind:'continue'} : {kind:'return',value:result}
+    if (!restoring && !context.correctingPlan && !hostAnswerOnly && !context.pendingMedia?.length
+      && !narrationLive && !streamedText && canCorrectEmptyPlan(s, context.cycle, i.modelResult)) {
+      return { kind: 'correct-plan' }
+    }
+    return rejectCycleResponse(s)
   }
   const handoffIssue = hostAnswerOnly ? hostEditHandoffIssue(i.modelResult) : null
   if (handoffIssue) {
@@ -326,6 +294,11 @@ async function executeModelRequestRound(s, context) {
       }),
     })
   }
+  await publishBufferedAnswer(s, context, returnedToolCalls, streamedText, hostAnswerOnly)
+}
+
+async function publishBufferedAnswer(s, context, returnedToolCalls, streamedText, hostAnswerOnly) {
+  const i = s.iteration
   const bufferedTextIsSafe = !s.requiresSourceHandoffProtection
     || !sourceHandoffViolation(i.modelResult?.content)
   const protectedTextHasEvidence = s.requiresPersistedArtifact
@@ -454,6 +427,7 @@ async function handleModelRequestFailure(s, error, context) {
     ? recoverableModelResult.toolCalls
     : []
   if (error?.code === 'MODEL_BUDGET_EXCEEDED' && recoverableToolCalls.length > 0) {
+    if (!matchesCycleScope(context.cycle, recoverableToolCalls)) return rejectCycleResponse(s)
     i.modelResult = recoverableModelResult
     s.modelBudgetExceededAfterResponse = error?.message || 'model budget exceeded'
     if (typeof s.onModelPhase === 'function') {
@@ -572,10 +546,20 @@ export async function runModelRequest(s) {
   if (stoppedExecutionShortStepOnRestore(s)) {
     return finishReasoningRunaway(s, new Error('The previous short execution step ended without an actionable response.'))
   }
+  context.correctingPlan = s.iter === 0 && s.restoredModelInvocation?.iteration === s.iter
+    && s.convo.some(m => m.role === 'system' && m.content === PLAN_CORRECTION)
+  if (context.correctingPlan && s.restoredModelInvocation?.status === 'failed') return rejectCycleResponse(s)
   try {
-    return await executeModelRequestRound(s, context) || { kind: 'next' }
+    const outcome = await executeModelRequestRound(s, context)
+    if (outcome?.kind !== 'correct-plan') return outcome || { kind: 'next' }
+    context.correctingPlan = true
+    setExecutionShortStepInstruction(s.convo, null)
+    s.convo.push({ role: 'system', content: PLAN_CORRECTION })
+    await s.onModelPhase?.({ phase: 'retrying', iteration: s.iter })
   } catch (error) {
-    if (!await reserveShortStepContinuation(s, context, error)) return handleModelRequestFailure(s, error, context)
+    if (context.correctingPlan || !await reserveShortStepContinuation(s, context, error)) {
+      return handleModelRequestFailure(s, error, context)
+    }
   }
   try {
     return await executeModelRequestRound(s, context) || { kind: 'next' }

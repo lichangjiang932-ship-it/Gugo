@@ -13,12 +13,12 @@ const capability = {
   thinkingMode: 'effort_only', effortLevels: ['low', 'high'],
 }
 
-function build(kind, budgetContext, maxTokens = 0, modelName = 'example') {
+function build(kind, budgetContext, maxTokens = 0, modelName = 'example', prompt = 'Read it.') {
   const baseUrl = 'https://example.test/v1'
   const request = buildModelProviderRequest({
     config: { modelName, baseUrl, maxTokens },
     profile: { kind, supportsTools: true },
-    messages: [{ role: 'system', content: 'Use the tool.' }, { role: 'user', content: 'Read it.' }],
+    messages: [{ role: 'system', content: 'Use the tool.' }, { role: 'user', content: prompt }],
     tools: [{ type: 'function', function: { name: 'read', description: 'Read a file' } }],
     env: { AGENT_MAX_OUTPUT_TOKENS: '10000', AGENT_EFFORT_LEVEL: 'low' },
     actionProfile: { model: modelName, baseUrl, effort: 'none' },
@@ -35,6 +35,27 @@ for (const [kind, model, field] of [
   ['anthropic', 'example', 'max_tokens'],
   ['gemini', 'example', 'maxOutputTokens'],
 ]) {
+  test(kind + ' ' + model + ' serializes the complete budgeted vision request once', t => {
+    const payload = Buffer.alloc(1024, 42).toString('base64')
+    const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,' + payload } }
+    const stringify = JSON.stringify
+    let encodings = 0
+    t.mock.method(JSON, 'stringify', (value, ...args) => {
+      if (value?.messages || value?.contents || value?.input) encodings += 1
+      return stringify(value, ...args)
+    })
+    const request = buildModelProviderRequest({
+      config: { modelName: model, baseUrl: 'https://example.test/v1' },
+      profile: { kind, supportsVision: true }, env: {},
+      messages: [{ role: 'user', content: [image] }],
+      budgetContext: { capability, effort: 'low' },
+    })
+    assert.equal(encodings, 1)
+    assert.ok(request.init.body.includes(payload))
+    const body = JSON.parse(request.init.body)
+    assert.ok((body.generationConfig ?? body)[field] > 0)
+  })
+
   test(`${kind} ${field} budgets mapped system, messages and tools once before diagnostics`, () => {
     const plans = []
     const cap = kind === 'anthropic' ? { ...capability, thinkingMode: 'fixed_budget' } : capability
@@ -83,9 +104,11 @@ test('retry and configured caps use the smaller limit without modifying the over
 })
 
 test('overfull input propagates the planner error before publishing a plan', () => {
+  const small = { ...capability, contextWindow: 4100 }
+  assert.ok(build('anthropic', { capability: small }).max_tokens >= 512)
   assert.throws(() => build('anthropic', {
-    capability: { ...capability, contextWindow: 4100 }, onPlan: assert.fail,
-  }), { code: 'CONTEXT_LENGTH_EXCEEDED' })
+    capability: small, locale: 'en', onPlan: assert.fail,
+  }, 0, 'example', 'large input '.repeat(3000)), { code: 'CONTEXT_LENGTH_EXCEEDED', message: /output budget/i })
 })
 
 test('a max-only control request uses a bounded first allowance and leaves room for output recovery', () => {

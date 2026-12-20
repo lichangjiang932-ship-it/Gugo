@@ -233,6 +233,7 @@ export async function handleSessionRequest(
   if (req.method === 'GET' && parts[0] === 'api' && parts[1] === 'sessions' && parts[2]
     && parts[3] === 'snapshot' && parts.length === 4) {
     const snapshot = await admin.getSessionSnapshot({
+      ...(url.searchParams.get('tail') === '1' ? { tail: true } : {}),
       userId,
       sessionId: decodeURIComponent(parts[2]),
       limit: url.searchParams.get('limit') || 2000,

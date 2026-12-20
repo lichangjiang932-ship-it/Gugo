@@ -5,7 +5,8 @@ import { callModelWithContextRecovery, estimateContextTokens } from '../server/s
 import { compactToolResultContent } from '../server/services/contextCompactionMetrics.js'
 import { validateToolCallChain } from '../server/services/compactionService.js'
 import {
-  createCompactionRecoveryCheckpoint, restoreCompactionCheckpoint, snapshotCompactionCheckpoint,
+  compactionRequestFingerprint, createCompactionRecoveryCheckpoint, createSummaryReuse,
+  restoreCompactionCheckpoint, snapshotCompactionCheckpoint,
 } from '../server/services/loop/compactionCheckpoint.js'
 import {
   createModelInvocation, fingerprintModelRequest, reconcileRecoveredModelInvocation,
@@ -153,4 +154,104 @@ test('forced compaction projects retained drafts, while older compacted recipes 
   const full = [summary, ...messages.slice(meta.replacedMessageCount)]
   const fingerprint = fingerprintModelRequest({ messages: full }, binding)
   await assertUnknown(messages, { checkpoint: saved.checkpoint, invocation: createModelInvocation({ ...binding, fingerprint }) })
+})
+
+function writtenAndRead(content, change = {}) {
+  const path = 'src/module.js'
+  const sha256 = createHash('sha256').update(content).digest('hex')
+  const file = { ok: true, scope: 'workspace', path, sha256 }
+  const totalLines = content.split('\n').length
+  return [user,
+    ...pair('write', 'write_file', { path, content }, { ...file, changed: true, bytes: Buffer.byteLength(content) }),
+    ...pair('check', 'read_file', { path }, {
+      ...file, content, size: Buffer.byteLength(content), offset: 0, returnedLines: totalLines, totalLines, ...change,
+    }),
+  ]
+}
+
+test('an identical confirmed readback keeps one complete file and preserves the write in history', async () => {
+  const content = 'export const message = "你好"\n'.repeat(320)
+  const messages = writtenAndRead(content)
+  const original = structuredClone(messages)
+  const saved = await prepare(messages)
+  const outbound = saved.recovery.messages
+  assert.ok(estimateContextTokens(outbound) < estimateContextTokens(messages) * 0.65)
+  assert.equal(validateToolCallChain(outbound).ok, true)
+  assert.deepEqual(outbound.slice(2), original.slice(2))
+  const args = JSON.parse(outbound[1].tool_calls[0].function.arguments)
+  assert.equal(args.path, 'src/module.js')
+  assert.match(args.content, /read_file/)
+  assert.deepEqual(saved.messages, original)
+  assert.deepEqual(messages, original)
+  await assertUnknown(messages, saved)
+  const legacy = structuredClone(saved)
+  legacy.checkpoint.recipes[0].projectionVersion = 1
+  legacy.invocation = createModelInvocation({ ...binding, fingerprint: fingerprintModelRequest({ messages }, binding) })
+  await assertUnknown(messages, legacy)
+})
+
+test('a partial, failed, signed, mismatched or out-of-turn readback never replaces a write body', async () => {
+  const content = 'x'.repeat(7200)
+  for (const patch of [{ ok: false }, { denied: true }, { truncated: true }, { hasMore: true }, { dry_run: true },
+    { content: content.slice(1) }, { sha256: '0'.repeat(64) }, { path: 'other.js' }, { scope: 'grant' },
+    { requiresUserVerification: true }, { offset: 1 }, { contextCompacted: true }, { executed: false }]) {
+    const messages = writtenAndRead(content, patch)
+    assert.deepEqual((await prepare(messages)).recovery.messages, messages)
+  }
+  for (const change of [
+    messages => { messages[1].providerReplay = { kind: 'native' } },
+    messages => { messages[4].tool_call_id = 'other' },
+    messages => { messages.splice(3, 0, user) },
+    messages => { messages[2].content = JSON.stringify({ ...JSON.parse(messages[2].content), ok: false }) },
+  ]) {
+    const messages = writtenAndRead(content)
+    change(messages)
+    assert.deepEqual((await prepare(messages)).recovery.messages, messages)
+  }
+})
+
+test('summary reuse is exact, short-lived and cannot settle outstanding provider requests', () => {
+  const reuse = createSummaryReuse()
+  const request = { requestPurpose: 'context_summary', messages: [user], maxTokens: 128 }
+  const state = { iter: 1, job: { id: 'a', modelProviderId: 'p', modelName: 'model', modelConfigRevision: 1 } }
+  const fingerprint = compactionRequestFingerprint(state, request)
+  const response = { content: 'summary', usage: { promptTokens: 701 }, reasoningContent: 'private' }
+  state.compactionCheckpoint = { responses: [{ fingerprint, response }] }
+  const recovery = { semanticSummary: { used: true } }
+  reuse.remember(state, recovery)
+  const next = { ...state, iter: 2 }
+  assert.deepEqual(reuse.lookup(next, request), { content: 'summary', toolCalls: [] })
+  for (const patch of [{ modelName: 'other' }, { modelConfigRevision: 2 }, { modelProviderId: 'other' }, { id: 'b' }]) {
+    assert.equal(reuse.lookup({ ...next, job: { ...state.job, ...patch } }, request), null)
+  }
+  assert.equal(reuse.lookup({ ...next, iter: 3 }, request), null)
+  assert.equal(reuse.lookup(next, { ...request, messages: [user, user] }), null)
+  assert.equal(reuse.lookup(next, { ...request, requestPurpose: undefined }), null)
+  assert.equal(reuse.lookup({ ...next, compactionCheckpoint: { modelInvocation: { status: 'in_flight' } } }, request), null)
+  reuse.remember(state, { ...recovery, archivePersisted: true })
+  assert.equal(reuse.lookup(next, request), null)
+})
+
+test('older completed writes keep their identity and excerpt without forcing a summary of an 8K window', async () => {
+  const source = 'const rate = 120; // 月费\n'.repeat(1000)
+  const messages = writtenAndRead(source).slice(0, 3)
+  const checks = [
+    ...pair('lint', 'run_project_check', { check: 'lint' }, { ok: true, exitCode: 0 }),
+    ...pair('test', 'run_project_check', { check: 'test' }, { ok: true, exitCode: 0 }),
+  ]
+  const saved = await prepare([...messages, ...checks], { contextWindow: 8192 })
+  assert.equal(saved.recovery.compacted, false)
+  const outbound = saved.recovery.messages
+  const args = JSON.parse(outbound[1].tool_calls[0].function.arguments)
+  assert.equal(args.path, 'src/module.js')
+  assert.ok(args.content.length < 2000)
+  assert.match(args.content, /excerpt/u)
+  assert.deepEqual(outbound.slice(2), [messages[2], ...checks])
+  assert.deepEqual(saved.messages, [...messages, ...checks])
+  for (const change of [{ diagnostics: [{ message: 'invalid' }] }, { changed: false }, { bytes: 5 }, { sha256: 'a'.repeat(64) }]) {
+    const raw = structuredClone(messages)
+    raw[2].content = JSON.stringify({ ...JSON.parse(raw[2].content), ...change })
+    const run = await prepare([...raw, ...checks], { contextWindow: 128000 })
+    assert.deepEqual(run.recovery.messages[1], raw[1])
+  }
 })

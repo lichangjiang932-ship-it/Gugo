@@ -1,9 +1,10 @@
 import { resolveArtifactDeliveryTargets } from '../../../shared/artifactIntent.js'
 import { nextHtmlDraft } from '../htmlDraftPolicy.js'
 import { confirmsPart } from './textDraft.js'
-import { subjectiveCriteria } from './acceptanceReview.js'
-
-const COMPOSED_OUTPUTS = new Set(['html', 'pptx', 'docx', 'xlsx', 'pdf'])
+import { directiveProse, unquotedDirectiveText } from './requestedMutationContract.js'
+import { isTaskContinuation } from './runtimeState.js'
+import { isDeepStrictEqual } from 'node:util'
+import { parseToolArguments, validateToolCall } from '../../utils/toolCallHarness.js'
 
 // A plan is a control step. It never changes
 // permissions, grants a file target, or supplies completion evidence.
@@ -25,56 +26,16 @@ function requestedFocus(last, names, defaultFocus) {
   } catch { /* a missing or compacted receipt cannot select the next tool */ }
   return null
 }
-const ORDER = /(?:首先|然后|接着|最后|再(?:去|把|将|做|修改|修复|运行|检查|验证)|\b(?:first|then|afterwards|finally)\b)/giu
-const VERBS = /检查|梳理|整理|分析|查找|调研|对比|实现|修改|生成|设计|创建|更新|修复|重构|迁移|添加|导入|导出|运行|验证|测试|核对|汇总|部署|\b(?:inspect|review|audit|compare|research|design|implement|create|update|fix|refactor|migrate|add|export|run|verify|test|validate|build|deploy)\b/giu
-const OPT_OUT = /(?:不要|无需|不用|跳过|不必)\s*(?:先|做|制定|列出|列|写|给出)*\s*(?:计划|规划|待办|拆分)|\b(?:skip (?:the )?plan(?:ning)?|no (?:plan|checklist)|do not plan)\b/iu
 
-// Exact short text + readback already specifies the whole plan. Match a
-// positive direct request with no additional stages. This only avoids the
-// model-planning round; normal tool selection, authorization and readback run.
-const SIMPLE_TEXT_PATH = String.raw`(?:[\p{L}\p{N}_-]+[\\/])*[\p{L}\p{N}_-]+\.(?:txt|text|md)`
-const SHORT_TEXT_VALUE = String.raw`(?:[\p{L}\p{N}_-]{1,128}|"[^"\r\n]{1,128}"|'[^'\r\n]{1,128}'|“[^”\r\n]{1,128}”|\x60[^\x60\r\n]{1,128}\x60)`
-const CREATE_SHORT_TEXT_EN = new RegExp(
-  String.raw`^(?:please\s+)?(?:create|write|save)\s+${SIMPLE_TEXT_PATH}(?:\s+in\s+the\s+(?:current\s+)?workspace)?\s+(?:containing\s+exactly|with\s+(?:the\s+)?exact\s+(?:text|content))\s*:?\s*${SHORT_TEXT_VALUE}[.!]\s+`, 'iu',
-)
-const CREATE_SHORT_TEXT_ZH = new RegExp(
-  String.raw`^(?:请\s*)?(?:在(?:当前)?工作区(?:里|中)?\s*)?(?:新建|创建)\s*${SIMPLE_TEXT_PATH}\s*[,，]?\s*(?:内容为|内容是|写入|只包含)\s*[:：]?\s*${SHORT_TEXT_VALUE}\s*[。；;，,]\s*`, 'iu',
-)
-const EXACT_READBACK_EN = /^(?:then\s+)?(?:reopen|reread|read)\s+it(?:\s+back)?(?:\s+with\s+\x60?read_file\x60?)?(?:,\s*|\s+and\s+)verify\s+(?:its|the)\s+(?:text|contents?)(?:\s+and\s+report\s+(?:the\s+result|success|[a-z0-9_]{1,80}))?[.!]?$/iu
-const EXACT_READBACK_ZH = /^(?:然后|接着|随后|再)\s*(?:用\s*\x60?read_file\x60?\s*)?(?:读回|重新读取)\s*(?:该文件|文件)?\s*(?:并|，|再)\s*(?:核对|验证|检查)\s*(?:该文件的|其)?\s*(?:内容|文本)[。！]?$/iu
-
-function exactShortTextWithReadback(value) {
-  if (value.length > 350 || /[\r\n]|\x60{3}/u.test(value)) return false
-  const english = CREATE_SHORT_TEXT_EN.exec(value)
-  if (english) return EXACT_READBACK_EN.test(value.slice(english[0].length))
-  const chinese = CREATE_SHORT_TEXT_ZH.exec(value)
-  return Boolean(chinese && EXACT_READBACK_ZH.test(value.slice(chinese[0].length)))
-}
+// Only the shared delivery contract can require a separate planning request.
+const PLAN_OPT_OUT = /(?:不要列计划|不要计划|无需计划|不用计划|跳过计划|不必计划|不要规划|无需规划)|\b(?:skip planning|skip the plan|no plan|no checklist|do not plan|do not create a plan)\b/iu
 
 export function needsPlan(text, { standalonePage = false } = {}) {
-  if (typeof text !== 'string' || exactShortTextWithReadback(text.trim())) return false
-  // A path such as module-test.ts is a target, not an instruction to run tests.
-  // Quoted source and fenced code are inputs, not a second checklist.
-  const prompt = text.trim().slice(0,12000)
-    .replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/gu,' ')
-    .replace(/[\w./\\-]+\.[a-z0-9]{1,12}\b/giu,' ')
-    .replace(/\b(?:run|execute)\s+(?:[\w-]+\s+){0,2}(test|build)\b/giu,'$1')
-    .replace(/(?:运行|执行)(?:[a-z\d -]+)?(?:测试|检查|验证)/giu,'验证')
-  if (OPT_OUT.test(prompt)) return false
-  if (standalonePage) return true
-  if (!prompt) return false
-  // A one-sentence order can still require authoring, rendering and checking
-  // a complete artifact. Use the same contract at disclosure and dispatch.
-  if (resolveArtifactDeliveryTargets(text).managedArtifactTypes.some(type => COMPOSED_OUTPUTS.has(type))
-    || subjectiveCriteria(text).length) return true
-  // A test and its stated verification purpose describe one activity.
-  // Explicit sequencing and separate requirements still count.
-  const verbs = prompt.toLowerCase().match(VERBS) || []
-  const actions = new Set(verbs.map(verb => ['test', 'validate', '测试', '验证'].includes(verb) ? 'verify' : verb)).size
-  const sequence = (prompt.match(ORDER) || []).length
-  const requirements = (prompt.match(/(?:^|\n)\s*(?:[-*•]|\d+[.)、]|[^\n:：]{1,18}[:：])|必须|不得|需要|确保|\b(?:must|ensure|required)\b/gimu) || []).length
-  return actions >= 3 || (actions >= 2 && sequence > 0)
-    || requirements >= 3 || (prompt.length >= 300 && (actions >= 1 || requirements >= 2))
+  if (typeof text !== 'string') return false
+  if (PLAN_OPT_OUT.test(unquotedDirectiveText(directiveProse(text)))) return false
+  // Image generation alone is a single provider action. New managed formats
+  // inherit the composed delivery workflow from the shared contract.
+  return standalonePage || resolveArtifactDeliveryTargets(text).managedArtifactTypes.some(type => type !== 'image')
 }
 
 function room(s) {
@@ -93,24 +54,42 @@ function afterSavedDraft(s, last, parts) {
   } catch { return false }
 }
 
-export function workCycle(s, tools, matchesPendingScope) {
+export function planningEligible(s) {
   if (s.job?.origin !== 'chat' || s.approvalMode === 'plan' || s.intentMode === 'answer'
     || s.explicitToolFree || s.explicitReadOnlyConstraint || s.codeSnippetRequested || s.goalPlanBinding?.planId || s.goalPlanBinding?.unknown
-    || s.generatedWorkflowStep || s.appliedSteeringIds?.size || s.textDeliverableOnly) return null
-  if (!(s.directExecutionRequested || s.requiresPersistedArtifact || s.mutationExecutionRequested || s.intentMode === 'execute')) return null
+    || s.generatedWorkflowStep || s.appliedSteeringIds?.size || s.textDeliverableOnly) return false
+  return Boolean(s.directExecutionRequested || s.requiresPersistedArtifact || s.mutationExecutionRequested || s.intentMode === 'execute')
+}
+
+// Aggregate one terminal result per turn. An unobserved denominator has no rate.
+export function planningRates(results) {
+  let eligible = 0, triggered = 0, succeeded = 0
+  for (const { workCyclePlanning } of results) {
+    if (!['skipped', 'triggered', 'succeeded'].includes(workCyclePlanning)) continue
+    eligible++
+    if (workCyclePlanning !== 'skipped') triggered++
+    if (workCyclePlanning === 'succeeded') succeeded++
+  }
+  return { eligible, triggered, succeeded,
+    triggerRate: eligible ? triggered / eligible : null,
+    successRate: triggered ? succeeded / triggered : null }
+}
+
+export function workCycle(s, tools, matchesPendingScope) {
+  if (!planningEligible(s)) return null
   const names = new Set(tools.map(t => t.function?.name))
   if (!names.has(CONTROL) || names.size < 2) return null
   const items = s.taskWork?.todos?.()
   // A continuation can inherit the current task's checklist, never more tools.
-  const continuing = /^(继续|接着做|继续完成|continue|resume|go on)[。.!！ ]*$/iu.test(String(s.executionIntentText||'').trim())
+  const continuing = isTaskContinuation(String(s.executionIntentText || '').trim())
   const freshPage = s.requiresPersistedArtifact && s.expectedArtifactTools?.size === 1 && s.expectedArtifactTools.has('create_html_app')
     && names.has('draft_text') && !s.hasManagedAttachments && !s.revisesAdjacentArtifact
     && !s.inheritedLocalMutationContinuation && !continuing && !s.artifactIds?.length
   const standalonePage = freshPage && s.artifactDelivery?.target === 'standalone'
-  if (!needsPlan(s.executionIntentText, { standalonePage })
-    && !(continuing && (items?.length || needsPlan(s.previousUserPrompt)))) return null
   if (!items?.length) {
     if (s.iter !== 0) return null
+    if (!needsPlan(s.executionIntentText, { standalonePage })
+      && !(continuing && s.requiresPersistedArtifact && needsPlan(s.previousUserPrompt))) return null
     const plan = { mode: 'plan', freshPage, choices: [...names].filter(name => FOCUS.has(name)) }
     if (!s.executionShortStepContinuation && !room(s) && !matchesPendingScope?.(cycleTools(tools, plan))) return null
     return plan
@@ -160,22 +139,10 @@ function fixedEffort(job) {
   return job.actionProfile?.fixedEffort === 'max' && job.actionProfile.model === job.modelName
 }
 
-// A fixed maximum-effort endpoint can spend the entire first request
-// planning an already staged page. Expose the actual host stages through
-// the normal checklist executor, with no invented receipts or write calls.
-export function localPagePlan(s, cycle) {
-  if (cycle?.mode !== 'plan' || !cycle.freshPage || !fixedEffort(s.job) || s.restoredModelInvocation || s.executionShortStepContinuation
-    || s.compactionCheckpoint?.fingerprint || s.artifactDelivery?.target !== 'standalone'
-    || s.explicitlyReferencedArtifacts?.length || s.iteration?.dynamicToolRegistrations?.manage_todos) return null
-  const zh = s.locale === 'zh'
-  const labels = zh
-    ? ['确定页面结构和基础样式', '制作页面内容和布局', '完成页面行为并检查各部分衔接', '生成、核验并交付 HTML 文件']
-    : ['Define page structure and base styles', 'Compose the page content and layout',
-      'Implement page behavior and check integration', 'Generate, verify and deliver the HTML file']
-  const todos = labels.map((content, index) => ({ content, activeForm: content, status: index ? 'pending' : 'in_progress' }))
-  return { id: 'host_page_plan_' + s.iter, type: 'function', function: { name: CONTROL,
-    arguments: JSON.stringify({ todos, next_tool: 'draft_text', update: zh
-      ? '我会分段制作页面，组装后检查成品。' : 'I’ll build the page in sections and verify the assembled file.' }) } }
+export function localPagePlan(cycle) {
+  return cycle?.mode === 'plan' && cycle.freshPage
+    ? 'Suggested page milestones: document structure and styles, visual content, requested behavior, then validation and delivery. Adapt the steps to the request.'
+    : ''
 }
 
 export function cycleTools(tools, cycle) {
@@ -206,6 +173,17 @@ export function cycleTools(tools, cycle) {
   return tools
 }
 
+// Only an empty, settled planning turn can be corrected. Keep the original
+// scope check authoritative for every non-empty batch, including mixed calls.
+export function canCorrectEmptyPlan(s, cycle, result) {
+  if (cycle?.mode !== 'plan' || s.iter !== 0 || !room(s) || s.signal?.aborted
+    || s.iteration.steeringLeaseId || s.executionShortStepContinuation
+    || s.modelInvocation?.status !== 'completed' || s.modelInvocation.budgetRetry) return false
+  if (!result || result.providerReplay || result.refusal || result.modelOutputTruncated || result.truncated) return false
+  if (result.toolCalls != null && (!Array.isArray(result.toolCalls) || result.toolCalls.length)) return false
+  return result.finishReason == null || result.finishReason === 'stop'
+}
+
 export function matchesCycleScope(cycle, calls) {
   if (!cycle) return true
   if (cycle.lastCall) return !calls.length
@@ -234,7 +212,7 @@ export function cycleInstruction(cycle, continuing) {
   if (cycle.mode === 'plan') return [
     'This response is ONLY a brief working plan. The next request will have execution tools.',
     'Use manage_todos once now. Choose the steps yourself from the actual dependencies and desired outcome, not a generic template.',
-    cycle.freshPage ? 'Separate page structure, visual content, behavior if requested, and final validation. The first item covers only the document opening. Do not assign the whole implementation to one item.' : '',
+    localPagePlan(cycle),
     'Use the user’s language. Give a one-sentence public approach in update. Make each item short and actionable; one in_progress, the rest pending. Include how to verify the result. Identify non-negotiable constraints such as required technology and format in the relevant item.',
     cycle.choices?.length ? 'Select next_tool for the first concrete step from: ' + cycle.choices.join(', ') + '. Prefer a targeted read for existing inputs; for a long new text output start with draft_text. Select auto if none fits.' : '',
     'Reuse relevant existing outputs and checks before creating anything. Choose the shortest credible path to the requested result. Do not solve subtasks or claim results in the planning call.',
@@ -259,4 +237,31 @@ export function cycleInstruction(cycle, continuing) {
     continuing ? 'The previous request stopped before an action. Work from the saved receipts. Choose a single small verification or correction; put computation in the permitted tool, not an internal simulation. If all requested work is verified, finish now. If blocked, identify the missing evidence.' : '',
     'Never deliver a checklist or a draft as the finished work. Stop editing once the request is satisfied; verify, then give the outcome.',
   ].filter(Boolean).join(' ')
+}
+
+// A gateway can emit multiple IDs for the same checklist even for a named
+// single-tool request. Only the public note may differ. Project BEFORE
+// scheduling, leaving the raw model-response checkpoint intact for replay.
+export function coalescePlanningProposals(result, cycle, offered) {
+  const calls = result?.toolCalls
+  if (cycle?.mode !== 'plan' || result?.providerReplay || result?.nativeContent
+    || !Array.isArray(calls) || calls.length < 2 || calls.length > 8
+    || offered?.length !== 1 || offered[0]?.function?.name !== 'manage_todos') return result
+
+  let proposal
+  const ids = new Set()
+  for (const call of calls) {
+    if (!call?.function || call.function.name !== 'manage_todos'
+      || (call.type && call.type !== 'function') || typeof call.id !== 'string'
+      || !call.id.trim() || ids.has(call.id.trim())) return result
+    ids.add(call.id.trim())
+    const parsed = parseToolArguments(call.function.arguments)
+    if (!parsed.ok || parsed.repair || !parsed.args.todos?.length
+      || validateToolCall({ name:call.function.name, args:parsed.args }, offered)) return result
+    const comparable = { ...parsed.args }
+    delete comparable.update
+    if (proposal && !isDeepStrictEqual(proposal,comparable)) return result
+    proposal = comparable
+  }
+  return { ...result, toolCalls:[calls.at(-1)] }
 }

@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { runToolLoop } from '../server/services/loop/index.js'
 import { createJobBudget } from '../server/utils/jobBudget.js'
-import { needsPlan, workCycle, cycleTools, matchesCycleScope } from '../server/services/loop/workCycle.js'
+import { needsPlan, workCycle, cycleTools, matchesCycleScope, planningRates } from '../server/services/loop/workCycle.js'
+import { createTaskWork } from '../server/services/loop/taskWork.js'
 import { storeDraft, expandDraft, projectDrafts } from '../server/services/loop/textDraft.js'
 import { selectChatToolSpecs } from '../server/services/chatToolSelection.js'
 import { selectJobToolSpecs } from '../server/services/loop/heuristics/toolSelection.js'
@@ -21,10 +22,13 @@ const state = () => ({job:{origin:'chat', id:'turn-a'},executionIntentText:promp
   activeToolSpecs:specs,iter:0,maxIters:10,convo:[{role:'user',content:prompts[0]}]})
 const todos = ['核对来源','整理目标','验证结果'].map((content,i)=>({content,activeForm:content,status:i?'pending':'in_progress'}))
 
-test('complexity signals are cross-domain and plans cost no calls for trivial or fenced requests', () => {
-  for (const prompt of prompts) assert.equal(needsPlan(prompt),true,prompt.slice(0,32))
+test('only explicit composed artifacts require a planning round, subject to scope and budget', () => {
+  assert.deepEqual(prompts.map(text => needsPlan(text)), [false, false, true, false])
+  for (const prompt of ['生成一个 PDF 报告。', 'Create an Excel workbook.', '制作一份 PPTX 演示文稿。']) {
+    assert.equal(needsPlan(prompt), true, prompt)
+  }
   for (const prompt of ['读取 notes.txt','Rename x to y','修改模块 user-test.js 并验证。','你好','Run npm test','Fix app.js and run npm test.','只改这一行，不要列计划，先删除再保存']) assert.equal(needsPlan(prompt),false)
-  const s=state()
+  const s = { ...state(), executionIntentText: prompts[2] }
   assert.equal(workCycle(s,specs)?.mode,'plan')
   for (const patch of [{approvalMode:'plan'},{intentMode:'answer'},{explicitReadOnlyConstraint:true},{explicitToolFree:true},
     {goalPlanBinding:{planId:'g'}},{maxIters:2},{iter:1},{job:{origin:'job'}},{budget:{snapshot:()=>({maxModelCalls:5,modelCalls:4})}}]) {
@@ -33,6 +37,64 @@ test('complexity signals are cross-domain and plans cost no calls for trivial or
   assert.equal(workCycle(s,specs.filter(t=>t.function.name!=='manage_todos')),null)
   assert.deepEqual(cycleTools(specs,workCycle(s,specs)).map(t=>t.function.name),['manage_todos'])
   assert.ok(selectChatToolSpecs({specs:SERVER_TOOL_SPECS,userPrompt:prompts[2],intentMode:'execute'}).some(t=>t.function.name==='manage_todos'))
+})
+
+test('planning distinguishes explicit opt-outs from words in the requested content', () => {
+  assert.equal(needsPlan('Create a PDF report on companies with no plans to expand.'), true)
+  assert.equal(needsPlan('Create a PDF with the title "No plan".'), true)
+  assert.equal(needsPlan('No plan, create a PDF report.'), false)
+  assert.equal(needsPlan('跳过计划，制作一份 PPTX 演示文稿。'), false)
+  assert.equal(needsPlan('Generate a marketing image.'), false)
+})
+
+test('ordinary tasks leave planning to the model regardless of length, checklist or sequencing', () => {
+  assert.equal(needsPlan('修改 app.js。背景说明。' + '这是已有模块的背景。'.repeat(40)), false)
+  assert.equal(needsPlan('修改标题，必须简洁，必须准确，必须易懂。'), false)
+  assert.equal(needsPlan('先列计划，再改标题。'), false)
+  assert.equal(needsPlan('Please make a plan before editing the title.'), false)
+  assert.equal(needsPlan('修改 app.js。验收标准：命名清晰。'), false)
+  assert.equal(needsPlan('Do not create a plan. Edit the title.'), false)
+  assert.equal(needsPlan('不要列计划。先检查，然后修改，最后验证。'), false)
+  assert.equal(needsPlan('Deliverables\n- Header\n- Footer\n- Sidebar'), false)
+})
+
+test('terminal planning samples distinguish skipped and invalid plans without dispatching tools', async () => {
+  async function run(prompt) {
+    return runToolLoop({
+      job: { id: 'planning-sample', sessionId: 'cycle', userId: 'fixture', origin: 'chat', prompt, userPrompt: prompt },
+      step: { id: 'step', kind: 'chat' }, messages: [{ role: 'user', content: prompt }], toolSpecs: specs,
+      maxIters: 5, intentMode: 'execute', enableToolHooks: false,
+      runModel: async () => ({ content: 'Blocked', toolCalls: [] }),
+      executeTool: async () => assert.fail('unexpected dispatch'),
+    })
+  }
+  const skipped = await run('读取 notes.txt')
+  const invalid = await run('生成一个 PDF 报告。')
+  assert.equal(skipped.workCyclePlanning, 'skipped')
+  assert.equal(invalid.reason, 'plan_response_invalid')
+  assert.equal(invalid.workCyclePlanning, 'triggered')
+  assert.deepEqual(planningRates([{}, skipped, invalid, { workCyclePlanning: 'succeeded' }]), {
+    eligible: 3, triggered: 2, succeeded: 1, triggerRate: 2 / 3, successRate: 0.5,
+  })
+  assert.equal(planningRates([]).triggerRate, null)
+  assert.equal(planningRates([skipped]).successRate, null)
+})
+
+test('only an executed initial checklist can convert a planning attempt to success', () => {
+  const work = createTaskWork()
+  work.recordPlanning(true)
+  const call = { name: 'manage_todos', args: { todos } }
+  for (const result of [{ ok: false }, { ok: true, denied: true }, { ok: true, dryRun: true },
+    { ok: true, todos: [] }, { ok: true, truncated: true }]) {
+    work.observe(call, result, { iteration: 0, executed: true })
+    assert.equal(work.planningStatus(), 'triggered')
+  }
+  work.observe(call, { ok: true }, { iteration: 0, executed: false })
+  work.observe(call, { ok: true }, { iteration: 1, executed: true })
+  assert.equal(work.planningStatus(), 'triggered')
+  const restored = createTaskWork({ guards: work.snapshot() })
+  restored.recordPlanning(false)
+  assert.equal(restored.planningStatus(), 'triggered')
 })
 
 test('explicit single short-text creation with readback takes the fast path, not a planning-only model request', () => {
@@ -60,7 +122,7 @@ test('explicit single short-text creation with readback takes the fast path, not
     'Create one.txt containing exactly ' + 'x'.repeat(200) + '. Then read it back and verify its content.',
     'The quoted example is "Create one.txt containing exactly ONE. Then reopen it and verify its text." Please compare it with the second workflow and summarize.',
     '创建 a.txt，内容为“甲”。然后读回并核对内容；接着创建 b.txt 并发布。',
-  ]) assert.equal(needsPlan(prompt), true, prompt)
+  ]) assert.equal(needsPlan(prompt), false, prompt)
 })
 
 function pageCycle(prompt, entries, remaining = 12, overrides = {}) {
@@ -163,7 +225,7 @@ test('short SVG website order plans first, drafts one part and observes the rece
 test('model supplies the plan, first action and revision; a plan has no file authority', async () => {
   const prompt=prompts[0], calls=[], requests=[]
   const response=(name,args)=>({content:'',toolCalls:[{id:'call'+requests.length,type:'function',function:{name,arguments:JSON.stringify(args)}}]})
-  await runToolLoop({
+  const result = await runToolLoop({
     job:{id:'work-cycle',sessionId:'cycle',userId:'fixture',origin:'chat',prompt,userPrompt:prompt},
     step:{id:'step',kind:'chat'},messages:[{role:'user',content:prompt}],toolSpecs:specs,
     maxIters:5,intentMode:'execute',enableToolHooks:false,
@@ -177,11 +239,14 @@ test('model supplies the plan, first action and revision; a plan has no file aut
     },
     executeTool:async({name,args})=>{calls.push(name);return {ok:true,...args,content:'sample'}}
   })
-  assert.deepEqual(requests[0].names,['manage_todos'])
+  assert.ok(requests[0].names.includes('manage_todos'))
+  assert.ok(requests[0].names.includes('read_file'))
+  assert.match(requests[0].last, /Choose your own approach/)
   assert.deepEqual(calls.slice(0,3),['manage_todos','read_file','manage_todos'])
   assert.deepEqual(requests[1].names,['read_file'])
   assert.ok(requests[2].names.includes('manage_todos'))
   assert.match(requests[3].last,/改用 UTC/)
+  assert.equal(result.workCyclePlanning, 'skipped')
 })
 
 test('recovery consumes the saved plan and penultimate action with their original tool scopes', async () => {
@@ -215,7 +280,9 @@ test('recovery consumes the saved plan and penultimate action with their origina
     },
     executeTool: async ({ args }) => ({ ok: true, ...args, content: 'sample' }),
   })
-  assert.deepEqual(requests[0].tools.map(tool => tool.function.name), ['manage_todos'])
+  assert.ok(requests[0].tools.some(tool => tool.function.name === 'manage_todos'))
+  assert.ok(requests[0].tools.some(tool => tool.function.name === 'read_file'))
+  assert.notEqual(requests[0].toolChoice?.function?.name, 'manage_todos')
   assert.ok(requests[2].tools.length)
   assert.deepEqual(requests[3].tools, [])
   for (const index of [0, 2]) {
@@ -235,7 +302,8 @@ test('recovery consumes the saved plan and penultimate action with their origina
         return responses[index + sent.length]
       },
     }
-    await runToolLoop(resume)
+    const resumed = await runToolLoop(resume)
+    assert.equal(resumed.workCyclePlanning, 'skipped')
     assert.equal(actions[0], index === 0 ? 'manage_todos' : 'read_file')
     assert.equal(sent.length, 3 - index)
     assert.ok(sent.every(req => req.modelRequestId !== checkpoint.modelInvocation.id))

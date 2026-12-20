@@ -105,6 +105,24 @@ test('GET /api/health stays healthy while the first model is being configured', 
   }
 })
 
+test('memory diagnosis requires an opt-in local request on a loopback listener', () => {
+  function probe(localAddress, remoteAddress, authMode = 'local') {
+    const response = createCapturedResponse()
+    healthCheck({ headers: { 'x-gugo-memory': '1' }, socket: { localAddress, remoteAddress } }, response, {
+      getEnv: () => ({ AUTH_MODE: authMode }), probeDatabase: false,
+    })
+    return JSON.parse(response.body).memory
+  }
+  const memory = probe('127.0.0.1', '127.0.0.1')
+  assert.equal(memory.pid, process.pid)
+  for (const key of ['rss', 'heapUsed', 'heapTotal', 'heapLimit', 'external', 'arrayBuffers', 'peakRss']) {
+    assert.ok(Number.isSafeInteger(memory[key]) && memory[key] >= 0, key)
+  }
+  assert.equal(probe('127.0.0.1', '127.0.0.1', 'multi_user'), undefined)
+  assert.equal(probe('192.0.2.1', '127.0.0.1'), undefined)
+  assert.equal(probe('127.0.0.1', '192.0.2.1'), undefined)
+})
+
 test('GET /api/health/full requires authentication', async () => {
   const server = createAppServer({ getEnv: () => ({}) })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))

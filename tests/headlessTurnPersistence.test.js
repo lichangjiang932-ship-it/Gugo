@@ -8,7 +8,7 @@ import test from 'node:test'
 // real CLI entrypoint does not have.
 const { runHeadlessTurn } = await import('../server/services/headlessTurnRuntime.js')
 const { createTurnTerminalOutcomeRuntime } = await import('../server/services/turnTerminalOutcomeRuntime.js')
-const { flushCheckpoint } = await import('../server/services/loop/checkpoint.js')
+const { flushCheckpoint } = await import('../server/services/loop/compactionCheckpoint.js')
 const { runBuiltinHeadlessTurn } = await import('../server/adapters/headlessTurnHost.js')
 const { SQLITE_TURN_PERSISTENCE_ADAPTER } = await import(
   '../server/adapters/sqliteTurnPersistenceAdapter.js'

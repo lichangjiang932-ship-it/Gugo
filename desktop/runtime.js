@@ -246,3 +246,20 @@ export function resolveDesktopPluginRoots({
     return true
   })
 }
+
+export async function resolveDesktopStartup(app) {
+  const paths = resolveDesktopDataPaths(app.getPath('userData'), {
+    env: process.env,
+    cwd: app.getAppPath(),
+  })
+  const port = await resolveAvailableDesktopPort(process.env.GUGO_DESKTOP_PORT)
+  const pluginRoots = resolveDesktopPluginRoots({
+    configured: process.env.CODEX_PLUGIN_ROOTS,
+    appPath: app.getAppPath(),
+    resourcesPath: process.resourcesPath,
+    userData: app.getPath('userData'),
+    homeDir: app.getPath('home'),
+    documentsDir: app.getPath('documents'),
+  })
+  return { paths, port, pluginRoots }
+}

@@ -99,11 +99,11 @@ function initializeConversationContext(s) {
   if (s.shouldRestoreExecutionTools
     && s.recoveredPriorLocalTargetPaths.length > 0
     && !s.convo.some((message) => message?.role === 'system'
-      && messageTextContent(message?.content).includes(DYNAMIC_EXECUTION_TARGET_MARKER))) {
+      && messageTextContent(message?.content).includes(DYNAMIC_EXECUTION_TARGET_MARKER.wire))) {
     s.convo.push({
       role: 'system',
       content: [
-        DYNAMIC_EXECUTION_TARGET_MARKER,
+        DYNAMIC_EXECUTION_TARGET_MARKER.wire,
         `The previous execution turn established these canonical local targets: ${s.recoveredPriorLocalTargetPaths.map((target) => JSON.stringify(target)).join(', ')}.`,
         'Read the intended file before editing it in place. The list can include temporary scripts and debug copies. Verify cleanup using a complete parent directory listing and preserve the user-requested deliverables.',
       ].join(' '),
@@ -144,6 +144,7 @@ function initializeArtifactProvenance(s) {
         {
           toolName: String(entry?.toolName || '').trim(),
           verified: entry?.verified === true,
+          ...(entry?.deliveryBatchId ? { deliveryBatchId: entry.deliveryBatchId } : {}),
           ...(entry?.artifactType
             ? { artifactType: String(entry.artifactType).trim().toLowerCase() }
             : {}),
@@ -284,6 +285,7 @@ function installArtifactRecording(s) {
         const next = {
           toolName: String(provenance.toolName),
           verified: provenance.verified === true,
+          ...(provenance.deliveryBatchId ? { deliveryBatchId: provenance.deliveryBatchId } : {}),
           ...(provenance.artifactType
             ? { artifactType: String(provenance.artifactType).trim().toLowerCase() }
             : {}),

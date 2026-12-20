@@ -1,10 +1,10 @@
 import { TOOL_OUTSIDE_ALLOWLIST } from '../../../shared/turnToolAllowlist.js'
 import { assertRuntimeStage } from './runtimeContract.js'
+import { unchangedVerification } from './repairProgression.js'
 import { captureMutationVerificationIntent, verificationToolSpec } from './mutationVerificationRecovery.js'
 import { localizeForState as localize } from './incompleteTerminalPresentation.js'
-import { recordKnownFilePaths, validateReadBeforeOverwrite } from './readBeforeWriteGuard.js'
-import { policyRefusal, toolFreeResponseError, toolStopBoundary } from './runtimeToolStop.js'
-import { pptxExecutionInputError, preparePptxRepairToolInput, withNativePptxPreflightReceipt } from './runtimeToolStop.js'
+import { recordKnownFilePaths, validateReadBeforeOverwrite } from './localReadEvidenceGate.js'
+import { policyRefusal, toolFreeResponseError, toolStopBoundary, pptxExecutionInputError, preparePptxRepairToolInput, withNativePptxPreflightReceipt, createSideEffectExecution } from './runtimeToolStop.js'
 import {
   resolveFreshAuthorization,
   resolveResumedAuthorization,
@@ -29,11 +29,10 @@ import { SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN, createSideEff
 import { rememberApprovedSubagentCall } from '../subagentApprovalContext.js'
 import { contradictedCapabilityClarification, executeServerTool, isSuccessfulToolResult, supportsIdempotentResume, toolNameFromSpec } from '../toolLoopHeuristics.js'
 import { matchesDynamicToolRegistration } from '../toolRegistry.js'
-import { CHECKPOINT_FLUSH_ERROR_CODE } from './checkpoint.js'
+import { CHECKPOINT_FLUSH_ERROR_CODE } from './compactionCheckpoint.js'
 import { runPostTool, runPreTool } from './executeToolCalls.js'
-import { isTrustedInternalLoopPrincipal } from './internalExecutionPrincipal.js'
+import { isTrustedInternalLoopPrincipal } from './executionScope.js'
 import { normalizeArtifactIdList } from './runtimeState.js'
-import { createSideEffectExecution } from './sideEffectExecution.js'
 import { installToolFailureRecovery } from './executeToolCalls.js'
 
 import { deliveryCue } from './deliverySource.js'
@@ -197,8 +196,9 @@ function applyToolExecutionGuards(s, context) {
     context.outcomeNoProgressReason = guard.reason
     return
   }
-  if (convergenceBlock) {
-    context.result = convergenceBlock
+  const blocked = convergenceBlock || unchangedVerification(s, call)
+  if (blocked) {
+    context.result = blocked
     return
   }
   if (!context.isFree) {

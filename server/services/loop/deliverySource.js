@@ -1,6 +1,10 @@
+import { isDeepStrictEqual } from 'node:util'
+import { normalizeToolCalls, validateToolCall } from '../../utils/toolCallHarness.js'
+import { parseToolResultMessage } from './heuristics/capabilityChecks.js'
+import { LIVE_STEERING_GUARD_MARKER } from './heuristics/directoryReview.js'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { draftDiagnostic } from './draftValidation.js'
+import { draftDiagnostic } from './textDraft.js'
 import { canForceHtmlSource, confirmedHtmlSource, safeConfirmedFile, temporaryHtmlPath } from './existingHtmlDelivery.js'
 
 const hash = text => createHash('sha256').update(text).digest('hex')
@@ -124,4 +128,84 @@ export async function readDeliverySource(args,ref,job,read,signal) {
   const issue=draftDiagnostic({name:tool},r.content,['source'],new Map([['source',r.content]]))
   if (issue) throw Object.assign(new Error('No page published. Check the syntax of the edited file at line '+(issue.error.match(/output line (\d+)/u)?.[1] || '1')+'.'),{code:'DELIVERY_SOURCE_SYNTAX'})
   return {...args,html:r.content}
+}
+
+// A replacement supersedes an earlier output, but all pages or declared files
+// returned by the same successful publication belong to one ordered batch.
+export function verifiedDeliveryIds(s, { requireUnique = false } = {}) {
+  if (!s.requiresPersistedArtifact || !s.expectedArtifactTools.size) return []
+  const latest = new Map()
+  const candidates = []
+  for (const id of s.artifactIds) {
+    const source = s.artifactProvenance.get(id)
+    if (!source?.verified) continue
+    const tools = s.artifactContractToolsForProvenance(source)
+    if (!tools.size) continue
+    const group = source.deliveryBatchId || source.validation?.toolCallId || id
+    for (const tool of tools) {
+      if (requireUnique && latest.has(tool) && latest.get(tool) !== group) return []
+      latest.set(tool, group)
+    }
+    candidates.push({ id, tools, group })
+  }
+  if (![...s.expectedArtifactTools].every(tool => latest.has(tool))) return []
+  return candidates.filter(({ tools, group }) => [...tools].some(tool => latest.get(tool) === group))
+    .map(({ id }) => id)
+}
+
+function repeatsLastGeneration(s, calls, ids) {
+  const results = new Map()
+  for (let index = s.convo.length - 1; index >= 0; index--) {
+    const message = s.convo[index]
+    if (message.role === 'system') {
+      if (message.content?.startsWith?.(LIVE_STEERING_GUARD_MARKER)) return false
+      continue
+    }
+    if (message.role === 'tool') {
+      results.set(message.tool_call_id, message)
+      continue
+    }
+    if (message.role !== 'assistant' || !message.tool_calls?.length) return false
+    const previous = normalizeToolCalls(message.tool_calls, { toolSpecs: s.activeToolSpecs })
+    // Selection can sit between generation and a replay. Never look past a
+    // user message, a failed selection or any intervening tool execution.
+    if (previous.every(call => call.name === 'set_deliverables'
+      && parseToolResultMessage(results.get(call.id))?.ok === true)) {
+      results.clear()
+      continue
+    }
+    // A proposal for multiple copies cannot reuse a single old receipt twice.
+    const matched = new Set()
+    return calls.every(call => previous.some(prior => {
+      if (matched.has(prior.id)) return false
+      if (prior.name !== call.name || prior.parseError || !isDeepStrictEqual(prior.args, call.args)) return false
+      const result = parseToolResultMessage(results.get(prior.id))
+      if (result?.ok !== true || !ids.includes(result.artifactId)
+        || s.artifactProvenance.get(result.artifactId)?.toolName !== call.name) return false
+      matched.add(prior.id)
+      return true
+    }))
+  }
+  return false
+}
+
+// Some providers repeat a successful control call or replay the preceding
+// generator batch instead of answering. Only a pure, unchanged replay can
+// take the normal completion path; mixed calls and changed inputs must run.
+export function repeatedDeliveryAnswer(s, calls) {
+  if (!s.requiresPersistedArtifact || !calls.length || s.signal?.aborted) return ''
+  const selection = calls.length === 1 && calls[0].name === 'set_deliverables'
+  if (!selection && !calls.every(call => s.expectedArtifactTools.has(call.name))) return ''
+  if (!s.deliveryContractReadyForSelection() || s.hasPendingTaskVerificationRepair()
+    || calls.some(call => call.argumentRepair || validateToolCall(call, s.activeToolSpecs))) return ''
+  const selected = s.hasCurrentDeliverableSelection()
+  if (!selected && !s.needsDeliverableSelection()) return ''
+  const ids = selected ? s.deliveryArtifactIds : verifiedDeliveryIds(s, { requireUnique: true })
+  if (!ids.length) return ''
+  if (selection) {
+    if (!selected || !isDeepStrictEqual(calls[0].args.artifact_ids, ids)) return ''
+  } else if (!repeatsLastGeneration(s, calls, ids)) return ''
+  if (!s.selectDeliverables({ artifact_ids: ids }).ok) return ''
+  return s.locale === 'zh' ? '已生成并验证 ' + ids.length + ' 个文件。'
+    : ids.length === 1 ? 'One file was generated and verified.' : ids.length + ' files were generated and verified.'
 }

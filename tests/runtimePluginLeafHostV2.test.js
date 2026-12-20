@@ -23,7 +23,7 @@ import {
   snapshotRuntimePluginHostOptions,
 } from '../server/plugins/runtimePluginHostOptions.js'
 import { createRuntimePluginContributionLifecycle } from '../server/plugins/runtimePluginContributionLifecycle.js'
-import { createLoopEvents } from '../server/services/loop/events.js'
+import { createLoopEvents } from '../server/services/loop/context.js'
 import { durableAgentEventConsumerHost } from '../server/services/agentEventDurableConsumerRuntime.js'
 import {
   getDynamicTool,

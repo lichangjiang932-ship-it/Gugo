@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { channel } from 'node:diagnostics_channel'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -16,6 +17,8 @@ process.env.WORKSPACE_FS_ENABLED = '1'
 process.env.WORKSPACE_SHARED_TRUSTED = '1'
 fs.mkdirSync(workspace, { recursive: true })
 
+const { dispatchPdfTool } = await import('../server/adapters/pdfTools.js')
+const { executeGeneratedArtifactTool } = await import('../server/services/loop/heuristics/generatedArtifactExecutor.js')
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
 const { createUser, closeDb } = await import('../server/db.js')
 const { setDefaultOutputDirectory } = await import('../server/services/localFileAccessService.js')
@@ -256,4 +259,128 @@ test('render_pdf_pages rolls back a later invalid page and retries without dupli
       .sort(),
     ['two-pages-transaction-page-1.png', 'two-pages-transaction-page-2.png'],
   )
+})
+
+function renderJob(id) {
+  const userId = 'render-' + id
+  const sessionId = userId + '-session'
+  const turnId = userId + '-turn'
+  createUser({ id: userId, email: userId + '@example.com' })
+  upsertSession({ id: sessionId, userId, title: 'Streaming PDF render' })
+  const output = path.join(root, id)
+  setDefaultOutputDirectory({ userId, rootPath: output })
+  return {
+    userId, sessionId, turnId, output,
+    render: (args, signal) => executeGeneratedArtifactTool({
+      name: 'render_pdf_pages', args: { dpi: 72, ...args }, signal,
+      job: { userId, sessionId, id: turnId, origin: 'chat' },
+      step: { id: turnId, kind: 'chat' }, requiresLocalArtifactDelivery: true,
+    }),
+  }
+}
+
+test('the page consumer receives ordered buffers while the render result retains only metadata', async () => {
+  const source = await PDFDocument.create()
+  source.addPage([48, 24])
+  source.addPage([64, 32])
+  fs.writeFileSync(path.join(workspace, 'consume.pdf'), await source.save())
+  const args = { input: 'consume.pdf', pages: [2, 1], dpi: 72 }
+  const received = []
+  const rendered = await dispatchPdfTool('render_pdf_pages', args, {
+    onRenderPage(page, buffer, info) {
+      assert.equal(info.renderedPageCount, 2)
+      assert.equal(buffer.length, page.size)
+      assert.equal(Buffer.isBuffer(buffer), true)
+      received.push(page.page)
+    },
+  })
+  assert.deepEqual(received, [2, 1])
+  assert.deepEqual(rendered.pages.map(page => page.width), [64, 48])
+  assert.ok(rendered.pages.every(page => !('buffer' in page)))
+  const failure = new Error('page write failed')
+  await assert.rejects(dispatchPdfTool('render_pdf_pages', args, {
+    onRenderPage() { throw failure },
+  }), error => error === failure)
+})
+
+test('batch delivery keeps the first selected page for vision and writes every ordered page', async () => {
+  const job = renderJob('ordered-pages')
+  const source = await PDFDocument.create()
+  for (const width of [72, 96, 120]) source.addPage([width, 36])
+  fs.writeFileSync(path.join(workspace, 'ordered.pdf'), await source.save())
+  const result = await job.render({ input: 'ordered.pdf', pages: [3, 1, 2], title: 'ordered' })
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.pages.map(page => page.page), [3, 1, 2])
+  assert.equal(listTurnArtifacts(job).length, 3)
+  const first = fs.readFileSync(path.join(job.output, 'ordered-page-3.png'))
+  assert.equal(result.image.data, first.toString('base64'))
+  for (const page of result.pages) {
+    assert.equal(page.deliveryStatus, 'delivered')
+    assert.equal('buffer' in page, false)
+    const delivered = fs.readFileSync(path.join(job.output, page.filename))
+    assert.deepEqual(delivered, fs.readFileSync(path.join(artifactDirectory, page.filename)))
+    assert.equal((await sharp(delivered).metadata()).width, page.width)
+  }
+})
+
+test('a later render failure removes the already staged first page before any publication', async t => {
+  const job = renderJob('late-failure')
+  const source = await PDFDocument.create()
+  source.addPage([96, 48])
+  source.addPage([8000, 8000])
+  fs.writeFileSync(path.join(workspace, 'oversized.pdf'), await source.save())
+  const staged = path.join(artifactDirectory, 'oversized-page-1.png')
+  let stagedBeforeClose = false
+  const launches = channel('child_process')
+  const observe = ({ process: child }) => {
+    child.once('close', () => { stagedBeforeClose = fs.existsSync(staged) })
+  }
+  launches.subscribe(observe)
+  t.after(() => launches.unsubscribe(observe))
+  await assert.rejects(job.render({ input: 'oversized.pdf' }), { code: 'PDF_RENDER_PIXEL_LIMIT_EXCEEDED' })
+  assert.equal(stagedBeforeClose, true)
+  assert.equal(fs.existsSync(staged), false)
+  assert.deepEqual(listTurnArtifacts(job), [])
+  assert.deepEqual(fs.readdirSync(job.output), [])
+})
+
+test('cancelling after the first staged page leaves no managed or delivered page', async t => {
+  const job = renderJob('cancel-pages')
+  const source = await PDFDocument.create()
+  source.addPage([72, 36])
+  source.addPage([96, 48])
+  fs.writeFileSync(path.join(workspace, 'cancel-pages.pdf'), await source.save())
+  const controller = new AbortController()
+  const launches = channel('child_process')
+  const observe = ({ process: child }) => {
+    // Register after the host receiver so cancellation follows its first synchronous write.
+    child.once('spawn', () => child.once('message', () => {
+      if (fs.existsSync(path.join(artifactDirectory, 'cancel-pages-page-1.png'))) controller.abort()
+    }))
+  }
+  launches.subscribe(observe)
+  t.after(() => launches.unsubscribe(observe))
+  await assert.rejects(job.render({ input: 'cancel-pages.pdf' }, controller.signal), {
+    name: 'AbortError', code: 'ABORT_ERR',
+  })
+  assert.deepEqual(fs.readdirSync(artifactDirectory).filter(name => name.startsWith('cancel-pages-')), [])
+  assert.deepEqual(listTurnArtifacts(job), [])
+  assert.deepEqual(fs.readdirSync(job.output), [])
+})
+
+test('replacement rejects a multi-page selection before staging and a single selection keeps its title', async () => {
+  const job = renderJob('selected-page')
+  const source = await PDFDocument.create()
+  source.addPage([72, 36])
+  source.addPage([96, 48])
+  fs.writeFileSync(path.join(workspace, 'selected-page.pdf'), await source.save())
+  const args = { input: 'selected-page.pdf', title: 'picked' }
+  await assert.rejects(job.render({ ...args, replace_artifact_id: 'existing' }), {
+    code: 'artifact_replacement_requires_single_page',
+  })
+  assert.deepEqual(fs.readdirSync(artifactDirectory).filter(name => name.startsWith('picked')), [])
+  const result = await job.render({ ...args, pages: [2] })
+  assert.deepEqual(fs.readdirSync(job.output), ['picked.png'])
+  assert.equal(result.pages[0].page, 2)
+  assert.equal(result.image.data, fs.readFileSync(path.join(job.output, 'picked.png')).toString('base64'))
 })

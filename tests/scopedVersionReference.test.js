@@ -8,7 +8,7 @@ import { bindExistingFileEditScope } from '../server/adapters/existingFileEditSc
 import { withExistingFileEditPolicy } from '../server/core/existingFileEditPolicy.js'
 import { grantLocalPath, withTurnProjectDirectory } from '../server/services/localFileAccessService.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
-import { beginScopedVersionRead, clearScopedReadReferences, exposeScopedReadReference, invalidateScopedReadTarget, resolveScopedReadReference } from '../server/services/loop/scopedEditVersionReference.js'
+import { beginScopedVersionRead, clearScopedReadReferences, exposeScopedReadReference, invalidateScopedReadTarget, resolveScopedReadReference } from '../server/services/loop/steering.js'
 import { upsertHook } from '../server/services/hooksService.js'
 
 const before = 'export const limit = 1\n'
@@ -147,8 +147,19 @@ test('host-issued references are execution-local and a later read or write inval
   assert.deepEqual(exposeScopedReadReference(raw, beginScopedVersionRead(targetPath)), raw)
   const prior = withExistingFileEditPolicy(binding, () => {
     const ticket = beginScopedVersionRead(targetPath)
+    assert.deepEqual(exposeScopedReadReference(raw, { ...ticket }), raw, 'a copied ticket has no authority')
+    const forged = 'read:' + 'A'.repeat(22)
+    ticket.execution.readVersionsFor(Symbol('scopedReadIssuer')).set(raw.absolutePath, { reference: forged, sha256: raw.sha256 })
+    assert.equal(resolveScopedReadReference({ targetPath, reference: forged }), null)
     const issued = exposeScopedReadReference(raw, ticket)
     const request = { targetPath, reference: issued.version_ref }
+    assert.deepEqual(Object.keys(ticket.execution), ['binding'])
+    assert.equal(JSON.stringify(ticket.execution).includes(issued.version_ref), false)
+    assert.deepEqual(exposeScopedReadReference(raw, ticket), raw, 'a consumed ticket cannot issue twice')
+    withExistingFileEditPolicy(binding, () => {
+      assert.equal(resolveScopedReadReference(request), null)
+      clearScopedReadReferences()
+    })
     assert.equal(resolveScopedReadReference(request), sha256(before))
     invalidateScopedReadTarget(other)
     assert.equal(resolveScopedReadReference(request), sha256(before))
@@ -160,8 +171,13 @@ test('host-issued references are execution-local and a later read or write inval
     assert.equal(resolveScopedReadReference({ targetPath, reference: renewed }), sha256(before))
     invalidateScopedReadTarget(targetPath)
     assert.equal(resolveScopedReadReference({ targetPath, reference: renewed }), null)
+    const sibling = beginScopedVersionRead(other)
+    const active = exposeScopedReadReference({ ...raw, absolutePath: sibling.target.full }, sibling)
+    const siblingRequest = { targetPath: other, reference: active.version_ref }
+    assert.equal(resolveScopedReadReference(siblingRequest), raw.sha256)
     const pending = beginScopedVersionRead(targetPath)
     clearScopedReadReferences()
+    assert.equal(resolveScopedReadReference(siblingRequest), null)
     assert.deepEqual(exposeScopedReadReference(raw, pending), raw, 'new steering cannot preserve pending old reads')
     return exposeScopedReadReference(raw, beginScopedVersionRead(targetPath))
   })

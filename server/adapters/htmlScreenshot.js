@@ -2,7 +2,6 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import sharp from 'sharp'
 import { sanitizeChildEnv } from '../utils/sensitiveEnv.js'
 
 const HTML_RENDER_TIMEOUT_MS = 30_000
@@ -83,6 +82,7 @@ async function validateHtmlScreenshot(buffer, width, height) {
     throw invalid
   }
   // Metadata alone accepts corrupt IDAT data. Decode with a viewport-sized pixel limit.
+  const { default: sharp } = await import('sharp')
   let image
   try {
     image = await sharp(buffer, { limitInputPixels: width * height }).raw().toBuffer({ resolveWithObject: true })

@@ -4,12 +4,14 @@ import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { text } from 'node:stream/consumers'
 import test from 'node:test'
 
 import {
   readBackendBuildIdentity,
   STARTUP_CORE_BUILD_INPUTS,
 } from '../server/services/backendBuildIdentity.js'
+import { SERVER_APPLICATION_ROOT } from '../server/utils/serverApplicationRoot.js'
 
 const TEMP_PREFIX = 'gugo-backend-id-'
 const BUILD_IDENTITY_MODULE = 'server/services/backendBuildIdentity.js'
@@ -51,10 +53,9 @@ function prepareCodeFixture(t) {
   for (const entry of STARTUP_CORE_BUILD_INPUTS) {
     writeFixtureFile(root, entry, '// synthetic bounded core source\n')
   }
-  writeFixtureFile(root, BUILD_IDENTITY_MODULE,
-    fs.readFileSync(new URL('../server/services/backendBuildIdentity.js', import.meta.url)))
-  writeFixtureFile(root, 'server/utils/serverApplicationRoot.js',
-    fs.readFileSync(new URL('../server/utils/serverApplicationRoot.js', import.meta.url)))
+  for (const entry of [BUILD_IDENTITY_MODULE, 'server/utils/serverApplicationRoot.js', 'server/utils/logger.js']) {
+    writeFixtureFile(root, entry, fs.readFileSync(path.join(SERVER_APPLICATION_ROOT, entry)))
+  }
   writeFixtureFile(root, 'package.json', FIXTURE_PACKAGE)
   writeFixtureFile(root, FIXTURE_DRIVER, DRIVER)
   writeFixtureFile(root, CORE_BEHAVIOR_MODULE, 'export const fixtureBehavior = "before"\n')
@@ -78,10 +79,17 @@ function readProbe(child) {
 }
 
 async function startBoot({ root, tempDir, children }) {
-  const child = fork(path.join(root, FIXTURE_DRIVER), [], { cwd: tempDir, execArgv: [] })
+  const child = fork(path.join(root, FIXTURE_DRIVER), [], {
+    cwd: tempDir, execArgv: [], stdio: ['ignore', 'inherit', 'pipe', 'ipc'],
+  })
   children.push(child)
+  const stderr = text(child.stderr)
   return {
     first: await readProbe(child),
+    async finish() {
+      await disposeBoot(child)
+      return stderr
+    },
     sample: () => {
       const received = readProbe(child)
       child.send('read')
@@ -89,6 +97,14 @@ async function startBoot({ root, tempDir, children }) {
     },
   }
 }
+
+test('every startup core input exists as a regular file in the application tree', () => {
+  const unavailable = STARTUP_CORE_BUILD_INPUTS.filter((entry) => {
+    const file = path.join(SERVER_APPLICATION_ROOT, entry)
+    return !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()
+  })
+  assert.deepEqual(unavailable, [], 'Missing or non-file startup inputs: ' + unavailable.join(', '))
+})
 
 test('backend build identity is captured and frozen at module startup', () => {
   const build = readBackendBuildIdentity()
@@ -117,6 +133,7 @@ test('same-version builds differ after restart but the old process keeps its rec
   assert.equal(fs.readFileSync(path.join(fixture.root, 'package.json'), 'utf8'), FIXTURE_PACKAGE)
   assert.deepEqual(await first.sample(), first.first)
   assert.deepEqual(await sameBuild.sample(), sameBuild.first)
+  assert.equal(await first.finish(), '')
 
   const next = await startBoot(fixture)
   assert.equal(next.first.fixtureBehavior, 'after')
@@ -126,18 +143,24 @@ test('same-version builds differ after restart but the old process keeps its rec
   assert.ok(Date.parse(next.first.build.startedAt) >= Date.parse(first.first.build.startedAt))
 })
 
-test('missing or oversized startup input is unknown, with only correlation fields', async (t) => {
+async function assertUnknownStartup(boot) {
+  const { build } = boot.first
+  assert.deepEqual(Object.keys(build).sort(), ['id', 'instanceId', 'source', 'startedAt'])
+  assert.equal(build.id, null)
+  assert.equal(build.source, 'unknown')
+  assert.match(build.instanceId, /^[0-9a-f-]{36}$/u)
+  assert.equal(new Date(build.startedAt).toISOString(), build.startedAt)
+  assert.deepEqual(await boot.sample(), boot.first)
+  assert.equal((await boot.finish()).trim(),
+    `[warn] scope=backend.build_identity msg="Core fingerprint unavailable" source=unknown startedAt=${build.startedAt}`)
+}
+
+test('missing or oversized startup input emits one dated warning with no file details', async (t) => {
   const fixture = prepareCodeFixture(t)
   const input = path.join(fixture.root, 'server/services/checkEvidence.js')
   fs.unlinkSync(input)
-  const { first: missing } = await startBoot(fixture)
-  assert.deepEqual(Object.keys(missing.build).sort(), ['id', 'instanceId', 'source', 'startedAt'])
-  assert.equal(missing.build.id, null)
-  assert.equal(missing.build.source, 'unknown')
-  assert.match(missing.build.instanceId, /^[0-9a-f-]{36}$/u)
+  await assertUnknownStartup(await startBoot(fixture))
 
   fs.writeFileSync(input, Buffer.alloc(2 * 1024 * 1024 + 1))
-  const { first: oversized } = await startBoot(fixture)
-  assert.equal(oversized.build.id, null)
-  assert.equal(oversized.build.source, 'unknown')
+  await assertUnknownStartup(await startBoot(fixture))
 })

@@ -7,6 +7,7 @@ import {
   canAdvanceTurnEventCursor,
 } from '../../shared/turnEvents.js'
 import { createTurnActivity } from '../../shared/turnActivity.js'
+import { publishTurnActivity, subscribeTurnActivities } from '../../server/services/turnActivityBus.js'
 import { createTurnWebSocketFrame, validateTurnWebSocketClientFrame } from '../../shared/turnWebSocketProtocol.js'
 import {
   decodeTurnWebSocketClientFrame,
@@ -67,6 +68,13 @@ const input: CreateTurnEventInput = {
   type: 'heartbeat', payload: { at: 1 },
 }
 const event = createTurnEvent(input)
+const stopCode = 'MODEL_PROVIDER_STOP_REASON_ERROR'
+const failure: TurnEventPayload<'turn.failed'> = {
+  code: stopCode, reason: 'Provider declined',
+  error: { code: stopCode, reason: 'Provider declined', retryable: false },
+}
+createTurnEvent({ ...input, type: 'turn.failed', payload: failure })
+createTurnEvent({ ...input, type: 'turn.cancelled', payload: { code: 'TURN_CANCELLED' } })
 const envelope = createTurnEventTransportEnvelope(event)
 const version: 1 = envelope.v
 const parsed: TurnEvent = parseTurnEvent(event)
@@ -88,6 +96,11 @@ const activity = createTurnActivity({
   toolName: 'shell', stream: 'stdout', chunk: 'done',
 })
 encodeTurnWebSocketServerFrame(createTurnWebSocketFrame('turn.activity', { activity }))
+const unsubscribe = subscribeTurnActivities({ userId: 'u', sessionId: activity.sessionId, turnId: activity.turnId }, value => {
+  const kind: 'tool_call_ready' | 'tool_output_delta' = value.kind
+})
+const published: typeof activity = publishTurnActivity({ userId: 'u', activity })
+unsubscribe()
 createTurnWebSocketFrame('approval.decide', { approvalId: 'approval-1', decision: 'approve' })
 const approval: Promise<{ decision: 'approve' | 'deny'; decidedBy: string }> = resolveHeadlessApprovalDecision({
   interactive: true,

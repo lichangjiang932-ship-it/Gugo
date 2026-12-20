@@ -40,6 +40,12 @@ export function resolveArtifactToolForSkillId(skillId) {
   return null
 }
 
+// Only mask compound words while testing negation. Keep reference positions,
+// filenames and the original prompt intact for all other interpretation.
+export function artifactDenialText(text) {
+  return text.replace(/((?<!部)分|[识级类特区性差鉴辨甄])别/gu, '$1 ')
+}
+
 const CODE_SNIPPET_DENIAL = /(?:不要|别|无需|不用|禁止|避免)[^。！？!?\n]{0,24}(?:代码|源码|code|source)|(?:do\s+not|don't|dont|never|without)[^.!?\n]{0,24}(?:code|source)/i
 const EXPLICIT_CODE_SNIPPET_REQUEST = /(?:代码片段|源码片段|示例代码|完整代码|完整源码|(?:html|css|javascript|typescript|python|java|c\+\+|sql)\s*(?:代码|源码)|\bcode\s+snippet\b|\bfull\s+source(?:\s+code)?\b)|(?:给我|输出|提供|展示|贴出|发我|返回|生成|写出)[^。！？!?\n]{0,20}(?:代码|源码)|(?:show|provide|print|paste|return|write|give\s+me)[^.!?\n]{0,20}(?:code|source)/i
 const PDF_TO_IMAGE_CONVERSION = /(?:\b(?:convert|render|export)\b[^。！？!?;\n]{0,64}\bpdf\b[^。！？!?;\n]{0,32}\b(?:to|into|as)\b[^。！？!?;\n]{0,24}\b(?:images?|pictures?|png|jpe?g|webp)\b|(?:把|将)?[^。！？!?；;\n]{0,24}(?:pdf|\.pdf)[^。！？!?；;\n]{0,24}(?:转(?:换)?(?:成|为)|导出(?:成|为)|渲染(?:成|为)|生成)[^。！？!?；;\n]{0,16}(?:图片|图像|png|jpe?g|webp))/i
@@ -177,7 +183,7 @@ export function isExplicitCodeSnippetRequest(prompt = '') {
   const text = String(prompt || '').trim()
   return Boolean(
     text
-      && !CODE_SNIPPET_DENIAL.test(text)
+      && !CODE_SNIPPET_DENIAL.test(artifactDenialText(text))
       && EXPLICIT_CODE_SNIPPET_REQUEST.test(text),
   )
 }

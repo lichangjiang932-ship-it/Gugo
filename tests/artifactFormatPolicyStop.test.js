@@ -10,7 +10,7 @@ const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/job
 const { classifyGeneratedArtifactFormatCode } = await import(
   '../server/services/generatedArtifactFormatValidationError.js'
 )
-const { trustedInternalLoopPrincipal } = await import('../server/services/loop/internalExecutionPrincipal.js')
+const { trustedInternalLoopPrincipal } = await import('../server/services/loop/executionScope.js')
 
 const READ_FILE = SERVER_TOOL_SPECS.find((item) => item?.function?.name === 'read_file')
 const WRITE_FILE = SERVER_TOOL_SPECS.find((item) => item?.function?.name === 'write_file')

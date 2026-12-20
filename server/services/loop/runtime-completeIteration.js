@@ -130,7 +130,7 @@ async function applyIterationCompletionGuards(s) {
     usedSafeDeliverableFallback = true
     s.convo.push({
       role: 'system',
-      content: `${DELIVERABLE_SELECTION_FALLBACK_MARKER} The runtime selected only the current turn's verified outputs that satisfy every required generator. Continue with one concise final answer and do not call set_deliverables again unless another artifact is created.`,
+      content: `${DELIVERABLE_SELECTION_FALLBACK_MARKER.wire} The runtime selected only the current turn's verified outputs that satisfy every required generator. Continue with one concise final answer and do not call set_deliverables again unless another artifact is created.`,
     })
   }
   const deliverableSelectionPending = s.needsDeliverableSelection()

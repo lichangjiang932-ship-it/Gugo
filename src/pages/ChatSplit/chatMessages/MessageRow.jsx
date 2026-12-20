@@ -224,7 +224,7 @@ function MessageRow({
     && isModelRequestOutcomeUnknownRecoveryKind(msg.meta?.serverRecoveryKind)
     && msg.meta?.serverConnectionState === 'blocked'
   const serverFailure = msg.meta?.serverFailure
-  const failureDiagnostic = turnFailureDiagnostic(serverFailure)
+  const failureDiagnostic = turnFailureDiagnostic(serverFailure, '', msg.meta)
   const hasFileOrVerificationEvidence = verifiedLocalFileReferences.length > 0
     || retainedLocalFileReferences.length > 0
     || (Array.isArray(serverFailure?.taskVerification?.checks) && serverFailure.taskVerification.checks.length > 0)

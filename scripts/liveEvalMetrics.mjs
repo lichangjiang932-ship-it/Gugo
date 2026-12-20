@@ -10,6 +10,7 @@
  * change be judged instead of assumed.
  */
 
+import { planningRates } from '../server/services/loop/workCycle.js'
 import { normalizeOptionalUsageNumber } from '../shared/modelUsage.js'
 import { compareWithBaseline, isCount } from './liveEvalEvidence.mjs'
 
@@ -84,7 +85,7 @@ function hasToolFailureSample(metrics) {
  */
 export function aggregateLiveEval(report) {
   const results = reportResults(report)
-  if (results.length === 0) return { ...EMPTY_AGGREGATE, byTerminalType: {} }
+  if (results.length === 0) return { ...EMPTY_AGGREGATE, byTerminalType: {}, planningRates: planningRates([]) }
 
   let strictPassed = 0
   let anyPassed = 0
@@ -111,6 +112,7 @@ export function aggregateLiveEval(report) {
   const completionTokens = []
   const byTerminalType = new Map()
 
+  const planningTurns = []
   for (const result of results) {
     const runs = taskRuns(result)
     const runPassed = runs.filter((run) => run?.passed === true).length
@@ -128,6 +130,9 @@ export function aggregateLiveEval(report) {
     if (resultBehaviorPassed) behaviorStrictPassed += 1
     if (runBehaviorPassedCount > 0) behaviorAnyPassed += 1
     for (const run of runs) {
+      // A scoped repair starts a separate turn within the same attempt.
+      if (run) planningTurns.push(run)
+      if (run?.repair) planningTurns.push(run.repair)
       const runBehaviorPassed = run?.behaviorPassed === undefined ? run?.passed === true : run.behaviorPassed === true
       if (runBehaviorPassed && run?.passed !== true) docWordingOnlyFailures += 1
       if (run?.metrics?.falseCompletion === true) falseCompletionRuns += 1
@@ -163,6 +168,7 @@ export function aggregateLiveEval(report) {
   }
 
   return {
+    planningRates: planningRates(planningTurns),
     totalTasks: results.length,
     strictPassed,
     anyPassed,

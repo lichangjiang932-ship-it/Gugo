@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { draftDiagnostic } from './draftValidation.js'
+import { parse } from 'parse5'
+import { collectPostWriteDiagnostics } from '../../utils/postWriteDiagnostics.js'
 
 // Only data fields. Never interpolate drafts into commands, paths, URLs,
 // approval decisions, old_string, or arbitrary nested tool parameters.
@@ -192,4 +193,101 @@ export function expandDraft(s, call, updates = null) {
   if (issue) return {...call,parseError:issue}
   const args = { ...call.args, [field]:text }
   return { ...call, args, argumentsText:JSON.stringify(args) }
+}
+
+// Parse only. No resource loader, browser invocation or execution of user code.
+// Keep source, diagnostics and paths out of the failure returned to the model.
+function checkScripts(source) {
+  if (!/<script\b/iu.test(source)) return null
+  const doc = parse(source, { sourceCodeLocationInfo: true, scriptingEnabled: false })
+  const stack = [doc]
+  while (stack.length) {
+    const node = stack.pop()
+    // Visit in document order. Template bodies live in a separate fragment.
+    if (node.tagName !== 'script' || node.namespaceURI !== 'http://www.w3.org/1999/xhtml') {
+      for (let i = (node.childNodes?.length ?? 0) - 1; i >= 0; i--) stack.push(node.childNodes[i])
+      continue
+    }
+    const kind = (node.attrs.find(attr => attr.name === 'type')?.value || '').trim().toLowerCase()
+    if (node.attrs.some(attr => attr.name === 'src') || !['', 'text/javascript', 'application/javascript', 'module'].includes(kind)) continue
+    const loc = node.sourceCodeLocation?.startTag
+    if (!loc) continue
+    const script = node.childNodes.map(child => child.value).join('')
+    const [issue] = collectPostWriteDiagnostics(kind === 'module' ? 'inline.mjs' : 'inline.js', script)
+    if (issue) return { ...issue, line: loc.endLine + (issue.line || 1) - 1 }
+  }
+  return null
+}
+
+function locate(keys, saved, line) {
+  let preceding = 0
+  for (const key of keys) {
+    const text = saved.get(key)
+    const end = preceding + text.split(/\r\n?|\n/u).length
+    if (line < end || key === keys.at(-1)) return key + ':' + Math.max(1,line-preceding)
+    preceding = end-1
+  }
+  return 'unknown'
+}
+
+export function draftDiagnostic(call,text,keys,saved) {
+  const target = call.name === 'create_html_app' ? 'index.html' : call.name === 'write_file' ? call.args.path : null
+  if (!target || typeof target !== 'string') return null // replacement fragments are not files
+  let issue
+  try {
+    issue = /\.html?$/iu.test(target) ? checkScripts(text) : collectPostWriteDiagnostics(target,text)[0]
+  } catch { issue = {message:'parse unavailable'} }
+  if (!issue) return null
+  const line = issue.line || 1
+  const duplicate = /already been declared/iu.test(issue.message)
+  return {ok:false, executed:false, retryable:false, code:'DRAFT_SYNTAX_ERROR',
+    error:'No file written. ' + (duplicate ? 'Duplicate declaration' : 'Syntax check failed')
+      + ' at output line ' + line + ' (draft ' + locate(keys,saved,line) + '). '
+      + 'Inspect that part with draft_text(key, line) or replace an exact excerpt with draft_text(key, replace, text). Then retry the same writer with the same ordered keys.'}
+}
+
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+// Current-turn private state, not prompt history. Compaction can remove every
+// original tool pair. A checkpoint retains the exact bounded text and binding.
+export function createDraftLedger(job, restored) {
+  const owner = job?.origin === 'chat' && job.userId && job.sessionId && job.id
+    ? digest([job.userId,job.sessionId,job.id]) : null
+  const parts = new Map()
+  let size=0
+  function put(key,text,proof) {
+    const receipt=storeDraft({key,text},job.id)
+    if (!receipt.ok || !receipt.digest || proof!==receipt.digest) return
+    if (parts.has(key)) { size-=parts.get(key).length; parts.delete(key) }
+    while (parts.size>=16 || size+text.length>96000) {
+      const first=parts.keys().next().value
+      size-=parts.get(first).length
+      parts.delete(first)
+    }
+    parts.set(key,text)
+    size+=text.length
+    return true
+  }
+  if (owner && restored?.owner===owner && Array.isArray(restored.parts) && restored.parts.length<=16
+    && restored.checksum===digest([owner,restored.parts])) {
+    for (const part of restored.parts) if (part) put(part.key,part.text,part.digest)
+  }
+  return {
+    observe(call,r,observation) {
+      if (!owner || call.name!=='draft_text' || call.dynamicToolRegistrationId || !observation?.executed
+        || r?.ok!==true || r.executed===false || r.viewOnly || r.truncated || r._truncated || r.dryRun || r.dry_run
+        || r.cancelled || r.interrupted || r.denied || r.requiresUserVerification || r.key!==call.args?.key) return
+      return put(r.key,call.args.text,r.digest)
+    },
+    clear(){parts.clear();size=0},
+    read(scope) {
+      if (!owner || digest([scope?.userId,scope?.sessionId,scope?.id])!==owner) return null
+      return new Map(parts)
+    },
+    snapshot() {
+      if (!owner || !parts.size) return {}
+      const entries=Array.from(parts,([key,text])=>({key,text,digest:storeDraft({key,text},job.id).digest}))
+      return {draftLedger:{owner,parts:entries,checksum:digest([owner,entries])}}
+    },
+  }
 }

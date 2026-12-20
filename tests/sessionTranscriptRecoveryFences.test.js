@@ -24,7 +24,7 @@ const {
 const { appendTurnEvent } = await import('../server/services/turnEventStore.js')
 const { createTurnEvent } = await import('../shared/turnEvents.js')
 const { normalizeServerSessionSnapshot } = await import('../src/lib/turnClient/sessionSnapshot.js')
-const { fetchServerSessionSnapshot } = await import('../src/lib/turnClient/sessionSnapshot.js')
+const { fetchServerSessionSnapshot, fetchServerSessionWindow } = await import('../src/lib/turnClient/sessionSnapshot.js')
 const { handleSessionRequest } = await import('../server/routes/sessionRoutes.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
 const { createTurnPersistenceAdapterController } = await import('../server/core/turnPersistenceAdapter.js')
@@ -203,6 +203,89 @@ test('replacement truncation prevents a deleted answer from reappearing as a rec
   assert.equal(normalizeServerSessionSnapshot(snapshot).messages.length, 1)
 })
 
+function observeSnapshotReads(t) {
+  const db = getDb()
+  const prepare = db.prepare.bind(db)
+  const reads = { payloadBytes: 0, artifactIds: [] }
+  const record = row => {
+    if (row?.payload_json) reads.payloadBytes += Buffer.byteLength(row.payload_json)
+    if (row?.filename && row?.id) reads.artifactIds.push(row.id)
+    return row
+  }
+  t.mock.method(db, 'prepare', sql => {
+    const statement = prepare(sql)
+    // Both drivers expose these read methods. Only better-sqlite3 exposes reader.
+    const { all, get, iterate } = statement
+    statement.all = (...args) => all.apply(statement, args).map(record)
+    statement.get = (...args) => record(get.apply(statement, args))
+    statement.iterate = function* (...args) {
+      for (const row of iterate.apply(statement, args)) yield record(row)
+    }
+    return statement
+  })
+  return reads
+}
+
+test('SQLite tail reads only projected terminal payloads and selected artifacts', t => {
+  const scope = fixture('bounded SQLite reads')
+  const db = getDb()
+  const insert = db.prepare(`INSERT INTO turn_artifacts
+    (id, user_id, session_id, turn_id, type, title, url, filename, created_at)
+    VALUES (?, ?, ?, ?, 'html', ?, ?, ?, ?)`)
+  const add = (turnId, id, time) => insert.run(id, scope.userId, scope.sessionId, turnId, id,
+    '/api/artifacts/' + id, id + '.html', time)
+  const past = completedTurn(scope, 'past', { persisted: false })
+  db.prepare('UPDATE turn_events SET payload_json = ? WHERE user_id = ? AND session_id = ? AND turn_id = ? AND sequence = 1')
+    .run(JSON.stringify({ text: 'x'.repeat(131072), iterations: 1 }), scope.userId, scope.sessionId, past.turnId)
+  add(past.turnId, 'off-page', 2001)
+  const latest = completedTurn(scope, 'latest', { canonicalId: false, createdAt: 3000 })
+  add(latest.turnId, 'not-selected', 3002)
+  add(latest.turnId, 'selected', 3003)
+  const payload = JSON.stringify({ text: 'latest recovered', iterations: 1, artifactIds: ['selected'] })
+  db.prepare('UPDATE turn_events SET payload_json = ? WHERE user_id = ? AND session_id = ? AND turn_id = ? AND sequence = 1')
+    .run(payload, scope.userId, scope.sessionId, latest.turnId)
+  const reads = observeSnapshotReads(t)
+  const tail = getSessionSnapshot({ ...scope, tail: true, limit: 1 })
+  assert.equal(tail.totalMessages, 4)
+  assert.equal(tail.durableTotalMessages, 3)
+  assert.equal(tail.messages[0].content, 'latest recovered')
+  assert.deepEqual(tail.messages[0].artifacts.map(item => item.id), ['selected'])
+  assert.deepEqual(reads, { payloadBytes: Buffer.byteLength(payload), artifactIds: ['selected'] })
+  const first = getSessionSnapshot({ ...scope, limit: 1 })
+  assert.equal(first.nextOffset, 1)
+  assert.equal(first.messages[1].content.length, 131072)
+  assert.equal(first.messages[1].artifacts[0].id, 'off-page')
+  assert.deepEqual(reads.artifactIds, ['selected', 'off-page'])
+})
+
+test('SQLite loads unanchored evidence only at offset zero and honors explicit empty artifact IDs', t => {
+  const scope = fixture('unanchored projection')
+  const orphan = scope.sessionId + ':orphan'
+  event(scope, orphan, 'turn.started', 0, {}, 1001)
+  event(scope, orphan, 'turn.completed', 1, { text: 'orphan', iterations: 1 }, 1002)
+  const turnId = scope.sessionId + ":quoted'turn"
+  const message = { ...scope, role: 'assistant', content: 'persisted' }
+  upsertMessage({ ...message, id: turnId + '-legacy', modelContext: { turnId }, createdAt: 2000 })
+  upsertMessage({ ...message, id: turnId + '-empty', modelContext: { turnId, artifactIds: [] }, createdAt: 2001 })
+  getDb().prepare(`INSERT INTO turn_artifacts
+    (id, user_id, session_id, turn_id, type, title, url, filename, created_at)
+    VALUES (?, ?, ?, ?, 'html', 'legacy', '/api/artifacts/legacy', 'legacy-window.html', 2000)`)
+    .run('legacy-window', scope.userId, scope.sessionId, turnId)
+  const reads = observeSnapshotReads(t)
+  const tail = getSessionSnapshot({ ...scope, tail: true, limit: 1 })
+  assert.equal(tail.totalMessages, 3)
+  assert.equal(tail.messages.length, 1)
+  assert.equal(tail.messages[0].artifacts, undefined)
+  assert.deepEqual(reads, { payloadBytes: 0, artifactIds: [] })
+  const first = getSessionSnapshot({ ...scope, limit: 1 })
+  assert.equal(first.nextOffset, 1)
+  assert.equal(first.messages[0].content, 'orphan')
+  assert.deepEqual(first.messages[1].artifacts.map(item => item.id), ['legacy-window'])
+  assert.ok(reads.payloadBytes > 0)
+  assert.deepEqual(reads.artifactIds, ['legacy-window'])
+  assert.deepEqual([...first.messages, ...tail.messages], getSessionSnapshot(scope).messages)
+})
+
 test('fences preserve real missing-evidence recovery and virtual pagination offsets', () => {
   const scope = fixture('paging')
   const deleted = completedTurn(scope, 'deleted', { createdAt: 2_000 })
@@ -251,6 +334,22 @@ test('real HTTP snapshot pages pass the admin DTO and aggregate recovered rows w
       },
     })
     assert.deepEqual(requestedOffsets, [0, 1, 2])
+    const request = {
+      sessionId: scope.sessionId,
+      pageSize: 1,
+      fetchImpl: (url, options) => fetch(baseUrl + url, {
+        ...options, headers: { ...options.headers, Authorization: `Bearer ${owner.token}` },
+      }),
+    }
+    const tail = await fetchServerSessionWindow(request)
+    assert.equal(tail.complete, false)
+    assert.equal(tail.historyCursor.offset, 2)
+    assert.equal(tail.messages.length, 2)
+    const middle = await fetchServerSessionWindow({ ...request, before: tail.historyCursor })
+    assert.equal(middle.historyCursor.offset, 1)
+    const first = await fetchServerSessionWindow({ ...request, before: middle.historyCursor })
+    assert.equal(first.historyCursor, null)
+    assert.deepEqual([...first.messages, ...middle.messages, ...tail.messages], snapshot.messages)
     assert.equal(snapshot.messages.length, 5)
     assert.equal(snapshot.totalMessages, 5)
     assert.equal(snapshot.durableTotalMessages, 3)

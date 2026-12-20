@@ -1,3 +1,4 @@
+import { getTodoStatuses } from '../todoTracker.js'
 import { fingerprintModelRequest, restoreModelInvocationCheckpoint, snapshotModelResponse } from './modelInvocationCheckpoint.js'
 import { projectCompactionMessages } from '../contextCompactionExecution.js'
 import { collapseSupersededToolResults, DEFAULT_CONTEXT_WINDOW } from '../contextCompactionMetrics.js'
@@ -6,7 +7,7 @@ import { withCanonicalContext } from '../contextCompactionState.js'
 const MAX_CHECKPOINT_BYTES = 2 * 1024 * 1024
 const MAX_CACHED_SUMMARIES = 96
 const MAX_RECOVERY_TOOL_NAMES = 256
-const PROJECTION_VERSION = 1
+const PROJECTION_VERSION = 2
 const FINGERPRINT = /^[a-f0-9]{64}$/u
 
 function invalid(invocation = null) {
@@ -51,7 +52,7 @@ export function restoreCompactionCheckpoint(value, binding = {}) {
   for (const recipe of state.recipes) {
     if (recipe == null) continue
     if (!recipe.meta || typeof recipe.meta.compacted !== 'boolean') invalid()
-    if (recipe.projectionVersion !== undefined && recipe.projectionVersion !== PROJECTION_VERSION) invalid()
+    if (![undefined, 1, PROJECTION_VERSION].includes(recipe.projectionVersion)) invalid()
     if (recipe.meta.compacted && (!Number.isSafeInteger(recipe.meta.replacedMessageCount)
       || recipe.meta.replacedMessageCount < 1 || recipe.summary?.meta?.compaction !== true
       || typeof recipe.summary.content !== 'string')) invalid()
@@ -68,11 +69,38 @@ export function snapshotCompactionCheckpoint(state) {
   return clone(snapshot)
 }
 
-export function compactionRequestFingerprint(s, request) {
+export function compactionRequestFingerprint(s, request, iteration = s.iter) {
   return fingerprintModelRequest(request, {
-    jobId: s.job?.id, stepId: s.step?.id, iteration: s.iter,
+    jobId: s.job?.id, stepId: s.step?.id, iteration,
     modelName: s.job?.modelName, modelProviderId: s.job?.modelProviderId, modelConfigRevision: s.job?.modelConfigRevision,
   })
+}
+
+// One live loop only. When the archive was unavailable, the canonical history
+// still has the whole prefix. Carry forward only accepted summary text, never
+// reasoning, usage or an invocation that could have side effects.
+export function createSummaryReuse() {
+  const previous = new Map()
+  let iteration
+  return {
+    remember(s, recovery) {
+      previous.clear()
+      if (recovery?.archivePersisted || !recovery?.semanticSummary?.used) return
+      iteration = s.iter
+      for (const { fingerprint, response } of s.compactionCheckpoint.responses) {
+        if (response.content && !response.toolCalls?.length && !response.budgetFailure) {
+          previous.set(fingerprint, response.content)
+        }
+      }
+    },
+    lookup(s, request) {
+      if (!previous.size || request.requestPurpose !== 'context_summary' || s.iter !== iteration + 1
+        || s.restoredModelInvocation || s.compactionCheckpoint.modelInvocation
+        || s.compactionCheckpoint.restoredModelInvocation) return null
+      const content = previous.get(compactionRequestFingerprint(s, request, iteration))
+      return content ? { content, toolCalls: [] } : null
+    },
+  }
 }
 
 export function cachedCompactionResponse(s, request) {
@@ -150,7 +178,7 @@ function restoreLegacyReadProjection(meta, projected, rolling) {
   const count = meta.rollingToolResultsCompacted
   const superseded = meta.supersededToolResultsCollapsed
   if (!Number.isSafeInteger(count) || count < 1 || superseded === rolling.supersededCount) return rolling.messages
-  const candidate = collapseSupersededToolResults(projected, { restoreLegacyFullReads: true })
+  const candidate = collapseSupersededToolResults(projected, { restoreLegacyFullReads: true, legacyPaths: true })
   if (candidate.compactedCount <= rolling.supersededCount || candidate.compactedCount > count
     || (superseded !== undefined && superseded !== candidate.compactedCount)) return rolling.messages
   if (candidate.compactedCount === count) return candidate.messages
@@ -207,7 +235,7 @@ export function createCompactionRecoveryCheckpoint(s) {
       // mechanical candidate, then let the existing main-request fingerprint
       // fence prove it before replay/reconciliation. New summaries or archive
       // IDs cannot reconstruct the original request and must not be created.
-      return { semanticSummary: false, userId: null, sessionId: null }
+      return { semanticSummary: false, userId: null, sessionId: null, useCurrentProjection: false }
     },
     enterAttempt(attempt) {
       if (s.compactionCheckpoint.attempt !== attempt) {
@@ -238,6 +266,7 @@ export function createCompactionRecoveryCheckpoint(s) {
       const { projected, rollingToolResults } = projectCompactionMessages(full, {
         ...options,
         draftTurn: legacy && recipe.meta.compacted ? undefined : options.draftTurn,
+        useCurrentProjection: recipe.projectionVersion === PROJECTION_VERSION,
         rolling: !legacy || recipe.meta.rollingToolResultsCompacted !== 0,
       })
       const messages = legacy && attempt === s.compactionCheckpoint.attempt
@@ -255,10 +284,189 @@ export function createCompactionRecoveryCheckpoint(s) {
       const { messages, ...meta } = prepared
       const summary = prepared.compacted ? messages.find((message) => message?.meta?.compactCheckpointSource?.sha256 === prepared.compactCheckpointSource?.sha256) : null
       if (prepared.compacted && !summary) invalid()
-      s.compactionCheckpoint.recipes[attempt] = { projectionVersion: PROJECTION_VERSION, meta, ...(summary ? { summary } : {}) }
+      const projectionVersion = needsRecoveredRequest(s.restoredModelInvocation, s.iter)
+        || s.modelInvocation?.status === 'in_flight' ? 1 : PROJECTION_VERSION
+      s.compactionCheckpoint.recipes[attempt] = { projectionVersion, meta, ...(summary ? { summary } : {}) }
       // Ordinary short requests already persist this tiny recipe at the model
       // write-ahead fence; only real compaction needs an additional boundary.
       if (prepared.compacted || prepared.attemptedCompaction) await s.persistTurn({ boundary: 'context-compaction-prepared' })
     },
   }
+}
+
+export const CHECKPOINT_FLUSH_ERROR_CODE = 'CHECKPOINT_FLUSH_FAILED'
+
+const CHECKPOINT_FLUSH_ERROR_MESSAGE = 'Checkpoint flush failed before side effect'
+
+export class CheckpointFlushError extends Error {
+  constructor(message = CHECKPOINT_FLUSH_ERROR_MESSAGE, { cause, meta } = {}) {
+    super(message, cause === undefined ? undefined : { cause })
+    this.name = 'CheckpointFlushError'
+    this.code = CHECKPOINT_FLUSH_ERROR_CODE
+    this.retryable = true
+    if (meta !== undefined) this.meta = meta
+  }
+}
+
+function assertSaveCheckpoint(saveCheckpoint) {
+  if (saveCheckpoint != null && typeof saveCheckpoint !== 'function') {
+    throw new TypeError('saveCheckpoint must be a function, null, or undefined')
+  }
+}
+
+function assertStateFactory(stateFactory) {
+  if (stateFactory != null && typeof stateFactory !== 'function') {
+    throw new TypeError('stateFactory must be a function, null, or undefined')
+  }
+}
+
+function assertMeta(meta) {
+  if (meta != null && (typeof meta !== 'object' || Array.isArray(meta))) {
+    throw new TypeError('checkpoint meta must be an object, null, or undefined')
+  }
+}
+
+function assertWriteSequence(value) {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new TypeError('initialWriteSequence must be a non-negative safe integer')
+  }
+}
+
+function mergeMeta(baseMeta, flushMeta) {
+  assertMeta(baseMeta)
+  assertMeta(flushMeta)
+  if (baseMeta == null) return flushMeta ?? undefined
+  if (flushMeta == null) return baseMeta
+  return { ...baseMeta, ...flushMeta }
+}
+
+function checkpointError(cause, meta) {
+  if (cause instanceof CheckpointFlushError) return cause
+  return new CheckpointFlushError(CHECKPOINT_FLUSH_ERROR_MESSAGE, { cause, meta })
+}
+
+async function resolveState({ state, hasState, stateFactory, meta }) {
+  if (hasState) return state
+  return stateFactory == null ? undefined : stateFactory(meta)
+}
+
+/**
+ * Flush a single checkpoint before a model or tool side effect. When no
+ * checkpoint store is configured this is intentionally a no-op, preserving
+ * lightweight embedded and test callers.
+ */
+export async function flushCheckpoint(options = {}) {
+  if (options == null || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('checkpoint flush options must be an object')
+  }
+
+  const {
+    saveCheckpoint = null,
+    state,
+    stateFactory = null,
+    meta,
+  } = options
+  assertSaveCheckpoint(saveCheckpoint)
+  assertStateFactory(stateFactory)
+  assertMeta(meta)
+
+  if (saveCheckpoint == null) return undefined
+
+  try {
+    const checkpointState = await resolveState({
+      state,
+      hasState: Object.hasOwn(options, 'state'),
+      stateFactory,
+      meta,
+    })
+    const saved = await saveCheckpoint(checkpointState, meta)
+    if (saved === false || saved === null) {
+      throw new CheckpointFlushError(CHECKPOINT_FLUSH_ERROR_MESSAGE, { meta })
+    }
+    return saved
+  } catch (cause) {
+    throw checkpointError(cause, meta)
+  }
+}
+
+/**
+ * Build a reusable fail-closed barrier. Every call takes a fresh state
+ * snapshot and waits for it to persist before the caller may perform its
+ * side effect.
+ */
+export function createCheckpointBarrier({
+  saveCheckpoint = null,
+  stateFactory = null,
+  meta: baseMeta,
+  initialWriteSequence = 0,
+} = {}) {
+  assertSaveCheckpoint(saveCheckpoint)
+  assertStateFactory(stateFactory)
+  assertMeta(baseMeta)
+  assertWriteSequence(initialWriteSequence)
+
+  const enabled = saveCheckpoint != null
+  let latestWriteSequence = initialWriteSequence
+
+  const flush = async (overrides = {}) => {
+    if (overrides == null || typeof overrides !== 'object' || Array.isArray(overrides)) {
+      throw new TypeError('checkpoint flush overrides must be an object')
+    }
+
+    const overrideFactory = Object.hasOwn(overrides, 'stateFactory')
+      ? overrides.stateFactory
+      : stateFactory
+    const mergedMeta = mergeMeta(baseMeta, overrides.meta)
+    const meta = enabled ? { ...(mergedMeta || {}) } : mergedMeta
+    if (enabled) {
+      Object.defineProperty(meta, 'checkpointWriteSequence', {
+        value: ++latestWriteSequence,
+        enumerable: false,
+        configurable: false,
+        writable: false,
+      })
+    }
+    const options = {
+      saveCheckpoint,
+      stateFactory: overrideFactory,
+      meta,
+    }
+    if (Object.hasOwn(overrides, 'state')) options.state = overrides.state
+
+    return flushCheckpoint(options)
+  }
+
+  return Object.freeze({
+    enabled,
+    flush,
+    beforeSideEffect: flush,
+    get latestWriteSequence() {
+      return latestWriteSequence
+    },
+  })
+}
+
+export function snapshotActiveCompactionState(s) {
+  const pendingMutations = s?.pendingMutationTargets instanceof Set ? [...s.pendingMutationTargets] : []
+  const pendingDeletions = s?.pendingDeletionTargets instanceof Set ? [...s.pendingDeletionTargets] : []
+  const repairRequired = s.taskWork?.pending() ? s.taskWork.blocker() : ''
+  let todos = s.taskWork?.todos()
+  if (todos == null && s.recoverySessionId) {
+    const statuses = getTodoStatuses(s.recoverySessionId)
+    if (statuses.size) todos = [...statuses].map(([content, status]) => ({ content, status }))
+  }
+  // Old in-flight requests predate this projection. Rebuilding them with an
+  // extra message would change the fingerprint before reconciliation.
+  const legacyRequest = s.restoredModelInvocation && !s.restoredState?.completionGuards?.taskProgress
+  const work = legacyRequest ? null : s.taskWork?.project({
+    // Reconstruct the exact pre-hint request when resuming older invocations.
+    suggestTests: !s.restoredModelInvocation || Boolean(s.restoredState?.completionGuards?.taskProgress?.search),
+    missing: s.requestedMutationContract?.missing() || [],
+    unverified: [...pendingMutations, ...pendingDeletions],
+    changed: s.progressState?.changedFiles,
+    count: s.progressState?.completedCallIds.size || 0,
+  })
+  if (!pendingMutations.length && !pendingDeletions.length && !repairRequired && !todos && !work?.toolResults) return null
+  const legacyBrief = Boolean(s.restoredModelInvocation && !Object.hasOwn(s.restoredState?.completionGuards?.taskProgress || {}, 'delegation'))
+  return { pendingMutations, pendingDeletions, repairRequired, todos, work, legacyBrief }
 }

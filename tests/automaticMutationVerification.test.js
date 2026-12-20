@@ -8,11 +8,11 @@ import { createUser, getDb } from '../server/db.js'
 import { upsertSession } from '../server/services/sessionStore.js'
 import { appendTurnArtifact } from '../server/services/turnArtifactStore.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
-import { trustedInternalLoopPrincipal } from '../server/services/loop/internalExecutionPrincipal.js'
+import { trustedInternalLoopPrincipal } from '../server/services/loop/executionScope.js'
 import { resetManualRetryVerificationBudget } from '../server/services/turnFailedRetryPolicy.js'
 import { captureMutationVerificationIntent, recordMutationVerificationRecoveryOutcome, restoreMutationVerificationRecovery, scheduleMutationVerificationRecovery, MAX_AUTOMATIC_VERIFICATION_CALLS } from '../server/services/loop/mutationVerificationRecovery.js'
 import { createJobBudget } from '../server/utils/jobBudget.js'
-import { createLoopEvents } from '../server/services/loop/events.js'
+import { createLoopEvents } from '../server/services/loop/context.js'
 import { getDynamicTool, registerDynamicTool } from '../server/utils/toolSchemaDynamicRegistry.js'
 
 const principal = trustedInternalLoopPrincipal()

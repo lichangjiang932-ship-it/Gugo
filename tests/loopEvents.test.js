@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { LOOP_EVENT_NAMES, createLoopEvents } from '../server/services/loop/events.js'
+import { LOOP_EVENT_NAMES, createLoopEvents } from '../server/services/loop/context.js'
 import {
   installToolHookBridge,
   runPostTool,
   runPreTool,
   TOOL_HOOK_RESULT,
 } from '../server/services/loop/executeToolCalls.js'
-import { runPreStep } from '../server/services/loop/events.js'
+import { observeLoopEvent, runPreStep } from '../server/services/loop/context.js'
 import { runModelStep } from '../server/services/loop/step.js'
 
 test('loop events expose the fixed kernel event catalog', () => {
@@ -170,6 +170,53 @@ test('pre-step is an immutable observer and cannot replace messages or tools', a
   assert.deepEqual(state.messages, [{ role: 'user', content: 'trusted request' }])
   assert.deepEqual(state.toolSpecs, [{ function: { name: 'read_file' } }])
   assert.deepEqual(context, { job: { id: 'host-job' }, phase: 'pre-step' })
+})
+
+test('large loop observations isolate complete graphs without serializing the payload', async (t) => {
+  const clone = t.mock.method(globalThis, 'structuredClone')
+  for (const event of ['pre-step', 'compaction', 'turn-stopping']) {
+    const loopEvents = createLoopEvents()
+    const message = { content: 'x'.repeat(1024 * 1024) }
+    const value = { messages: [message, message], metadata: JSON.parse('{"__proto__":{"id":1}}') }
+    value.self = value
+    const context = { jobId: 'host', message }
+    const calls = []
+    loopEvents.on(event, (payload, ctx) => calls.push({ payload, ctx }))
+    const first = await observeLoopEvent({ loopEvents, event, value, context })
+    assert.equal(calls[0].payload, first)
+    assert.equal(first.self, first)
+    assert.equal(first.messages[0], first.messages[1])
+    assert.notEqual(first.messages[0], message)
+    assert.notEqual(calls[0].ctx.message, first.messages[0])
+    assert.equal(calls[0].ctx.jobId, 'host')
+    assert.deepEqual(first.metadata, value.metadata)
+    assert.ok(Object.isFrozen(first.metadata.__proto__))
+    assert.throws(() => { first.messages[0].content = 'forged' }, TypeError)
+    message.content = 'next'
+    const next = await observeLoopEvent({ loopEvents, event, value, context })
+    assert.equal(first.messages[0].content.length, 1024 * 1024)
+    assert.equal(next.messages[0].content, 'next')
+    assert.notEqual(first.messages[0], next.messages[0])
+    assert.equal(clone.mock.calls.some(({ arguments: args }) => args[0] === value), false)
+  }
+})
+
+test('loop snapshot skips absent listeners and preserves native clone fallback', async () => {
+  const loopEvents = createLoopEvents()
+  const event = 'compaction'
+  let reads = 0
+  const value = { get count() { return ++reads }, created: new Date(123) }
+  assert.equal(await observeLoopEvent({ loopEvents, event, value }), null)
+  assert.equal(reads, 0)
+  loopEvents.on(event, () => {})
+  const snapshot = await observeLoopEvent({ loopEvents, event, value })
+  assert.equal(reads, 1)
+  assert.equal(snapshot.count, 1)
+  assert.equal(snapshot.created.getTime(), 123)
+  assert.notEqual(snapshot.created, value.created)
+  const failed = await observeLoopEvent({ loopEvents, event, value: { fn() {} } })
+  assert.equal(failed.unavailable, true)
+  assert.ok(Object.isFrozen(failed))
 })
 
 test('pre-tool projection accepts args only and preserves host-owned call identity', async () => {

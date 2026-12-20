@@ -27,6 +27,21 @@ function result(id, runs, overrides = {}) {
   }
 }
 
+test('planning rates count terminal turns including repairs and ignore unobserved runs', () => {
+  const results = [
+    { runs: [{ workCyclePlanning: 'triggered', repair: { workCyclePlanning: 'succeeded' } }] },
+    { workCyclePlanning: 'skipped' }, {}, { workCyclePlanning: 'unknown' },
+  ]
+  assert.deepEqual(aggregateLiveEval({ results }).planningRates, {
+    eligible: 3, triggered: 2, succeeded: 1, triggerRate: 2 / 3, successRate: 1 / 2,
+  })
+  for (const legacy of [[], [{}]]) {
+    assert.deepEqual(aggregateLiveEval({ results: legacy }).planningRates, {
+      eligible: 0, triggered: 0, succeeded: 0, triggerRate: null, successRate: null,
+    })
+  }
+})
+
 test('an empty report aggregates to zeros, not NaN', () => {
   const aggregate = aggregateLiveEval({ results: [] })
   assert.equal(aggregate.totalTasks, 0)

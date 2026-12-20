@@ -4,7 +4,7 @@ import { acceptanceReportSchema } from './acceptanceReport.js'
 import { REPAIR_STRATEGIES } from './repairStrategies.js'
 import { HOST_PROJECT_TESTS_MODE, TURN_TOOL_ALLOWLIST_LIMIT, TURN_TOOL_NAME } from './turnToolAllowlist.js'
 import { isExistingFileEditScope, validEditExistingPaths } from './existingFileEditScope.js'
-import { addLegacyTerminalIssues } from './turnEventLegacyValidation.js'
+import { checkTerminalWrite, legacyOnly, stableTerminalCode } from './turnEventLegacyValidation.js'
 import { MODEL_PHASE_PROGRESS_FIELDS } from './modelPhaseProgress.js'
 import { modelContextDiagnosticsSchema } from './modelContextDiagnostics.js'
 import { modelWireDiagnosticsSchema } from './modelWireDiagnostics.js'
@@ -44,6 +44,8 @@ export const TURN_EVENT_TRANSPORT_QUERY_PARAM = 'turnEventVersion'
 
 const jsonRecord = z.record(z.string(), z.unknown())
 const nullableText = z.string().nullable().optional()
+export const workCyclePlanningSchema = z.enum(['skipped', 'triggered', 'succeeded'])
+
 const verifiedLocalFileSchema = z.object({
   id: z.string().min(1).max(160),
   path: z.string().min(1).max(32_768),
@@ -142,7 +144,7 @@ const turnResolutionSchema = z.object({
   }
 })
 
-export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
+const persistedPayloadSchemas = Object.freeze({
   'turn.started': z.object({
     content: z.string().optional(), displayContent: nullableText, modelName: nullableText,
     modelProviderId: nullableText,
@@ -426,6 +428,7 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     }
   }),
   'turn.completed': z.object({
+    workCyclePlanning: workCyclePlanningSchema.optional(),
     acceptanceReport: acceptanceReportSchema.optional(),
     text: z.string().optional(), artifactIds: z.array(z.string()).optional(), deliveryArtifactIds: z.array(z.string()).optional(), iterations: z.number().int().nonnegative().optional(),
     verifiedLocalFiles: verifiedLocalFilesSchema,
@@ -457,6 +460,7 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
     estimatedPromptTokens: z.number().int().nonnegative().optional(),
   }).strict(),
   'turn.failed': z.object({
+    workCyclePlanning: workCyclePlanningSchema.optional(),
     acceptanceReport: acceptanceReportSchema.optional(),
     // Keep the legacy top-level fields so older clients can still render the failure.
     code: z.string().optional(),
@@ -481,6 +485,19 @@ export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
   heartbeat: z.object({ at: z.number().int().nonnegative().optional() }).strict(),
 })
 
+// Derive writes from the replay shapes, preserving recovery refinements on turn.blocked.
+const writeFailure = turnFailureSchema.safeExtend({ message: legacyOnly, hint: legacyOnly })
+  .superRefine(checkTerminalWrite)
+const failureFields = { code: stableTerminalCode, message: legacyOnly, error: writeFailure.optional() }
+export const TURN_EVENT_PAYLOAD_SCHEMAS = Object.freeze({
+  ...persistedPayloadSchemas,
+  'turn.interrupted': persistedPayloadSchemas['turn.interrupted'].safeExtend(failureFields).superRefine(checkTerminalWrite),
+  'turn.blocked': persistedPayloadSchemas['turn.blocked'].safeExtend(failureFields).superRefine(checkTerminalWrite),
+  'turn.failed': persistedPayloadSchemas['turn.failed'].safeExtend(failureFields).superRefine(checkTerminalWrite),
+  'turn.cancelled': persistedPayloadSchemas['turn.cancelled'].safeExtend({ code: stableTerminalCode }).superRefine(checkTerminalWrite),
+  'turn.paused': persistedPayloadSchemas['turn.paused'].safeExtend({ reason: legacyOnly }).superRefine(checkTerminalWrite),
+})
+
 const TurnEventBaseSchema = z.object({
   id: z.string().min(1).max(160),
   sessionId: z.string().min(1).max(160),
@@ -494,8 +511,13 @@ const TurnEventBaseSchema = z.object({
   createdAt: z.number().int().nonnegative(),
 }).strict()
 
-export const PersistedTurnEventSchema = TurnEventBaseSchema.superRefine((event, context) => {
-  const result = TURN_EVENT_PAYLOAD_SCHEMAS[event.type].safeParse(event.payload)
+/**
+ * @param {z.output<typeof TurnEventBaseSchema>} event
+ * @param {z.RefinementCtx} context
+ * @param {typeof persistedPayloadSchemas | typeof TURN_EVENT_PAYLOAD_SCHEMAS} schemas
+ */
+function validateEventPayload(event, context, schemas) {
+  const result = schemas[event.type].safeParse(event.payload)
   if (result.success) {
     const action = event.payload.recoveryAction
     if (event.type === 'turn.blocked' && action && typeof action === 'object'
@@ -512,10 +534,14 @@ export const PersistedTurnEventSchema = TurnEventBaseSchema.superRefine((event, 
   for (const issue of result.error.issues) {
     context.addIssue({ ...issue, path: ['payload', ...issue.path] })
   }
+}
+
+export const PersistedTurnEventSchema = TurnEventBaseSchema.superRefine((event, context) => {
+  validateEventPayload(event, context, persistedPayloadSchemas)
 })
 
-export const TurnEventSchema = PersistedTurnEventSchema.superRefine((event, context) => {
-  addLegacyTerminalIssues(event, context)
+export const TurnEventSchema = TurnEventBaseSchema.superRefine((event, context) => {
+  validateEventPayload(event, context, TURN_EVENT_PAYLOAD_SCHEMAS)
 })
 
 export const TurnEventTransportEnvelopeSchema = z.object({

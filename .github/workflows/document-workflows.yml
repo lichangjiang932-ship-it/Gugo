@@ -1,0 +1,57 @@
+name: Document Workflow Eval
+
+on:
+  schedule:
+    - cron: '37 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  eval-docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.x
+          cache: npm
+      - name: Install the slide renderer and Chinese fonts
+        shell: bash
+        run: |
+          trap 'echo "Renderer setup took $SECONDS seconds (exit $?)." >> "$GITHUB_STEP_SUMMARY"' EXIT
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-impress fonts-noto-cjk
+          libreoffice --version
+      - name: Install project dependencies
+        shell: bash
+        run: |
+          trap 'echo "npm ci took $SECONDS seconds (exit $?)." >> "$GITHUB_STEP_SUMMARY"' EXIT
+          npm ci
+      - name: Verify document generation and all three visual renders
+        id: document-eval
+        shell: bash
+        env:
+          GUGO_DOCS_MAX_VISUAL_SKIPS: '0'
+        run: |
+          trap 'echo "Document evaluation took $SECONDS seconds (exit $?)." >> "$GITHUB_STEP_SUMMARY"' EXIT
+          set -o pipefail
+          npm run eval:docs 2>&1 | tee "$RUNNER_TEMP/document-eval.log"
+      - name: Summarize document results
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Document evaluation'
+            echo '~~~text'
+            if [[ -f "$RUNNER_TEMP/document-eval.log" ]]; then
+              grep -E '^(Score:|Generation:|Visual:|\[(PASS|FAIL|SKIP)\] visual )' "$RUNNER_TEMP/document-eval.log" || echo 'No scorecard produced. See evaluation logs.'
+            else
+              echo 'Evaluation did not start. See setup logs.'
+            fi
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"

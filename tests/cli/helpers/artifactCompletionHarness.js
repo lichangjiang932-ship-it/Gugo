@@ -7,6 +7,7 @@ import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath } from 'node:url'
 import Database from 'better-sqlite3'
+import { respondToModelCatalog } from './modelCatalog.js'
 import { buildCompactionEvidenceMessages, buildCompactionSummaryMessages } from '../../../server/services/compactionService.js'
 
 const CLI_PATH = fileURLToPath(new URL('../../../bin/yma-cli.js', import.meta.url))
@@ -405,6 +406,7 @@ function createProvider(paths, pptBytes, repairBytes = null, leaseFaultScope = n
   let repairScheduled = false
   let selected = false
   const server = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, MODEL_NAME)) return
     const observation = { index: exchanges.length + 1, receivedAt: Date.now(), url: req.url }
     exchanges.push(observation)
     req.once('aborted', () => { observation.requestAbortedAt = Date.now() })
@@ -416,6 +418,7 @@ function createProvider(paths, pptBytes, repairBytes = null, leaseFaultScope = n
     req.on('end', () => {
       observation.bodyReceivedAt = Date.now()
       try {
+        assert.equal(req.method, 'POST')
         assert.equal(req.url, '/v1/chat/completions')
         const body = JSON.parse(raw)
         requests.push(body)
@@ -432,6 +435,22 @@ function createProvider(paths, pptBytes, repairBytes = null, leaseFaultScope = n
           const reply = presentationRepair.reply(body, requests.length)
           if (reply.toolCall) emittedTools.push(reply.toolCall.name)
           modelReply(res, reply, observation)
+          return
+        }
+        if (body.tool_choice?.function?.name === 'manage_todos') {
+          assert.equal(requests.length, 1)
+          const todos = ['编写科技风幻灯片生成脚本', '生成 PPTX 文件', '验证文件格式', '交付演示文稿']
+          const toolCall = {
+            id: 'cli_fixture_plan', name: 'manage_todos',
+            args: {
+              update: '我会编写脚本生成科技风演示文稿，验证格式后交付。', next_tool: 'auto',
+              todos: todos.map((content, index) => ({
+                content, activeForm: content, status: index === 0 ? 'in_progress' : 'pending',
+              })),
+            },
+          }
+          emittedTools.push(toolCall.name)
+          modelReply(res, { content: '', toolCall }, observation)
           return
         }
         if (leaseFaultScope && observedLeaseExpirations.length === 0 && pendingCalls.length === 0) {
@@ -564,6 +583,8 @@ export async function createCliArtifactHarness(t, pptBytes, {
   })
   const port = provider.server.address().port
   const env = isolatedEnvironment(paths, port)
+  // Only the argument-repair fixture exercises real context compaction.
+  if (!presentationArgumentRepair) env.MODEL_CONTEXT_WINDOW = '32768'
   if (presentationPreToolHook) Object.assign(env, { HOOKS_SHELL_ENABLED: '1', HOOKS_SHELL_ALLOWED_COMMANDS: process.execPath })
   const providerId = seedProvider(env, paths, port, { presentationPreToolHook })
   return {

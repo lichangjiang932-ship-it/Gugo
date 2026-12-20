@@ -1,6 +1,6 @@
 import { projectVerificationFields } from '../../utils/processExecutionFailure.js'
 import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
-import { failureProgression } from './repairProgression.js'
+import { failureProgression, observeDiagnosticRead, verificationAttempt } from './repairProgression.js'
 import { diagnosticPaths, failureLocations, relatedMutationTargets, withTestDependencies } from './taskVerificationAttribution.js'
 import { compactVerificationFailure, isDeterministicVerificationFailure, isDeterministicVerificationSuccess } from './taskVerificationAttribution.js'
 import {
@@ -147,6 +147,7 @@ function recordIndeterminateVerification({
 }
 
 function recordPendingVerificationFailureScopes(state, relatedScopes, {
+  attempt,
   normalizedBatchId,
   currentEpoch,
   failurePaths,
@@ -164,11 +165,14 @@ function recordPendingVerificationFailureScopes(state, relatedScopes, {
     }
     const scopeAlreadyCounted = Boolean(normalizedBatchId && previous?.lastFailureBatchId === normalizedBatchId)
     const locations = failureLocations(message, failurePaths)
-    const progression = failureProgression(previous, { code, message, locations }, scopeAlreadyCounted)
+    const progression = failureProgression(previous, { code, message, locations }, scopeAlreadyCounted,
+      state.consecutiveFailures === maxFailures - 1)
     const normalized = normalizeFailure({
       ...descriptor,
       failures: Number(previous?.failures || 0) + (scopeAlreadyCounted ? 0 : 1),
       ...progression,
+      attempt,
+      diagnostics: previous?.diagnostics,
       failureEpoch: currentEpoch,
       locations,
       reason: FAILURE_PENDING_REASON,
@@ -192,6 +196,12 @@ export function observeTaskVerificationRepair(state, call, result, {
   workspaceRoot = '',
   testLinks = [],
 } = {}) {
+  if (result?.executed === false && result.code === 'verification_no_new_evidence') {
+    return { changed: false, failed: false, cleared: [] }
+  }
+  if (state?.pending instanceof Map && state.candidates instanceof Map) {
+    observeDiagnosticRead(state, call, result, workspaceRoot)
+  }
   const scopes = taskVerificationScopes(call, result)
     .map(scope => normalizeScopeDescriptor(withTestDependencies(scope, testLinks, workspaceRoot)))
     .filter(Boolean)
@@ -213,12 +223,20 @@ export function observeTaskVerificationRepair(state, call, result, {
     }
   }
   const currentEpoch = normalizeEpoch(state.mutationEpoch)
-  const projectedResult = { ...(result || {}), ...projectVerificationFields(result) }
+  const projectedResult = { ...result, ...projectVerificationFields(result) }
+  if (result?.executed === false || result?.dryRun || result?.dry_run || result?.interrupted) {
+    projectedResult.verificationVerdict = 'indeterminate'
+  }
 
   if (isDeterministicVerificationSuccess(projectedResult)) {
     return recordSuccessfulVerification(state, scopes, currentEpoch, workspaceRoot)
   }
+  const attempt = verificationAttempt(call)
   if (!isDeterministicVerificationFailure(projectedResult)) {
+    // An unavailable runner may report a different scope before resolving its command or cwd.
+    for (const entry of [...state.pending.values(), ...state.candidates.values()]) {
+      if (attempt && entry.attempt === attempt) delete entry.attempt
+    }
     return recordIndeterminateVerification({
       state,
       scopes,
@@ -243,6 +261,8 @@ export function observeTaskVerificationRepair(state, call, result, {
   for (const scope of scopes) {
     const candidate = normalizeCandidate({
       ...scope,
+      attempt,
+      diagnostics: state.candidates.get(scope.scope)?.diagnostics,
       tool,
       code,
       message,
@@ -285,6 +305,7 @@ export function observeTaskVerificationRepair(state, call, result, {
     state.lastFailureBatchId = normalizedBatchId
   }
   recordPendingVerificationFailureScopes(state, relatedScopes, {
+    attempt,
     normalizedBatchId,
     currentEpoch,
     failurePaths,

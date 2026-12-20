@@ -206,13 +206,34 @@ function failureEvidence(runtime, sourceError, state, timestamp) {
   }
 }
 
+// An exception without a public code must still leave a useful trace. Never
+// copy an exception message, prompt, absolute path or raw stack into events.
+function diagnoseFailure(runtime, error, state, evidence) {
+  const failure = normalizeTurnFailure(error)
+  if (failure.code !== 'TURN_FAILED') return failure
+  if (!failure.incompleteReason && !failure.modelRequestDiagnostics && !error?.modelRequestOutcome
+    && !evidence.iterations && !evidence.partialText && !evidence.artifactIds.length
+    && state.latestCheckpointSequence == null && !state.turnModelUsage) {
+    if (state.startupStage === 'environment') failure.code = 'TURN_ENVIRONMENT_SETUP_FAILED'
+    if (state.startupStage === 'loop') failure.code = 'TURN_LOOP_START_FAILED'
+  }
+  try {
+    const kind = error instanceof TypeError ? 'TypeError' : error instanceof ReferenceError ? 'ReferenceError'
+      : error instanceof RangeError ? 'RangeError' : error instanceof SyntaxError ? 'SyntaxError' : 'Error'
+    const frame = typeof error?.stack === 'string'
+      ? error.stack.replaceAll('\\', '/').match(/\n\s+at [^\n]*?\/(?:server|shared)\/((?:[\w-]+\/){0,4}[\w-]+\.[cm]?js:\d+:\d+)/u)?.[1] : undefined
+    logWarn('turn.execution', kind, { turnId: runtime.scope.turnId, code: failure.code, frame })
+  } catch { /* A failing log sink must not prevent terminal persistence. */ }
+  return failure
+}
+
 async function emitFailed(runtime, sourceError) {
   const state = stateSnapshot(runtime)
   const failedAt = runtime.ports.now()
   const evidence = failureEvidence(runtime, sourceError, state, failedAt)
   let activeError = findEventPersistenceFailure(sourceError) || sourceError
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const projectedFailure = normalizeTurnFailure(activeError)
+    const projectedFailure = diagnoseFailure(runtime, activeError, state, evidence)
     const incompleteReason = inferredIncompleteReason(projectedFailure)
     const failure = {
       ...projectedFailure,

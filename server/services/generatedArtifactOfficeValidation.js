@@ -1,13 +1,14 @@
 import path from 'node:path'
 import zlib from 'node:zlib'
 
-import { JSDOM } from 'jsdom'
+import { createDocumentDom } from '../utils/documentDom.js'
 
 import {
   crc32,
   validateGeneratedArtifactImage,
 } from './generatedArtifactImageValidation.js'
 import {
+  assertArtifactValidationActive,
   GeneratedArtifactFormatError,
   invalid,
 } from './generatedArtifactFormatValidationError.js'
@@ -186,16 +187,14 @@ function readOfficeZip(bytes) {
   return entries
 }
 
-let xmlParser = null
-function parseXml(bytes, entryName) {
+function parseXml(bytes, entryName, getParser) {
   if (!bytes || bytes.length === 0 || bytes.length > MAX_XML_BYTES) {
     invalid('ARTIFACT_FORMAT_XML_INVALID', `Required XML part ${entryName} is empty or too large.`)
   }
   const source = bytes.toString('utf8')
   if (/<!DOCTYPE/i.test(source)) invalid('ARTIFACT_FORMAT_XML_INVALID', `XML part ${entryName} contains a forbidden doctype.`)
   try {
-    if (!xmlParser) xmlParser = new (new JSDOM('').window.DOMParser)()
-    const document = xmlParser.parseFromString(source, 'application/xml')
+    const document = getParser().parseFromString(source, 'application/xml')
     if (!document?.documentElement || document.getElementsByTagName('parsererror').length > 0) {
       invalid('ARTIFACT_FORMAT_XML_INVALID', `XML part ${entryName} is not well formed.`)
     }
@@ -203,6 +202,30 @@ function parseXml(bytes, entryName) {
   } catch (cause) {
     if (cause instanceof GeneratedArtifactFormatError) throw cause
     invalid('ARTIFACT_FORMAT_XML_INVALID', `XML part ${entryName} cannot be parsed.`, cause)
+  }
+}
+
+function parseOfficeDocuments(entries) {
+  const documents = new Map()
+  let window
+  let parser
+  function getParser() {
+    if (!parser) {
+      window = createDocumentDom('').window
+      parser = new window.DOMParser()
+    }
+    return parser
+  }
+
+  try {
+    for (const [name, content] of entries) {
+      if (name.endsWith('.xml') || name.endsWith('.rels')) {
+        documents.set(name, parseXml(content, name, getParser))
+      }
+    }
+    return documents
+  } finally {
+    window?.close()
   }
 }
 
@@ -334,6 +357,7 @@ async function validateXlsxDrawingClosure({
   documents,
   entries,
   validatedImages,
+  signal,
 }) {
   const root = worksheet?.documentElement
   const namespace = root?.namespaceURI
@@ -384,7 +408,7 @@ async function validateXlsxDrawingClosure({
       if (!['png', 'jpg', 'jpeg', 'webp'].includes(extension)) {
         invalid('ARTIFACT_FORMAT_IMAGE_INVALID', `XLSX embedded image ${imageRelation.target} uses an unsupported format.`)
       }
-      const details = await validateGeneratedArtifactImage(entries.get(imageRelation.target), extension)
+      const details = await validateGeneratedArtifactImage(entries.get(imageRelation.target), extension, null, signal)
       validatedImages.totalPixels += details.width * details.height * details.pages
       if (validatedImages.totalPixels > MAX_OFFICE_EMBEDDED_IMAGE_TOTAL_PIXELS) {
         invalid('ARTIFACT_FORMAT_IMAGE_INVALID', 'XLSX embedded images exceed the cumulative pixel limit.')
@@ -407,19 +431,15 @@ async function requireBoundParts({ nodes, relationships, relationSuffix, content
   }
 }
 
-export async function validateGeneratedArtifactOffice(bytes, format) {
+export async function validateGeneratedArtifactOffice(bytes, format, signal = null) {
+  assertArtifactValidationActive(signal)
   const entries = readOfficeZip(bytes)
   assertSafeOfficeEntryNames({ entries, format, reject: invalid })
   const required = ['[Content_Types].xml', '_rels/.rels', OFFICE_MAIN_PART[format]]
   for (const name of required) {
     if (!entries.has(name)) invalid('ARTIFACT_FORMAT_STRUCTURE_INVALID', `The ${format.toUpperCase()} package is missing ${name}.`)
   }
-  const documents = new Map()
-  for (const [name, content] of entries) {
-    if ((name.endsWith('.xml') || name.endsWith('.rels')) && !name.endsWith('/')) {
-      documents.set(name, parseXml(content, name))
-    }
-  }
+  const documents = parseOfficeDocuments(entries)
   const contentTypes = validateContentTypes(entries, documents.get('[Content_Types].xml'), format)
   const relationshipSets = validateRelationships(entries, documents)
   const embeddedWorkbooks = validateOfficeArtifactSafety({
@@ -430,7 +450,7 @@ export async function validateGeneratedArtifactOffice(bytes, format) {
     format,
     reject: invalid,
   })
-  await validateOfficePassiveMetadataImages({ entries, format, reject: invalid })
+  await validateOfficePassiveMetadataImages({ entries, format, reject: invalid, signal })
   const rootRelationships = relationshipSets.get('_rels/.rels')
   const officeRelationship = [...(rootRelationships?.values() || [])]
     .find((item) => item.type.endsWith('/officeDocument'))
@@ -505,6 +525,7 @@ export async function validateGeneratedArtifactOffice(bytes, format) {
             documents,
             entries,
             validatedImages,
+            signal,
           })
         },
       })
@@ -520,7 +541,8 @@ export async function validateGeneratedArtifactOffice(bytes, format) {
     if (embeddedWorkbookBytes > MAX_OFFICE_EMBEDDED_WORKBOOK_BYTES) {
       invalid('ARTIFACT_FORMAT_ACTIVE_CONTENT_FORBIDDEN', 'The PPTX embedded chart workbooks are too large.')
     }
-    await validateGeneratedArtifactOffice(workbook, 'xlsx')
+    await validateGeneratedArtifactOffice(workbook, 'xlsx', signal)
   }
+  assertArtifactValidationActive(signal)
   return { entryCount: entries.size }
 }

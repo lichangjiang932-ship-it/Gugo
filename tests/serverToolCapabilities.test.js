@@ -15,7 +15,7 @@ process.env.WORKSPACE_SHARED_TRUSTED = '1'
 const { SERVER_TURN_TOOL_TOGGLE_NAMES } = await import('../src/lib/serverToolConfig.js')
 const { FS_SHELL_TOOL_SPECS } = await import('../server/adapters/fsShellTools.js')
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/toolLoopRuntime.js')
-const { trustedInternalLoopPrincipal } = await import('../server/services/loop/internalExecutionPrincipal.js')
+const { trustedInternalLoopPrincipal } = await import('../server/services/loop/executionScope.js')
 const { createUser, setUserToolPermission } = await import('../server/db.js')
 const {
   getBuiltinSpec,

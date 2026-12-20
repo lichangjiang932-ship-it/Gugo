@@ -1,6 +1,7 @@
 import '../scripts/testEnvironment.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
 import { runToolLoop } from '../server/services/loop/index.js'
 import { fingerprintModelRequest } from '../server/services/loop/modelInvocationCheckpoint.js'
 import { assertMainRequestSettled, createCompactionRecoveryCheckpoint, restoreCompactionCheckpoint } from '../server/services/loop/compactionCheckpoint.js'
@@ -211,4 +212,38 @@ test('the summary RPC fence retains an unknown main slot even when no restored r
     && error.modelRequestId === f.legacy.modelInvocation.id && error.unsafeToReplay === true)
   assert.throws(() => createCompactionRecoveryCheckpoint(state).begin({}), (error) => error.code === 'MODEL_REQUEST_OUTCOME_UNKNOWN')
   assert.equal(state.modelInvocation, f.legacy.modelInvocation)
+})
+
+test('a live turn without an archive reuses only identical completed summary requests across iterations', async () => {
+  const prompt = 'Read index.txt and report the marker.'
+  const messages = [
+    { role: 'user', content: 'Background evidence:\n' + 'Legacy content example.\n'.repeat(3500) + '\nRequired marker: ' + MARKER },
+    { role: 'assistant', content: 'Ready to continue.' },
+    { role: 'user', content: prompt },
+  ]
+  const summaries = [[], []]
+  let main = 0
+  const result = await runToolLoop({
+    job: { id: 'compaction-reuse', userId: 'fixture', origin: 'chat', prompt, userPrompt: prompt, modelName: 'fixture' },
+    step: { id: 'step', kind: 'chat' }, messages, contextWindow: 8192, semanticSummary: 'always',
+    toolSpecs: SERVER_TOOL_SPECS.filter(tool => tool.function.name === 'read_file'),
+    intentMode: 'auto', maxIters: 3, enableToolHooks: false,
+    runModel: async request => {
+      if (request.requestPurpose === 'context_summary') {
+        summaries[main].push(fingerprintModelRequest(request))
+        return summaryResponse(request)
+      }
+      assert.ok(request.messages.some(message => message.content?.includes(MARKER)))
+      if (main++ === 0) {
+        const read = { name: 'read_file', arguments: JSON.stringify({ path: 'index.txt' }) }
+        return { content: '', toolCalls: [{ id: 'read', type: 'function', function: read }] }
+      }
+      return { content: MARKER, toolCalls: [] }
+    },
+    executeTool: async () => ({ ok: true, path: 'index.txt', content: MARKER }),
+  })
+  assert.equal(result.text, MARKER)
+  assert.equal(main, 2)
+  assert.ok(summaries[0].length > 1)
+  assert.equal(summaries[1].length, 0)
 })

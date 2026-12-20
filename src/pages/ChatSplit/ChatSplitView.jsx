@@ -13,7 +13,7 @@ import ChatRightPanels from './chatSplitView/ChatRightPanels.jsx'
 import { revealTurnInConversation } from '../../lib/chatMessageSignals.js'
 import ChatSessionHeaderBar from './chatSplitView/ChatSessionHeaderBar.jsx'
 import SlashInlinePanelHost from './SlashInlinePanelHost.jsx'
-import ChatNoticeDocks from './chatSplitView/ChatNoticeDocks.jsx'
+import ChatNoticeDocks, { AgentBudgetNotice } from './chatSplitView/ChatNoticeDocks.jsx'
 import useChatContextUsage from './useChatContextUsage.js'
 import useTurnCompletionAlert from './useTurnCompletionAlert.js'
 
@@ -175,13 +175,10 @@ export default function ChatSplitView({
           onClose={onCloseInlinePanel}
           statusProps={{
             session: activeSession,
-            messages,
-            tasks,
+            messages, tasks,
             model: selectedModel,
-            contextWindow,
-            contextWindowEstimated,
-            contextWindowKnown,
-            contextWindowSource,
+            contextWindow, contextWindowEstimated,
+            contextWindowKnown, contextWindowSource,
             toolSpecs: contextToolSpecs,
             systemPrompt: contextSystemPrompt,
             approvalMode,
@@ -213,32 +210,16 @@ export default function ChatSplitView({
           t={t}
         />
         <Activity mode={viewTab === 'chat' ? 'visible' : 'hidden'}>
-          {(agentBudget?.summary || agentBudget?.detail) && (
-            <div className="mx-auto w-full min-w-0 max-w-[780px] shrink-0 px-4 py-1 text-xs text-ink-soft sm:px-6">
-              {agentBudget.summary && (
-                <div className="overflow-x-auto whitespace-pre font-mono" title={agentBudget.summary}>{agentBudget.summary}</div>
-              )}
-              {agentBudget.detail && (
-                <div className="flex items-start gap-2 py-1">
-                  <span role="status" className="min-w-0 flex-1 break-words">{agentBudget.detail}</span>
-                  <button type="button" onClick={agentBudget.dismiss} aria-label={t('common.close')}>×</button>
-                </div>
-              )}
-            </div>
-          )}
+          <AgentBudgetNotice agentBudget={agentBudget} t={t} />
           <ChatComposer
             sendScope={chatSendScope(state)}
-            input={input}
-            setInput={setInput}
+            input={input} setInput={setInput}
             onSend={onSend}
-            attachments={attachments}
-            setAttachments={setAttachments}
-            contextPanelOpen={showContextPanel}
-            contextUsage={contextUsage}
+            attachments={attachments} setAttachments={setAttachments}
+            contextPanelOpen={showContextPanel} contextUsage={contextUsage}
             modelPickerOpen={showModelPicker}
             effortPicker={agentBudget?.effortPicker}
-            modelOptions={modelOptions}
-            modelReadiness={modelReadiness}
+            modelOptions={modelOptions} modelReadiness={modelReadiness}
             selectedModel={selectedModel}
             selectedModelProviderId={selectedModelProviderId}
             isGenerating={isGenerating}
@@ -247,25 +228,20 @@ export default function ChatSplitView({
             onPause={onPause}
             onFileChange={onFileChange}
             onToggleContext={toggleContextPanel}
-            onOpenModelPicker={onOpenModelPicker}
-            onCloseModelPicker={onCloseModelPicker}
-            onModelChange={onModelChange}
-            onModelRetry={onModelRetry}
+            onOpenModelPicker={onOpenModelPicker} onCloseModelPicker={onCloseModelPicker}
+            onModelChange={onModelChange} onModelRetry={onModelRetry}
             onManageModels={onManageModels}
             onOpenAttachment={onOpenArtifact}
-            approvalMode={approvalMode}
-            onApprovalModeChange={onApprovalModeChange}
+            approvalMode={approvalMode} onApprovalModeChange={onApprovalModeChange}
             handleKeyDown={onKeyDown}
             skillIds={runtimeSkillIds}
             slashCommands={slashCommands}
             onSlashCommandSelect={onSlashCommandSelect}
-            onClearWorkspace={onClearWorkspace}
-            onSelectWorkspace={onSelectWorkspace}
+            onClearWorkspace={onClearWorkspace} onSelectWorkspace={onSelectWorkspace}
             recentWorkspaces={recentWorkspaces}
             selectedWorkspacePath={selectedWorkspacePath}
             showWorkspacePicker={messages.length === 0}
-            workspaceBusy={workspaceBusy}
-            workspaceError={workspaceError}
+            workspaceBusy={workspaceBusy} workspaceError={workspaceError}
             sessions={state?.sessions || []}
             activeSessionId={activeSessionId}
             messages={messages}

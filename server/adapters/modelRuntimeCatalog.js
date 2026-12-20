@@ -3,7 +3,7 @@ import { mergeModelCapability } from './modelCapabilityRegistry.js'
 export { snapshotCapability } from './modelCapabilityRegistry.js'
 import { isMagpieToolRoute, resolveEndpointProfile } from '../utils/endpointProfile.js'
 import { createScanFlights } from '../utils/scanFlights.js'
-import { recordNativeWebSearch } from '../utils/nativeWebSearch.js'
+import { nativeWebSearchDeclared } from '../utils/nativeWebSearch.js'
 import { buildVisibleModelCatalog, parseRemoteModelCatalog } from '../utils/modelCatalog.js'
 import { maskOutboundUrl } from '../utils/urlDisplay.js'
 import {
@@ -126,6 +126,13 @@ function readCatalog(input, config, fetchImpl, magpie) {
   return catalogLookup(fetchImpl)(scope, { userId: scope.userId, signal: input.signal })
 }
 
+// Publish after the shared lookup, once for each live reader including cache hits.
+function reportNativeWebSearch(input, modelName, row) {
+  if (row && !input.signal?.aborted) {
+    input.onNativeWebSearch?.({ modelName, enabled: nativeWebSearchDeclared(row) })
+  }
+}
+
 /** @returns {Promise<import('./modelCapabilityRegistry.js').ModelCapability>} */
 export async function resolveModelCapability(input = {}, fetchImpl = input.fetchImpl ?? globalThis.fetch) {
   const { config, profile } = resolveContextProfile(input)
@@ -138,7 +145,7 @@ export async function resolveModelCapability(input = {}, fetchImpl = input.fetch
     } catch { /* Cancelled readers use their own local defaults. */ }
   }
   const row = input.signal?.aborted ? null : result?.row
-  recordNativeWebSearch(input, config.modelName, row)
+  reportNativeWebSearch(input, config.modelName, row)
   const officialDeepSeek = /^https:\/\/api\.deepseek\.com(?:\/|$)/i.test(config.baseUrl)
     && ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro'].includes(config.modelName)
   if (!officialDeepSeek) return mergeModelCapability(config.modelName, provider, profile, row)
@@ -166,7 +173,7 @@ export async function getTurnContextWindow(input = {}, fetchImpl = globalThis.fe
   const env = input.env || process.env
   try {
     const result = await readCatalog(input, config, fetchImpl, true)
-    recordNativeWebSearch(input, config.modelName, result?.row)
+    reportNativeWebSearch(input, config.modelName, result?.row)
     if (!result?.window || input.signal?.aborted) return fallback
     if (result.supportsNone
       && !String(env.MODEL_REASONING_EFFORT || '').trim() && env.GUGO_ADAPTIVE_TOOL_EFFORT !== '0') {

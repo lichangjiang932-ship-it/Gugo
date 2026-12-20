@@ -4,8 +4,7 @@ import { FINAL_ANSWER_AUDIT_CODE } from '../../../shared/finalAnswerAuditCodes.j
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../utils/toolSchemaMetadata.js'
 import { checkEvidenceFamily, checkEvidenceScopes, checkEvidenceScopeKey, checkEvidenceVerdict, checkFamily, latestCheckEvidenceByScope } from '../checkEvidence.js'
 import { boundedCheckFacts, invalidatesScriptReceipts, scriptInvocation } from './scopedVerificationReceipt.js'
-import { affirmativeClaim, assertsTaskCompletion, inspectScriptClaims, matchingCheckReceipts } from './finalAnswerCheckClaims.js'
-import { extractClaimedMutatedFiles, unmatchedMutationClaims } from './finalAnswerFileClaims.js'
+import { affirmativeClaim, assertsTaskCompletion, inspectScriptClaims, matchingCheckReceipts, extractClaimedMutatedFiles, unmatchedMutationClaims } from './finalAnswerCheckClaims.js'
 import {
   extractObjectiveRequirements,
   verifyRequirementEvidenceCoverage,

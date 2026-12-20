@@ -1,6 +1,10 @@
+import { createRequestedMutationContract } from './requestedMutationContract.js'
+import { isRequiredRequestedTarget } from './existingHtmlDelivery.js'
+import { checkpointToolReceipts } from '../turnEventStore.js'
+import { cleanupTargetsFromReceipts, recoverCleanupTargets, trackInspectedHtmlSource } from './runtimeState.js'
 import path from 'node:path'
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../utils/toolSchemaMetadata.js'
-import { extractMutationTargets, isCommandExecutionTool, isMutationExecutionCall, isProbeLikeCall } from '../toolLoopHeuristics.js'
+import { GENERATED_ARTIFACT_TYPE, extractMutationTargets, isCommandExecutionTool, isMutationExecutionCall, isProbeLikeCall } from '../toolLoopHeuristics.js'
 import { PROBE_SCRIPT_PATH } from './heuristics/constants.js'
 import { probePathsFromCall } from './heuristics/executionRecovery.js'
 import { hasInlinePythonMutation, normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
@@ -226,4 +230,55 @@ export function createMutationContentBinding(restored = {}, restoredMismatches =
       return Object.fromEntries(expected)
     },
   })
+}
+
+function isWorkspaceFileRequirement(s, file, action) {
+  // A bare requested name of an expressly managed output belongs to the
+  // artifact contract. Do not demand a second workspace copy or suppress a
+  // different local source edit in a mixed edit-and-deliver task.
+  if (!action.creation || !s.requiresPersistedArtifact || /[\\/]/u.test(file)
+    || s.exactWorkspaceTargetPaths?.some(target => targetsMatch(target, file, s.executionScope))) return true
+  const extension = path.extname(file).slice(1).toLowerCase()
+  return ![...s.expectedArtifactTools].some(tool => {
+    const type = GENERATED_ARTIFACT_TYPE[tool]
+    return type === extension || (type === 'image' && /^(?:png|jpe?g|gif|webp|bmp|svg)$/u.test(extension))
+      || (type === 'html' && extension === 'htm')
+  })
+}
+
+export function restoreMutationContract(s) {
+  s.requestedMutationContract = createRequestedMutationContract({
+    text: s.executionIntentText,
+    scope: s.executionScope,
+    enabled: s.job?.origin === 'chat' && s.mutationExecutionRequested
+      && !s.explicitReadOnlyConstraint && !s.generatedWorkflowStep,
+    enforceScope: s.job?.origin === 'chat' && !s.generatedWorkflowStep,
+    workspaceOutput: (file, action) => isWorkspaceFileRequirement(s, file, action),
+    restored: s.restoredState?.completionGuards?.requestedMutationContract,
+  })
+  // Older checkpoints omitted cleanup candidates for inherited helpers and
+  // temporary HTML. Recover hints only. Verification still needs a fresh listing.
+  const history = s.restoredState?.messages || s.messages
+  if (s.pendingMutationTargets.size && Array.isArray(history)) {
+    const start = s.inheritedLocalMutationContinuation ? history.indexOf(s.previousUserMessage) : -1
+    const fallback = history.findLastIndex(message => message?.role === 'user')
+    const relevant = history.slice((start >= 0 ? start : fallback) + 1)
+    const compacted = s.restoredState && history.some(message => message.meta?.compaction)
+    const receipts = compacted && !s.pendingCleanupTargets.size
+      ? checkpointToolReceipts(s.job, s.restoredState.progress?.completedCallIds) : []
+    const candidates = receipts.length
+      ? cleanupTargetsFromReceipts(receipts, s.pendingMutationTargets, s.executionScope)
+      : recoverCleanupTargets(relevant, s.pendingMutationTargets, s.executionScope)
+    trackInspectedHtmlSource(s, relevant, candidates)
+    for (const candidate of candidates) {
+      if (!isRequiredRequestedTarget(s, candidate)) s.pendingCleanupTargets.add(candidate)
+    }
+  }
+  if (s.inheritedLocalMutationContinuation && s.recoveredHistoricalTargets.objective
+    && !s.restoredState?.completionGuards?.requestedMutationContract
+    && !s.requestedMutationContract.requiresConcreteMutationEvidence) {
+    // Paired writes count toward the original target list. They remain in
+    // pendingMutationTargets until fresh readback verifies their contents.
+    s.requestedMutationContract.record(s.recoveredHistoricalTargets.mutationTargets)
+  }
 }

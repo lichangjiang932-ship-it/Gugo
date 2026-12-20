@@ -26,6 +26,7 @@ import {
   resolveServerUrl,
 } from '../../bin/yma-cli.js'
 import { runHeadlessTurn } from '../../server/services/headlessTurnRuntime.js'
+import { respondToModelCatalog } from './helpers/modelCatalog.js'
 
 const CLI = join(process.cwd(), 'bin', 'yma-cli.js')
 
@@ -82,6 +83,8 @@ async function closeServer(server) {
   await new Promise((resolve) => server.close(resolve))
 }
 
+const CLI_MODEL_NAME = 'gpt-cli-e2e'
+
 function cliE2eEnv({ dataDir, modelPort, homeDir }) {
   return {
     APP_DATA_DIR: dataDir,
@@ -89,7 +92,7 @@ function cliE2eEnv({ dataDir, modelPort, homeDir }) {
     AUTH_MODE: 'local',
     SERVER_HOST: '127.0.0.1',
     MODEL_BASE_URL: `http://127.0.0.1:${modelPort}/v1`,
-    MODEL_NAME: 'gpt-cli-e2e',
+    MODEL_NAME: CLI_MODEL_NAME,
     MODEL_API_KEY: 'sk-cli-e2e',
     MODEL_PROVIDERS: '',
     TURN_EXECUTION_LEASE_MS: '120000',
@@ -1292,6 +1295,9 @@ test('real CLI subprocess pipes stdin through TurnEngine and emits JSONL', async
   const homeDir = mkdtempSync(join(tmpdir(), 'gugo-cli-e2e-home-'))
   const requestBodies = []
   const modelServer = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, CLI_MODEL_NAME)) return
+    assert.equal(req.method, 'POST')
+    assert.equal(req.url, '/v1/chat/completions')
     let body = ''
     req.setEncoding('utf8')
     req.on('data', (chunk) => { body += chunk })
@@ -1327,6 +1333,9 @@ test('real CLI persists the selected Provider UUID in turn.started', async () =>
   const homeDir = mkdtempSync(join(tmpdir(), 'gugo-cli-provider-e2e-home-'))
   const modelName = 'gpt-cli-provider-e2e'
   const modelServer = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, modelName)) return
+    assert.equal(req.method, 'POST')
+    assert.equal(req.url, '/v1/chat/completions')
     req.resume()
     req.on('end', () => sendModelCompletion(res, 'persisted Provider completed'))
   })
@@ -1379,6 +1388,9 @@ test('real CLI subprocess preserves outcome-unknown safety after a durable in-fl
   let allowCompletion = false
   let notifyModelRequestStarted = null
   const modelServer = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, CLI_MODEL_NAME)) return
+    assert.equal(req.method, 'POST')
+    assert.equal(req.url, '/v1/chat/completions')
     req.resume()
     req.on('end', () => {
       modelRequests += 1

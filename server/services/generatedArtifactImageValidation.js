@@ -1,5 +1,6 @@
 import zlib from 'node:zlib'
-import sharp from 'sharp'
+import { pipeline } from 'node:stream/promises'
+import { runArtifactValidation } from './generatedArtifactValidationProcess.js'
 
 import {
   GeneratedArtifactFormatError,
@@ -30,7 +31,7 @@ function enforceImageLimits(width, height, limits) {
   }
 }
 
-function validatePng(bytes, limits) {
+async function validatePng(bytes, limits) {
   const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
   if (bytes.length < 33 || !bytes.subarray(0, 8).equals(signature)) invalid('ARTIFACT_FORMAT_IMAGE_INVALID', 'The PNG signature is invalid.')
   let offset = 8
@@ -78,8 +79,14 @@ function validatePng(bytes, limits) {
     invalid('ARTIFACT_FORMAT_IMAGE_INVALID', 'The PNG structure or dimensions are invalid.')
   }
   try {
-    const expanded = zlib.inflateSync(Buffer.concat(imageData), { maxOutputLength: MAX_ZIP_EXPANDED_BYTES })
-    if (expanded.length === 0) invalid('ARTIFACT_FORMAT_IMAGE_INVALID', 'The PNG image data is empty.')
+    let expanded = 0
+    await pipeline(imageData, zlib.createInflate(), async chunks => {
+      for await (const chunk of chunks) {
+        expanded += chunk.length
+        if (expanded > MAX_ZIP_EXPANDED_BYTES) invalid('ARTIFACT_FORMAT_IMAGE_INVALID', 'The PNG image data is too large.')
+      }
+    })
+    if (!expanded) invalid('ARTIFACT_FORMAT_IMAGE_INVALID', 'The PNG image data is empty.')
   } catch (cause) {
     if (cause instanceof GeneratedArtifactFormatError) throw cause
     invalid('ARTIFACT_FORMAT_IMAGE_INVALID', 'The PNG image data cannot be decompressed.', cause)
@@ -165,7 +172,13 @@ function validateWebp(bytes, limits) {
   return { width, height }
 }
 
-export async function validateGeneratedArtifactImage(bytes, extension, requestedLimits = null) {
+export async function validateGeneratedArtifactImage(bytes, extension, requestedLimits = null, signal = null) {
+  return runArtifactValidation({
+    operation: 'validateImage', bytes, args: { extension, limits: requestedLimits },
+  }, signal)
+}
+
+export async function decodeArtifactImage(bytes, extension, requestedLimits) {
   const limits = requestedLimits ? {
     maxDimension: Math.min(Number.MAX_SAFE_INTEGER, Number(requestedLimits.maxDimension ?? Number.MAX_SAFE_INTEGER)),
     maxPixels: Math.min(MAX_IMAGE_PIXELS, Number(requestedLimits.maxPixels ?? MAX_IMAGE_PIXELS)),
@@ -174,11 +187,14 @@ export async function validateGeneratedArtifactImage(bytes, extension, requested
     invalid('ARTIFACT_FORMAT_IMAGE_INVALID', 'Image validation limits must be positive bounded integers.')
   }
   const expectedFormat = extension === 'jpg' || extension === 'jpeg' ? 'jpeg' : extension
-  const structure = extension === 'png' ? validatePng(bytes, limits)
+  const structure = extension === 'png' ? await validatePng(bytes, limits)
     : extension === 'jpg' || extension === 'jpeg' ? validateJpeg(bytes, limits)
       : extension === 'webp' ? validateWebp(bytes, limits)
         : invalid('ARTIFACT_FORMAT_UNSUPPORTED', 'Only generated PNG, JPEG, and WebP images are supported.')
   try {
+    const { default: sharp } = await import('sharp')
+    sharp.cache(false)
+    sharp.concurrency(1)
     const options = {
       animated: true,
       failOn: 'error',

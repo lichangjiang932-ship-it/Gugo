@@ -1,5 +1,5 @@
 import { findExactMemory, upsertMemory, withMemoryMatchTransaction } from './memoryStore.js'
-import { lessonFromReceipt } from './loop/verifiedRepair.js'
+import { lessonFromReceipt } from './loop/repairProgression.js'
 import { getScopedTurnProjectDirectory } from './localFileAccessService.js'
 import { logWarn } from '../utils/logger.js'
 

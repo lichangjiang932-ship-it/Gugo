@@ -347,6 +347,35 @@ test('a repetition signal must not discard a visible answer in the same frame or
   }
 })
 
+test('length termination distinguishes repetition from long reasoning across SSE and JSON', async () => {
+  const repeated = 'Reviewing the same statement again before doing the next task. '.repeat(220)
+  const varied = Array.from({ length: 3000 }, (_, i) =>
+    `Record ${i} maps to file ${i * 31} at offset ${i * 173}.`).join(' ')
+  for (const transport of ['sse', 'json-fallback', 'non-streaming']) {
+    const run = (reasoning_content) => invoke([frame({ reasoning_content }), frame({}, 'length'), '[DONE]'], {
+      env: { ...env, MODEL_REASONING_LOOP_DETECTION: '1', MODEL_EXECUTION_REASONING_MAX_CHARS: undefined,
+        MODEL_PROVIDER_PRIMARY_PROFILE: transport === 'non-streaming' ? '{"supportsStreaming":false}' : undefined },
+      reasoningStepMaxChars: 16000,
+      close: true,
+      makeResponse: transport === 'sse' ? undefined : () => Response.json({
+        choices: [{ message: { content: '', reasoning_content }, finish_reason: 'length' }],
+      }),
+    })
+    const stalled = run(repeated)
+    await assert.rejects(stalled.completion, (error) => {
+      assert.equal(error.code, 'REASONING_RUNAWAY')
+      assert.equal(error.reasoningLoopDetected, true)
+      assert.equal(isExecutionShortStepStop(error), false)
+      return true
+    })
+    assertSingleAttempt(stalled.observed)
+    const healthy = run(varied)
+    assert.equal((await healthy.completion).finishReason, 'length')
+    assert.equal(healthy.observed.reasoning.join(''), varied)
+    assertSingleAttempt(healthy.observed)
+  }
+})
+
 test('an unconfirmed repetition cancellation is never eligible for local continuation', async () => {
   const reasoning_content = 'Reviewing the same statement again before doing the next task. '.repeat(65)
   const { completion, observed } = invoke([frame({ reasoning_content })], {

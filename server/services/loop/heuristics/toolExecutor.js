@@ -1,4 +1,3 @@
-import { TODO_LIMIT } from '../../../../shared/taskChecklist.js'
 import { CONNECTOR_TOOL_NAMES, CONNECTOR_WRITE_TOOL_NAMES, executeConnectorTool } from '../../connectorTools.js'
 import { callTool as callMcpTool } from '../../../mcp/mcpManager.js'
 import { dispatchAgenticTool } from '../../../utils/agenticTools.js'
@@ -6,11 +5,12 @@ import { dispatchApplyPatchTool } from '../../../utils/applyPatch.js'
 import { dispatchBatchFileTool } from '../../../adapters/batchFileTools.js'
 import { dispatchCodeSearchTool } from '../../../utils/codeSearch.js'
 import { dispatchCodingAgentTool } from '../../../adapters/codingAgentTools.js'
+import { isArtifactValidationInterruption } from '../../generatedArtifactFormatValidationError.js'
 import { dispatchFsShellTool } from '../../../adapters/fsShellTools.js'
 import { dispatchGitTool } from '../../../adapters/gitWorkbench.js'
 import { dispatchGitHistoryTool, isGitHistoryTool } from '../../../adapters/gitHistoryTools.js'
 import { storeDraft } from '../textDraft.js'
-import { trackTodos } from '../../todoTracker.js'
+import { updateChecklist } from '../../todoTracker.js'
 import { dispatchImageTool } from '../../../adapters/imageTools.js'
 import { dispatchMediaTool } from '../../../adapters/mediaTools.js'
 import { dispatchMemoryTool } from '../../../utils/memoryTools.js'
@@ -49,7 +49,7 @@ import {
   MEDIA_TOOL_NAMES,
   PDF_TOOL_NAMES,
 } from './htmlArtifactInput.js'
-import { finalizePreMutationSnapshot, recordPreMutationSnapshot } from '../readBeforeWriteGuard.js'
+import { finalizePreMutationSnapshot, recordPreMutationSnapshot } from '../localReadEvidenceGate.js'
 import { attachVisionFeedback } from './constants.js'
 import { inspectVisualArtifact } from '../../windowsVisualRenderer.js'
 
@@ -271,6 +271,7 @@ async function executeFileOrMediaTool(context) {
       finalizePreMutationSnapshot({ snapshot, result })
       return result
     } catch (error) {
+      if (name === 'read_file' && isArtifactValidationInterruption(error)) throw error
       if (error?.boundEditWriteOutcomeUnknown === true) throw error
       return {
         ...normalizeToolError(error, { fallbackCode: 'fs_tool_failed' }),
@@ -360,43 +361,6 @@ async function executeFileOrMediaTool(context) {
     }
   }
   return UNHANDLED
-}
-
-function normalizedTodos(args) {
-  return (Array.isArray(args?.todos) ? args.todos : [])
-    .filter((todo) => todo && typeof todo === 'object')
-    .map((todo) => ({
-      content: String(todo.content || '').slice(0, 300),
-      status: ['pending', 'in_progress', 'completed'].includes(todo.status)
-        ? todo.status
-        : 'pending',
-      activeForm: String(todo.activeForm || '').slice(0, 300),
-    }))
-}
-
-function updateChecklist(args, sessionId) {
-  if (!Array.isArray(args?.todos) || args.todos.length > TODO_LIMIT) {
-    return {
-      ok: false, code: 'invalid_tool_arguments', retryable: false, executed: false,
-      error: `Expected a checklist of at most ${TODO_LIMIT} items. Group related steps and resubmit the whole list. The previous checklist is unchanged.`,
-    }
-  }
-  const todos = normalizedTodos(args)
-  // Track host-side so a finished todo quietly moving back to "in progress"
-  // is surfaced as drift the model must explain, instead of vanishing into
-  // chat history as a bare echo.
-  const { regressions } = trackTodos(sessionId, todos)
-  return {
-    ok: true,
-    todos,
-    ...(/^[A-Za-z0-9_]{1,64}$/u.test(args.next_tool || '') ? { next_tool:args.next_tool } : {}),
-    ...(typeof args.update === 'string' && args.update.trim() ? { update:args.update.trim().slice(0,400) } : {}),
-    summary: `共 ${todos.length} 项,已完成 ${todos.filter((todo) => todo.status === 'completed').length} 项`,
-    ...(regressions.length > 0 ? {
-      regressions,
-      note: '有已完成的待办被改回未完成——说明真实进展,或修正状态。',
-    } : {}),
-  }
 }
 
 async function executeAgentOrExternalTool(context, registeredTool) {

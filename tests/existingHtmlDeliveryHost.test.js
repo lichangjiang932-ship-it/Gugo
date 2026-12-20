@@ -247,7 +247,7 @@ test('a report without a configured search provider can use authorized URLs with
   assert.deepEqual(result.deliveryArtifactIds, [artifacts[0].id])
 })
 
-test('fixed maximum effort executes a local plan before the first generation, then publishes a single file', async () => {
+test('fixed maximum effort suggests a page template and executes the model checklist before publication', async () => {
   const userId = 'max-only-owner'
   const sessionId = 'max-only-session'
   const userPrompt = '用svg画一个鹈鹕骑自行车的html网站'
@@ -276,9 +276,16 @@ test('fixed maximum effort executes a local plan before the first generation, th
     runModel: async ({ messages, tools }) => {
       requests.push(tools.map(item => item.function.name))
       const last = messages.findLast(m => m.role === 'tool')
+      if (!last) {
+        assert.ok(messages.some(m => m.role === 'system' && m.content.includes('Suggested page milestones')))
+        const todos = ['设计自行车构图', '绘制车轮', '检查布局', '交付网页'].map((content, index) => ({
+          content, activeForm: content, status: index ? 'pending' : 'in_progress',
+        }))
+        return call('model-plan', 'manage_todos', { todos, update: '先设计自行车构图。', next_tool: 'draft_text' })
+      }
       const receipt = JSON.parse(last.content)
       assert.equal(receipt.ok, true, receipt.code)
-      if (requests.length === 1) checklist = receipt.todos
+      if (requests.length === 2) checklist = receipt.todos
       if (tools.length === 1 && tools[0].function.name === 'draft_text') {
         const key = tools[0].function.parameters.properties.key.enum[0]
         drafted.push(key)
@@ -295,7 +302,9 @@ test('fixed maximum effort executes a local plan before the first generation, th
       return { content: '网页已生成。', toolCalls: [] }
     },
   }))
-  assert.deepEqual(requests[0], ['draft_text'])
+  assert.deepEqual(requests.slice(0, 2), [['manage_todos'], ['draft_text']])
+  assert.equal(checklist[0].content, '设计自行车构图')
+  assert.equal(result.workCyclePlanning, 'succeeded')
   assert.deepEqual(drafted, keys)
   assert.equal(checklist.length, 4)
   assert.equal(checklist[0].status, 'in_progress')

@@ -116,6 +116,24 @@ test('SHELL_SANDBOX_MODE=auto upgrades to Docker when configured and falls back 
   }), { code: 'SHELL_HOST_MULTI_USER_DISABLED' })
 })
 
+test('explicit Windows network denial requires a no-network Docker sandbox', { skip: process.platform !== 'win32' }, () => {
+  const env = { SHELL_SANDBOX_NETWORK: 'deny', SHELL_SANDBOX_MODE: 'auto' }
+  const request = { command: 'node -v', cwd, rootPath: root }
+  for (const mode of ['auto', 'os', 'host']) {
+    const config = { ...env, SHELL_SANDBOX_MODE: mode }
+    assert.equal(effectiveShellIsolation(config), 'unavailable')
+    assert.throws(() => resolveDockerShellSandbox({ ...request, env: config }), {
+      code: 'SHELL_NETWORK_ISOLATION_REQUIRED', statusCode: 403, retryable: false,
+    })
+  }
+  assert.equal(effectiveShellIsolation({ ...env, SHELL_SANDBOX_NETWORK: 'allow' }), 'os')
+  const docker = { ...env, SHELL_SANDBOX_DOCKER_BIN: dockerBin, SHELL_SANDBOX_DOCKER_IMAGE: dockerImage }
+  assert.equal(effectiveShellIsolation(docker), 'docker')
+  const sandbox = resolveDockerShellSandbox({ ...request, env: docker })
+  assert.ok(sandbox.shellArgs.includes('--network=none'))
+  assert.equal(sandbox.dockerHost, 'npipe:////./pipe/docker_engine')
+})
+
 test('Docker sandbox mounts /workspace:ro automatically for read-only commands and honors explicit ro/rw overrides', () => {
   const baseEnv = {
     SHELL_SANDBOX_MODE: 'docker',

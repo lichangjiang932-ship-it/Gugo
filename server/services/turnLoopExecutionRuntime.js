@@ -24,6 +24,7 @@ import { getTurnPermissionContextSnapshot } from './turnPermissionContext.js'
 import { optionalContextDiagnostics, optionalWireDiagnostics, requireContextDiagnosticDurability } from './loop/runtimeContextDiagnostics.js'
 import { copyPublicTimelineCheckpoint, recordPublicToolAnchor, updateTurnPublicText } from './turnPublicTimeline.js'
 import { resolveEnvLoopPolicyMode } from '../utils/endpointProfile.js'
+import { resolveNativeWebSearch } from '../utils/nativeWebSearch.js'
 
 const ATOMIC_CHECKPOINT_UNSUPPORTED_CODE = 'TURN_ATOMIC_CHECKPOINT_UNSUPPORTED'
 const ATOMIC_CHECKPOINT_COMMIT_MISMATCH_CODE = 'TURN_ATOMIC_CHECKPOINT_COMMIT_MISMATCH'
@@ -59,6 +60,7 @@ function createModelRequestReconciler({
 function createCheckpointWriter({
   deps,
   scope,
+  nativeWebSearch,
   content,
   effectiveApprovalMode,
   normalizedModelMode,
@@ -87,6 +89,7 @@ function createCheckpointWriter({
       })
       const checkpointState = {
         ...checkpoint,
+        nativeWebSearch,
         approvalMode: effectiveApprovalMode,
         turnPermissionContext: getTurnPermissionContextSnapshot(scope),
         modelMode: normalizedModelMode,
@@ -208,6 +211,7 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
   let compilerReported = false
   return {
     onModelPhase: requireContextDiagnosticDurability(async ({ phase, iteration, usage, modelName, reportedModel, error, contextDiagnostics, wireDiagnostics, modelSource, modelRequestId, physicalAttempt, contextUsage, budgetSummary, ...progress }) => {
+      state.startupStage = null
       if (phase === 'started' || phase === 'completed') {
         state.confirmedStreamedAssistantText = state.streamedAssistantText
       }
@@ -268,6 +272,7 @@ function createTurnLoopEventCallbacks({ emitter, state, memoryDiagnostics = null
       ...(repairStrategy !== undefined ? { repairStrategy } : {}),
     }),
     onToolCall: async (call) => {
+      state.startupStage = null
       const textOffset = state.streamedAssistantText.length
       const event = await emitter('tool.call', { toolCallId: call.id, name: call.name, args: call.args })
       recordPublicToolAnchor(state, call, textOffset)
@@ -340,6 +345,53 @@ function restoreAttemptPublicText(state, attempt) {
   updateTurnPublicText(state, state.streamedAssistantText)
 }
 
+function createTurnModelRunner(deps, {
+  scope, emitter, state, modelName, modelProviderId, modelRuntimeEnv, locale,
+  normalizedModelMode, modelConfigRevision, contextWindow,
+  attachmentIdsForFirstModelRequest, pendingRecoveryAttempt,
+}) {
+  const runModel = deps.modelRequestRunnerFactory({
+    runModel: deps.runModel,
+    prepareAttachments: deps.prepareAttachments,
+    publishActivity: deps.publishActivity,
+    emitEvent: emitter,
+    userId: scope.userId,
+    sessionId: scope.sessionId,
+    turnId: scope.turnId,
+    locale,
+    modelName,
+    modelProviderId,
+    modelRuntimeEnv,
+    modelMode: normalizedModelMode,
+    modelConfigRevision,
+    onBudgetUsage: usage => {
+      const normalized = normalizeModelUsage(usage)
+      if (normalized) {
+        state.latestModelUsage = normalized
+        state.turnModelUsage = addTurnModelUsage(state.turnModelUsage, normalized)
+      }
+    },
+    streamSnapshot: () => ({
+      assistantText: state.streamedAssistantText || '',
+      checkpointSequence: state.latestCheckpointSequence ?? null,
+      previousStreamSequence: state.lastStreamEventSequence ?? 0,
+    }),
+    env: deps.env,
+    contextWindow,
+    firstRequestAttachmentIds: attachmentIdsForFirstModelRequest,
+    pendingRecoveryAttempt,
+    onRecoveryAttempt: attempt => restoreAttemptPublicText(state, attempt),
+    onPromptTokenEstimate: value => {
+      state.latestEstimatedPromptTokens = normalizePromptTokenEstimate(value)
+    },
+    now: deps.now,
+  })
+  if (typeof runModel !== 'function') {
+    throw new TypeError('modelRequestRunnerFactory must return a runModel function')
+  }
+  return runModel
+}
+
 export function createTurnLoopExecutionRuntime({ deps }) {
   return async function runTurnLoopExecution({
     scope,
@@ -353,7 +405,7 @@ export function createTurnLoopExecutionRuntime({ deps }) {
     modelConfigRevision,
     modelRuntimeEnv,
     normalizedModelMode,
-    contextWindow, actionProfile,
+    contextWindow, actionProfile, nativeWebSearchObservation,
     attachmentIdsForFirstModelRequest,
     pendingRecoveryAttempt,
     effectiveIntentMode,
@@ -381,41 +433,13 @@ export function createTurnLoopExecutionRuntime({ deps }) {
     state,
   }) {
     const { userId, sessionId, turnId } = scope
-    const runTurnModelRequest = deps.modelRequestRunnerFactory({
-      runModel: deps.runModel,
-      prepareAttachments: deps.prepareAttachments,
-      publishActivity: deps.publishActivity,
-      emitEvent: emitter,
-      userId,
-      sessionId,
-      turnId,
-      modelName,
-      modelProviderId,
-      modelRuntimeEnv,
-      modelMode: normalizedModelMode,
-      modelConfigRevision,
-      onBudgetUsage: usage => {
-        const normalized = normalizeModelUsage(usage)
-        if (normalized) {
-          state.latestModelUsage = normalized
-          state.turnModelUsage = addTurnModelUsage(state.turnModelUsage, normalized)
-        }
-      },
-      streamSnapshot: () => ({ assistantText: state.streamedAssistantText || '',
-        checkpointSequence: state.latestCheckpointSequence ?? null, previousStreamSequence: state.lastStreamEventSequence ?? 0 }),
-      env: deps.env,
-      contextWindow,
-      firstRequestAttachmentIds: attachmentIdsForFirstModelRequest,
-      pendingRecoveryAttempt,
-      onRecoveryAttempt: attempt => restoreAttemptPublicText(state, attempt),
-      onPromptTokenEstimate: (value) => {
-        state.latestEstimatedPromptTokens = normalizePromptTokenEstimate(value)
-      },
-      now: deps.now,
+    const nativeWebSearch = resolveNativeWebSearch({ ...scope, modelName, modelProviderId, modelConfigRevision },
+      nativeWebSearchObservation, restoredCheckpointState?.nativeWebSearch)
+    const runTurnModelRequest = createTurnModelRunner(deps, {
+      scope, emitter, state, modelName, modelProviderId, modelRuntimeEnv, locale,
+      normalizedModelMode, modelConfigRevision, contextWindow,
+      attachmentIdsForFirstModelRequest, pendingRecoveryAttempt,
     })
-    if (typeof runTurnModelRequest !== 'function') {
-      throw new TypeError('modelRequestRunnerFactory must return a runModel function')
-    }
     const reconcileModelRequest = createModelRequestReconciler({
       deps,
       scope,
@@ -427,6 +451,7 @@ export function createTurnLoopExecutionRuntime({ deps }) {
     const saveCheckpoint = createCheckpointWriter({
       deps,
       scope,
+      nativeWebSearch,
       content,
       effectiveApprovalMode,
       normalizedModelMode,
@@ -446,6 +471,7 @@ export function createTurnLoopExecutionRuntime({ deps }) {
       env: deps.env,
       modelName,
     })
+    if (state.startupStage === 'environment') state.startupStage = 'loop'
     return deps.runLoop({
       ...(resolvedLoopPolicyMode ? { loopPolicyMode: resolvedLoopPolicyMode } : {}),
       job: {
@@ -454,6 +480,7 @@ export function createTurnLoopExecutionRuntime({ deps }) {
         userId,
         sessionId,
         ...(actionProfile ? { actionProfile } : {}),
+        ...(nativeWebSearch ? { nativeWebSearch } : {}),
         modelName: String(modelName || '').trim() || null,
         modelProviderId: normalizeTurnOptionalId(modelProviderId),
         modelConfigRevision: normalizePositiveInteger(modelConfigRevision),

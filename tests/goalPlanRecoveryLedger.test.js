@@ -6,7 +6,7 @@ import { migrateToV92 } from '../server/migrations/v92HookSideEffectExecutions.j
 import { migrateToV96 } from '../server/migrations/v96SideEffectRecoveryPlans.js'
 import { createSideEffectExecutionLedger, createSideEffectScope, sideEffectRecoveryBlock,
   SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN } from '../server/services/sideEffectExecutionLedger.js'
-import { createSideEffectExecution } from '../server/services/loop/sideEffectExecution.js'
+import { createSideEffectExecution } from '../server/services/loop/runtimeToolStop.js'
 import { executeAuthorizedTool } from '../server/services/loop/runtime-toolCallExecution.js'
 import { runToolLoop } from '../server/services/loop/index.js'
 import { executeToolWithRetry } from '../server/utils/toolCallErrors.js'

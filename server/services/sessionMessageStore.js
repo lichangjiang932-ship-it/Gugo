@@ -1,5 +1,5 @@
 import { getDb } from '../db.js'
-import { listSessionTurnArtifacts } from './turnArtifactStore.js'
+import { artifactPreviewIdentity } from './artifactPreviewIdentity.js'
 import { enqueueSessionContentEventInDb } from './sessionContentOutboxStore.js'
 import {
   fenceSessionTranscriptRecovery,
@@ -180,7 +180,38 @@ export function getPreviousUserMessage({ userId, sessionId, messageId } = {}) {
   return row ? mapMessage(row) : null
 }
 
-export function getSessionSnapshot({ userId, sessionId, limit = 2000, offset = 0 } = {}) {
+function snapshotArtifactsByTurn(db, { userId, sessionId }, messages) {
+  const requested = Object.create(null)
+  for (const message of messages) {
+    const turnId = String(message.modelContext?.turnId || '')
+    if (!turnId || requested[turnId] === null) continue
+    const ids = message.modelContext?.artifactIds
+    // Legacy messages without an explicit selection need every artifact in their turn.
+    if (!Array.isArray(ids)) {
+      requested[turnId] = null
+    } else if (ids.length) {
+      const selected = requested[turnId] ??= []
+      for (const id of ids) selected.push(String(id))
+    }
+  }
+  const byTurn = new Map()
+  if (!Object.keys(requested).length) return byTurn
+  const artifacts = db.prepare(`
+    SELECT a.turn_id, a.id, a.type, a.title, a.url, a.filename, a.created_at AS createdAt
+    FROM json_each(?) AS selection CROSS JOIN turn_artifacts AS a
+    WHERE a.user_id = ? AND a.session_id = ? AND a.turn_id = selection.key
+      AND (selection.type = 'null' OR a.id IN (SELECT value FROM json_each(selection.value)))
+    ORDER BY a.created_at ASC
+  `).iterate(JSON.stringify(requested), userId, sessionId)
+  for (const { turn_id: turnId, ...artifact } of artifacts) {
+    const entries = byTurn.get(turnId) || []
+    entries.push({ ...artifact, ...artifactPreviewIdentity(artifact) })
+    byTurn.set(turnId, entries)
+  }
+  return byTurn
+}
+
+export function getSessionSnapshot({ userId, sessionId, limit = 2000, offset = 0, tail = false } = {}) {
   const db = getDb()
   return db.transaction(() => {
     const session = getSessionRecord({ userId, sessionId })
@@ -190,48 +221,33 @@ export function getSessionSnapshot({ userId, sessionId, limit = 2000, offset = 0
     // a paged client cannot combine pages from different terminal states.
     const turnEventRevision = session.turnEventRevision || 0
     const safeLimit = Math.min(2000, Math.max(1, Number(limit) || 2000))
-    const safeOffset = clampOffset(offset)
     const totalMessages = db.prepare(`
       SELECT COUNT(*) AS count
       FROM messages
       WHERE user_id = ? AND session_id = ?
     `).get(userId, sessionId).count
-    const artifactsByTurn = new Map()
-    for (const artifact of listSessionTurnArtifacts({ userId, sessionId })) {
-      const entries = artifactsByTurn.get(artifact.turnId) || []
-      entries.push({
-        id: artifact.id,
-        type: artifact.type,
-        title: artifact.title,
-        url: artifact.url,
-        filename: artifact.filename,
-        createdAt: artifact.createdAt,
-        ...(artifact.previewRevision ? { previewRevision: artifact.previewRevision } : {}),
-      })
-      artifactsByTurn.set(artifact.turnId, entries)
-    }
+    const safeOffset = tail ? Math.max(0, totalMessages - safeLimit) : clampOffset(offset)
     const suppressedTurnIds = suppressedTranscriptRecoveryTurnIds(db, { userId, sessionId })
-    const storedMessages = listMessages({ userId, sessionId, limit: safeLimit, offset: safeOffset })
+    const storedMessages = listMessages({ userId, sessionId, limit: safeLimit, offset: tail ? 0 : safeOffset, recent: tail })
       .map(withRecoveredVerifiedLocalFiles)
       .map((message) => withTranscriptRecoveryFence(message, suppressedTurnIds))
-    const allTerminalBoundaries = latestTurnBoundaries(db, {
+    const pageMessageIds = new Set(storedMessages.map(message => message.id))
+    const assistantTurnIds = new Set(storedMessages
+      .filter(message => message.role === 'assistant')
+      .map(message => String(message.modelContext?.turnId || '').trim())
+      .filter(Boolean))
+    let missingEvidenceMessages = 0
+    const terminalBoundaries = latestTurnBoundaries(db, {
       userId,
       sessionId,
-    }).filter((row) => !suppressedTurnIds.has(row.turn_id))
-    const pageMessageIds = new Set(storedMessages.map((message) => message?.id).filter(Boolean))
-    const pageTurnIds = new Set(storedMessages
-      .map((message) => String(message?.modelContext?.turnId || '').trim())
-      .filter(Boolean))
-    const terminalBoundaries = allTerminalBoundaries.filter((row) => (
-      pageTurnIds.has(row.turn_id)
-      || pageMessageIds.has(`${row.turn_id}:assistant`)
-      || (row.evidence_anchor_id && pageMessageIds.has(row.evidence_anchor_id))
-      || (!row.evidence_anchor_id && safeOffset === 0)
-    ))
-    const missingEvidenceMessages = allTerminalBoundaries.reduce(
-      (count, row) => count + (row.has_evidence_message ? 0 : 1),
-      0,
-    )
+      includeBoundary(row) {
+        if (suppressedTurnIds.has(row.turn_id)) return false
+        if (!row.has_evidence_message) missingEvidenceMessages++
+        if (assistantTurnIds.has(row.turn_id) || pageMessageIds.has(`${row.turn_id}:assistant`)) return true
+        if (row.has_evidence_message) return false
+        return row.evidence_anchor_id ? pageMessageIds.has(row.evidence_anchor_id) : safeOffset === 0
+      },
+    })
     const terminalRecovery = recoverTerminalEvidenceMessages(
       storedMessages,
       terminalBoundaries,
@@ -247,6 +263,7 @@ export function getSessionSnapshot({ userId, sessionId, limit = 2000, offset = 0
       sessionId,
       messages: terminalRecovery.messages,
     })
+    const artifactsByTurn = snapshotArtifactsByTurn(db, { userId, sessionId }, terminalRecovery.messages)
     const messages = terminalRecovery.messages
       .map((message) => withRecoveredIncompleteFailure(message, incompleteMetadataByTurn))
       .map((message) => {

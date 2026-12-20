@@ -74,7 +74,7 @@ export function toResponsesInput(messages = []) {
   return { instructions: instructionLines.join('\n\n'), input }
 }
 
-export function buildOpenAIResponsesRequest({ config = {}, messages = [], stream = false, tools = [], toolChoice, profile = {}, budgetContext } = {}) {
+export function buildOpenAIResponsesRequest({ config = {}, messages = [], stream = false, tools = [], toolChoice, profile = {}, budgetContext, deferSerialization } = {}) {
   const { instructions, input } = toResponsesInput(messages)
   const headers = { 'Content-Type': 'application/json', ...(config.headers || {}) }
   if (config.apiKey && !headers.Authorization && !headers.authorization) headers.authorization = `Bearer ${config.apiKey}`
@@ -97,7 +97,7 @@ export function buildOpenAIResponsesRequest({ config = {}, messages = [], stream
   }
   const base = stripTrailingSlashes(config.baseUrl)
   const url = /\/responses$/u.test(base) ? base : `${stripV1(base)}/v1/responses`
-  return { url, init: { method: 'POST', headers, body: JSON.stringify(body) } }
+  return { url, init: { method: 'POST', headers, body: deferSerialization ? body : JSON.stringify(body) } }
 }
 
 function stripTrailingSlashes(value) {

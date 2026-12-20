@@ -1,3 +1,4 @@
+import { RUNTIME_CONTROLS } from '../server/services/loop/controlMarkers.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -9,7 +10,7 @@ import {
   DECLARED_RUNTIME_DEPENDENCIES,
   REQUIRED_RUNTIME_DEPENDENCIES,
   inspectRuntimeDependencies,
-} from '../server/services/loop/dependencyBagContract.js'
+} from '../server/services/loop/runtimeContract.js'
 import {
   LOOP_RUNTIME_CONTRACT_ERROR_CODE,
   assertRuntimeDependencies,
@@ -43,7 +44,7 @@ function syntheticBag({ omit = [], override = {} } = {}) {
   const bag = {}
   for (const [name, kind] of Object.entries(RUNTIME_DEPENDENCY_KINDS)) {
     if (omit.includes(name)) continue
-    bag[name] = SAMPLE_VALUES[kind] ?? (() => {})
+    bag[name] = RUNTIME_CONTROLS[name] ?? SAMPLE_VALUES[kind] ?? (() => {})
   }
   return { ...bag, ...override }
 }
@@ -173,4 +174,12 @@ test('the core bootstrap schema still fails closed on an empty bag', () => {
       return true
     },
   )
+})
+
+test('runtime rejects forged or interchanged control descriptors before dispatch', () => {
+  const name = 'ARTIFACT_RECOVERY_FORCE_MARKER'
+  for (const value of [{ ...RUNTIME_CONTROLS[name] }, RUNTIME_CONTROLS.ARTIFACT_RECOVERY_DIAGNOSIS_MARKER]) {
+    const inspection = inspectRuntimeDependencies(syntheticBag({ override: { [name]: value } }))
+    assert.deepEqual(inspection.invalidFields, [name])
+  }
 })

@@ -10,7 +10,10 @@ if (!fs.existsSync(path.join(root, '.githooks', 'pre-commit'))) {
 
 try {
   execFileSync('git', ['rev-parse', '--git-dir'], { cwd: root, stdio: 'ignore' })
-  execFileSync('git', ['config', 'core.hooksPath', '.githooks'], { cwd: root, stdio: 'ignore' })
+  if (process.platform !== 'win32' && !process.env.CI) {
+    fs.chmodSync(path.join(root, '.githooks', 'pre-push'), 0o755)
+  }
+  execFileSync('git', ['config', '--local', 'core.hooksPath', '.githooks'], { cwd: root, stdio: 'ignore' })
 } catch {
   // Non-git environment (Docker build, release tarball, etc.): safely no-op.
 }

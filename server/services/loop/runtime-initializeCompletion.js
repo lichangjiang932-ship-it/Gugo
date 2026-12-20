@@ -1,14 +1,9 @@
 import path from 'node:path'
+import { verifiedDeliveryIds } from './deliverySource.js'
 import { buildFinalAnswerEvidenceReviewPrompt, buildFinalAnswerEvidenceSnapshot, collectFinalAnswerToolEvidence, FINAL_ANSWER_EVIDENCE_REVIEW_MARKER, finalAnswerEvidenceDigest, restoreFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
-import { normalizeExternalAppLaunches } from './runtime-recordMutationEvidence.js'
-import { createMutationContentBinding } from './runtime-recordMutationEvidence.js'
-import { ARTIFACT_DELIVERY_INCOMPLETE_REASON } from '../turnTerminalProjection.js'
+import { restoreMutationContract, normalizeExternalAppLaunches, createMutationContentBinding } from './runtime-recordMutationEvidence.js'
 import { restoreCompletionPolicyState } from './completionPolicy.js'
 import { restoreMutationVerificationRecovery } from './mutationVerificationRecovery.js'
-import { createRequestedMutationContract } from './requestedMutationContract.js'
-import { isRequiredRequestedTarget } from './mutationCleanup.js'
-import { checkpointToolReceipts } from '../turnEventStore.js'
-import { cleanupTargetsFromReceipts } from './runtimeState.js'
 import { restoreExecutionShortStepContinuation } from './executionShortStep.js'
 import { initializePdfLayoutCompletion } from './runtime-initializeTerminalCompletion.js'
 import { getTodoStatuses } from '../todoTracker.js'
@@ -25,7 +20,7 @@ import { getProjectDirectory } from '../localFileAccessService.js'
 import { validateLocalHtmlDelivery } from '../localHtmlDeliveryValidation.js'
 import { ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, FILE_WRITE_TOOL_NAMES, GENERATED_ARTIFACT_TYPE, MANAGED_ATTACHMENT_EXECUTION_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PROJECT_SCOPE_TARGET, buildPdfLayoutExecutionContract, executeServerTool, hasSuccessfulLocalPreflightRead, normalizeMutationTarget, restoreExecutionConvergence, shellTargetWithCwd, targetsMatch, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
 import { priorOutcomeStatusCopy } from './incompleteTerminalPresentation.js'
-import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, isTaskContinuation, MUTATION_VERIFICATION_CHECKPOINT_VERSION, recoverCleanupTargets, shouldRepairLegacyWorkspaceMutationCheckpoint, trackInspectedHtmlSource } from './runtimeState.js'
+import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, isTaskContinuation, MUTATION_VERIFICATION_CHECKPOINT_VERSION, shouldRepairLegacyWorkspaceMutationCheckpoint } from './runtimeState.js'
 import { createTaskWork } from './taskWork.js'
 import { createAcceptanceGate } from './acceptanceGate.js'
 
@@ -35,8 +30,8 @@ function completionPolicyCounters(s) {
     || restoreCompletionPolicyState(s.restoredState?.completionGuards).counters
 }
 
-import { missingArtifactBlocker } from './artifactBlockers.js'
-export { missingArtifactBlocker } from './artifactBlockers.js'
+import { missingArtifactBlocker } from './artifactIntent.js'
+export { missingArtifactBlocker } from './artifactIntent.js'
 
 function initializeArtifactCompletionState(s) {
 
@@ -279,7 +274,7 @@ function installLocalHtmlVerification(s) {
     s.convo.push({
       role: 'system',
       content: [
-        LOCAL_HTML_DELIVERY_GUARD_MARKER,
+        LOCAL_HTML_DELIVERY_GUARD_MARKER.wire,
         'The previous completion claim was discarded because the final local HTML would not render completely in the project side preview.',
         `HTML target: ${target}.`,
         `Validation failure: ${String(error?.code || 'HTML_DELIVERY_VALIDATION_FAILED')} — ${String(error?.message || error)}.`,
@@ -399,55 +394,8 @@ function installCompletionPrompts(s) {
   }
 }
 
-function isWorkspaceFileRequirement(s, file, action) {
-  // A bare requested name of an expressly managed output belongs to the
-  // artifact contract. Do not demand a second workspace copy or suppress a
-  // different local source edit in a mixed edit-and-deliver task.
-  if (!action.creation || !s.requiresPersistedArtifact || /[\\/]/u.test(file)
-    || s.exactWorkspaceTargetPaths?.some(target => targetsMatch(target, file, s.executionScope))) return true
-  const extension = path.extname(file).slice(1).toLowerCase()
-  return ![...s.expectedArtifactTools].some(tool => {
-    const type = GENERATED_ARTIFACT_TYPE[tool]
-    return type === extension || (type === 'image' && /^(?:png|jpe?g|gif|webp|bmp|svg)$/u.test(extension))
-      || (type === 'html' && extension === 'htm')
-  })
-}
-
 function installFinalAnswerEvidence(s) {
-  s.requestedMutationContract = createRequestedMutationContract({
-    text: s.executionIntentText,
-    scope: s.executionScope,
-    enabled: s.job?.origin === 'chat' && s.mutationExecutionRequested
-      && !s.explicitReadOnlyConstraint && !s.generatedWorkflowStep,
-    enforceScope: s.job?.origin === 'chat' && !s.generatedWorkflowStep,
-    workspaceOutput: (file, action) => isWorkspaceFileRequirement(s, file, action),
-    restored: s.restoredState?.completionGuards?.requestedMutationContract,
-  })
-  // Older checkpoints omitted cleanup candidates for inherited helpers and
-  // temporary HTML. Recover hints only. Verification still needs a fresh listing.
-  const history = s.restoredState?.messages || s.messages
-  if (s.pendingMutationTargets.size && Array.isArray(history)) {
-    const start = s.inheritedLocalMutationContinuation ? history.indexOf(s.previousUserMessage) : -1
-    const fallback = history.findLastIndex(message => message?.role === 'user')
-    const relevant = history.slice((start >= 0 ? start : fallback) + 1)
-    const compacted = s.restoredState && history.some(message => message.meta?.compaction)
-    const receipts = compacted && !s.pendingCleanupTargets.size
-      ? checkpointToolReceipts(s.job, s.restoredState.progress?.completedCallIds) : []
-    const candidates = receipts.length
-      ? cleanupTargetsFromReceipts(receipts, s.pendingMutationTargets, s.executionScope)
-      : recoverCleanupTargets(relevant, s.pendingMutationTargets, s.executionScope)
-    trackInspectedHtmlSource(s, relevant, candidates)
-    for (const candidate of candidates) {
-      if (!isRequiredRequestedTarget(s, candidate)) s.pendingCleanupTargets.add(candidate)
-    }
-  }
-  if (s.inheritedLocalMutationContinuation && s.recoveredHistoricalTargets.objective
-    && !s.restoredState?.completionGuards?.requestedMutationContract
-    && !s.requestedMutationContract.requiresConcreteMutationEvidence) {
-    // Paired writes count toward the original target list. They remain in
-    // pendingMutationTargets until fresh readback verifies their contents.
-    s.requestedMutationContract.record(s.recoveredHistoricalTargets.mutationTargets)
-  }
+  restoreMutationContract(s)
   s.missingArtifactTools = () => {
     s.recomputeDeliveredArtifactTools()
     return [...s.expectedArtifactTools].filter((name) => !s.deliveredArtifactTools.has(name))
@@ -468,22 +416,7 @@ function installFinalAnswerEvidence(s) {
     && !s.hasPendingMutationVerification()
     && (!s.requiresPdfLayoutVerification || s.pdfLayoutVerificationObserved)
     && !s.localHtmlDeliveryValidationPending
-  s.safeFallbackDeliverableIds = () => {
-    if (!s.requiresPersistedArtifact || s.expectedArtifactTools.size === 0) return []
-    const candidates = s.artifactIds.filter((id) => {
-      const provenance = s.artifactProvenance.get(id)
-      return provenance?.verified === true
-        && s.artifactContractToolsForProvenance(provenance).size > 0
-    })
-    const latestByTool = new Map()
-    for (const id of candidates) {
-      for (const toolName of s.artifactContractToolsForProvenance(s.artifactProvenance.get(id))) {
-        latestByTool.set(toolName, id)
-      }
-    }
-    if (![...s.expectedArtifactTools].every((name) => latestByTool.has(name))) return []
-    return [...new Set([...latestByTool.values()])]
-  }
+  s.safeFallbackDeliverableIds = () => verifiedDeliveryIds(s)
   s.applySafeDeliverableFallback = () => {
     if (!s.deliveryContractReadyForSelection()) return null
     const ids = s.safeFallbackDeliverableIds()

@@ -22,7 +22,7 @@ import {
 import {
   createSideEffectExecution,
   markSideEffectOutcomeKnownFailed,
-} from '../server/services/loop/sideEffectExecution.js'
+} from '../server/services/loop/runtimeToolStop.js'
 import {
   encodeSideEffectOutcome,
   sanitizeSideEffectFailure,

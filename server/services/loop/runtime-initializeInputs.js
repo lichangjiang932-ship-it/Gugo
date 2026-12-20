@@ -16,7 +16,7 @@ import { hasEffectiveReadOnlyBoundary, isStandaloneWebpageRequest, isWebLookupRe
 import { DEFAULT_MODEL_PHASE_HEARTBEAT_MS } from '../modelPhaseHeartbeat.js'
 import { getSideEffectExecutionLedger, resolveSideEffectExecutionLedger } from '../sideEffectExecutionLedger.js'
 import { MANAGED_ATTACHMENT_MARKER, SERVER_TOOL_SPECS, executeServerTool, normalizeLoopPolicyMode, selectJobToolSpecs } from '../toolLoopHeuristics.js'
-import { createLoopEvents } from './events.js'
+import { createLoopEvents } from './context.js'
 import { createArtifactReplacementGuard } from './guards.js'
 import { STATUS_INQUIRY_PROMPT, isTaskContinuation, latestPriorTurnOutcome } from './runtimeState.js'
 
@@ -163,7 +163,7 @@ function prepareWebSearch(s) {
     s.eligibleFallbackToolSpecs = s.eligibleFallbackToolSpecs.filter(spec => !isSearch(spec))
   }
   if (!allowed || !catalog.some(isSearch)) return
-  const native = hasNativeWebSearch(s.signal, s.job)
+  const native = !s.signal?.aborted && hasNativeWebSearch(s.job.nativeWebSearch, s.job)
   // Unknown endpoints may provide their own search. Never advertise it as
   // present or require an API key just to read an authorized source URL.
   if (!native && (ready || !isWebLookupRequest(s.artifactAuthorizationText))) return

@@ -11,7 +11,7 @@ import { collectExpectedMutationDigests, verifyLightModePendingMutations, verify
 import { encodeSideEffectOutcome } from '../server/services/sideEffectExecutionSerialization.js'
 import { clearVerifiedMutationTargets } from '../server/services/loop/heuristics/mutationVerification.js'
 import { applyPatchTool } from '../server/utils/applyPatch.js'
-import { SNAPSHOT_TOOL_NAMES } from '../server/services/loop/readBeforeWriteGuard.js'
+import { SNAPSHOT_TOOL_NAMES } from '../server/services/loop/localReadEvidenceGate.js'
 import { getToolMetadata } from '../server/services/toolRegistry.js'
 import { serializeToolResult } from '../server/utils/toolCallResults.js'
 import { resolveAuthorizedLocalPath } from '../server/services/localFileAccessService.js'

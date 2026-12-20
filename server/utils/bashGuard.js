@@ -294,6 +294,13 @@ export function hostShellRefusal(env = process.env) {
       message: 'Host Shell is disabled because SHELL_REQUIRE_OS_ISOLATION=1.',
     }
   }
+  // Windows Job Objects limit resources but cannot enforce an explicit network denial.
+  if (process.platform === 'win32' && String(env.SHELL_SANDBOX_NETWORK || '').trim().toLowerCase() === 'deny') {
+    return {
+      code: 'SHELL_NETWORK_ISOLATION_REQUIRED',
+      message: 'SHELL_SANDBOX_NETWORK=deny requires a Docker sandbox on Windows. Host Shell is disabled.',
+    }
+  }
   if (isMultiUserAuthMode(env) && String(env.SHELL_ALLOW_HOST_IN_MULTI_USER || '').trim() !== '1') {
     return {
       code: 'SHELL_HOST_MULTI_USER_DISABLED',

@@ -45,3 +45,32 @@ test('only equivalent successful discovery receipts collapse, never distinct fin
     assert.equal(collapseSupersededToolResults([...make('a', 'x'), ...make('b', 'x')]).compactedCount, 1)
   }
 })
+
+test('relative edits retire only the actual absolute changed targets in their own scope', () => {
+  const target = 'C:/work/src/main.js'
+  const earlier = read('before', 0, 100, { absolutePath: target, scope: 'workspace' }, 'src/main.js')
+  const edit = { ok: true, path: 'src/main.js', scope: 'workspace', changedAbsolutePaths: ['C:\\work\\src\\main.js'] }
+  const run = patch => collapseSupersededToolResults([
+    ...earlier, ...call('edit', 'edit_file', { path: 'src/main.js' }, { ...edit, ...patch }),
+  ])
+  assert.deepEqual(run({}).supersededIndexes, [1])
+  for (const patch of [{ scope: 'grant' }, { changedAbsolutePaths: [] }, { changed: false },
+    { changedAbsolutePaths: ['/unrelated'] }, { executed: false }, { ok: false }, { denied: true }, { dryRun: true }]) {
+    assert.equal(run(patch).compactedCount, 0)
+  }
+  const noChange = call('noop', 'edit_file', { path: target }, { ...edit, path: target, changedAbsolutePaths: [] })
+  assert.equal(collapseSupersededToolResults([...earlier, ...noChange]).compactedCount, 0)
+})
+
+test('only byte-identical, versioned and resumable clipped reads can reuse a later page', () => {
+  const clipped = { scope: 'workspace', truncated: true, _truncated: true, hasMore: true, nextOffset: 100 }
+  const original = read('initial', 0, 100, clipped)
+  const repeat = patch => collapseSupersededToolResults([...original, ...read('later', 0, 100, { ...clipped, ...patch })])
+  assert.deepEqual(repeat({}).supersededIndexes, [1])
+  for (const patch of [{ sha256: 'b'.repeat(64) }, { nextOffset: 101 }, { denied: true }, { scope: 'other' }]) {
+    assert.equal(repeat(patch).compactedCount, 0)
+  }
+  const signed = [...original, ...read('later', 0, 100, clipped)]
+  signed[0].providerReplay = { kind: 'signed' }
+  assert.equal(collapseSupersededToolResults(signed).compactedCount, 0)
+})

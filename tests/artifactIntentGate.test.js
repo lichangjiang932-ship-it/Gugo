@@ -263,6 +263,36 @@ test('explicit document wording authorizes DOCX without weakening negative guard
   }
 })
 
+test('Chinese compound words do not turn a requested deliverable into a prohibition', () => {
+  for (const [prompt, formats] of [
+    ['请分别制作一个 HTML 页面和一份 Word 报告，介绍雨水花园。', ['html', 'docx']],
+    ['分别制作一份 PPT 和一份 Word 文档', ['pptx', 'docx']],
+    ['请分别生成 HTML、PDF 和 Excel 文件', ['html', 'pdf', 'xlsx']],
+    ['请先识别需求，再为每个级别制作 Word 文档', ['docx']],
+    ['请分别生成一个 HTML 和一份 Word，但别生成 PDF。', ['html', 'docx']],
+    ['请特别注意，别再生成 PDF', []],
+    ['请分别不要生成 PDF 和 HTML', []],
+    ['别生成 HTML 和 Word 文件', []],
+    ['这个别做 PPT', []],
+    ['这两个别生成 PDF 文件', []],
+    ['这一部分别生成 Word', []],
+  ]) {
+    assert.deepEqual(new Set(resolveArtifactDeliveryTargets(prompt).managedArtifactTypes), new Set(formats), prompt)
+  }
+})
+
+test('a format-qualified report is one deliverable unless a separate document was requested', () => {
+  for (const [prompt, formats] of [
+    ['请生成一份 PDF 报告', ['pdf']],
+    ['请制作一份 PDF 格式的文档', ['pdf']],
+    ['分别生成一个 HTML 页面和一份 PDF 文档', ['html', 'pdf']],
+    ['Create an HTML report.', ['html']],
+    ['Generate a PDF report and a Word document.', ['docx', 'pdf']],
+    ['请写一份周报', ['docx']],
+    ['请分别制作一份 Word 报告和一个 Excel 文件', ['docx', 'xlsx']],
+  ]) assert.deepEqual(new Set(resolveArtifactDeliveryTargets(prompt).managedArtifactTypes), new Set(formats), prompt)
+})
+
 test('explicit image production unlocks only generate_image', () => {
   assert.deepEqual(
     [...allowedArtifactTools('生成一张产品海报图片')],

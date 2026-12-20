@@ -13,7 +13,7 @@ import {
   attachRuntimePluginBeginRevoke,
   createRuntimePluginRevokeReceipt,
 } from '../server/plugins/runtimePluginContributionLifecycle.js'
-import { createLoopEvents } from '../server/services/loop/events.js'
+import { createLoopEvents } from '../server/services/loop/context.js'
 import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
 import { runToolLoop } from '../server/services/loop/index.js'
 import { classifyToolRisk } from '../server/utils/approvalPolicy.js'

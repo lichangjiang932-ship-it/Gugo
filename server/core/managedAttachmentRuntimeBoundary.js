@@ -479,13 +479,19 @@ function dataUrl(value, label, { pdf = false } = {}) {
   }
   const payload = url.slice(comma + 1)
   const decodedBytes = validateBase64(payload, label)
-  const buffer = Buffer.from(payload, 'base64')
-  if (buffer.length !== decodedBytes) throw boundaryError(`${label} base64 length is inconsistent`)
+  const hash = createHash('sha256')
+  const chunkChars = 64 * 1024
+  const buffer = Buffer.allocUnsafe(Math.min(decodedBytes, chunkChars / 4 * 3))
+  let written = 0
+  for (let offset = 0; offset < payload.length; offset += chunkChars) {
+    const size = buffer.write(payload.slice(offset, offset + chunkChars), 'base64')
+    hash.update(buffer.subarray(0, size))
+    written += size
+  }
+  if (written !== decodedBytes) throw boundaryError(`${label} base64 length is inconsistent`)
   return Object.freeze({
-    url,
-    mediaType,
-    decodedBytes,
-    sha256: createHash('sha256').update(buffer).digest('hex'),
+    url, mediaType, decodedBytes,
+    sha256: hash.digest('hex'),
   })
 }
 

@@ -2,10 +2,13 @@ import { useCallback, useEffect, useRef } from 'react'
 import { getAuthToken } from '../lib/accountClient.js'
 import { normalizeSessionMutationFailure } from '../lib/sessionMutationFailure.js'
 import { deleteSessionRemote, getSessionMetadataRemote, replaceSessionMessagesRemote } from '../lib/sessionClient.js'
-import { fetchServerSessionSnapshot } from '../lib/turnClient.js'
+import { fetchServerSessionSnapshot, fetchServerSessionWindow } from '../lib/turnClient/sessionSnapshot.js'
+import { releaseLocalSessionSearchIndex } from '../lib/localSessionSearchIndex.js'
 import { createSessionMutationDispatcher, needsServerTranscriptHydration } from './sessionServerSync.js'
 
 export default function useSessionMutationDispatch({ dispatch, reducer, state, stateRef }) {
+  // The catalog retains inactive sessions, so weak keys alone can outlive navigation.
+  useEffect(() => releaseLocalSessionSearchIndex, [state.activeSessionId, state.sessions.length])
   const dispatcherRef = useRef(null)
   const getDispatcher = useCallback(() => {
     if (dispatcherRef.current != null) return dispatcherRef.current
@@ -17,7 +20,8 @@ export default function useSessionMutationDispatch({ dispatch, reducer, state, s
       replaceMessages: ({ sessionId, expectedRevision, messages }) => replaceSessionMessagesRemote(sessionId, { expectedRevision, messages }),
       deleteSession: ({ sessionId, expectedRevision }) => deleteSessionRemote(sessionId, { expectedRevision }),
       canFetchSessionSnapshot: () => !!getAuthToken(),
-      fetchSessionSnapshot: ({ sessionId }) => fetchServerSessionSnapshot({ sessionId }),
+      fetchSessionSnapshot: fetchServerSessionSnapshot,
+      fetchSessionWindow: fetchServerSessionWindow,
       resolveSessionMetadata: ({ sessionId, confirmDeletion }) => getSessionMetadataRemote(sessionId, { confirmDeletion }),
       getSessionCredential: getAuthToken,
       onError: (error, { action, sessionId }) => console.warn(`[AppContext] ${action.type} server session sync failed for ${sessionId}:`, normalizeSessionMutationFailure(error).code),

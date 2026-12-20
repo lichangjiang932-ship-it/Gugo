@@ -1,4 +1,5 @@
 import { sessionDeleteError, sessionDeleteOwnerScope } from '../lib/sessionDeleteProtocol.js'
+import { createHistoryLoader, hasHistory, preserveHistory } from './sessionSnapshotHistory.js'
 import { runSessionDelete } from './sessionDeleteOutcome.js'
 import { normalizeSessionMutationFailure } from '../lib/sessionMutationFailure.js'
 export { mergeServerSessionMessages } from './sessionMessageSnapshotMerge.js'
@@ -156,6 +157,7 @@ export function createSessionMutationDispatcher({
   deleteSession,
   canFetchSessionSnapshot = () => true,
   fetchSessionSnapshot = null,
+  fetchSessionWindow = fetchSessionSnapshot,
   resolveSessionMetadata = null,
   getSessionCredential = () => null,
   onError = () => {},
@@ -167,12 +169,14 @@ export function createSessionMutationDispatcher({
       pending?.catch?.(() => {})
     } catch { /* a UI observer cannot replace the operation result */ }
   }
-  const queues = new Map()
+  const loadHistory = createHistoryLoader({
+    getState, getSessionCredential, fetchSessionSnapshot, fetchSessionWindow, applyServerAction, reportFailure,
+  })
   const snapshotRequests = new Map()
   const hydratedRevisions = new Map()
 
-  const applyCompleteSessionSnapshot = (sessionId, snapshot) => {
-    if (snapshot?.complete !== true || !Array.isArray(snapshot.messages) || !Number.isInteger(snapshot.revision)) {
+  const applySessionSnapshot = (sessionId, snapshot, allowWindow = false) => {
+    if ((snapshot?.complete !== true && !(allowWindow && hasHistory(snapshot))) || !Array.isArray(snapshot.messages) || !Number.isInteger(snapshot.revision)) {
       const error = new Error('Server returned an invalid complete session snapshot')
       error.code = 'INVALID_SESSION_SNAPSHOT'
       throw error
@@ -217,8 +221,8 @@ export function createSessionMutationDispatcher({
             payload: { sessionId, session: metadata },
           })
         }
-        const snapshot = await fetchSessionSnapshot({ sessionId })
-        applyCompleteSessionSnapshot(sessionId, snapshot)
+        const snapshot = await fetchSessionWindow({ sessionId })
+        applySessionSnapshot(sessionId, snapshot, true)
         return true
       })
       .catch((error) => {
@@ -233,7 +237,13 @@ export function createSessionMutationDispatcher({
     return tracked
   }
 
+  const mutate = createMutationQueue({
+    getState, reduceState, dispatchImmediate, applyServerAction, replaceMessages, deleteSession,
+    canFetchSessionSnapshot, fetchSessionSnapshot, resolveSessionMetadata, getSessionCredential,
+    reportFailure, applySessionSnapshot,
+  })
   return function dispatchWithSessionSync(action, options = {}) {
+    if (action?.type === 'LOAD_SESSION_HISTORY') return loadHistory(action, options)
     if (action?.type === 'SWITCH_SESSION' || action?.type === 'HYDRATE_SERVER_SESSION') {
       const sessionId = typeof action.payload === 'string' ? action.payload : action.payload?.sessionId
       const storedSession = getState()?.sessions?.find((candidate) => candidate.id === sessionId)
@@ -252,6 +262,17 @@ export function createSessionMutationDispatcher({
       return session ? hydrateSessionSnapshot(session, action, options) : undefined
     }
 
+    return mutate(action, options)
+  }
+}
+
+function createMutationQueue({
+  getState, reduceState, dispatchImmediate, applyServerAction, replaceMessages, deleteSession,
+  canFetchSessionSnapshot, fetchSessionSnapshot, resolveSessionMetadata, getSessionCredential,
+  reportFailure, applySessionSnapshot,
+}) {
+  const queues = new Map()
+  return function mutate(action, options) {
     if (!isServerSessionMutation(action)) {
       dispatchImmediate(action)
       return undefined
@@ -317,6 +338,8 @@ export function createSessionMutationDispatcher({
           return true
         }
 
+        const partial = currentSession?.historyCursor && action.type !== 'CLEAR_CURRENT_SESSION'
+        if (partial) await preserveHistory(plan, currentSession, fetchSessionSnapshot)
         let committedMessages = plan.messages
         let result
         try {
@@ -332,7 +355,7 @@ export function createSessionMutationDispatcher({
           if (!canConfirmCommit) throw error
 
           const snapshot = await fetchSessionSnapshot({ sessionId })
-          applyCompleteSessionSnapshot(sessionId, snapshot)
+          applySessionSnapshot(sessionId, snapshot)
           if (sameSessionTranscript(snapshot.messages, plan.messages)) return true
 
           // Replaying a destructive action against a genuinely newer transcript
@@ -353,7 +376,7 @@ export function createSessionMutationDispatcher({
                 : session
             )),
           }
-          const retryPlan = projectSessionMutation({
+          const retryPlan = partial ? { ...plan, expectedRevision: snapshot.revision } : projectSessionMutation({
             state: retryState,
             action,
             sessionId,

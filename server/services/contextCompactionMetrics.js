@@ -287,6 +287,7 @@ export function applyRollingToolResultBudget(messages = [], {
   contextWindow = DEFAULT_CONTEXT_WINDOW,
   activeContextTokens,
   maxTokens,
+  legacyPaths = false,
 } = {}) {
   const source = Array.isArray(messages) ? messages : []
   const threshold = getAutoCompactionThreshold(contextWindow, activeContextTokens)
@@ -299,7 +300,7 @@ export function applyRollingToolResultBudget(messages = [], {
       )
   const latestBatchIds = findLatestToolBatchIds(source)
   const superseded = collapseSupersededToolResults(source, {
-    protectedToolCallIds: latestBatchIds,
+    protectedToolCallIds: latestBatchIds, legacyPaths,
   })
   const supersededIndexSet = new Set(superseded.supersededIndexes)
   const working = superseded.messages

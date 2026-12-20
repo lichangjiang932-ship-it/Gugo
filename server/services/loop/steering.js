@@ -1,7 +1,16 @@
 import { inspectToolLoopModelResponse } from '../../core/toolLoopModelResponse.js'
 import { assertContextRecoveryActive } from '../contextCompactionState.js'
 import { modelAssistantHistoryMessage } from './runtimeState.js'
-import { clearScopedReadReferences } from './scopedEditVersionReference.js'
+import { hasMutationExecutionIntent } from '../../utils/executionIntent.js'
+import { attachJobBudget, createJobBudget, getJobBudget } from '../../utils/jobBudget.js'
+import { createToolLoopGuard } from '../../utils/toolCallHarness.js'
+import { createSubagentApprovalContext } from '../subagentApprovalContext.js'
+import { LIVE_STEERING_GUARD_MARKER } from './heuristics/directoryReview.js'
+import { MAX_INSTALL_ATTEMPT_SIGNATURES } from './heuristics/constants.js'
+import { installAttemptSignature, isProbeLikeCall } from './heuristics/executionRecovery.js'
+import { requestedArtifactOutputDirective } from './heuristics/htmlArtifactInput.js'
+import { randomBytes } from 'node:crypto'
+import { currentExistingFileEditExecution } from '../../core/existingFileEditPolicy.js'
 
 export const MAX_OUTPUT_CONTINUATIONS = 2
 const MAX_CONTINUED_TEXT_CHARS = 128_000
@@ -72,11 +81,6 @@ export async function processOutputContinuation(s) {
   })
   return result.deferredForSteering ? { kind: 'continue' } : { kind: 'return', value: result }
 }
-import { hasMutationExecutionIntent } from '../../utils/executionIntent.js'
-import { attachJobBudget, createJobBudget, getJobBudget } from '../../utils/jobBudget.js'
-import { createToolLoopGuard } from '../../utils/toolCallHarness.js'
-import { createSubagentApprovalContext } from '../subagentApprovalContext.js'
-import { LIVE_STEERING_GUARD_MARKER, MAX_INSTALL_ATTEMPT_SIGNATURES, installAttemptSignature, requestedArtifactOutputDirective, isProbeLikeCall } from '../toolLoopHeuristics.js'
 
 const CANCEL_MUTATION_STEERING = /(?:^|[;；。，,\r\n])\s*(?:please\s+|请\s*)?(?:(?:skip|cancel|stop|avoid|drop|do\s+not|don't|no\s+longer)\s+(?:the\s+|that\s+|this\s+)?(?:shell|command|script|deploy|deployment|edit|write|mutation|modify|change|delete|run|executing|running)\b|(?:跳过|取消|停止|不要|别|不用|不再)(?:执行|运行|部署|修改|编辑|写入|改动|删除|跑))/iu
 
@@ -341,4 +345,63 @@ export function installConvergenceRuntime(s) {
     }
     return null
   }
+}
+
+const READ_VERSION_PREFIX = 'read:'
+const READ_VERSION = /^read:[A-Za-z0-9_-]{22}$/u
+const READ_SHA = /^[a-f0-9]{64}$/u
+const readIssuer = Symbol('scopedReadIssuer')
+
+export const usesScopedReadReference = value => typeof value === 'string' && value.startsWith(READ_VERSION_PREFIX)
+
+function usableReadReceipt(receipt) {
+  return receipt?.ok === true && receipt.executed !== false && !receipt.dryRun && !receipt.dry_run
+    && !receipt.truncated && !receipt._truncated && !receipt.largeFileSlice && !receipt.mimeType && !receipt.extractionStatus
+    && ['workspace', 'grant'].includes(receipt.scope)
+    && typeof receipt.absolutePath === 'string' && READ_SHA.test(receipt.sha256 || '')
+    && typeof receipt.content === 'string' && receipt.content.length > 0
+}
+
+/** A newer real read invalidates an older reference as soon as dispatch starts. */
+export function beginScopedVersionRead(targetPath) {
+  const execution = currentExistingFileEditExecution()
+  const target = execution?.binding?.lookup(targetPath)
+  if (!target) return null
+  const reads = execution.readVersionsFor(readIssuer)
+  const ticket = Object.freeze({ execution, target })
+  reads.set(target.full, { ticket })
+  return ticket
+}
+
+/** Issue only from the actual authorized adapter return, not from transcript data. */
+export function exposeScopedReadReference(result, ticket) {
+  const execution = currentExistingFileEditExecution()
+  if (!execution || execution !== ticket?.execution || !usableReadReceipt(result)
+    || result.absolutePath !== ticket.target?.full) return result
+  const reads = execution.readVersionsFor(readIssuer)
+  if (reads.get(ticket.target.full)?.ticket !== ticket
+    || execution.binding.lookup(ticket.target.full)?.identity !== ticket.target.identity) return result
+  const reference = `${READ_VERSION_PREFIX}${randomBytes(16).toString('base64url')}`
+  reads.set(ticket.target.full, Object.freeze({ reference, sha256: result.sha256 }))
+  return { ...result, version_ref: reference }
+}
+
+/** Deliberately non-durable: after restart, a new read is required for a short reference. */
+export function resolveScopedReadReference({ targetPath, reference }) {
+  if (typeof reference !== 'string' || !READ_VERSION.test(reference)) return null
+  const execution = currentExistingFileEditExecution()
+  const target = execution?.binding?.lookup(targetPath)
+  const proof = target && execution.readVersionsFor(readIssuer).get(target.full)
+  return proof?.reference === reference ? proof.sha256 : null
+}
+
+export function invalidateScopedReadTarget(targetPath) {
+  const execution = currentExistingFileEditExecution()
+  const target = execution?.binding?.lookup(targetPath)
+  if (target) execution.readVersionsFor(readIssuer).delete(target.full)
+}
+
+export function clearScopedReadReferences() {
+  const execution = currentExistingFileEditExecution()
+  execution?.readVersionsFor(readIssuer).clear()
 }

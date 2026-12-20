@@ -6,15 +6,14 @@ import { getHtmlArtifactAsset, htmlArtifactAssetIds } from './htmlArtifactAssets
 import { getArtifactById, listArtifactsByFilename } from './jobStore.js'
 import { getTurnArtifactByIdForUser, listTurnArtifactsByFilename } from './turnArtifactStore.js'
 import { htmlPreviewRemoteImageOrigins } from './htmlPreviewRemoteImagePolicy.js'
+import { MAX_PREVIEW_HTML_BYTES, previewScope, sweepExpired } from './htmlPreviewSessionCache.js'
 
 const SESSION_TTL_MS = 10 * 60 * 1_000
 const SESSION_MAX_AGE_MS = 60 * 60 * 1_000
 const MAX_ACTIVE_SESSIONS = 128
-const MAX_ACTIVE_SESSIONS_PER_USER = 8
-const MAX_HTML_BYTES = 16 * 1024 * 1024
 const HASH_CHUNK_BYTES = 1024 * 1024
 const ASSET_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
-const previewSessions = new Map()
+const previewSessions = previewScope('artifact', MAX_ACTIVE_SESSIONS)
 
 export function artifactHtmlPreviewCsp(env = process.env, { assetSource = '' } = {}) {
   const remoteImageSources = htmlPreviewRemoteImageOrigins(env).join(' ')
@@ -85,35 +84,6 @@ function insideDirectory(rootPath, targetPath) {
     && relative !== '..' && !path.isAbsolute(relative)
 }
 
-function sweepExpired(now) {
-  for (const [ticket, session] of previewSessions) {
-    if (session.expiresAt <= now || session.maxExpiresAt <= now) previewSessions.delete(ticket)
-  }
-}
-
-function evictOldestSession(predicate = () => true) {
-  for (const [ticket, session] of previewSessions) {
-    if (!predicate(session)) continue
-    previewSessions.delete(ticket)
-    return true
-  }
-  return false
-}
-
-function enforceSessionLimits(userId) {
-  let userSessionCount = 0
-  for (const session of previewSessions.values()) {
-    if (session.userId === userId) userSessionCount += 1
-  }
-  while (userSessionCount >= MAX_ACTIVE_SESSIONS_PER_USER) {
-    if (!evictOldestSession((session) => session.userId === userId)) break
-    userSessionCount -= 1
-  }
-  while (previewSessions.size >= MAX_ACTIVE_SESSIONS) {
-    if (!evictOldestSession()) break
-  }
-}
-
 function normalizeArtifactSelector(value) {
   const selector = String(value || '').trim()
   if (!selector || selector.length > 512 || selector.includes('\0')
@@ -180,7 +150,7 @@ function readManagedHtml(artifact) {
   if (!insideDirectory(rootPath, fullPath) || !stat.isFile()) {
     throw previewError('HTML 产物路径无效', 409, 'ARTIFACT_HTML_PREVIEW_PATH_INVALID')
   }
-  if (stat.size > MAX_HTML_BYTES) {
+  if (stat.size > MAX_PREVIEW_HTML_BYTES) {
     throw previewError('HTML 产物超过托管预览大小限制', 413, 'ARTIFACT_HTML_PREVIEW_TOO_LARGE')
   }
   try {
@@ -257,7 +227,6 @@ function activeSession(ticket, now) {
   if (!session) {
     throw previewError('网页预览已过期，请重新打开产物', 404, 'ARTIFACT_HTML_PREVIEW_EXPIRED')
   }
-  session.expiresAt = Math.min(now + SESSION_TTL_MS, session.maxExpiresAt)
   return session
 }
 
@@ -266,15 +235,16 @@ export function createArtifactHtmlPreviewSession({ userId, artifactSelector, now
   const selector = normalizeArtifactSelector(artifactSelector)
   const artifact = assertManagedHtmlArtifact({ selector, userId })
   const html = readManagedHtml(artifact)
+  if (Buffer.byteLength(html) > MAX_PREVIEW_HTML_BYTES) {
+    throw previewError('HTML 产物超过托管预览大小限制', 413, 'ARTIFACT_HTML_PREVIEW_TOO_LARGE')
+  }
   const assets = collectDeclaredAssets({ artifact, html })
   const issuedAt = now()
-  sweepExpired(issuedAt)
-  enforceSessionLimits(userId)
 
   const ticket = randomBytes(24).toString('base64url')
   const maxExpiresAt = issuedAt + SESSION_MAX_AGE_MS
   const expiresAt = Math.min(issuedAt + SESSION_TTL_MS, maxExpiresAt)
-  previewSessions.set(ticket, {
+  const stored = previewSessions.set(ticket, {
     artifactId: artifact.id,
     userId,
     assets,
@@ -283,6 +253,10 @@ export function createArtifactHtmlPreviewSession({ userId, artifactSelector, now
     expiresAt,
     maxExpiresAt,
   })
+  if (!stored) {
+    throw previewError('HTML 产物超过托管预览大小限制', 413, 'ARTIFACT_HTML_PREVIEW_TOO_LARGE')
+  }
+
   return {
     ticket,
     expiresAt,
@@ -291,7 +265,9 @@ export function createArtifactHtmlPreviewSession({ userId, artifactSelector, now
 }
 
 export function getArtifactHtmlPreviewDocument({ ticket, now = Date.now } = {}) {
-  const session = activeSession(ticket, now())
+  const checkedAt = now()
+  const session = activeSession(ticket, checkedAt)
+  previewSessions.touch(ticket, checkedAt, SESSION_TTL_MS)
   return {
     artifactId: session.artifactId,
     body: session.html,
@@ -301,7 +277,8 @@ export function getArtifactHtmlPreviewDocument({ ticket, now = Date.now } = {}) 
 }
 
 export function getArtifactHtmlPreviewAsset({ ticket, assetId, now = Date.now } = {}) {
-  const session = activeSession(ticket, now())
+  const checkedAt = now()
+  const session = activeSession(ticket, checkedAt)
   const id = String(assetId || '')
   if (!ASSET_ID_PATTERN.test(id)) {
     throw previewError('网页资源路径无效', 404, 'ARTIFACT_HTML_PREVIEW_RESOURCE_NOT_FOUND')
@@ -332,6 +309,7 @@ export function getArtifactHtmlPreviewAsset({ ticket, assetId, now = Date.now } 
     if (error?.code === 'ARTIFACT_HTML_PREVIEW_RESOURCE_CHANGED') throw error
     throw previewError('网页资源不存在或无法读取', 404, 'ARTIFACT_HTML_PREVIEW_RESOURCE_MISSING')
   }
+  previewSessions.touch(ticket, checkedAt, SESSION_TTL_MS)
   return {
     artifactId: session.artifactId,
     fileDescriptor,

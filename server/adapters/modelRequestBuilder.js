@@ -139,6 +139,7 @@ export function buildOpenAICompatibleRequest({
   ephemeralContext = '',
   actionProfile,
   budgetContext,
+  deferSerialization = false,
   cacheOwnerId = null,
 }) {
   const endpoint = profile || profileForConfig(config || {}, env)
@@ -208,7 +209,7 @@ export function buildOpenAICompatibleRequest({
     init: {
       method: 'POST',
       headers,
-      body: JSON.stringify(body),
+      body: deferSerialization ? body : JSON.stringify(body),
     },
   }
 }
@@ -219,6 +220,7 @@ export function buildModelProviderRequest(args = {}) {
   const requestArgs = projectedTools === args.tools
     ? { ...args, profile }
     : { ...args, profile, tools: projectedTools }
+  requestArgs.deferSerialization = Boolean(args.budgetContext)
   const native = isNativeProviderKind(profile.kind)
   const providerRequest = native
     ? buildNativeProviderRequest(requestArgs)

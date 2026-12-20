@@ -12,7 +12,7 @@ fs.mkdirSync(workspace, { recursive: true })
 
 const { readFileTool } = await import('../server/adapters/fsFileTools.js')
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
-const { trustedInternalLoopPrincipal } = await import('../server/services/loop/internalExecutionPrincipal.js')
+const { trustedInternalLoopPrincipal } = await import('../server/services/loop/executionScope.js')
 
 async function sourceDocument() {
   const zip = new JSZip()

@@ -1,17 +1,20 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { JSDOM } from 'jsdom'
-import sharp from 'sharp'
+import { createDocumentDom } from '../utils/documentDom.js'
+import { parsePreviewReferences } from './htmlPreviewReferences.js'
 
 const BUNDLE_VERSION = 1
 const BUNDLE_ROOT_NAME = '.html-artifact-assets'
 const MANIFEST_NAME = 'manifest.json'
 const MAX_ASSET_COUNT = 500
-const MAX_ASSET_BYTES = 512 * 1024 * 1024
-const MAX_BUNDLE_BYTES = 2 * 1024 * 1024 * 1024
-const MAX_OFFLINE_ASSET_BYTES = 64 * 1024 * 1024
-const MAX_OFFLINE_HTML_BYTES = 128 * 1024 * 1024
+// Retain the original validation limits for existing v1 bundles.
+const V1_MAX_ASSET_BYTES = 512 * 1024 * 1024
+const V1_MAX_BUNDLE_BYTES = 2 * 1024 * 1024 * 1024
+const MAX_ASSET_BYTES = 64 * 1024 * 1024
+const MAX_BUNDLE_BYTES = 256 * 1024 * 1024
+const MAX_OFFLINE_ASSET_BYTES = 16 * 1024 * 1024
+const MAX_OFFLINE_HTML_BYTES = 32 * 1024 * 1024
 const HASH_CHUNK_BYTES = 1024 * 1024
 const ASSET_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 const SHA256_PATTERN = /^[a-f0-9]{64}$/
@@ -122,7 +125,7 @@ function readManifestFromDirectory(directory, artifactId = '') {
     const sha256 = String(entry?.sha256 || '')
     if (seen.has(id) || filename !== path.basename(filename) || !MIME_BY_EXTENSION[path.extname(filename).toLowerCase()]
       || MIME_BY_EXTENSION[path.extname(filename).toLowerCase()] !== mimeType
-      || !Number.isSafeInteger(size) || size < 0 || size > MAX_ASSET_BYTES
+      || !Number.isSafeInteger(size) || size < 0 || size > V1_MAX_ASSET_BYTES
       || !SHA256_PATTERN.test(sha256)) {
       throw assetError('HTML_ASSET_MANIFEST_INVALID', 'HTML asset manifest contains an invalid entry')
     }
@@ -142,7 +145,7 @@ function readManifestFromDirectory(directory, artifactId = '') {
       throw assetError('HTML_ASSET_FILE_INVALID', `HTML asset is invalid: ${id}`)
     }
     totalBytes += size
-    if (totalBytes > MAX_BUNDLE_BYTES) {
+    if (totalBytes > V1_MAX_BUNDLE_BYTES) {
       throw assetError('HTML_ASSET_MANIFEST_INVALID', 'HTML asset manifest exceeds the bundle size limit')
     }
     return { id, filename, mimeType, size, sha256, fullPath: canonical }
@@ -215,6 +218,7 @@ async function assertDecodableImage(filePath, extension, id) {
       assertDecodableBmp(filePath)
       return
     }
+    const { default: sharp } = await import('sharp')
     const options = { failOn: 'error', animated: false, sequentialRead: true }
     const metadata = await sharp(filePath, options).metadata()
     if (metadata.format !== SHARP_FORMAT_BY_EXTENSION[extension]
@@ -246,7 +250,7 @@ async function copyVerifiedAsset({ id, sourcePath, stageDirectory }) {
   const sourceStat = fs.statSync(canonical)
   if (!sourceStat.isFile()) throw assetError('HTML_ASSET_SOURCE_INVALID', `HTML asset source is not a file: ${id}`)
   if (sourceStat.size > MAX_ASSET_BYTES) {
-    throw assetError('HTML_ASSET_TOO_LARGE', `HTML asset exceeds the 512 MB limit: ${id}`)
+    throw assetError('HTML_ASSET_TOO_LARGE', `HTML asset exceeds the 64 MB limit: ${id}`)
   }
   const extension = path.extname(canonical).toLowerCase()
   const mimeType = MIME_BY_EXTENSION[extension]
@@ -266,6 +270,8 @@ async function copyVerifiedAsset({ id, sourcePath, stageDirectory }) {
 }
 
 export function htmlArtifactAssetIds(source = '') {
+  // Every managed URL requires a colon, either literal or decoded from an HTML character reference.
+  if (typeof source === 'string' && !source.includes(':') && !source.includes('&')) return []
   const ids = new Set()
   const addValue = (value) => {
     const match = String(value || '').trim().match(MANAGED_ASSET_VALUE)
@@ -276,13 +282,13 @@ export function htmlArtifactAssetIds(source = '') {
     for (const match of sourceCss.matchAll(CSS_ASSET_URL)) addValue(match[1] ?? match[2] ?? match[3])
     CSS_ASSET_URL.lastIndex = 0
   }
-  const document = new JSDOM(String(source || '')).window.document
+  const document = parsePreviewReferences(source)
   for (const [tagName, attributes] of Object.entries(HTML_RESOURCE_ATTRIBUTES)) {
-    for (const element of document.querySelectorAll(tagName)) {
-      if (tagName === 'link' && !/^(?:icon|apple-touch-icon|mask-icon)$/i.test(element.getAttribute('rel') || '')) continue
-      if (tagName === 'input' && String(element.getAttribute('type') || '').toLowerCase() !== 'image') continue
+    for (const { attrs } of document.elements(tagName)) {
+      if (tagName === 'link' && !/^(?:icon|apple-touch-icon|mask-icon)$/i.test(attrs.rel || '')) continue
+      if (tagName === 'input' && String(attrs.type || '').toLowerCase() !== 'image') continue
       for (const attribute of attributes) {
-        const value = element.getAttribute(attribute)
+        const value = attrs[attribute]
         if (!value) continue
         if (attribute === 'srcset') {
           for (const candidate of value.split(',')) addValue(candidate.trim().split(/\s+/, 1)[0])
@@ -292,8 +298,8 @@ export function htmlArtifactAssetIds(source = '') {
       }
     }
   }
-  for (const element of document.querySelectorAll('[style]')) addCssUrls(element.getAttribute('style'))
-  for (const element of document.querySelectorAll('style')) addCssUrls(element.textContent)
+  for (const style of document.styles) addCssUrls(style)
+  for (const { node } of document.elements('style')) addCssUrls(document.textContent(node))
   return [...ids]
 }
 
@@ -317,6 +323,15 @@ function isDefinitelyHidden(element) {
  * hidden node, or unmatched CSS selector cannot stand in for a requested image.
  */
 export function htmlArtifactVisibleImageAssetIds(source = '') {
+  const dom = createDocumentDom(String(source || ''))
+  try {
+    return visibleImageAssetIds(dom.window.document)
+  } finally {
+    dom.window.close()
+  }
+}
+
+function visibleImageAssetIds(document) {
   const ids = new Set()
   const addValue = (value) => {
     const match = String(value || '').trim().match(MANAGED_ASSET_VALUE)
@@ -330,7 +345,6 @@ export function htmlArtifactVisibleImageAssetIds(source = '') {
     for (const match of sourceCss.matchAll(CSS_ASSET_URL)) addValue(match[1] ?? match[2] ?? match[3])
     CSS_ASSET_URL.lastIndex = 0
   }
-  const document = new JSDOM(String(source || '')).window.document
   const visibleElements = (selector) => {
     try {
       return [...document.querySelectorAll(selector)].filter((element) => !isDefinitelyHidden(element))
@@ -413,7 +427,7 @@ export async function stageHtmlArtifactAssets({
       const asset = await copyVerifiedAsset({ id, sourcePath, stageDirectory })
       totalBytes += asset.size
       if (totalBytes > MAX_BUNDLE_BYTES) {
-        throw assetError('HTML_ASSET_BUNDLE_TOO_LARGE', 'HTML media bundle exceeds the 2 GB limit')
+        throw assetError('HTML_ASSET_BUNDLE_TOO_LARGE', 'HTML media bundle exceeds the 256 MB limit')
       }
       assets.push(asset)
     }
@@ -503,37 +517,74 @@ export function getHtmlArtifactAsset({ artifactDirectory, artifactId, assetId } 
   return { id, filename: asset.filename, fullPath: asset.fullPath, mimeType: asset.mimeType, size: asset.size, sha256: asset.sha256 }
 }
 
+function readDataUri(asset, chunk) {
+  const fd = fs.openSync(asset.fullPath, 'r')
+  let uri = `data:${asset.mimeType};base64,`
+  try {
+    const invalid = () => assetError('HTML_ASSET_FILE_INVALID', `HTML asset is invalid: ${asset.id}`)
+    if (fs.fstatSync(fd).size !== asset.size) throw invalid()
+    for (let remaining = asset.size; remaining > 0;) {
+      const length = Math.min(remaining, chunk.length)
+      // Fill short reads so only the final base64 block can have padding.
+      let offset = 0
+      while (offset < length) {
+        const read = fs.readSync(fd, chunk, offset, length - offset, null)
+        if (!read) throw invalid()
+        offset += read
+      }
+      uri += chunk.toString('base64', 0, length)
+      remaining -= length
+    }
+    return uri
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 export function expandHtmlArtifactAssets({ artifactDirectory, artifactId, html } = {}) {
-  let expanded = String(html || '')
-  const ids = htmlArtifactAssetIds(expanded)
-  const assets = ids.map((id) => {
-    const asset = getHtmlArtifactAsset({ artifactDirectory, artifactId, assetId: id })
+  const source = String(html || '')
+  let predictedBytes = Buffer.byteLength(source)
+  const checkSize = () => {
+    if (predictedBytes > MAX_OFFLINE_HTML_BYTES) {
+      throw assetError(
+        'HTML_ASSET_OFFLINE_TOO_LARGE',
+        'Offline HTML expansion exceeds the 32 MB safety limit; use the managed preview instead',
+      )
+    }
+  }
+  checkSize()
+  const ids = htmlArtifactAssetIds(source)
+  if (!ids.length) return source
+  const bundle = existingAssetMap(artifactDirectory, artifactId)
+  const assets = new Map()
+  for (const id of ids) {
+    const asset = bundle.get(id)
     if (!asset) throw assetError('HTML_ASSET_FILE_MISSING', `HTML asset is unavailable: ${id}`)
     if (asset.size > MAX_OFFLINE_ASSET_BYTES) {
       throw assetError(
         'HTML_ASSET_OFFLINE_TOO_LARGE',
-        `HTML asset ${id} exceeds the 64 MB offline-embedding limit; use the managed preview instead`,
+        `HTML asset ${id} exceeds the 16 MB offline-embedding limit; use the managed preview instead`,
       )
     }
-    return asset
-  })
-  let predictedBytes = Buffer.byteLength(expanded, 'utf8')
-  for (const asset of assets) {
-    const marker = `gugo-asset://${asset.id}`
-    const occurrences = expanded.split(marker).length - 1
-    const dataUriBytes = Buffer.byteLength(`data:${asset.mimeType};base64,`, 'utf8')
-      + (4 * Math.ceil(asset.size / 3))
-    predictedBytes += occurrences * (dataUriBytes - Buffer.byteLength(marker, 'utf8'))
-    if (predictedBytes > MAX_OFFLINE_HTML_BYTES) {
-      throw assetError(
-        'HTML_ASSET_OFFLINE_TOO_LARGE',
-        'Offline HTML expansion exceeds the 128 MB safety limit; use the managed preview instead',
-      )
-    }
+    assets.set(id, asset)
   }
-  for (const asset of assets) {
-    const dataUri = `data:${asset.mimeType};base64,${fs.readFileSync(asset.fullPath).toString('base64')}`
-    expanded = expanded.replaceAll(`gugo-asset://${asset.id}`, dataUri)
+  const markers = /gugo-asset:\/\/([A-Za-z0-9_-]+)/g
+  for (const [marker, id] of source.matchAll(markers)) {
+    const asset = assets.get(id)
+    if (!asset) continue
+    predictedBytes += `data:${asset.mimeType};base64,`.length + 4 * Math.ceil(asset.size / 3) - marker.length
+    checkSize()
   }
-  return expanded
+  const chunk = Buffer.allocUnsafe(3 * 64 * 1024)
+  const uris = new Map()
+  let expanded = ''
+  let cursor = 0
+  for (const match of source.matchAll(markers)) {
+    const id = match[1]
+    if (!assets.has(id)) continue
+    if (!uris.has(id)) uris.set(id, readDataUri(assets.get(id), chunk))
+    expanded += source.slice(cursor, match.index) + uris.get(id)
+    cursor = match.index + match[0].length
+  }
+  return expanded + source.slice(cursor)
 }

@@ -14,7 +14,9 @@ import {
   MAVEN_ARGUMENTS,
   monorepoCommandCheckDescriptor,
   MYPY_ARGUMENTS,
-  scanVerificationArguments,
+  normalizedTargetPaths,
+  commandArgumentAnalysis,
+  buildToolGoal,
   NODE_TEST_ARGUMENTS,
   NON_VERDICT_OR_MUTATING_ARGUMENT,
   PACKAGE_SCRIPT_ARGUMENTS,
@@ -25,7 +27,6 @@ import {
 } from './taskVerificationCliProfiles.js'
 
 const TASK_CHECK_KINDS = new Set(['test', 'lint', 'build', 'check', 'typecheck'])
-const MAX_TARGET_PATHS = 16
 // A chain is only accepted when every segment is a verification of its own, so
 // this bounds the descriptor fan-out of one command rather than a trust
 // boundary. Realistic batches reach five (`lint && typecheck && test && build &&
@@ -106,71 +107,6 @@ function isTrustedVerificationEnvironmentAssignment(key, value) {
   const normalizedValue = String(value || '').trim().toLowerCase()
   return TRUSTED_VERIFICATION_ENV_VALUES.get(normalized)?.has(normalizedValue) === true
     && !isRuntimeInjectionEnvKey(normalized)
-}
-
-function normalizeTargetPath(value) {
-  const normalized = String(value || '').trim().replace(/\\/gu, '/').replace(/^\.\//u, '')
-  if (!normalized
-    || ['.', './...'].includes(normalized)
-    || /[*?{}[\]$]/u.test(normalized)
-    || normalized.split('/').includes('..')) return ''
-  const withoutRecursiveSuffix = normalized.replace(/\/\.\.\.$/u, '')
-  const segments = withoutRecursiveSuffix.split('/').filter(Boolean)
-  if (segments.length === 0) return ''
-  if (segments.length >= 2 && ['apps', 'modules', 'packages', 'services'].includes(segments[0])) {
-    return segments.slice(0, 2).join('/')
-  }
-  const last = segments.at(-1)
-  return /\.[a-z0-9_-]{1,12}$/iu.test(last) && segments.length > 1
-    ? segments.slice(0, -1).join('/')
-    : withoutRecursiveSuffix
-}
-
-function normalizedTargetPaths(values) {
-  const paths = new Set()
-  for (const value of values) {
-    const normalized = normalizeTargetPath(value)
-    if (!normalized) continue
-    paths.add(normalized)
-    // An empty targeted-path list is interpreted conservatively by the
-    // attribution layer as "any mutation in this cwd may invalidate it".
-    // Prefer that fail-closed meaning over retaining only the first paths and
-    // silently treating later selected targets as unrelated.
-    if (paths.size > MAX_TARGET_PATHS) return []
-  }
-  return [...paths]
-}
-
-function buildToolGoal(value, executablePattern, options = {}) {
-  const match = value.match(executablePattern)
-  if (!match) return null
-  const { positional, selectorValues, targeted } = scanVerificationArguments(match[1], options)
-  if (positional.length !== 1) return ''
-  const goal = positional[0].toLowerCase()
-  const coverage = targeted ? 'targeted' : 'cwd'
-  const targetPaths = normalizedTargetPaths(selectorValues)
-  if (goal === 'test') return { kind: 'test', coverage, targetPaths }
-  if (['lint', 'checkstyle:check'].includes(goal)) return { kind: 'lint', coverage, targetPaths }
-  if (goal === 'typecheck') return { kind: 'typecheck', coverage, targetPaths }
-  if (['build', 'package', 'assemble', 'compile'].includes(goal)) {
-    return { kind: 'build', coverage, targetPaths }
-  }
-  if (['check', 'verify'].includes(goal)) return { kind: 'check', coverage, targetPaths }
-  return null
-}
-
-function commandArgumentAnalysis(argumentText, { cwdMarkers = [], ...options } = {}) {
-  const { positional, selectorValues, targeted } = scanVerificationArguments(
-    argumentText,
-    options,
-  )
-  const nonCwdPositionals = positional.filter((token) => !cwdMarkers.includes(token))
-  const scriptFiles = nonCwdPositionals.filter(file => /\.[cm]?[jt]sx?$/iu.test(file)).slice(0, MAX_TARGET_PATHS)
-  return {
-    coverage: targeted || nonCwdPositionals.length > 0 ? 'targeted' : 'cwd',
-    targetPaths: normalizedTargetPaths([...selectorValues, ...nonCwdPositionals]),
-    ...(scriptFiles.length ? { scriptFiles } : {}),
-  }
 }
 
 function extendedCommandCheckDescriptor(value) {

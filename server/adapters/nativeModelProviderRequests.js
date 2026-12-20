@@ -210,7 +210,7 @@ function applyAnthropicCacheControl(body, converted, cacheControl, lastBaseToolI
   return applied
 }
 
-function buildAnthropicRequest({ config, messages, stream, tools, toolChoice, profile, env, lastBaseToolIndex, budgetContext }) {
+function buildAnthropicRequest({ config, messages, stream, tools, toolChoice, profile, env, lastBaseToolIndex, budgetContext, deferSerialization }) {
   const cacheControl = anthropicPromptCacheControl(env)
   const converted = anthropicMessages(messages, { trackCacheTargets: !!cacheControl })
   const headers = {
@@ -239,7 +239,7 @@ function buildAnthropicRequest({ config, messages, stream, tools, toolChoice, pr
   const wireHeaders = cacheApplied ? anthropicCacheHeaders(headers, cacheControl, profile) : headers
   const base = normalizeBase(config.baseUrl)
   const url = /\/v1\/messages$/i.test(base) ? base : `${base.replace(/\/v1$/i, '')}/v1/messages`
-  return { url, init: { method: 'POST', headers: wireHeaders, body: JSON.stringify(body) } }
+  return { url, init: { method: 'POST', headers: wireHeaders, body: deferSerialization ? body : JSON.stringify(body) } }
 }
 
 function geminiPart(part) {
@@ -312,7 +312,7 @@ function geminiToolMode(toolChoice) {
   return 'AUTO'
 }
 
-function buildGeminiRequest({ config, messages, stream, tools, toolChoice, profile, budgetContext }) {
+function buildGeminiRequest({ config, messages, stream, tools, toolChoice, profile, budgetContext, deferSerialization }) {
   const converted = geminiMessages(messages, providerReplayContext({ config, profile }))
   const headers = { 'Content-Type': 'application/json', ...(config?.headers || {}) }
   if (config?.apiKey && !headers['x-goog-api-key'] && !headers.Authorization) headers['x-goog-api-key'] = config.apiKey
@@ -343,7 +343,7 @@ function buildGeminiRequest({ config, messages, stream, tools, toolChoice, profi
   const action = stream ? 'streamGenerateContent?alt=sse' : 'generateContent'
   return {
     url: `${base}/models/${encodeURIComponent(model)}:${action}`,
-    init: { method: 'POST', headers, body: JSON.stringify(body) },
+    init: { method: 'POST', headers, body: deferSerialization ? body : JSON.stringify(body) },
   }
 }
 

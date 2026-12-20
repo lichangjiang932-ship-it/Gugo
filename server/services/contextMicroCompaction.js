@@ -52,16 +52,24 @@ function extractToolCallName(call) {
   return String(call?.function?.name || call?.name || '').trim()
 }
 
-function isResultSuccess(parsed) {
+function isResultSuccess(parsed, allowClipped = false) {
   if (!parsed || parsed.ok !== true || parsed.executed === false || parsed.contextCompacted
     || parsed.dryRun || parsed.dry_run || parsed.denied || parsed.cancelled || parsed.interrupted
-    || parsed.requiresUserVerification || parsed.timedOut || parsed.truncated || parsed._truncated) return false
+    || parsed.requiresUserVerification || parsed.timedOut
+    || (!allowClipped && (parsed.truncated || parsed._truncated))) return false
   const exitCode = parsed.exitCode ?? parsed.exit_code
   if (Number.isInteger(exitCode) && exitCode !== 0) return false
   return true
 }
 
-function extractMutationPaths(name, args, parsedResult) {
+function extractMutationPaths(name, args, parsedResult, legacyPaths) {
+  // Canonical mutation receipts take precedence over proposed paths (including
+  // approval edits). An empty change set also proves a no-op, even for patches
+  // that list the unchanged file among written destinations.
+  if (!legacyPaths && Array.isArray(parsedResult.changedAbsolutePaths)) {
+    return parsedResult.changedAbsolutePaths.filter(value => typeof value === 'string' && value.trim())
+      .map(normalizeTargetPath)
+  }
   const paths = new Set()
   const add = (candidate) => {
     const normalized = normalizeTargetPath(candidate)
@@ -127,6 +135,68 @@ function digest(text) {
   return createHash('sha256').update(text).digest('hex')
 }
 
+// The proposed arguments alone cannot establish what an approval actually wrote.
+function fileCopyKey(receipt) {
+  if (!isResultSuccess(receipt) || receipt.error || receipt.largeFileSlice || receipt.hasMore
+    || !receipt.path || !receipt.scope || !/^[a-f0-9]{64}$/u.test(receipt.sha256)) return null
+  return JSON.stringify([receipt.scope, receipt.path, receipt.sha256])
+}
+
+function projectedWriteBody(args, receipt, read, older) {
+  const text = args.content
+  if (typeof text !== 'string' || text.length < 2048 || digest(text) !== receipt.sha256) return null
+  if (read === text) return '[Identical contents retained in the later read_file result for this version.]'
+  // Retain the two most recent batches in full unless there is an exact copy.
+  // Do not treat an excerpt as current source for a later edit.
+  if (!older || text.length < 4800 || receipt.changed !== true || receipt.bytes !== Buffer.byteLength(text)
+    || receipt.diagnostics?.length || receipt.formatValidationCode) return null
+  const note = '[Historical write excerpt, ' + receipt.bytes + ' bytes. Use read_file for current source.]'
+  return text.slice(0, 640) + '\n' + note + '\n' + text.slice(-960)
+}
+
+export function projectConfirmedFileCopies(messages) {
+  const start = messages.findLastIndex(message => message?.role === 'user')
+  if (start < 0 || !messages.some((message, i) => i > start && message?.name === 'write_file')) return messages
+  const reads = new Map()
+  let batches = 0
+  let projected = messages
+  for (let i = messages.length - 1; i > start; i--) {
+    const message = messages[i]
+    if (message?.providerReplay) return messages
+    if (message?.role !== 'assistant' || !Array.isArray(message.tool_calls) || !message.tool_calls.length) continue
+    batches++
+    let calls = message.tool_calls
+    for (const [j, call] of message.tool_calls.entries()) {
+      const name = call?.function?.name
+      if (name !== 'write_file' && name !== 'read_file') continue
+      const result = messages[i + 1 + j]
+      if (!call.id || result?.role !== 'tool' || result.name !== name || result.tool_call_id !== call.id) continue
+      const receipt = parseJsonSafe(result.content)
+      const key = fileCopyKey(receipt)
+      if (!key) continue
+      const args = parseCallArgs(call)
+      if (!args.path || args.dryRun || args.dry_run) continue
+      if (name === 'read_file') {
+        const range = extractReadRange(args, receipt)
+        if (range?.start === 0 && range.end === receipt.totalLines && receipt.content.length >= 2048) {
+          reads.set(key, { content: receipt.content, index: i })
+        }
+        continue
+      }
+      const read = reads.get(key)
+      const content = projectedWriteBody(args, receipt, read?.index > i ? read.content : null, batches > 2)
+      if (!content) continue
+      const compact = { ...args, content }
+      if (calls === message.tool_calls) calls = calls.slice()
+      calls[j] = { ...call, function: { ...call.function, arguments: JSON.stringify(compact) } }
+    }
+    if (calls === message.tool_calls) continue
+    if (projected === messages) projected = messages.slice()
+    projected[i] = { ...message, tool_calls: calls }
+  }
+  return projected
+}
+
 function commandSignature(args, parsedResult) {
   const command = String(args?.command || args?.cmd || parsedResult?.command || '').trim()
   if (!command) return ''
@@ -146,6 +216,17 @@ function stableQuerySignature(name, args) {
   return `${name}\0${JSON.stringify(normalized)}`
 }
 
+// A clipped read never proves coverage of the file. Only the exact same
+// delivered page (including its cursor and receipt metadata) is redundant.
+function clippedPageIdentity({ message, parsed, args }) {
+  if (!parsed?._truncated || !parsed.truncated || !parsed.hasMore || !parsed.scope || !parsed.path
+    || parsed.error || !isResultSuccess(parsed, true) || args.dryRun || args.dry_run
+    || !/^[a-f0-9]{64}$/u.test(parsed.sha256) || typeof message.content !== 'string') return null
+  const range = extractReadRange(args, parsed)
+  if (!range || range.end !== parsed.nextOffset) return null
+  return digest(message.content)
+}
+
 export function findLatestToolBatchIds(messages = []) {
   const latestBatch = (Array.isArray(messages) ? messages : [])
     .findLast((message) => message?.role === 'assistant' && message.tool_calls?.length)
@@ -163,6 +244,7 @@ export function collapseSupersededToolResults(messages = [], {
   protectedToolCallIds = null,
   compactContent,
   restoreLegacyFullReads = false,
+  legacyPaths = false,
 } = {}) {
   const source = Array.isArray(messages) ? messages : []
   if (!source.length || typeof compactContent !== 'function') {
@@ -194,7 +276,10 @@ export function collapseSupersededToolResults(messages = [], {
   }
 
   // Track latest superseding events from newest to oldest.
-  const latestMutationByPath = new Map()
+  const clippedPages = new Set()
+  const allowPageReuse = !legacyPaths && !source.some(message => message?.providerReplay)
+  const changedPaths = new Set()
+  const mutationKey = (scope, target) => legacyPaths ? target : JSON.stringify([scope, target])
   const laterReadsByPath = new Map()
   const latestCommandSeen = new Set()
   const latestQuerySeen = new Set()
@@ -208,17 +293,24 @@ export function collapseSupersededToolResults(messages = [], {
     const succeeded = isResultSuccess(parsed) && !args?.dryRun && !args?.dry_run
 
     if (FILE_MUTATION_TOOLS.has(name) && succeeded && parsed.changed !== false) {
-      for (const target of extractMutationPaths(name, args, parsed)) {
-        if (!latestMutationByPath.has(target)) latestMutationByPath.set(target, index)
+      if (!legacyPaths && parsed.error) continue
+      for (const target of extractMutationPaths(name, args, parsed, legacyPaths)) {
+        changedPaths.add(mutationKey(parsed.scope, target))
       }
       continue
     }
 
     if (name === 'read_file') {
-      if (!succeeded) continue
+      if (!succeeded) {
+        const page = allowPageReuse && clippedPageIdentity(entry)
+        if (page && !isProtected && clippedPages.has(page)) supersededReasons.set(index, 'later_identical_page')
+        if (page) clippedPages.add(page)
+        continue
+      }
       const target = normalizeTargetPath(parsed.absolutePath || parsed.path || args.path)
       if (!target) continue
-      if (latestMutationByPath.has(target)) {
+      if (changedPaths.has(mutationKey(parsed.scope, target))
+        || (parsed.absolutePath && changedPaths.has(mutationKey(undefined, target)))) {
         if (!isProtected) supersededReasons.set(index, 'later_file_mutation')
         continue
       }

@@ -39,6 +39,7 @@ import {
 import { collectAttachmentRequests } from './cli/cliAttachments.js'
 import { TURN_TOOL_ALLOWLIST_LIMIT, validTurnToolAllowlist } from '../shared/turnToolAllowlist.js'
 import { EDIT_EXISTING_PATHS_LIMIT, isExistingFileEditScope, validEditExistingPaths } from '../shared/existingFileEditScope.js'
+import { LOG_TO_STDERR, withLogContext } from '../server/utils/logger.js'
 import { isHostVerificationToolScope } from '../server/utils/hostVerificationHandoff.js'
 
 export { CliError, CliUsageError }
@@ -580,7 +581,8 @@ export async function main(argv = process.argv.slice(2)) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main()
+  // Reserve stdout for command output, including the run JSONL stream.
+  withLogContext({ [LOG_TO_STDERR]: true }, () => main())
     .then((exitCode) => {
       process.exitCode = Number.isInteger(exitCode) ? exitCode : 0
     })

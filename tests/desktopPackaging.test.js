@@ -350,6 +350,19 @@ test('desktop media sidecars are staged, packaged, and documented', () => {
   ])
 })
 
+test('both Docker installs include the prepare entry point and the runtime includes model capabilities', () => {
+  const stages = read('Dockerfile').split(/^FROM /mu).slice(1)
+  const prepare = JSON.parse(read('package.json')).scripts.prepare.split(' ')[1]
+  const installs = stages.filter(stage => /^RUN npm ci\b/mu.test(stage))
+  assert.equal(installs.length, 2)
+  for (const stage of installs) {
+    const [before, flags] = stage.split(/^RUN npm ci(.*)$/mu)
+    assert.ok(before.includes('COPY ' + prepare + ' ./scripts/'))
+    assert.doesNotMatch(flags, /--ignore-scripts/u)
+  }
+  assert.match(stages.at(-1), /^COPY config\/models\.capabilities\.json \.\/config\/$/mu)
+})
+
 test('native image libraries ship cross-platform LGPL notices', () => {
   const config = read('electron-builder.yml')
   const dockerfile = read('Dockerfile')

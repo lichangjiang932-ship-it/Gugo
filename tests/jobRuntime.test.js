@@ -981,7 +981,9 @@ test('default executor turns generated text into a downloadable artifact', async
   assert.equal(loaded.artifacts.length, 1)
   assert.equal(loaded.artifacts[0].filename, 'result.docx')
   assert.equal(loaded.steps[1].output.text, '结果：整理会议纪要并导出')
-  assert.deepEqual(validatedArtifact, {
+  const { signal, ...artifactInput } = validatedArtifact
+  assert.ok(signal instanceof AbortSignal)
+  assert.deepEqual(artifactInput, {
     filePath: undefined,
     filename: 'result.docx',
     toolName: 'create_docx',

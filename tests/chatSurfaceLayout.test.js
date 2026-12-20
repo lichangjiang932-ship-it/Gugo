@@ -47,14 +47,18 @@ test('composer actions have quiet hover feedback, accessible touch targets and r
 test('narrow composer actions wrap as groups without shrinking primary controls or clipping popovers', () => {
   const actions = source('../src/pages/ChatSplit/chatComposer/ComposerActions.jsx')
   const picker = source('../src/pages/ChatSplit/ModelPicker.jsx')
+  const effortHover = source('../src/pages/ChatSplit/modelPicker/ModelEffortHover.jsx')
   const permission = source('../src/components/PermissionModeSwitcher.jsx')
   const pickerPanel = source('../src/pages/ChatSplit/modelPicker/ModelPickerPanel.jsx')
   assert.match(actions, /data-testid="chat-composer-actions" className="[^"]*flex flex-wrap/)
   assert.match(actions, /chat-composer-primary-action flex h-8 w-8 shrink-0/)
   assert.match(actions, /relative shrink-0/)
   // Placement belongs to the shared portal, not a mobile fixed/desktop absolute class recipe.
-  for (const owner of [actions, picker, permission]) assert.match(owner, /import PopoverPortal from/)
+  for (const owner of [actions, picker, effortHover, permission]) assert.match(owner, /import PopoverPortal from/)
   assert.doesNotMatch(pickerPanel, /fixed bottom-24|lg:absolute/)
-  assert.match(picker, /ref=\{pickerRef\} className="relative flex min-w-0 max-w-full/)
+  assert.match(picker, /<ModelEffortHover\b[^>]*pickerRef=\{pickerRef\}[^>]*anchorRef=\{triggerRef\}/)
+  assert.match(picker, /<PopoverPortal\b[^>]*anchorRef=\{triggerRef\}/)
+  assert.match(effortHover, /<PopoverPortal\b[^>]*anchorRef=\{anchorRef\}/)
+  assert.match(effortHover, /ref=\{pickerRef\} className="relative flex min-w-0 max-w-full/)
   // HostUiPrimitives + real browser tests cover body ownership, viewport bounds and pointer hits.
 })

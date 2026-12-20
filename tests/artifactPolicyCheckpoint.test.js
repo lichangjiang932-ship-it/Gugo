@@ -4,7 +4,7 @@ import test from 'node:test'
 
 process.env.APPROVAL_MODE = 'off'
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
-const { trustedInternalLoopPrincipal } = await import('../server/services/loop/internalExecutionPrincipal.js')
+const { trustedInternalLoopPrincipal } = await import('../server/services/loop/executionScope.js')
 const PATH = 'D:/work/policy-output.docx'
 const prompt = '把文档背景改成浅黄色，并交付 Word 文档。'
 const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } })

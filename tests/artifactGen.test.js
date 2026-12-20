@@ -405,6 +405,12 @@ test('generated artifacts are downloadable from /api/artifacts/* with auth', asy
   // 起 mock OpenAI 兼容服务器(default executor 用 callBackgroundModel)
   const http = await import('node:http')
   const mockModel = http.createServer((req, res) => {
+    // The full document tool catalog exceeds the default local 8K window.
+    if (req.url === '/v1/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ data: [{ id: 'gpt-4o-mini', context_length: 65536, max_output_tokens: 4096 }] }))
+      return
+    }
     let rawBody = ''
     req.setEncoding('utf8')
     req.on('data', (chunk) => { rawBody += chunk })

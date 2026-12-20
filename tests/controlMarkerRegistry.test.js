@@ -16,6 +16,7 @@ import path from 'node:path'
 import {
   CONTROL_MARKER_COUNT_BASELINE,
   CONTROL_MARKER_NAMES,
+  RUNTIME_CONTROLS,
   CONTROL_MARKER_PREFIX_NAMES,
   CONTROL_MARKER_REGISTRY,
   controlMarkerByName,
@@ -116,4 +117,13 @@ test('prefix markers are listed exactly once and resolve by name', () => {
   assert.equal(new Set(CONTROL_MARKER_PREFIX_NAMES).size, CONTROL_MARKER_PREFIX_NAMES.length)
   assert.equal(controlMarkerByName('EXECUTION_CONVERGENCE_MARKER')?.definedIn, 'server/services/loop/heuristics/constants.js')
   assert.equal(controlMarkerByName('MISSING_MARKER'), null)
+})
+
+test('runtime controls carry the registered identity and immutable wire value', () => {
+  assert.equal(Object.keys(RUNTIME_CONTROLS).length, 9)
+  for (const [name, control] of Object.entries(RUNTIME_CONTROLS)) {
+    assert.equal(controlMarkerByName(name), control)
+    assert.ok(Object.isFrozen(control))
+    assert.match(control.wire, /^\[[A-Z ]+\]$/u)
+  }
 })

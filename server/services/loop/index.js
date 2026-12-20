@@ -7,8 +7,7 @@ import {
 import { registerSubagentBatchHandler } from '../subagentBatchBridge.js'
 import { dispatchHooks } from '../hooksService.js'
 import { bindRuntimePluginsToLoop } from '../../plugins/pluginRegistry.js'
-import { createExternalToolLoopContext, createLoopContext } from './context.js'
-import { createLoopEvents, LOOP_EVENT_NAMES } from './events.js'
+import { createExternalToolLoopContext, createLoopContext, createLoopEvents, LOOP_EVENT_NAMES } from './context.js'
 import { installToolHookBridge } from './executeToolCalls.js'
 import {
   TOOL_LOOP_ADAPTER_BROKER_VERSION,
@@ -194,6 +193,6 @@ export function createToolLoop(options = {}) {
 
 export { createLoopEvents, LOOP_EVENT_NAMES }
 export { createLoopContext } from './context.js'
-export { runPreStep } from './events.js'
+export { runPreStep } from './context.js'
 export { runModelStep } from './step.js'
 export { runPostTool, runPreTool } from './executeToolCalls.js'

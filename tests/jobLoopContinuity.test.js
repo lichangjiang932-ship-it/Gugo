@@ -187,7 +187,7 @@ const path = await import('node:path')
 process.env.APP_DATA_DIR = path.join(os.tmpdir(), 'yma-continuity-tests', String(process.pid))
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
 const { attachJobBudget } = await import('../server/utils/jobBudget.js')
-const { trustedInternalLoopPrincipal } = await import('../server/services/loop/internalExecutionPrincipal.js')
+const { trustedInternalLoopPrincipal } = await import('../server/services/loop/executionScope.js')
 const INTERNAL_APPROVAL_PRINCIPAL = trustedInternalLoopPrincipal()
 
 function fakeReadTool() {

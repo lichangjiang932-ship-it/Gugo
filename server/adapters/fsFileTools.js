@@ -10,7 +10,7 @@ import {
   extractOfficeBufferContent,
   extractPdfBufferContent,
 } from '../services/managedAttachmentContent.js'
-import { validateGeneratedArtifactFile } from '../services/generatedArtifactFormatValidation.js'
+import { isArtifactValidationInterruption, validateGeneratedArtifactFile } from '../services/generatedArtifactFormatValidation.js'
 import {
   MAX_FILE_BYTES,
   assertToolPermitted,
@@ -135,9 +135,11 @@ export async function readFileTool({ path: rawPath, offset = 0, limit = 0, userI
         filePath: full,
         filename: path.basename(full),
         artifactType: extension.slice(1),
+        signal,
       })
       formatValidated = true
     } catch (error) {
+      if (isArtifactValidationInterruption(error)) throw error
       formatValidated = false
       formatValidationCode = String(error?.code || 'ARTIFACT_FORMAT_INVALID').slice(0, 120)
       // A bare code says an artifact failed and nothing about why. Carry the

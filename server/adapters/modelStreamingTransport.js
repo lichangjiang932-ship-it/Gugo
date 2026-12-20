@@ -131,10 +131,12 @@ function createReasoningGuard({ env, tools, toolChoice, reader, controller, shor
     },
     commit(progress, actionable = progress) {
       hadOutput ||= actionable
-      if (progress) loopDetector?.disarm()
+      if (actionable) loopDetector?.disarm()
       return pendingReasoning !== null && progress
     },
     async *disarmShortStep() {
+      // A terminal frame ends staging, but only real output resolves a detected loop.
+      if (pendingLoop && !hadOutput) throw pendingLoop
       const pending = pendingReasoning
       pendingReasoning = null
       pendingLoop = null

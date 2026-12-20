@@ -1,8 +1,8 @@
 import { getAuthToken } from './accountClient.js'
 
-export async function requestAgentBudget({ sessionId = '', modelName = '', modelProviderId = '' }, { effort, signal } = {}) {
+export async function requestAgentBudget({ sessionId = '', modelName = '', modelProviderId = '' }, { effort, signal, locale } = {}) {
   const target = { sessionId, modelName, modelProviderId }
-  const headers = {}
+  const headers = locale ? { 'Accept-Language': locale } : {}
   const token = getAuthToken()
   if (token) headers.Authorization = `Bearer ${token}`
   const endpoint = '/api/agent/budget'

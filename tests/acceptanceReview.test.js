@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { subjectiveCriteria, validateReview } from '../server/services/loop/acceptanceReview.js'
+import { subjectiveCriteria, validateReview } from '../server/services/loop/acceptanceGate.js'
 
 test('extracts only explicit subjective clauses in user order', () => {
   assert.deepEqual(subjectiveCriteria('验收标准：\n代码易读\n可维护性强\n备注：命名清晰'), ['代码易读', '可维护性强'])

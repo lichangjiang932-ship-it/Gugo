@@ -7,6 +7,12 @@ import './index.css'
 import App from './App.jsx'
 import DesktopPetWindow from './pages/ChatSplit/DesktopPetWindow.jsx'
 import { I18nProvider } from './i18n/I18nProvider.jsx'
+import { observeReactMeasures } from './lib/reactDevMeasures.js'
+
+if (import.meta.env.DEV) {
+  const disconnect = observeReactMeasures()
+  if (disconnect) import.meta.hot?.dispose(disconnect)
+}
 
 const isDesktopPetWindow = new URLSearchParams(window.location.search).get('gugoPet') === '1'
 

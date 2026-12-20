@@ -1,3 +1,4 @@
+import { recordProcessMemory } from '../utils/processMemory.js'
 import {
   findEventPersistenceFailure,
   TURN_TERMINAL_PERSISTENCE_FAILURE_CODE,
@@ -229,6 +230,7 @@ async function settleIncompleteResult(runtime, context) {
   }
   await evidence.emitter('turn.failed', {
     ...report,
+    ...(result?.workCyclePlanning && { workCyclePlanning: result.workCyclePlanning }),
     code: failure.code,
     error: failure,
     incompleteReason: failure.incompleteReason,
@@ -338,6 +340,7 @@ async function settleCompletedResult(runtime, context) {
   })
   await evidence.emitter('turn.completed', {
     ...report,
+    ...(result?.workCyclePlanning && { workCyclePlanning: result.workCyclePlanning }),
     text, artifactIds, ...deliveryArtifactFields(deliveryArtifactIds),
     verifiedLocalFiles, retainedLocalFiles,
     ...(referencedLocalFiles.length > 0 ? { referencedLocalFiles } : {}),
@@ -501,9 +504,14 @@ export function createTurnTerminalOutcomeRuntime({
       runMemoryModel: requirePort('runMemoryModel', runMemoryModel),
     },
   }
+  const measured = settle => async input => {
+    const outcome = await settle(runtime, input)
+    recordProcessMemory('turn-end')
+    return outcome
+  }
   return Object.freeze({
-    cancelBeforeExecution: (input) => cancelBeforeExecution(runtime, input),
-    settleResult: (input) => settleResult(runtime, input),
-    settleError: (input) => settleError(runtime, input),
+    cancelBeforeExecution: measured(cancelBeforeExecution),
+    settleResult: measured(settleResult),
+    settleError: measured(settleError),
   })
 }

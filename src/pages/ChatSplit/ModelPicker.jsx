@@ -174,7 +174,7 @@ export default function ModelPicker({
         data-testid="model-picker-trigger"
       >
         {readiness.kind === 'loading' && <RefreshCw className="h-3 w-3 shrink-0 animate-spin" aria-hidden="true" />}
-        {isRoutingGroup(selectedModel) && <span className="shrink-0 rounded bg-accent/10 px-1 text-[10px] text-accent-ink">{t('chatMessages.routeGroup')}</span>}
+        {isRoutingGroup(selectedModel) && <span className="shrink-0 rounded bg-accent/10 px-1 text-xs text-accent-ink">{t('chatMessages.routeGroup')}</span>}
         {/* The model is what the reader picked; the provider is context. Split
             at the last "/" so the model keeps its room and the provider is the
             part that gives way — capped with a concrete width rather than a

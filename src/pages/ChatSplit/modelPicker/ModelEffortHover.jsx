@@ -4,15 +4,9 @@ import PopoverPortal from '../../../components/ui/PopoverPortal.jsx'
 import { useT } from '../../../i18n/I18nProvider.jsx'
 import './modelEffort.css'
 
-const chinese = {
-  none: '关闭', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '极高',
-  max: '最高', ultra: '超高', persistent: '持续',
-}
-
 export function EffortControl({ picker, model, children, onDragChange }) {
   const drag = useRef(null)
-  const { lang } = useT()
-  const zh = lang.startsWith('zh')
+  const { t } = useT()
   const { levels = [], value, save, error } = picker
   const [preview, setPreview] = useState(null)
   const [pending, setPending] = useState(null)
@@ -21,13 +15,12 @@ export function EffortControl({ picker, model, children, onDragChange }) {
   const selected = pending?.level ?? value
   const current = preview ?? (levels.includes(selected) ? selected : levels[0])
   const persistent = current === 'persistent'
-  const label = zh && Object.hasOwn(chinese, current) ? chinese[current] : current
-  let title = label
-  if (levels.length === 1) title += zh ? '（固定）' : ' (fixed)'
+  let title = current && t('chat.modelPicker.effort.levels.' + current)
+  if (levels.length === 1) title += t('chat.modelPicker.effort.fixed')
   else if (!levels.length) {
-    if (error) title = zh ? '思考强度加载失败' : 'Could not load thinking effort'
-    else if (picker.levels) title = zh ? '未提供可调档位' : 'No adjustable levels'
-    else title = zh ? '正在读取思考强度…' : 'Loading thinking effort…'
+    if (error) title = t('chat.modelPicker.effort.loadFailed')
+    else if (picker.levels) title = t('chat.modelPicker.effort.unavailable')
+    else title = t('chat.modelPicker.effort.loading')
   }
   const last = stops.length - 1
   const index = persistent ? last : stops.indexOf(current)
@@ -76,7 +69,7 @@ export function EffortControl({ picker, model, children, onDragChange }) {
               {stops.map(level => <i key={level} />)}
             </div>
             <input type="range" min={0} max={last} step={1} value={index} disabled={fixed}
-              aria-label={zh ? '思考强度' : 'Thinking effort'} aria-valuetext={title}
+              aria-label={t('chat.modelPicker.effort.label')} aria-valuetext={title}
               onPointerDown={event => {
                 if (fixed || event.button !== 0 || drag.current !== null) return
                 event.preventDefault()
@@ -108,12 +101,12 @@ export function EffortControl({ picker, model, children, onDragChange }) {
         )}
         {levels.includes('persistent') && (
           <button type="button" className="model-effort-persistent" disabled={fixed}
-            aria-label={zh ? '持续思考 (persistent)' : 'Persistent thinking'} aria-pressed={persistent}
+            aria-label={t('chat.modelPicker.effort.persistent')} aria-pressed={persistent}
             onClick={() => commit('persistent')}>∞</button>
         )}
       </div>
       {error && <div role="alert" className="mt-1 text-xs text-danger">
-        {error} <button type="button" className="underline" onClick={() => picker.load()}>{zh ? '重试' : 'Retry'}</button>
+        {error} <button type="button" className="underline" onClick={() => picker.load()}>{t('chat.modelPicker.effort.retry')}</button>
       </div>}
     </div>
   )

@@ -1,7 +1,7 @@
 import { artifactPreviewIdentity } from '../artifactPreviewIdentity.js'
 import { listTurnArtifacts } from '../turnArtifactStore.js'
 import { clearVerifiedDeletionTargets, isCommandExecutionTool, persistLocalToolArtifactsAsync, targetsMatch } from '../toolLoopHeuristics.js'
-import { canVerifyCleanup, isRequiredRequestedTarget } from './mutationCleanup.js'
+import { canVerifyCleanup, isRequiredRequestedTarget } from './existingHtmlDelivery.js'
 import { currentTurnMessageStart, recoverCleanupTargets } from './runtimeState.js'
 
 const WRITE_FILE_STANDALONE_DELIVERABLE_EXTS = new Set([
@@ -39,6 +39,7 @@ export async function publishLocalArtifacts(s, outcome, executedCall, succeeded)
     result: outcome.result,
     job: s.job,
     step: s.step,
+    signal: s.signal,
     toolCallId: outcome.call?.id,
     includeOutput: s.requiresPersistedArtifact || !isCommandExecutionTool(executedCall)
       ? null : output => !isOptionalPreview(s, output.path || output.declaredPath),

@@ -9,6 +9,14 @@ const BROWSER_UPDATED_CHANNEL = 'desktop:browser-updated'
 const TERMINAL_DATA_CHANNEL = 'desktop:terminal-data'
 const TERMINAL_EXIT_CHANNEL = 'desktop:terminal-exit'
 
+// Keep heap statistics inside the isolated preload. Electron reports KiB.
+if (typeof process.getHeapStatistics === 'function') {
+  ipcRenderer.on('desktop:sample-heap', (_event, requestId) => {
+    const { usedHeapSize, heapSizeLimit } = process.getHeapStatistics()
+    ipcRenderer.send('desktop:heap-sample', requestId, usedHeapSize, heapSizeLimit)
+  })
+}
+
 contextBridge.exposeInMainWorld('gugoDesktop', Object.freeze({
   isDesktop: true,
   platform: process.platform,

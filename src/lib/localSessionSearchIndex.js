@@ -2,8 +2,15 @@ const MAX_QUERY_PROBES = 16
 const DEFAULT_LIMIT = 50
 const DEFAULT_CHUNK_SIZE = 32
 
-const messageCache = new WeakMap()
-const sessionCache = new WeakMap()
+let indexGeneration = 0
+let messageCache = new WeakMap()
+let sessionCache = new WeakMap()
+
+export function releaseLocalSessionSearchIndex() {
+  indexGeneration++
+  messageCache = new WeakMap()
+  sessionCache = new WeakMap()
+}
 
 export function extractMessageText(content) {
   if (typeof content === 'string') return content
@@ -190,7 +197,8 @@ export async function searchLocalSessionsAsync(
   if (!trimmedLower || !Array.isArray(sessions) || sessions.length === 0) {
     return { results: [], stats }
   }
-  const shouldStop = () => Boolean(signal?.aborted || isCancelled?.())
+  const generation = indexGeneration
+  const shouldStop = () => indexGeneration !== generation || Boolean(signal?.aborted || isCancelled?.())
   const probes = queryProbeBigrams(trimmedLower)
   const safeChunk = Math.max(1, Number(chunkSize) || DEFAULT_CHUNK_SIZE)
   const results = []

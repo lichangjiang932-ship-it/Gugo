@@ -139,7 +139,7 @@ export function selectAttachmentIdsForModelRequest(messages, {
     if (source[index]?.role !== 'user') continue
     const refs = normalizeManagedAttachmentRefs(source[index]?.managedAttachments)
     if (!refs.length) continue
-    return refs.slice(0, Math.max(1, Number(maxHistorical) || 1)).map((attachment) => attachment.id)
+    return refs.slice(-Math.max(1, Math.floor(Number(maxHistorical) || 1))).map((attachment) => attachment.id)
   }
   return []
 }

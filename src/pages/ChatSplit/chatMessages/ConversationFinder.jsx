@@ -3,6 +3,7 @@ import { Search, X } from 'lucide-react'
 import Modal from '../../../components/Modal.jsx'
 import { useT } from '../../../i18n/I18nProvider.jsx'
 import { formatMessageDateTime } from '../../../lib/messageTime.js'
+import useSessionHistory from './useSessionHistory.js'
 import { findConversationMessages } from './findConversationMessages.js'
 
 const PAGE = 30
@@ -29,21 +30,35 @@ export default function ConversationFinder({ messages, onReveal }) {
         onClick={() => setOpen(true)}>
         <Search size={16} strokeWidth={1.75} aria-hidden="true" />
       </button>
-      {open && <FindDialog messages={messages} onClose={() => setOpen(false)} onReveal={onReveal} />}
+      {open && <SessionFindDialog messages={messages} onClose={() => setOpen(false)} onReveal={onReveal} />}
     </>
   )
 }
 
-function FindDialog({ messages, onReveal, onClose }) {
+function SessionFindDialog(props) {
+  const history = useSessionHistory({})
+  return <FindDialog {...props} {...history} />
+}
+
+export function FindDialog({ messages, onReveal, onClose, remaining, load }) {
   const { t, lang } = useT()
   const input = useRef(null)
   const list = useRef(null)
   const [query, setQuery] = useState('')
+  const [historyState, setHistoryState] = useState('idle')
+  const partial = remaining > 0 && Boolean(query.trim())
+  const loading = historyState === 'loading'
   const [role, setRole] = useState('all')
   const [limit, setLimit] = useState(PAGE)
   const [cache] = useState(() => new WeakMap())
   const results = useMemo(() => findConversationMessages(messages, query, role, limit + 1, cache), [messages, query, role, limit, cache])
   const label = t('chatMessages.findHere')
+
+  async function searchHistory(full) {
+    setHistoryState('loading')
+    const loaded = await load(full)
+    setHistoryState(loaded ? 'idle' : 'failed')
+  }
 
   function navigate(event) {
     if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
@@ -88,7 +103,7 @@ function FindDialog({ messages, onReveal, onClose }) {
           </span>
         </div>
         <div ref={list} className="overflow-y-auto p-2" key={JSON.stringify([role, query])}>
-          {!results.length && <p className="p-6 text-center text-ui text-ink-soft">{t(query.trim() ? 'chatMessages.findNone' : 'chatMessages.findHint')}</p>}
+          {!results.length && !partial && <p className="p-6 text-center text-ui text-ink-soft">{t(query.trim() ? 'chatMessages.findNone' : 'chatMessages.findHint')}</p>}
           {results.slice(0, limit).map(hit => (
             <button type="button" key={hit.index} onKeyDown={navigate} onClick={() => jump(hit.index)}
               className="block w-full rounded-control px-3 py-3 text-left hover:bg-ink/5 focus-visible:bg-ink/5">
@@ -100,6 +115,20 @@ function FindDialog({ messages, onReveal, onClose }) {
           ))}
           {results.length > limit && <button type="button" className="btn-ghost w-full" onKeyDown={navigate} onClick={() => setLimit(limit + PAGE)}>{t('chatMessages.findMore')}</button>}
         </div>
+        {partial && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-ink/10 px-4 py-3 text-xs">
+            <span role="status" className="mr-auto text-ink-soft">
+              {loading ? t('chatMessages.findLoading') : t('chatMessages.findRemaining', { count: remaining })}
+            </span>
+            <button type="button" className="btn-ghost" disabled={loading} onClick={() => searchHistory(false)}>
+              {t('chatMessages.findEarlier')}
+            </button>
+            <button type="button" className="btn-ghost" disabled={loading} onClick={() => searchHistory(true)}>
+              {t('chatMessages.findAllHistory')}
+            </button>
+            {historyState === 'failed' && <p role="alert" className="w-full">{t('chatMessages.findLoadFailed')}</p>}
+          </div>
+        )}
       </div>
     </Modal>
   )

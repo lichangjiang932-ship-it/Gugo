@@ -1,6 +1,6 @@
 import { normalizeHostVerificationHandoff } from '../../utils/hostVerificationHandoff.js'
 import { LIVE_STEERING_GUARD_MARKER } from './heuristics/directoryReview.js'
-import { instructionClauses, unquotedDirectiveText } from './requestedFileIntent.js'
+import { instructionClauses, unquotedDirectiveText } from './requestedMutationContract.js'
 import { messageTextContent } from './runtimeState.js'
 import { normalizeScopePath, packageScriptFamily } from './taskVerificationCheckScope.js'
 

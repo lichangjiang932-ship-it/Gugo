@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { invalid } from './generatedArtifactFormatValidationError.js'
+import { assertArtifactValidationActive, invalid } from './generatedArtifactFormatValidationError.js'
 import { validateGeneratedArtifactImage } from './generatedArtifactImageValidation.js'
 import { validateGeneratedArtifactOffice } from './generatedArtifactOfficeValidation.js'
 import { validateGeneratedArtifactPdf } from './generatedArtifactPdfValidation.js'
@@ -9,6 +9,7 @@ import { validateGeneratedArtifactPdf } from './generatedArtifactPdfValidation.j
 export {
   GeneratedArtifactFormatError,
   isGeneratedArtifactFormatError,
+  isArtifactValidationInterruption,
 } from './generatedArtifactFormatValidationError.js'
 
 const MAX_FILE_BYTES = 256 * 1024 * 1024
@@ -39,8 +40,18 @@ function checkedFile(filePath) {
   if (stat.size > MAX_FILE_BYTES) {
     invalid('ARTIFACT_FORMAT_FILE_TOO_LARGE', 'The generated artifact is too large for bounded validation.')
   }
+  return { canonical, stat }
+}
+
+function readCheckedFile(canonical, stat = null) {
   try {
-    return { canonical, stat, bytes: fs.readFileSync(canonical) }
+    if (stat) {
+      const current = fs.statSync(canonical)
+      if (current.dev !== stat.dev || current.ino !== stat.ino || current.size !== stat.size || current.mtimeMs !== stat.mtimeMs) {
+        throw new Error('Artifact changed while waiting for validation')
+      }
+    }
+    return fs.readFileSync(canonical)
   } catch (cause) {
     invalid('ARTIFACT_FORMAT_FILE_UNREADABLE', 'The generated artifact file cannot be read.', cause)
   }
@@ -116,13 +127,15 @@ function resolveFormat({ toolName, artifactType, filename, filePath }) {
  * artifact. All parsers are bounded because this runs on the turn
  * execution path and must not turn malformed output into a resource attack.
  */
-export async function validateGeneratedArtifactFile({ filePath, filename = '', toolName = '', artifactType = '' } = {}) {
-  const { canonical, stat, bytes } = checkedFile(filePath)
+export async function validateGeneratedArtifactFile({ filePath, filename = '', toolName = '', artifactType = '', signal = null } = {}) {
+  assertArtifactValidationActive(signal)
+  const { canonical, stat } = checkedFile(filePath)
+  const readBytes = () => readCheckedFile(canonical, stat)
   const { format, extension } = resolveFormat({ toolName, artifactType, filename, filePath: canonical })
   const details = format === 'image'
-    ? await validateGeneratedArtifactImage(bytes, extension)
+    ? await validateGeneratedArtifactImage(readBytes, extension, null, signal)
     : format === 'pdf'
-      ? await validateGeneratedArtifactPdf(bytes)
-      : await validateGeneratedArtifactOffice(bytes, format)
+      ? await validateGeneratedArtifactPdf(readBytes, signal)
+      : await validateGeneratedArtifactOffice(readBytes(), format, signal)
   return { ok: true, format, byteLength: stat.size, ...details }
 }

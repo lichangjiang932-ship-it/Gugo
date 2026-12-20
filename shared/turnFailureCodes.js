@@ -79,3 +79,10 @@ export const PERMANENT_FAILED_RETRY_REJECTION_CODES = new Set([
   'TURN_FAILED_RETRY_PROJECTION_INVALID',
   'TURN_FAILED_RETRY_CONFLICT',
 ])
+
+/** Older events had no reasoning_exhausted code. The server also verifies draft ownership.
+ * @param {unknown} text
+ */
+export function isLegacyReasoningBudgetStop(text) {
+  return typeof text === 'string' && /^(?:推理耗尽了输出预算。|Reasoning exhausted the output budget\.)/u.test(text)
+}

@@ -8,7 +8,8 @@ import { MessageForkScope } from './chatMessages/messageRow/MetaActions.jsx'
 import ChatMiniTimeline from './chatMessages/ChatMiniTimeline.jsx'
 import NewConversationWelcome from './chatMessages/NewConversationWelcome.jsx'
 import ScrollFadeContainer from '../../components/ui/ScrollFadeContainer.jsx'
-import useChatMessageViewport from './chatMessages/useChatMessageViewport.js'
+import useSessionHistory from './chatMessages/useSessionHistory.js'
+import useChatMessageViewport, { routeMessageTarget } from './chatMessages/useChatMessageViewport.js'
 
 // The parent recreates these handlers when the composer or live output changes.
 // Give memoized rows stable event handlers, never callbacks from an uncommitted render.
@@ -41,6 +42,14 @@ function priorReferenceSelector(ownerScope, sessionId) {
   }
 }
 
+function useRevealTurn(messages, revealMessage, revealTurn) {
+  useImperativeHandle(revealMessage, () => revealTurn, [revealTurn])
+  useEffect(() => subscribeRevealTurn((turnId) => {
+    const index = messageIndexForTurn(messages, turnId)
+    if (index >= 0) revealTurn(index)
+  }), [messages, revealTurn])
+}
+
 export default function ChatMessages({
   messages,
   sessionId,
@@ -69,16 +78,12 @@ export default function ChatMessages({
   onConfigureModel,
 }) {
   const { t, lang } = useT()
-  const viewport = useChatMessageViewport({ messages, routeHash })
-  // A plan step can point at the turn that proved it. The list owns the scrolling
-  // (it may be windowed), so the request arrives as an event and is resolved here,
-  // against the same full-array index the mini timeline uses.
-  const revealTurn = viewport.scrollToTurn
-  useImperativeHandle(revealMessage, () => revealTurn, [revealTurn])
-  useEffect(() => subscribeRevealTurn((turnId) => {
-    const index = messageIndexForTurn(messages, turnId)
-    if (index >= 0) revealTurn(index)
-  }), [messages, revealTurn])
+  const target = routeMessageTarget(routeHash)
+  const { remaining, load } = useSessionHistory({
+    sessionId, needFull: Boolean(target && !messages.some(message => message.id === target.messageId)),
+  })
+  const viewport = useChatMessageViewport({ messages, routeHash, loadHistory: remaining ? load : null })
+  useRevealTurn(messages, revealMessage, viewport.scrollToTurn)
   const {
     hiddenCount,
     visibleMessages,
@@ -127,14 +132,14 @@ export default function ChatMessages({
       )}
       <ScrollFadeContainer ref={bindContainer} onContentResize={onContentResize} className="chat-scroll-region relative min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7 sm:py-7">
         <div className="chat-conversation-column mx-auto flex min-h-full w-full max-w-[780px] flex-col gap-0">
-        {messages.length > 0 ? (
+        {messages.length > 0 || remaining > 0 ? (
           <>
-            {hiddenCount > 0 && (
+            {(hiddenCount > 0 || remaining > 0) && (
               <div className="flex flex-col items-center gap-1 py-1 text-xs text-ink-fade tabular-nums">
                 <button type="button" onClick={loadEarlierMessages} className="chat-chrome-button rounded-pill border border-ink-fade/40 bg-paper px-3 py-1.5 text-ink-soft hover:border-accent/50 hover:text-ink">
                   {t('chatWindow.loadEarlier')}
                 </button>
-                <span>{t('chatWindow.olderHidden', { count: hiddenCount })}</span>
+                <span>{t('chatWindow.olderHidden', { count: hiddenCount + remaining })}</span>
               </div>
             )}
             <MessageForkScope enabled={Boolean(sessionId) && !isGenerating}>

@@ -1,3 +1,4 @@
+import { processMemory } from './utils/processMemory.js'
 import fs from 'node:fs'
 import { isIP } from 'node:net'
 import path from 'node:path'
@@ -154,6 +155,7 @@ export function healthCheckFull(
     kernelRevision: RUNTIME_KERNEL_REVISION,
     capabilities: RUNTIME_CAPABILITIES,
     uptimeSec: Math.round(process.uptime()),
+    memory: processMemory(),
     time: Date.now(),
     db,
     model: {
@@ -180,10 +182,17 @@ export function healthCheck(req, res, options = {}) {
   // This is a liveness check. A fresh local install must stay healthy while
   // the user opens Settings and configures the first model provider.
   const overallOk = db.ok
+  // The regular public probe retains its minimal response. Only the local
+  // desktop on a loopback listener can opt into process diagnostics.
+  const memoryRequested = req.headers?.['x-gugo-memory'] === '1'
+    && isLoopbackBindAddress(req.socket?.localAddress)
+    && isLoopbackBindAddress(req.socket?.remoteAddress)
+    && resolveAuthMode(options.getEnv?.() ?? process.env) === 'local'
   const status = overallOk ? 200 : 503
   res.writeHead(status, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify({
     ok: overallOk,
+    ...(memoryRequested && { memory: processMemory() }),
     time: Date.now(),
     version: readVersion(),
     kernelRevision: RUNTIME_KERNEL_REVISION,

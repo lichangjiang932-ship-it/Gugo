@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { restoreRetryEvidence } from './repairProgression.js'
 
 import { redactSensitiveText } from '../../utils/toolCallHarness.js'
 import { normalizeMutationTarget } from './heuristics/mutationClassification.js'
@@ -110,6 +111,7 @@ export function normalizeFailure(value, fallbackKind = '', { maxFailures = MAX_T
     .map(({ path, line }) => ({ path, line }))
   return {
     ...descriptor,
+    ...restoreRetryEvidence(value),
     failures: Math.min(
       failureCap,
       Math.max(0, Math.floor(Number(value?.failures) || defaultFailures)),
@@ -123,6 +125,7 @@ export function normalizeFailure(value, fallbackKind = '', { maxFailures = MAX_T
     ...(reason === FAILURE_PENDING_REASON && typeof value?.priorSymptom === 'string'
       && /^[a-f0-9]{64}$/u.test(value.priorSymptom) ? {
         priorSymptom: value.priorSymptom,
+        ...(value.compareSymptoms === true && Number(value.failures) >= 2 ? { compareSymptoms: true } : {}),
         ...(value.alternating === true && Number(value.failures) >= 3 ? { alternating: true } : {}),
       } : {}),
     mutationTargets: normalizePathList(value?.mutationTargets),

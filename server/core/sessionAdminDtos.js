@@ -343,18 +343,20 @@ function snapshotDto(value, fail, input) {
   // message-based pagination contract.
   const pageCount = durableCounts?.durableMessageCount ?? messages.length
   const pageTotal = durableCounts?.durableTotalMessages ?? totalMessages
+  const offset = input.tail ? Math.max(0, pageTotal - input.limit) : input.offset
+  if (input.tail && !complete) fail('tail snapshot must reach the end')
   if (pageCount > messages.length || messages.length - pageCount > virtualTotal
-    || (input.offset <= pageTotal && input.offset + pageCount > pageTotal)
-    || (input.offset > pageTotal && messages.length > 0)) {
+    || (offset <= pageTotal && offset + pageCount > pageTotal)
+    || (offset > pageTotal && messages.length > 0)) {
     fail('result.messages conflicts with result.totalMessages')
   }
   if (complete) {
     if (nextOffset !== null
-      || (input.offset <= pageTotal && input.offset + pageCount !== pageTotal)) {
+      || (offset <= pageTotal && offset + pageCount !== pageTotal)) {
       fail('completed snapshot pagination is inconsistent')
     }
   } else if (pageCount === 0
-    || nextOffset !== input.offset + pageCount
+    || nextOffset !== offset + pageCount
     || nextOffset > pageTotal) {
     fail('incomplete snapshot pagination is inconsistent')
   }

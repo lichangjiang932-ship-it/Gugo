@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { respondToModelCatalog } from './helpers/modelCatalog.js'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -94,6 +95,9 @@ test('goal commands bind the selected installation owner while explicit input fi
 test('real CLI TurnEngine consumes the shared owner Provider, agent, skill, memory and plan policy from another cwd', async (t) => {
   const requests = []
   const server = createServer((req, res) => {
+    if (respondToModelCatalog(req, res, MODEL_NAME)) return
+    assert.equal(req.method, 'POST')
+    assert.equal(req.url, '/v1/chat/completions')
     let raw = ''
     req.setEncoding('utf8').on('data', (chunk) => { raw += chunk })
     req.on('end', () => {

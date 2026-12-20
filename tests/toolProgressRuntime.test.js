@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
-const { trustedInternalLoopPrincipal } = await import('../server/services/loop/internalExecutionPrincipal.js')
+const { trustedInternalLoopPrincipal } = await import('../server/services/loop/executionScope.js')
 const { revalidateToolPermission } = await import('../server/services/approvalGate.js')
 
 const SIDE_EFFECT_TEST_OWNER = `tool-progress-owner-${process.pid}`

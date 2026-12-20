@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
+import { workCyclePlanningSchema } from '../shared/turnEvents.js'
 import { reportedModelName } from '../shared/reportedModel.js'
 import { compareProbes, hasProbes, parseProbeResult, probeAdvice } from './behaviorProbes.mjs'
 import { nextRepair } from './liveRepair.mjs'
@@ -510,9 +511,11 @@ async function runTaskOnce(task, { runRoot, attempt, cli, processCommand, env, k
     ? (completedCleanly && docVerifications.length === expectedDocCount && docVerifications.every((item) => item.passed))
     : null
   const observedModelRoute = inspectObservedRoute(events, terminal, captureComplete)
+  const planning = workCyclePlanningSchema.safeParse(terminal?.payload?.workCyclePlanning)
   return {
     id: task.id, attempt, passed, behaviorPassed, docWordingPassed, durationMs: Date.now() - startedAt,
     terminalType: terminal?.type || null,
+    ...(planning.success && { workCyclePlanning: planning.data }),
     ...(useProbes ? { probes } : {}),
     reportedUsage: reportedUsage(events),
     reportedModels: [...new Set(events.flatMap(({ type, payload }) => {

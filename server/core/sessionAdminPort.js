@@ -437,6 +437,8 @@ function normalizeInput(method, input) {
   if (method === 'getSessionSnapshot') {
     const source = inputRecord(method, input)
     return {
+      ...(ownDataValue(source, 'tail', message => invalidInput(method, message), { optional: true }) === true
+        ? { tail: true } : {}),
       ...sessionInput(method, source),
       limit: paginationInteger(method, source, 'limit', { fallback: 2000, min: 1, max: 2000 }),
       offset: paginationInteger(method, source, 'offset', {

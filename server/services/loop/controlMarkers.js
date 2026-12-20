@@ -1,28 +1,15 @@
-/**
- * Registry of host→model control markers: one enumerable home for the *set*.
- *
- * A control marker is a bracketed token the host injects into the conversation so a
- * later phase recognises the state it created. The definitions themselves stay where
- * they are (mostly `heuristics/constants.js`, plus a few in `runtime.js` and one per
- * owning module); this file only records which markers exist, who owns each one, and
- * what it is for.
- *
- * Two deliberate design constraints:
- *
- * 1. **No marker text is duplicated here.** `tests/loopMarkers.test.js` pins the
- *    invariant that every bracketed marker literal occurs exactly once in the tree —
- *    at its `*_MARKER` definition — so that string-based control flow cannot misfire.
- *    Copying the values into this file would break that invariant, and a second copy
- *    would become a silent drift source. The text is therefore read from the real
- *    definitions by `tests/controlMarkerRegistry.test.js`.
- *
- * 2. **No imports either.** Pulling the constants in would make this module execute the
- *    loop's dependency graph (including `runtime.js`), which is exactly what the shared
- *    dependency bag exists to avoid. The registry is pure data.
- *
- * Runtime code keeps importing the original definitions. Nothing here is wired into the
- * loop yet; `CONTROL_MARKER_COUNT_BASELINE` is the growth fence.
- */
+/** Runtime controls are registry entries. Only their wire text enters model messages
+ * and persisted history. Other modules retain ownership of their own markers. */
+export const PRIOR_TURN_OUTCOME_MARKER = '[PRIOR TURN OUTCOME]'
+const DELIVERABLE_SELECTION_GUARD_MARKER = '[FINAL DELIVERABLE SELECTION REQUIRED]'
+const DELIVERABLE_SELECTION_FALLBACK_MARKER = '[FINAL DELIVERABLE SAFE FALLBACK]'
+const SOURCE_HANDOFF_GUARD_MARKER = '[SOURCE HANDOFF BLOCKED]'
+const LOCAL_HTML_DELIVERY_GUARD_MARKER = '[LOCAL HTML DELIVERY VALIDATION REQUIRED]'
+const ARTIFACT_RECOVERY_DIAGNOSIS_MARKER = '[ARTIFACT RECOVERY DIAGNOSIS]'
+const ARTIFACT_RECOVERY_FORCE_MARKER = '[ARTIFACT RECOVERY GENERATOR REQUIRED]'
+const LIVE_ARTIFACT_CONTRACT_MARKER = '[LIVE ARTIFACT CONTRACT UPDATED]'
+const DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER = '[DYNAMIC EXECUTION TOOL RECOVERY]'
+const DYNAMIC_EXECUTION_TARGET_MARKER = '[CANONICAL LOCAL FILE CONTINUATION]'
 
 /** Every marker currently defined under `server/`. Fenced by CONTROL_MARKER_COUNT_BASELINE. */
 export const CONTROL_MARKER_REGISTRY = Object.freeze([
@@ -38,12 +25,14 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'ARTIFACT_RECOVERY_DIAGNOSIS_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: ARTIFACT_RECOVERY_DIAGNOSIS_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Opens the diagnose phase of artifact recovery before the forced generator phase.',
   }),
   Object.freeze({
     name: 'ARTIFACT_RECOVERY_FORCE_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: ARTIFACT_RECOVERY_FORCE_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Opens the forced-generator phase of artifact recovery with a bound tool choice.',
   }),
   Object.freeze({
@@ -63,12 +52,14 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'DELIVERABLE_SELECTION_FALLBACK_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: DELIVERABLE_SELECTION_FALLBACK_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Announces the safe fallback taken when no deliverable could be selected.',
   }),
   Object.freeze({
     name: 'DELIVERABLE_SELECTION_GUARD_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: DELIVERABLE_SELECTION_GUARD_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Forces an explicit final-deliverable selection before the turn may complete.',
   }),
   Object.freeze({
@@ -88,12 +79,14 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'DYNAMIC_EXECUTION_TARGET_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: DYNAMIC_EXECUTION_TARGET_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Re-binds a continued turn to the canonical local file target selected earlier.',
   }),
   Object.freeze({
     name: 'DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: DYNAMIC_EXECUTION_TOOL_RECOVERY_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Re-publishes execution tool specs that were dropped when dynamic tools were rebound.',
   }),
   Object.freeze({
@@ -117,6 +110,11 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
     purpose: 'Opens the tool-failure recovery strategy once repeated failures cross the threshold.',
   }),
   Object.freeze({
+    name: 'FIRST_EXECUTION_ACTION_MARKER',
+    definedIn: 'server/services/loop/executionShortStep.js',
+    purpose: 'Identifies first-action guidance so the following request can retire it.',
+  }),
+  Object.freeze({
     name: 'FINAL_ANSWER_EVIDENCE_REVIEW_MARKER',
     definedIn: 'server/services/loop/finalAnswerEvidenceReview.js',
     purpose: 'Requests an evidence review of the final answer before it is presented as complete.',
@@ -128,7 +126,8 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'LIVE_ARTIFACT_CONTRACT_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: LIVE_ARTIFACT_CONTRACT_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Announces that the live-artifact contract was rewritten mid-turn.',
   }),
   Object.freeze({
@@ -153,7 +152,8 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'LOCAL_HTML_DELIVERY_GUARD_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: LOCAL_HTML_DELIVERY_GUARD_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Requires a local HTML deliverable to pass validation before completion.',
   }),
   Object.freeze({
@@ -188,7 +188,7 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'PRIOR_TURN_OUTCOME_MARKER',
-    definedIn: 'server/services/loop/runtimeState.js',
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Carries the previous turn outcome status so a continuation does not restate it as a failure.',
   }),
   Object.freeze({
@@ -203,7 +203,8 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'SOURCE_HANDOFF_GUARD_MARKER',
-    definedIn: 'server/services/loop/runtime.js',
+    wire: SOURCE_HANDOFF_GUARD_MARKER,
+    definedIn: 'server/services/loop/controlMarkers.js',
     purpose: 'Blocks a completion that would hand off a source file without delivering it.',
   }),
   Object.freeze({
@@ -234,7 +235,11 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
  * - 2026-12-11: registered HOST_PATCH_READBACK_MARKER for advisory receipt reuse (37 -> 38)
  * - 2026-12-11: registered HOST_EDIT_HANDOFF_MARKER for no-tool receipt handoff (38 -> 39)
  */
-export const CONTROL_MARKER_COUNT_BASELINE = 39
+export const CONTROL_MARKER_COUNT_BASELINE = 40
+
+export const RUNTIME_CONTROLS = Object.freeze(Object.fromEntries(
+  CONTROL_MARKER_REGISTRY.filter(entry => entry.wire).map(entry => [entry.name, entry]),
+))
 
 export const CONTROL_MARKER_NAMES = Object.freeze(CONTROL_MARKER_REGISTRY.map((entry) => entry.name))
 

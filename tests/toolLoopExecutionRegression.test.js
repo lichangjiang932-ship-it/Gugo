@@ -6,7 +6,7 @@ import { createInitialState } from '../src/store/appStateBootstrap.js'
 import { applyServerToolsConfig } from '../server/services/turnToolSpecs.js'
 import { parseModelProviderResponse } from '../server/adapters/modelProviderResponse.js'
 import { modelRequestOutcomeUnknown } from '../server/adapters/modelRequestOutcome.js'
-import { createLoopEvents } from '../server/services/loop/events.js'
+import { createLoopEvents } from '../server/services/loop/context.js'
 import { hostPdfLayoutExecutor, pdfLayoutReceiptForTest } from './helpers/pdfLayoutFixture.js'
 
 const {

@@ -343,6 +343,7 @@ test('a new standalone webpage is generated and selected without disclosing the 
   assert.equal(events.at(-1).type, 'turn.completed')
   assert.deepEqual(events.filter(event => event.payload?.result).map(event => event.payload.name),
     ['manage_todos', 'draft_text', 'create_html_app', 'set_deliverables'])
+  assert.equal(events.at(-1).payload.workCyclePlanning, 'succeeded')
   assert.equal(events.at(-1).payload.acceptanceReport[0].status, 'passed')
   const artifacts = listTurnArtifacts(scope)
   assert.equal(artifacts.length, 1)

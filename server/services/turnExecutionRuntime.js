@@ -278,6 +278,7 @@ async function prepareTurnPromptAndTools(runtime, input, recovery, configuredApp
 function createTurnExecutionState(runtime, input, recovery, prepared) {
   const restored = recovery.restoredCheckpointState
   const state = {
+    startupStage: restored || recovery.pendingRecoveryAttempt ? null : 'environment',
     checkpointMessages: checkpointMessagesForTurn(restored, { content: input.content }),
     baselineToolCallIds: new Set(),
     checkpointArtifactIds: normalizeArtifactIds(restored?.artifactIds),
@@ -370,10 +371,11 @@ async function executePreparedTurn(runtime, input, recovery, prepared, signal) {
     readState: execution.readTerminalState,
     replayEvents: deps.replayEvents,
   })
-  let contextWindow, actionProfile
+  let contextWindow, actionProfile, nativeWebSearchObservation
   try {
     contextWindow = await deps.getContextWindow({
       signal, onActionProfile: profile => { actionProfile = profile },
+      onNativeWebSearch: capability => { nativeWebSearchObservation = capability },
       // Bound environments suppress provider re-resolution, but discovery
       // must still be scoped to the owner and exact binding generation.
       catalogUserId: input.userId,
@@ -451,6 +453,7 @@ async function executePreparedTurn(runtime, input, recovery, prepared, signal) {
         scope: recovery.scope,
         signal,
         contextWindow,
+        nativeWebSearchObservation,
         ...(actionProfile ? { actionProfile } : {}),
         attachmentIdsForFirstModelRequest: prepared.attachmentIdsForFirstModelRequest,
         pendingRecoveryAttempt,
@@ -477,6 +480,7 @@ async function executePreparedTurn(runtime, input, recovery, prepared, signal) {
       maxAttempts: deps.autoRecoverModelStreamTimeouts,
       retryBaseDelayMs: deps.autoRecoverModelStreamRetryDelayMs,
     })
+    execution.state.startupStage = null
     await terminalOutcomeRuntime.settleResult({
       scope: recovery.scope,
       signal,

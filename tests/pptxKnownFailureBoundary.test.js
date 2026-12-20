@@ -24,7 +24,7 @@ const { readArtifactSourceSnapshot } = await import('../server/services/artifact
 const { listTurnArtifacts } = await import('../server/services/turnArtifactStore.js')
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
 const { executeGeneratedArtifactTool } = await import('../server/services/loop/heuristics/generatedArtifactExecutor.js')
-const { createSideEffectExecution } = await import('../server/services/loop/sideEffectExecution.js')
+const { createSideEffectExecution } = await import('../server/services/loop/runtimeToolStop.js')
 const {
   createSideEffectScope, getSideEffectExecutionLedger, sideEffectRecoveryBlock,
   SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN,

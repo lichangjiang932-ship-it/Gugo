@@ -444,13 +444,14 @@ html[data-theme="white"] {
   background: var(--color-ink-fade);
 }
 
-/* Animations disabled */
+/* A positive transition duration implicitly animates every property on
+   otherwise static elements, including inherited styles during page zoom. */
 html[data-animations="false"] *,
 html[data-animations="false"] *::before,
 html[data-animations="false"] *::after {
   animation-duration: 0.01ms !important;
   animation-iteration-count: 1 !important;
-  transition-duration: 0.01ms !important;
+  transition: none !important;
 }
 
 /* Selection */
@@ -488,8 +489,10 @@ html[data-animations="false"] *::after {
   box-shadow: inset 0 0 0 1px rgb(var(--color-ink-rgb) / 0.10);
 }
 
+/* Follow streaming and resize updates immediately. Explicit jumps still use
+   the user's motion preference via preferredScrollBehavior(). */
 .chat-scroll-region {
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
 }
 
 .chat-conversation-column {
@@ -498,6 +501,13 @@ html[data-animations="false"] *::after {
 
 .chat-conversation-column > [data-message-role] {
   margin-top: 1.125rem;
+}
+
+/* Keep the window and its searchable anchors in the DOM. Reuse measured
+   heights off screen instead of painting every answer at each zoom level. */
+.chat-conversation-column > [data-message-role]:not(:last-child):not(:focus-within) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 140px;
 }
 
 .chat-conversation-column > [data-message-role="user"] {

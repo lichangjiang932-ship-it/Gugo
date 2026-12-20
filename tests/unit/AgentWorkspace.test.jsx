@@ -6,7 +6,7 @@ import SessionResults from '../../src/pages/ChatSplit/outcomes/SessionResults.js
 import SubagentCard from '../../src/components/SubagentCard.jsx'
 import ChatMessages from '../../src/pages/ChatSplit/ChatMessages.jsx'
 import NewConversationWelcome from '../../src/pages/ChatSplit/chatMessages/NewConversationWelcome.jsx'
-import ConversationFinder from '../../src/pages/ChatSplit/chatMessages/ConversationFinder.jsx'
+import ConversationFinder, { FindDialog } from '../../src/pages/ChatSplit/chatMessages/ConversationFinder.jsx'
 import { findConversationMessages } from '../../src/pages/ChatSplit/chatMessages/findConversationMessages.js'
 import IncompleteTaskNotice from '../../src/pages/ChatSplit/chatMessages/messageRow/IncompleteTaskNotice.jsx'
 import TaskProgressTable from '../../src/pages/ChatSplit/chatMessages/messageRow/TaskProgressTable.jsx'
@@ -133,6 +133,63 @@ test('Ctrl+F reaches an assistant answer outside the mounted window', async cont
   assert.equal(target, '1')
   assert.ok(get('[data-chat-message-index="1"]'))
   assert.equal(get('[role=dialog]'), null)
+})
+
+test('finder searches loaded rows first and reveals current indices after explicit history reads', async context => {
+  const { render, get } = await setup(context)
+  const requests = []
+  const load = full => new Promise(resolve => requests.push({ full, resolve }))
+  const jumps = []
+  const show = (messages, remaining) => render(
+    <FindDialog messages={messages} remaining={remaining} load={load} onClose={() => {}} onReveal={i => jumps.push(i)} />,
+  )
+  const button = text => [...document.querySelectorAll('button')].find(node => node.textContent === text)
+  const type = async text => act(async () => {
+    const input = get('input[type=search]')
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set.call(input, text)
+    input.dispatchEvent(new window.Event('input', { bubbles: true }))
+  })
+  const tail = [{ id: 'recent', role: 'user', content: 'recent match' }]
+  await show(tail, 80)
+  assert.equal(button('查找更早消息'), undefined)
+  await type('   ')
+  await type('missing')
+  assert.equal(requests.length, 0)
+  assert.match(get('[role=dialog]').textContent, /80/)
+  assert.doesNotMatch(get('[role=dialog]').textContent, /没有匹配的消息/)
+  await act(async () => button('查找更早消息').click())
+  assert.equal(requests[0].full, false)
+  assert.ok(button('查找全部历史').disabled)
+  await type('match')
+  assert.equal(requests.length, 1)
+  await act(async () => requests[0].resolve(true))
+  const older = { id: 'old', role: 'assistant', content: 'older match' }
+  await show([older, ...tail], 40)
+  assert.equal(document.querySelectorAll('mark').length, 2)
+  await act(async () => get('mark').closest('button').click())
+  assert.deepEqual(jumps, [1])
+  await act(async () => button('查找全部历史').click())
+  assert.equal(requests[1].full, true)
+  await act(async () => requests[1].resolve(false))
+  assert.ok(get('[role=alert]'))
+  await act(async () => button('查找全部历史').click())
+  await act(async () => requests[2].resolve(true))
+  const replacement = Array.from({ length: 31 }, (_, i) => ({
+    id: 'new-' + i, role: 'user', content: 'replacement ' + i + ' match',
+  }))
+  await show(replacement, 0)
+  assert.equal(button('查找全部历史'), undefined)
+  assert.equal(document.querySelectorAll('mark').length, 30)
+  await act(async () => button('显示更多结果').click())
+  const hits = document.querySelectorAll('mark')
+  assert.equal(hits.length, 31)
+  await act(async () => hits[30].closest('button').click())
+  assert.deepEqual(jumps, [1, 0])
+  assert.match(get('mark').parentElement.textContent, /replacement/)
+  await type('missing')
+  assert.match(get('[role=dialog]').textContent, /没有匹配的消息/)
+  assert.equal(requests.length, 3)
+  assert.equal(translateKey('chatMessages.findAllHistory', 'en'), 'Search all history')
 })
 
 test('team review preserves member numbering and exposes blocked operations without offering replay', async context => {

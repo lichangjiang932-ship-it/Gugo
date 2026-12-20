@@ -3,7 +3,7 @@ import {
   streamServerTurnEvents,
   streamServerTurnEventsWebSocket,
 } from './turnTransport.js'
-import { fetchServerSessionSnapshot } from './sessionSnapshot.js'
+import { fetchServerSessionWindow } from './sessionSnapshot.js'
 import {
   isApprovalPresentationClosed,
   requiresRuntimeRestart,
@@ -84,7 +84,7 @@ export async function fetchTerminalServerSessionSnapshot({
 }) {
   if (!syncSessionSnapshot || !TERMINAL_EVENTS.has(terminal?.type)) return null
   try {
-    return await fetchServerSessionSnapshot({ sessionId, fetchImpl })
+    return await fetchServerSessionWindow({ sessionId, fetchImpl })
   } catch {
     // The terminal event remains authoritative even if browser convergence is unavailable.
     return null

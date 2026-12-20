@@ -3,7 +3,7 @@ import { currentExistingFileEditBinding, existingEditDenied } from '../../../cor
 import { getBoundRuntimeTool } from '../../../core/runtimeCapabilityState.js'
 import { getDynamicTool } from '../../../utils/toolSchemaCatalog.js'
 import { dispatchHooks } from '../../hooksService.js'
-import { beginScopedVersionRead, exposeScopedReadReference, invalidateScopedReadTarget, resolveScopedReadReference, usesScopedReadReference } from '../scopedEditVersionReference.js'
+import { beginScopedVersionRead, exposeScopedReadReference, invalidateScopedReadTarget, resolveScopedReadReference, usesScopedReadReference } from '../steering.js'
 
 async function scopedFileToolDenial({ name, args, job, dynamicToolRegistrationId }) {
   // Builtin entries in the production registry are schema-only. An exec

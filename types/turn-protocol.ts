@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import type { MODEL_PROVIDER_STOP_REASON_ERROR_CODE } from '../shared/modelProviderStopDiagnostic.js'
 import type {
   PersistedTurnEventSchema,
   TURN_EVENT_PAYLOAD_SCHEMAS,
@@ -16,8 +17,14 @@ export type TurnEvent = z.output<typeof TurnEventSchema>
 export type PersistedTurnEvent = z.output<typeof PersistedTurnEventSchema>
 export type TurnEventTransportEnvelope = z.output<typeof TurnEventTransportEnvelopeSchema>
 export type TurnEventType = keyof typeof TURN_EVENT_PAYLOAD_SCHEMAS
+// superRefine checks normalization at runtime. Preserve the code/reason dependency
+// for typed writers, including the independently coded nested failure.
+type DiagnosticWrite = { reason?: never } | { code: typeof MODEL_PROVIDER_STOP_REASON_ERROR_CODE; reason: string }
+type WritePayload<P> = P extends { code: string; reason?: string }
+  ? P & DiagnosticWrite & (P extends { error?: infer Failure } ? { error?: Failure & DiagnosticWrite } : {})
+  : P
 export type TurnEventPayload<Type extends TurnEventType> =
-  z.input<(typeof TURN_EVENT_PAYLOAD_SCHEMAS)[Type]>
+  WritePayload<z.input<(typeof TURN_EVENT_PAYLOAD_SCHEMAS)[Type]>>
 
 type EventIdentity = Omit<z.input<typeof TurnEventSchema>, 'type' | 'payload' | 'createdAt'>
 export type CreateTurnEventInput = {

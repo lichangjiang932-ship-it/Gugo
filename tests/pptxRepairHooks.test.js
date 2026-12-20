@@ -13,10 +13,10 @@ import { hookAuthorizationArgsDigest } from '../server/services/hookAuthorizatio
 import { dispatchHooks, upsertHook } from '../server/services/hooksService.js'
 import { requestApproval } from '../server/services/approvalGate.js'
 import { createLoopContext } from '../server/services/loop/context.js'
-import { createLoopEvents } from '../server/services/loop/events.js'
+import { createLoopEvents } from '../server/services/loop/context.js'
 import { installToolHookBridge, TOOL_HOOK_RESULT } from '../server/services/loop/executeToolCalls.js'
 import { runToolsLoopCore } from '../server/services/loop/runtime.js'
-import { createSideEffectExecution } from '../server/services/loop/sideEffectExecution.js'
+import { createSideEffectExecution } from '../server/services/loop/runtimeToolStop.js'
 import { createSideEffectScope, getSideEffectExecutionLedger, sideEffectRecoveryBlock,
   SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN } from '../server/services/sideEffectExecutionLedger.js'
 import { BUILTIN_ARTIFACT_TOOL_SPECS } from '../server/services/builtinArtifactToolSpecs.js'

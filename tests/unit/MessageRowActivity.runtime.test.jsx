@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { I18nProvider } from '../../src/i18n/I18nProvider.jsx'
+import { translateKey } from '../../src/i18n/translations.js'
 import MessageRow from '../../src/pages/ChatSplit/chatMessages/MessageRow.jsx'
 import { setupDom } from './helpers/messageRowActivityTestUtils.js'
 
@@ -120,7 +121,7 @@ test('a preflight failure without timing or file evidence shows neither zero sec
           generatingMessageId=""
           lang="en"
           onManageModels={() => { manageModelsCount += 1 }}
-          t={(key) => key}
+          t={(key) => translateKey(key, 'en')}
         />
       </I18nProvider>,
     ))
@@ -131,7 +132,7 @@ test('a preflight failure without timing or file evidence shows neither zero sec
     assert.ok(rootElement.querySelector('[data-testid="model-setup-error-card"]'))
     await act(async () => rootElement.querySelector('[data-testid="open-model-settings"]').click())
     assert.equal(manageModelsCount, 1)
-    assert.match(rootElement.textContent, /Configure a model before sending/)
+    assert.match(rootElement.textContent, /The model service is not configured correctly\./)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

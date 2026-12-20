@@ -30,3 +30,16 @@ export function planVerificationObservation(input, ports) {
   }
   return Object.freeze({ progress, messages: Object.freeze(messages.map(message => Object.freeze(message))), htmlReads: Object.freeze(htmlReads.map(read => Object.freeze(read))) })
 }
+
+/** Production consumer of the narrow port; the host exposes only four effect operations.
+ * @param {import('../../../types/verification-stage.js').VerificationStageInput} input
+ * @param {import('../../../types/verification-stage.js').VerificationStagePorts} ports
+ * @param {import('../../../types/verification-stage.js').VerificationEffectHost} host
+ */
+export function consumeVerificationObservation(input, ports, host) {
+  const effect = planVerificationObservation(input, ports)
+  if (effect.progress) { host.markProgress(); host.resetRetries() }
+  for (const message of effect.messages) host.appendMessage(message)
+  for (const read of effect.htmlReads) host.retainHtml(read.path, read.content)
+  return effect
+}

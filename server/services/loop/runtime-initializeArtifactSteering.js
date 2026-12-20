@@ -230,9 +230,9 @@ export function installArtifactSteeringContract(s) {
       if (message?.role !== 'system') return true
       const content = messageTextContent(message?.content)
       return !content.includes(ARTIFACT_DELIVERY_GUARD_MARKER)
-        && !content.includes(ARTIFACT_RECOVERY_DIAGNOSIS_MARKER)
-        && !content.includes(ARTIFACT_RECOVERY_FORCE_MARKER)
-        && !content.includes(LIVE_ARTIFACT_CONTRACT_MARKER)
+        && !content.includes(ARTIFACT_RECOVERY_DIAGNOSIS_MARKER.wire)
+        && !content.includes(ARTIFACT_RECOVERY_FORCE_MARKER.wire)
+        && !content.includes(LIVE_ARTIFACT_CONTRACT_MARKER.wire)
     })
     s.convo = replaceRuntimeCapabilityBlock(s.convo, {
       toolSpecs: s.activeToolSpecs,
@@ -248,7 +248,7 @@ export function installArtifactSteeringContract(s) {
     s.convo.push({
       role: 'system',
       content: [
-        LIVE_ARTIFACT_CONTRACT_MARKER,
+        LIVE_ARTIFACT_CONTRACT_MARKER.wire,
         'The latest live user direction has updated the relevant parts of the file-delivery contract.',
         `Required artifact generators now: ${[...s.expectedArtifactTools].join(', ') || '(none)'}.`,
         removed.length > 0

@@ -1,3 +1,4 @@
+import { monitorServerMemory } from './utils/processMemory.js'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
@@ -123,7 +124,7 @@ function createRouter(getEnv, staticDir, httpCapabilities, runtimeReadiness) {
   return function router(req, res) {
   // 健康检查
   if (isRuntimeLivenessRequest(req)) {
-    healthCheck(req, res, { probeDatabase: runtimeReadiness.isReady() })
+    healthCheck(req, res, { probeDatabase: runtimeReadiness.isReady(), getEnv })
     return
   }
 
@@ -224,6 +225,7 @@ export function createAppServer({
     configurable: false,
     writable: false,
   })
+  server.once('listening', () => monitorServerMemory(server))
   server.once('close', () => {
     apiRateLimitMiddleware.close()
     try {

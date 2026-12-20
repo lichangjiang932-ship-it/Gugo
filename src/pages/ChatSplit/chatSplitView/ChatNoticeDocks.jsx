@@ -46,3 +46,21 @@ export default function ChatNoticeDocks({
     </>
   )
 }
+
+export function AgentBudgetNotice({ agentBudget, t }) {
+  if (!agentBudget?.summary && !agentBudget?.detail) return null
+
+  return (
+    <div className="mx-auto w-full min-w-0 max-w-[780px] shrink-0 px-4 py-1 text-xs text-ink-soft sm:px-6">
+      {agentBudget.summary && (
+        <div className="overflow-x-auto whitespace-pre font-mono" title={agentBudget.summary}>{agentBudget.summary}</div>
+      )}
+      {agentBudget.detail && (
+        <div className="flex items-start gap-2 py-1">
+          <span role="status" className="min-w-0 flex-1 break-words">{agentBudget.detail}</span>
+          <button type="button" onClick={agentBudget.dismiss} aria-label={t('common.close')}>×</button>
+        </div>
+      )}
+    </div>
+  )
+}

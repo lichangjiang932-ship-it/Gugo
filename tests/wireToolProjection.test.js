@@ -6,7 +6,7 @@ import { buildModelProviderRequest } from '../server/adapters/modelRequestBuilde
 import { buildPptxArtifactBuffer } from '../server/services/pptxArtifactFormat.js'
 import { buildCompaction } from '../server/services/compactionService.js'
 import { nativePptxPreflightResult } from '../server/services/pptxPreflightResult.js'
-import { markSideEffectOutcomeKnownFailed } from '../server/services/loop/sideEffectExecution.js'
+import { markSideEffectOutcomeKnownFailed } from '../server/services/loop/runtimeToolStop.js'
 import { withNativePptxPreflightReceipt } from '../server/services/loop/runtimeToolStop.js'
 import { normalizeToolError } from '../server/utils/toolCallErrors.js'
 import { LIVE_STEERING_GUARD_MARKER } from '../server/services/loop/heuristics/directoryReview.js'

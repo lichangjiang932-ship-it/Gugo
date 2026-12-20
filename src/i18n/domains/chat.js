@@ -62,6 +62,26 @@ const translations = {
       "estimateNotice": "总量是待发送估算；以下分项是本地可见内容估算，服务端校准后不强行相加对账。实际 tokenizer、动态工具或压缩仍可使最终组包不同。"
     },
     "modelPicker": {
+      "effort": {
+        "levels": {
+          "none": "关闭",
+          "minimal": "极低",
+          "low": "低",
+          "medium": "中",
+          "high": "高",
+          "xhigh": "极高",
+          "max": "最高",
+          "ultra": "超高",
+          "persistent": "持续"
+        },
+        "fixed": "（固定）",
+        "loadFailed": "思考强度加载失败",
+        "unavailable": "未提供可调档位",
+        "loading": "正在读取思考强度…",
+        "label": "思考强度",
+        "persistent": "持续思考 (persistent)",
+        "retry": "重试"
+      },
       "open": "选择模型",
       "title": "选择模型",
       "subtitle": "仅影响当前会话，按模型服务分类显示。",
@@ -190,6 +210,26 @@ const translations = {
       "estimateNotice": "The total is a pending estimate. The breakdown estimates visible client content and is not forced to sum to a server-calibrated total. Tokenization, dynamic tools or compaction can change the final request."
     },
     "modelPicker": {
+      "effort": {
+        "levels": {
+          "none": "none",
+          "minimal": "minimal",
+          "low": "low",
+          "medium": "medium",
+          "high": "high",
+          "xhigh": "xhigh",
+          "max": "max",
+          "ultra": "ultra",
+          "persistent": "persistent"
+        },
+        "fixed": " (fixed)",
+        "loadFailed": "Could not load thinking effort",
+        "unavailable": "No adjustable levels",
+        "loading": "Loading thinking effort…",
+        "label": "Thinking effort",
+        "persistent": "Persistent thinking",
+        "retry": "Retry"
+      },
       "open": "Choose model",
       "title": "Choose a model",
       "subtitle": "Applies to this session. Models are grouped by service.",

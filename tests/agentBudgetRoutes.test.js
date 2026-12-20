@@ -37,12 +37,13 @@ const response = {
 }
 
 async function request({ token = owner.token, method = 'GET', fields = selection, raw,
-  runtimeEnv = env, sessionBudget = assert.fail } = {}) {
+  runtimeEnv = env, sessionBudget = assert.fail, language } = {}) {
   const routes = createBuiltinHttpCapabilities({ getEnv: () => runtimeEnv, sessionBudget })
   const req = Readable.from([raw ?? JSON.stringify(fields)])
   req.method = method
   req.url = method === 'GET' ? path + '?' + new URLSearchParams(fields) : path
   req.headers = token ? { authorization: 'Bearer ' + token } : {}
+  if (language) req.headers['accept-language'] = language
   const route = routes.find(entry => entry.match(req))
   assert.equal(route?.id, 'builtin.agent-budget')
   assert.equal(route.match({ url: path + '/extra' }), false)
@@ -57,6 +58,20 @@ async function request({ token = owner.token, method = 'GET', fields = selection
   }
   return res
 }
+
+test('budget errors follow the UI language and preserve local capacity failures', async () => {
+  const invalid = await request({ method: 'POST', language: 'en-US,en;q=0.9' })
+  assert.equal(invalid.status, 400)
+  assert.match(invalid.body.error, /reasoning effort/)
+  const result = await request({ language: 'en', sessionBudget: async ({ locale }) => {
+    assert.equal(locale, 'en')
+    throw Object.assign(new RangeError('Insufficient output budget.'), {
+      code: 'CONTEXT_LENGTH_EXCEEDED', modelRequestOutcome: 'not_sent',
+    })
+  } })
+  assert.equal(result.status, 413)
+  assert.equal(result.body.error, 'Insufficient output budget.')
+})
 
 test('GET reads the owned session and ignores effort and identity overrides', async () => {
   const calls = []

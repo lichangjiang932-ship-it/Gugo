@@ -1,3 +1,4 @@
+import { runArtifactValidation } from './generatedArtifactValidationProcess.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -18,7 +19,11 @@ function loadPdfJs() {
   return pdfJsPromise
 }
 
-export async function validateGeneratedArtifactPdf(bytes) {
+export async function validateGeneratedArtifactPdf(bytes, signal = null) {
+  return runArtifactValidation({ operation: 'validatePdf', bytes }, signal)
+}
+
+export async function decodeArtifactPdf(bytes) {
   let loadingTask = null
   let document = null
   try {

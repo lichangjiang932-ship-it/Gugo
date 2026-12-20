@@ -3,7 +3,7 @@ import test from 'node:test'
 
 import { createDocx, createPdf, createXlsx } from '../server/services/artifactGen.js'
 import { executeGeneratedArtifactTool } from '../server/services/loop/heuristics/generatedArtifactExecutor.js'
-import { knownFailedSideEffectOutcome } from '../server/services/loop/sideEffectExecution.js'
+import { knownFailedSideEffectOutcome } from '../server/services/loop/runtimeToolStop.js'
 import { parseModelProviderResponse } from '../server/adapters/modelProviderResponse.js'
 import { modelProviderResponseEvents } from '../server/adapters/modelNonStreaming.js'
 import { callBackgroundModelWithTools } from '../server/adapters/modelInvocationRuntime.js'

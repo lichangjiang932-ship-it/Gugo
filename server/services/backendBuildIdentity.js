@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 
+import { logWarn } from '../utils/logger.js'
 import { SERVER_APPLICATION_ROOT } from '../utils/serverApplicationRoot.js'
 
 // A stable, bounded fingerprint of Gugo-owned agent and host core source at
@@ -31,7 +32,6 @@ export const STARTUP_CORE_BUILD_INPUTS = Object.freeze([
   'server/services/htmlDraftPolicy.js',
   'server/services/loop/compactionCheckpoint.js',
   'server/services/loop/acceptanceGate.js',
-  'server/services/loop/acceptanceReview.js',
   'server/services/loop/deliverySource.js',
   'server/services/loop/executeToolCalls.js',
   'server/services/loop/finalAnswerEvidenceReview.js',
@@ -43,11 +43,9 @@ export const STARTUP_CORE_BUILD_INPUTS = Object.freeze([
   'server/services/loop/lightMutationDiskVerifier.js',
   'server/services/loop/localArtifactPublication.js',
   'server/services/loop/localReadEvidenceGate.js',
-  'server/services/loop/mutationCleanup.js',
+  'server/services/loop/existingHtmlDelivery.js',
   'server/services/loop/mutationVerificationRecovery.js',
-  'server/services/loop/requestedFileIntent.js',
   'server/services/loop/requestedMutationContract.js',
-  'server/services/loop/requestedMutationGuard.js',
   'server/services/loop/requestedProjectCheck.js',
   'server/services/loop/runtime-createOutcomeRecorder.js',
   'server/services/loop/runtime-executeToolCalls.js',
@@ -73,6 +71,8 @@ export const STARTUP_CORE_BUILD_INPUTS = Object.freeze([
   'server/services/toolImplementationRevision.js',
   'server/services/turnCancellationRuntime.js',
   'server/services/turnEngineHost.js',
+  'server/services/turnExecutionRuntime.js',
+  'server/services/turnTerminalEvidenceRuntime.js',
   'server/services/turnLoopExecutionRuntime.js',
   'server/services/turnMessageHistoryTrace.js',
   'server/services/turnRecoveryProjection.js',
@@ -80,6 +80,7 @@ export const STARTUP_CORE_BUILD_INPUTS = Object.freeze([
   'server/services/windowsVisualRenderer.js',
   'server/start.js',
   'shared/artifactIntent.js',
+  'shared/artifactIntentRules.js',
   'shared/runtimeCapabilities.js',
 ])
 const MAX_CORE_SOURCE_BYTES = 2 * 1024 * 1024
@@ -143,6 +144,11 @@ const startupBuildIdentity = Object.freeze({
   startedAt: new Date(performance.timeOrigin).toISOString(),
   instanceId: randomUUID(),
 })
+
+if (startupBuildIdentity.source === 'unknown') {
+  const { source, startedAt } = startupBuildIdentity
+  logWarn('backend.build_identity', 'Core fingerprint unavailable', { source, startedAt })
+}
 
 export function readBackendBuildIdentity() {
   return startupBuildIdentity

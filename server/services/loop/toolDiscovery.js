@@ -1,5 +1,7 @@
+import { readSessionToolDisclosures, unionDisclosedToolNames, writeSessionToolDisclosures } from '../sessionToolDisclosureStore.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
-import { DYNAMIC_EXECUTION_TOOL_NAMES, VERIFICATION_TOOLS, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { DYNAMIC_EXECUTION_TOOL_NAMES, VERIFICATION_TOOLS } from './heuristics/constants.js'
+import { isCommandExecutionTool, toolNameFromSpec } from './heuristics/htmlArtifactInput.js'
 import { getBuiltinSpec, getDynamicTool, getDynamicToolSpecRegistrationId, matchesDynamicToolRegistration } from '../toolRegistry.js'
 import { isToolVisibleInPermissionMode } from '../../utils/approvalPolicy.js'
 
@@ -212,4 +214,26 @@ export function activateSearchedTools(s, outcome, executedCall) {
     role: 'system',
     content: `[AUTHORIZED TOOL SEARCH RESULT] The host activated these already-authorized tools for the next response: ${activated.join(', ')}. Use only the supplied schemas and continue the original task; activation does not grant approval for execution.`,
   })
+}
+
+const recordedDisclosuresByRuntime = new WeakMap()
+
+/** A cache hint for the schemas being offered, never an authorization receipt. */
+export function recordDisclosedDynamicTools(s) {
+  const userId = s.job?.userId
+  const sessionId = s.job?.sessionId
+  if (!userId || !sessionId) return
+  const names = [...(s.dynamicallyMountedToolNames || [])].map(String)
+    .filter((name) => name && !isFileArtifactTool(name))
+  const recorded = recordedDisclosuresByRuntime.get(s) || new Set()
+  if (!names.some((name) => !recorded.has(name))) return
+  const written = writeSessionToolDisclosures({
+    userId,
+    sessionId,
+    names: unionDisclosedToolNames({
+      disclosed: readSessionToolDisclosures({ userId, sessionId }), selected: names,
+    }),
+  })
+  for (const name of written) recorded.add(name)
+  recordedDisclosuresByRuntime.set(s, recorded)
 }

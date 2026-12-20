@@ -1,3 +1,4 @@
+import { RUNTIME_CONTROLS } from '../server/services/loop/controlMarkers.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -15,7 +16,7 @@ import {
 import {
   DECLARED_RUNTIME_DEPENDENCIES,
   RUNTIME_DEPENDENCY_KINDS,
-} from '../server/services/loop/dependencyBagContract.js'
+} from '../server/services/loop/runtimeContract.js'
 import { prepareIteration } from '../server/services/loop/runtime-prepareIteration.js'
 import { completeToolBatch } from '../server/services/loop/runtime-completeToolBatch.js'
 import { finalizeRuntime } from '../server/services/loop/runtime-finalizeRuntime.js'
@@ -35,7 +36,7 @@ const SAMPLE_VALUES = Object.freeze({
 function fullSyntheticBag() {
   const bag = {}
   for (const [name, kind] of Object.entries(RUNTIME_DEPENDENCY_KINDS)) {
-    bag[name] = SAMPLE_VALUES[kind] ?? (() => null)
+    bag[name] = RUNTIME_CONTROLS[name] ?? SAMPLE_VALUES[kind] ?? (() => null)
   }
   return bag
 }
@@ -230,4 +231,10 @@ test('independent phase execution: finalizeRuntime runs with only observeToolCal
   assert.equal(persisted, true)
   assert.equal(result, stopped)
   assert.equal(result.text, 'Completed cleanly.')
+})
+
+test('the kernel keeps the fourteen phase boundary', () => {
+  assert.equal(LOOP_PHASE_NAMES.length, 14)
+  assert.deepEqual(Object.keys(PHASE_DEPENDENCY_PORTS).sort(), [...LOOP_PHASE_NAMES].sort())
+  assert.deepEqual(Object.keys(PHASE_WRITABLE_KEYS).sort(), [...LOOP_PHASE_NAMES].sort())
 })

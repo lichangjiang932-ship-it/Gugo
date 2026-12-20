@@ -7,7 +7,7 @@ import test from 'node:test'
 
 import { clearVerifiedDeletionTargets } from '../server/services/loop/heuristics/mutationVerification.js'
 import { recoverCleanupTargets } from '../server/services/loop/runtimeState.js'
-import { canVerifyCleanup, forgetVerifiedCleanup } from '../server/services/loop/mutationCleanup.js'
+import { canVerifyCleanup, forgetVerifiedCleanup } from '../server/services/loop/existingHtmlDelivery.js'
 import { targetIsWithinDirectory } from '../server/services/loop/heuristics/mutationClassification.js'
 import { verifyLightModePendingMutations } from '../server/services/loop/lightMutationDiskVerifier.js'
 import { createRequestedMutationContract } from '../server/services/loop/requestedMutationContract.js'

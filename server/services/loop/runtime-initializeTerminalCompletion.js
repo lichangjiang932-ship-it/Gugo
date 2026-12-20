@@ -8,7 +8,7 @@ import {
   isHostEditHandoffIssue,
 } from '../../../shared/finalAnswerAuditCodes.js'
 import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
-import { consumeVerificationObservation } from './verificationObservationConsumer.js'
+import { consumeVerificationObservation } from './verificationObservationStage.js'
 import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
 import { sourceHandoffViolation } from './runtimeState.js'
 import { missingRequirementsForIncompleteReason, normalizeIncompleteReason } from '../turnTerminalProjection.js'

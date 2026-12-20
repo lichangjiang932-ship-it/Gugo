@@ -9,47 +9,88 @@
  *  D. Single-file red/green diff & conflict-safe rollback
  */
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import fs from 'node:fs'
+import { Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 
-const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-doc-eval-'))
-const workDir = path.join(tmpRoot, 'workspace')
-const dataDir = path.join(tmpRoot, 'data')
-fs.mkdirSync(workDir, { recursive: true })
-fs.mkdirSync(dataDir, { recursive: true })
+const execFileAsync = promisify(execFile)
 
-process.env.APP_DATA_DIR = dataDir
-process.env.WORKSPACE_FS_ENABLED = '1'
-process.env.GUGO_USER_DATA_DIR = dataDir
+// This CLI owns its process. Only platform settings needed by local renderers
+// and the selected SQLite driver may cross the evaluation boundary.
+function isolateEnvironment(root) {
+  const inherited = new Set(['SYSTEMROOT', 'WINDIR', 'PATH', 'PATHEXT', 'COMSPEC', 'LANG', 'LC_ALL', 'TZ', 'GUGO_SQLITE_DRIVER'])
+  for (const key of Object.keys(process.env)) {
+    if (!inherited.has(key.toUpperCase())) delete process.env[key]
+  }
+  const home = path.join(root, 'home')
+  const data = path.join(root, 'data')
+  const workspace = path.join(root, 'workspace')
+  const scratch = path.join(root, 'tmp')
+  const dirs = {
+    HOME: home, USERPROFILE: home, GUGO_HOME: path.join(home, '.gugo'),
+    APPDATA: path.join(home, 'roaming'), LOCALAPPDATA: path.join(home, 'local'),
+    TMP: scratch, TEMP: scratch, TMPDIR: scratch,
+    APP_DATA_DIR: data, GUGO_USER_DATA_DIR: data, ARTIFACT_DIR: path.join(root, '.artifacts'),
+    YMA_TEST_DATA_ROOT: root, YMA_TEST_DEFAULT_OUTPUT_DIR: path.join(root, 'output'),
+    WORKSPACE_ROOT: workspace,
+  }
+  for (const dir of new Set(Object.values(dirs))) fs.mkdirSync(dir, { recursive: true })
+  Object.assign(process.env, dirs, {
+    APP_DB_PATH: path.join(data, 'app.db'), GUGO_LOAD_DOTENV: '0', WORKSPACE_FS_ENABLED: '1',
+  })
+  process.chdir(root)
+  return workspace
+}
 
-const { getDb } = await import('../server/db.js')
-const { grantLocalPath } = await import('../server/services/localFileAccessService.js')
-const { prepareMentionInjectionContext } = await import('../server/services/mentionContextService.js')
-const { createDocx, createPdf, createPptx, createXlsx } = await import('../server/services/artifactGen.js')
-const {
-  detectVisualRenderers,
-  renderHtmlFileToPng,
-  renderPdfBytesPageToPng,
-  renderPptxPageToPng,
-} = await import('../server/services/windowsVisualRenderer.js')
-const { selectChatToolSpecs } = await import('../server/services/chatToolSelection.js')
-const { SERVER_TOOL_SPECS, selectJobToolSpecs } = await import('../server/services/jobTools.js')
-const {
-  finalizeFileSnapshot,
-  getSnapshotById,
-  recordFileSnapshot,
-  restoreSnapshot,
-} = await import('../server/services/fileSnapshotStore.js')
-const { buildSnapshotDiff } = await import('../server/services/fileSnapshotDiff.js')
+const generated = new Set()
+const visuals = new Map(['PDF', 'PPTX', 'HTML'].map(format => [format, {
+  status: 'SKIP', detail: 'prerequisite failed',
+}]))
 
-const db = getDb()
-const userId = 'eval-doc-user'
-const initNow = Date.now()
-db.prepare('INSERT OR IGNORE INTO users (id, email, created_at, updated_at) VALUES (?, ?, ?, ?)')
-  .run(userId, 'eval@local', initNow, initNow)
-grantLocalPath({ userId, rootPath: workDir, accessMode: 'read_write', scope: 'persistent' })
+async function readCheckedArtifact(format, out) {
+  assert.ok(out?.fullPath && fs.existsSync(out.fullPath))
+  assert.equal(path.dirname(out.fullPath), process.env.ARTIFACT_DIR)
+  const bytes = fs.readFileSync(out.fullPath)
+  if (format === 'PDF') {
+    assert.equal(bytes.subarray(0, 5).toString('ascii'), '%PDF-')
+  } else {
+    assert.equal(bytes.subarray(0, 2).toString('utf8'), 'PK')
+    const { default: JSZip } = await import('jszip')
+    const archive = await JSZip.loadAsync(bytes, { checkCRC32: true })
+    const parts = { DOCX: 'word/document.xml', PPTX: 'ppt/slides/slide1.xml', XLSX: 'xl/worksheets/sheet1.xml' }
+    assert.ok(archive.file(parts[format]), 'Missing ' + parts[format])
+  }
+  return bytes
+}
+
+async function checkGenerated(format, out) {
+  const bytes = await readCheckedArtifact(format, out)
+  generated.add(format)
+  return bytes
+}
+
+async function checkVisual(format, render) {
+  try {
+    const result = await render()
+    if (result?.skip) {
+      visuals.set(format, { status: 'SKIP', detail: result.skip })
+      return
+    }
+    assert.ok(Buffer.isBuffer(result?.buffer), 'Renderer returned no PNG')
+    assert.equal(result.buffer.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+    const { loadImage } = await import('@napi-rs/canvas')
+    const image = await loadImage(result.buffer)
+    assert.ok(image.width > 0 && image.height > 0)
+    visuals.set(format, { status: 'PASS', detail: result.renderer + ' ' + image.width + 'x' + image.height + ' PNG' })
+  } catch (error) {
+    visuals.set(format, { status: 'FAIL', detail: error.message })
+    throw error
+  }
+}
 
 const results = []
 async function runCase(id, category, title, fn) {
@@ -79,7 +120,68 @@ function toolNames(selected) {
     .filter(Boolean)
 }
 
+// The general offline suite also forbids child processes. This CLI needs local
+// renderer executables, but no Node HTTP clients or outbound sockets.
+function blockNetwork() {
+  process.exitCode = 1
+  throw new Error('eval:docs forbids network requests')
+}
+
+// Read the opt-in workflow limit before isolateEnvironment clears inherited settings.
+const maxVisualSkips = process.env.GUGO_DOCS_MAX_VISUAL_SKIPS
+if (maxVisualSkips !== undefined && !['0', '1'].includes(maxVisualSkips)) {
+  throw new Error('GUGO_DOCS_MAX_VISUAL_SKIPS must be 0 or 1')
+}
+
+const originalCwd = process.cwd()
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-doc-eval-'))
+let closeDb
+function cleanup() {
+  try {
+    closeDb?.()
+  } finally {
+    process.chdir(originalCwd)
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+  }
+}
+
+process.once('exit', cleanup)
 try {
+  const workDir = isolateEnvironment(tmpRoot)
+  globalThis.fetch = async () => blockNetwork()
+  Socket.prototype.connect = blockNetwork
+  const database = await import('../server/db.js')
+  closeDb = database.closeDb
+  const { grantLocalPath } = await import('../server/services/localFileAccessService.js')
+  const { prepareMentionInjectionContext } = await import('../server/services/mentionContextService.js')
+  const { createDocx, createPdf, createPptx, createXlsx } = await import('../server/services/artifactGen.js')
+  const {
+    detectVisualRenderers,
+    renderHtmlFileToPng,
+    renderPdfBytesPageToPng,
+    renderPptxPageToPng,
+  } = await import('../server/services/windowsVisualRenderer.js')
+  const { selectChatToolSpecs } = await import('../server/services/chatToolSelection.js')
+  const { SERVER_TOOL_SPECS, selectJobToolSpecs } = await import('../server/services/jobTools.js')
+  const { allowedArtifactTools, isFileArtifactTool, resolveArtifactDeliveryTargets } = await import('../server/services/artifactIntent.js')
+  const { executeServerTool } = await import('../server/services/toolLoopHeuristics.js')
+  const { upsertSession } = await import('../server/services/sessionStore.js')
+  const { listTurnArtifacts } = await import('../server/services/turnArtifactStore.js')
+  const {
+    finalizeFileSnapshot,
+    getSnapshotById,
+    recordFileSnapshot,
+    restoreSnapshot,
+  } = await import('../server/services/fileSnapshotStore.js')
+  const { buildSnapshotDiff } = await import('../server/services/fileSnapshotDiff.js')
+
+  const db = database.getDb()
+  const userId = 'eval-doc-user'
+  const initNow = Date.now()
+  db.prepare('INSERT OR IGNORE INTO users (id, email, created_at, updated_at) VALUES (?, ?, ?, ?)')
+    .run(userId, 'eval@local', initNow, initNow)
+  grantLocalPath({ userId, rootPath: workDir, accessMode: 'read_write', scope: 'persistent' })
+
   // ---- Category A: @ Mention Context Pre-Injection ----
   await runCase('A1', 'mention', '带空格路径 @文件 真上下文预注入', async () => {
     const specPath = path.join(workDir, '产品需求 v2.md')
@@ -101,7 +203,7 @@ try {
     const ctx = prepareMentionInjectionContext({
       userId,
       sessionId: 'cur-sess',
-      query: `请把 @${docxPath} 转成标准格式`,
+      query: `请把 @"${docxPath}" 转成标准格式`,
     })
     assert.equal(ctx.items.length, 1)
     assert.match(ctx.text, /MENTIONED BINARY\/OFFICE FILE/)
@@ -150,13 +252,11 @@ try {
       ],
       userId,
     })
-    assert.ok(out?.fullPath && fs.existsSync(out.fullPath))
-    const bytes = fs.readFileSync(out.fullPath)
-    assert.equal(bytes.subarray(0, 2).toString('utf8'), 'PK')
-    return `${bytes.length} B valid OOXML`
+    const bytes = await checkGenerated('DOCX', out)
+    return bytes.length + ' B valid OOXML'
   })
 
-  await runCase('B2', 'document', 'PDF 需求文档生成 + 内置 pdfjs 视觉渲染自检', async () => {
+  await runCase('B2', 'document', 'PDF 需求文档生成', async () => {
     const out = await createPdf({
       title: '格式转换验收单',
       blocks: [
@@ -166,13 +266,14 @@ try {
       ],
       userId,
     })
-    assert.ok(out?.fullPath && fs.existsSync(out.fullPath))
-    const rendered = await renderPdfBytesPageToPng({ bytes: fs.readFileSync(out.fullPath), page: 1, dpi: 96 })
-    assert.equal(rendered.buffer.subarray(0, 4).toString('hex'), '89504e47')
-    return `page 1/${rendered.totalPages} -> ${rendered.width}x${rendered.height} PNG`
+    const bytes = await checkGenerated('PDF', out)
+    // PDF.js can transfer the input buffer to its worker.
+    const size = bytes.length
+    await checkVisual('PDF', () => renderPdfBytesPageToPng({ bytes, page: 1, dpi: 96 }))
+    return size + ' B PDF'
   })
 
-  await runCase('B3', 'document', 'PPTX 汇报稿生成 + 本机原生视觉渲染自检', async () => {
+  await runCase('B3', 'document', 'PPTX 汇报稿生成', async () => {
     const out = await createPptx({
       title: '季度文档自动化汇报',
       subtitle: '格式治理与效率提升',
@@ -182,17 +283,18 @@ try {
       ],
       userId,
     })
-    assert.ok(out?.fullPath && fs.existsSync(out.fullPath))
-    const caps = await detectVisualRenderers()
-    if (!caps.pptxAvailable) {
-      return `generated ${fs.statSync(out.fullPath).size} B (no local PPT renderer)`
-    }
-    const rendered = await renderPptxPageToPng({ inputPath: out.fullPath, page: 1, width: 960 })
-    assert.equal(rendered.buffer.subarray(0, 4).toString('hex'), '89504e47')
-    return `${rendered.renderer} -> ${rendered.width}x${rendered.height} PNG`
+    const bytes = await checkGenerated('PPTX', out)
+    await checkVisual('PPTX', async () => {
+      const caps = await detectVisualRenderers()
+      // A COM server can attach to an existing Office session and call Quit.
+      if (caps.powerPointProgId) return { skip: 'Office COM may reuse an existing user session' }
+      if (!caps.pptxAvailable) return { skip: 'no local PPTX renderer' }
+      return renderPptxPageToPng({ inputPath: out.fullPath, page: 1, width: 960 })
+    })
+    return bytes.length + ' B PPTX'
   })
 
-  await runCase('B4', 'document', 'XLSX 需求台账生成 + HTML 报告无头浏览器截图', async () => {
+  await runCase('B4', 'document', 'XLSX 需求台账生成', async () => {
     const xlsx = await createXlsx({
       title: '需求台账',
       sheets: [{
@@ -202,16 +304,20 @@ try {
       }],
       userId,
     })
-    assert.ok(xlsx?.fullPath && fs.existsSync(xlsx.fullPath))
-    assert.equal(fs.readFileSync(xlsx.fullPath).subarray(0, 2).toString('utf8'), 'PK')
+    const bytes = await checkGenerated('XLSX', xlsx)
 
     const htmlPath = path.join(workDir, 'summary-report.html')
     fs.writeFileSync(htmlPath, '<!doctype html><html><body style="font-family:sans-serif;padding:24px"><h1>Document QA Report</h1><p>All checks passed.</p></body></html>', 'utf8')
-    const caps = await detectVisualRenderers()
-    if (!caps.htmlAvailable) return 'XLSX OK (no headless browser)'
-    const shot = await renderHtmlFileToPng({ inputPath: htmlPath, width: 960, height: 540 })
-    assert.equal(shot.buffer.subarray(0, 4).toString('hex'), '89504e47')
-    return `XLSX OK + ${shot.renderer} ${shot.width}x${shot.height} PNG`
+    await checkVisual('HTML', async () => {
+      const caps = await detectVisualRenderers()
+      if (!caps.htmlAvailable) return { skip: 'no local browser' }
+      return renderHtmlFileToPng({ inputPath: htmlPath, width: 960, height: 540 }, {
+        execBrowser: (executable, args, options) => execFileAsync(executable, [
+          '--host-resolver-rules=MAP * ~NOTFOUND', '--disable-sync', '--disable-quic', ...args,
+        ], options),
+      })
+    })
+    return bytes.length + ' B XLSX'
   })
 
   function routeForPrompt(userPrompt) {
@@ -250,6 +356,66 @@ try {
     assert.equal(names.includes('create_docx'), false)
     assert.equal(names.includes('create_pptx'), false)
     return `${names.length} tools selected (create_xlsx only)`
+  })
+
+  function artifactTurn(id, userPrompt, expectedTypes, expectedTools) {
+    const { managedArtifactTypes, localFileTargets } = resolveArtifactDeliveryTargets(userPrompt)
+    assert.deepEqual([...managedArtifactTypes].sort(), expectedTypes)
+    assert.deepEqual(localFileTargets, [])
+    const allowed = allowedArtifactTools(userPrompt)
+    assert.deepEqual([...allowed].sort(), expectedTools)
+    assert.deepEqual(routeForPrompt(userPrompt).names.filter(isFileArtifactTool).sort(), expectedTools)
+    const sessionId = id + '-session'
+    upsertSession({ id: sessionId, userId, title: userPrompt })
+    const job = { id, userId, sessionId, origin: 'chat', userPrompt }
+    return {
+      execute: (name, args) => executeServerTool({
+        name, args, job, allowedArtifactTools: allowed, requiresLocalArtifactDelivery: true,
+      }),
+      artifacts: () => listTurnArtifacts({ userId, sessionId, turnId: id }),
+    }
+  }
+
+  const deck = { title: '评审汇报', slides: [{ title: '交付目标', bullets: ['核对需求和验收标准'] }] }
+  const outputDir = fs.realpathSync(process.env.YMA_TEST_DEFAULT_OUTPUT_DIR)
+  await runCase('C4', 'routing', '“这个别做 PPT”拒绝生成和交付', async () => {
+    const turn = artifactTurn('eval-negative', '这个别做 PPT', [], [])
+    const before = fs.readdirSync(process.env.ARTIFACT_DIR).sort()
+    const result = await turn.execute('create_pptx', deck)
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'artifact_tool_not_requested')
+    assert.deepEqual(turn.artifacts(), [])
+    assert.deepEqual(fs.readdirSync(process.env.ARTIFACT_DIR).sort(), before)
+    assert.deepEqual(fs.readdirSync(outputDir), [])
+    return result.code
+  })
+
+  await runCase('C5', 'routing', '“分别制作一份 PPT 和一份 Word 文档”交付两份文件', async () => {
+    const before = fs.readdirSync(outputDir)
+    const turn = artifactTurn('eval-multiple', '分别制作一份 PPT 和一份 Word 文档',
+      ['docx', 'pptx'], ['create_docx', 'create_pptx'])
+    const pptx = await turn.execute('create_pptx', deck)
+    const docx = await turn.execute('create_docx', {
+      title: '评审报告', paragraphs: [{ text: '验收标准已核对。' }],
+    })
+    assert.equal(pptx.ok, true, pptx.error)
+    assert.equal(docx.ok, true, docx.error)
+    const records = turn.artifacts()
+    assert.equal(records.length, 2)
+    assert.notEqual(pptx.artifactId, docx.artifactId)
+    for (const [type, result] of [['pptx', pptx], ['docx', docx]]) {
+      assert.equal(result.deliveryStatus, 'delivered')
+      const record = records.find(row => row.id === result.artifactId)
+      assert.equal(record?.type, type)
+      assert.equal(record.filename, result.filename)
+      assert.equal(path.extname(record.filename), '.' + type)
+      assert.equal(result.path, path.join(outputDir, record.filename))
+      const format = type.toUpperCase()
+      const bytes = await readCheckedArtifact(format, { fullPath: path.join(process.env.ARTIFACT_DIR, record.filename) })
+      assert.ok(fs.readFileSync(result.path).equals(bytes), format + ' delivery mismatch')
+    }
+    assert.deepEqual(fs.readdirSync(outputDir).sort(), [...before, pptx.filename, docx.filename].sort())
+    return 'PPTX + DOCX'
   })
 
   // ---- Category D: Single-File Red/Green Diff & Rollback ----
@@ -323,7 +489,11 @@ try {
     return '409 conflict guard preserved user edit'
   })
 } finally {
-  // Print clean scorecard
+  process.off('exit', cleanup)
+  cleanup()
+}
+
+function printScorecard() {
   const passed = results.filter((r) => r.passed).length
   const total = results.length
   const totalMs = results.reduce((sum, r) => sum + r.durationMs, 0)
@@ -337,10 +507,26 @@ try {
   }
   console.log(`\nScore: ${passed}/${total} (${pct}%) | Total duration: ${totalMs}ms`)
 
-  try {
-    fs.rmSync(tmpRoot, { recursive: true, force: true })
-  } catch {
-    // best-effort cleanup
+  console.log('Generation: ' + generated.size + '/4 (' + [...generated].join(', ') + ')')
+  const counts = { PASS: 0, SKIP: 0, FAIL: 0 }
+  for (const [format, { status, detail }] of visuals) {
+    counts[status]++
+    console.log('[' + status + '] visual ' + format + ': ' + detail)
   }
-  if (passed !== total) process.exit(1)
+  console.log('Visual: ' + counts.PASS + '/3 passed, ' + counts.SKIP + ' skipped, ' + counts.FAIL + ' failed')
+  if (passed !== total || total !== 14 || counts.FAIL > 0) process.exitCode = 1
+  if (maxVisualSkips === undefined) return
+
+  if (counts.SKIP > Number(maxVisualSkips)) {
+    console.error(`Visual: ${counts.SKIP} skipped, limit ${maxVisualSkips}`)
+    process.exitCode = 1
+  }
+  for (const format of ['PDF', 'HTML']) {
+    if (visuals.get(format)?.status !== 'PASS') {
+      console.error(`Visual: ${format} must PASS`)
+      process.exitCode = 1
+    }
+  }
 }
+
+printScorecard()

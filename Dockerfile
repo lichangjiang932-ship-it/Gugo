@@ -8,6 +8,7 @@ ENV npm_config_nodedir=/usr/local
 # better-sqlite3 是原生模块,Alpine 默认无 python/g++,要自己装
 RUN apk add --no-cache python3 make g++
 COPY package*.json ./
+COPY scripts/install-git-hooks.mjs ./scripts/
 RUN npm ci
 COPY . .
 RUN npm run build
@@ -18,6 +19,7 @@ WORKDIR /app
 ENV npm_config_nodedir=/usr/local
 RUN apk add --no-cache python3 make g++
 COPY package*.json ./
+COPY scripts/install-git-hooks.mjs ./scripts/
 RUN npm ci --omit=dev
 
 # ---- runtime stage ----
@@ -30,6 +32,7 @@ RUN apk add --no-cache sqlite-libs
 COPY package*.json ./
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+COPY config/models.capabilities.json ./config/
 COPY server ./server
 COPY shared ./shared
 COPY seed ./seed

@@ -41,7 +41,7 @@ function revealAnchor(target) {
   ], { duration: 1600, easing: 'ease-out' })
 }
 
-function routeMessageTarget(routeHash) {
+export function routeMessageTarget(routeHash) {
   if (!String(routeHash || '').startsWith('#message-')) return null
   try {
     const messageId = decodeURIComponent(String(routeHash).slice('#message-'.length))
@@ -51,13 +51,8 @@ function routeMessageTarget(routeHash) {
   }
 }
 
-export default function useChatMessageViewport({ messages, routeHash = '' }) {
-  const [windowStart, setWindowStart] = useState(null)
-  const { hiddenCount, hiddenAfterCount, visibleMessages } = getMessageWindow(
-    messages,
-    DEFAULT_MESSAGE_WINDOW_SIZE,
-    windowStart,
-  )
+function useViewportPosition({ messages, routeHash, hiddenCount, hiddenAfterCount, setWindowStart }) {
+  const prependAnchorRef = useRef(null)
   const scrollRef = useRef(null)
   const [atBottom, setAtBottom] = useState(true)
   const pinRef = useRef(null)
@@ -121,6 +116,17 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
       }
       return
     }
+    if (prependAnchorRef.current) {
+      const index = messages.findIndex(message => message.id === prependAnchorRef.current)
+      if (index > 0) {
+        prependAnchorRef.current = null
+        if (pendingScrollRestoreRef.current) pendingScrollRestoreRef.current.index = index
+        setWindowStart(Math.max(0, index - Math.floor(DEFAULT_MESSAGE_WINDOW_SIZE / 2)))
+        return
+      }
+      if (index === 0) return
+      prependAnchorRef.current = null
+    }
     const pending = pendingScrollRestoreRef.current
     if (!pending) return
     const anchor = element.querySelector(`[data-chat-message-index="${pending.index}"]`)
@@ -129,7 +135,7 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
       element.scrollTop += nextOffset - pending.offset
     }
     pendingScrollRestoreRef.current = null
-  }, [hiddenCount, updateActiveTurn])
+  }, [hiddenCount, messages, setWindowStart, updateActiveTurn])
   useEffect(() => {
     const element = scrollRef.current
     if (!element) return undefined
@@ -187,6 +193,23 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
   useLayoutEffect(() => {
     updateActiveTurn()
   }, [hiddenCount, messages, updateActiveTurn])
+  return {
+    scrollRef, pinRef, atBottom, activeTurnIndex, setActiveTurnIndex, showJumpToLatest, updateActiveTurn,
+    pendingScrollBottomRef, pendingScrollRestoreRef, pendingTurnIndexRef, prependAnchorRef,
+  }
+}
+
+export default function useChatMessageViewport({ messages, routeHash = '', loadHistory }) {
+  const [windowStart, setWindowStart] = useState(null)
+  const { hiddenCount, hiddenAfterCount, visibleMessages } = getMessageWindow(
+    messages,
+    DEFAULT_MESSAGE_WINDOW_SIZE,
+    windowStart,
+  )
+  const {
+    scrollRef, pinRef, atBottom, activeTurnIndex, setActiveTurnIndex, showJumpToLatest, updateActiveTurn,
+    pendingScrollBottomRef, pendingScrollRestoreRef, pendingTurnIndexRef, prependAnchorRef,
+  } = useViewportPosition({ messages, routeHash, hiddenCount, hiddenAfterCount, setWindowStart })
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
     const target = routeMessageTarget(routeHash)
@@ -207,7 +230,7 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
     const element = scrollRef.current
     if (messages.length && element && pinRef.current.shouldPin()) element.scrollTop = element.scrollHeight
     updateActiveTurn()
-  }, [messages.length, updateActiveTurn])
+  }, [messages.length, pinRef, scrollRef, updateActiveTurn])
   const bindContainer = (element) => { scrollRef.current = element }
   const loadEarlierMessages = () => {
     pinRef.current.input(-1)
@@ -218,6 +241,16 @@ export default function useChatMessageViewport({ messages, routeHash = '' }) {
         index: hiddenCount,
         offset: anchor.getBoundingClientRect().top - element.getBoundingClientRect().top,
       }
+    }
+    if (!hiddenCount && loadHistory) {
+      prependAnchorRef.current = messages[0]?.id
+      void Promise.resolve(loadHistory()).then(loaded => {
+        if (!loaded) {
+          prependAnchorRef.current = null
+          pendingScrollRestoreRef.current = null
+        }
+      })
+      return
     }
     setWindowStart(Math.max(0, hiddenCount - Math.floor(DEFAULT_MESSAGE_WINDOW_SIZE / 2)))
   }

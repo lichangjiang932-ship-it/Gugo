@@ -38,6 +38,63 @@ function inlineMediaProjectionTokens(value, seen = new WeakSet()) {
     .reduce((total, item) => total + inlineMediaProjectionTokens(item, seen), 0)
 }
 
+async function prepareTurnMessages(modelRequest, {
+  userId, sessionId, prepareAttachments, inlineAttachmentIds, contextWindow, env,
+}) {
+  const materializationOptions = { userId, sessionId }
+  if (!inlineAttachmentIds.length) {
+    return materializeManagedAttachmentMessages(modelRequest.messages, {
+      ...materializationOptions, prepareAttachments, inlineAttachmentIds,
+    })
+  }
+
+  const referenceMessages = await materializeManagedAttachmentMessages(modelRequest.messages, {
+    ...materializationOptions,
+    prepareAttachments,
+    inlineAttachmentIds: [],
+  })
+  const threshold = getAutoCompactionThreshold(
+    contextWindow,
+    env?.MODEL_ACTIVE_CONTEXT_TOKENS,
+  )
+  const referenceTokens = estimateContextTokens(referenceMessages, modelRequest.tools)
+  const maxAttachmentTokens = Math.max(
+    0,
+    threshold - referenceTokens - ATTACHMENT_CONTEXT_HEADROOM_TOKENS,
+  )
+  let providerMessages = maxAttachmentTokens > 0
+    ? await materializeManagedAttachmentMessages(modelRequest.messages, {
+        ...materializationOptions,
+        prepareAttachments: (attachmentRequest) => prepareAttachments({
+          ...attachmentRequest,
+          maxAttachmentTokens,
+        }),
+        inlineAttachmentIds,
+      })
+    : referenceMessages
+
+  if (
+    inlineMediaProjectionTokens(providerMessages) > maxAttachmentTokens
+    || estimateContextTokens(providerMessages, modelRequest.tools) >= threshold
+  ) {
+    providerMessages = referenceMessages
+  }
+  const finalTokens = estimateContextTokens(providerMessages, modelRequest.tools)
+  if (finalTokens >= threshold) {
+    throw Object.assign(
+      new Error(
+        `附件展开后的请求仍超出上下文预算（估算 ${finalTokens} token，阈值 ${threshold} token）。`,
+      ),
+      {
+        code: 'ATTACHMENT_CONTEXT_BUDGET_EXCEEDED',
+        status: 413,
+        retryable: false,
+      },
+    )
+  }
+  return providerMessages
+}
+
 /**
  * Build the per-Turn model request boundary.
  *
@@ -47,6 +104,7 @@ function inlineMediaProjectionTokens(value, seen = new WeakSet()) {
  */
 export function createTurnModelRequestRunner({
   runModel,
+  locale,
   prepareAttachments,
   publishActivity,
   emitEvent,
@@ -108,67 +166,16 @@ export function createTurnModelRequestRunner({
 
     const inlineAttachmentIds = shouldInlineManagedAttachments ? initialAttachmentIds : []
     shouldInlineManagedAttachments = false
-    const materializationOptions = { userId, sessionId }
-    let providerMessages
-    if (inlineAttachmentIds.length > 0) {
-      const referenceMessages = await materializeManagedAttachmentMessages(modelRequest.messages, {
-        ...materializationOptions,
-        prepareAttachments,
-        inlineAttachmentIds: [],
-      })
-      const threshold = getAutoCompactionThreshold(
-        contextWindow,
-        env?.MODEL_ACTIVE_CONTEXT_TOKENS,
-      )
-      const referenceTokens = estimateContextTokens(referenceMessages, modelRequest.tools)
-      const maxAttachmentTokens = Math.max(
-        0,
-        threshold - referenceTokens - ATTACHMENT_CONTEXT_HEADROOM_TOKENS,
-      )
-      providerMessages = maxAttachmentTokens > 0
-        ? await materializeManagedAttachmentMessages(modelRequest.messages, {
-            ...materializationOptions,
-            prepareAttachments: (attachmentRequest) => prepareAttachments({
-              ...attachmentRequest,
-              maxAttachmentTokens,
-            }),
-            inlineAttachmentIds,
-          })
-        : referenceMessages
-
-      if (
-        inlineMediaProjectionTokens(providerMessages) > maxAttachmentTokens
-        || estimateContextTokens(providerMessages, modelRequest.tools) >= threshold
-      ) {
-        providerMessages = referenceMessages
-      }
-      const finalTokens = estimateContextTokens(providerMessages, modelRequest.tools)
-      if (finalTokens >= threshold) {
-        throw Object.assign(
-          new Error(
-            `附件展开后的请求仍超出上下文预算（估算 ${finalTokens} token，阈值 ${threshold} token）。`,
-          ),
-          {
-            code: 'ATTACHMENT_CONTEXT_BUDGET_EXCEEDED',
-            status: 413,
-            retryable: false,
-          },
-        )
-      }
-    } else {
-      providerMessages = await materializeManagedAttachmentMessages(modelRequest.messages, {
-        ...materializationOptions,
-        prepareAttachments,
-        inlineAttachmentIds,
-      })
-    }
+    const providerMessages = await prepareTurnMessages(modelRequest, {
+      userId, sessionId, prepareAttachments, inlineAttachmentIds, contextWindow, env,
+    })
 
     onPromptTokenEstimate?.(estimateContextTokens(providerMessages, modelRequest.tools))
     const inheritedToolCallReady = modelRequest.onToolCallReady
     const before = streamSnapshot?.()
     const response = await runModel({
       ...modelRequest,
-      budgetScope: { userId, sessionId, turnId, modelProviderId, revision: modelConfigRevision },
+      budgetScope: { userId, sessionId, turnId, modelProviderId, revision: modelConfigRevision, locale },
       messages: providerMessages,
       userId: modelRuntimeEnv ? null : userId,
       usageOwnerId: userId,

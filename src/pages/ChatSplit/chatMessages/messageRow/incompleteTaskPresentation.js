@@ -21,6 +21,7 @@ export function savedDiagnosticSummary(content, diagnostic) {
   if (!content || typeof content !== 'string') return false
   const text = content.trim()
   if (savedIncompleteSummary(text)) return true
+  if (diagnostic.kind === 'startup' && SUPPORTED_LANGUAGES.some(({ code }) => text === translateKey('errors.chatFailure', code))) return true
   const keys = diagnostic.kind === 'evidence'
     ? ['errors.legacyChatFailure', 'errors.legacyEvidenceStop', 'chatMessages.incompleteReasonFinalAnswerContradiction']
     : ['errors.legacyContextDrift', 'errors.turnExecutionContextChanged']
@@ -332,7 +333,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
   verifiedCount = 0,
 } = {}) {
   const failure = msg?.meta?.serverFailure || {}
-  const diagnostic = turnFailureDiagnostic(failure)
+  const diagnostic = turnFailureDiagnostic(failure, '', msg?.meta)
   const incompleteReasonCode = normalizeIncompleteReasonCode(failure.incompleteReason)
   const cancelled = isGenericCancellation(msg, failure, incompleteReasonCode)
   const reasonCode = normalizeReason(failure)
@@ -365,6 +366,7 @@ export function buildIncompleteTaskPresentation(msg, t, {
     .find(key=>Array.isArray(failure.missingRequirements) && failure.missingRequirements.includes(key))
   const reason = cancelled ? translated(t, 'chatMessages.incompleteReasonCancelled')
     : isBudgetStop(failure) ? budgetStopReason(msg, reasonKey, t)
+    : diagnostic?.kind === 'startup' ? translated(t, diagnostic.reasonKey)
     : diagnostic ? getVisibleModelErrorMessage(failure, t)
     : preciseStop ? translated(t,REQUIREMENT_KEYS[preciseStop])
     : providerStop || (outcomeUnknownCopy ? outcomeUnknownCopy.reason

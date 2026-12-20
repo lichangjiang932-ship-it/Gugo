@@ -39,7 +39,7 @@ function evidenceDiagnostic(failure) {
 
 // Only unwrap generic recovery envelopes. A stale nested cause must never
 // replace a cancellation, an approval refusal or an unknown side-effect outcome.
-export function turnFailureDiagnostic(failure, fallbackCode = '') {
+export function turnFailureDiagnostic(failure, fallbackCode = '', meta = null) {
   if (!failure || typeof failure !== 'object') return null
   const code = String(failure.code || fallbackCode).trim().toUpperCase()
   const rawReason = String(failure.incompleteReason || '').trim()
@@ -48,6 +48,14 @@ export function turnFailureDiagnostic(failure, fallbackCode = '') {
   if (code === FINAL_ANSWER_EVIDENCE_CONTRADICTION || (generic && reason === FINAL_ANSWER_EVIDENCE_CONTRADICTION)) {
     return evidenceDiagnostic(failure)
   }
+  const earlyFailure = code === 'TURN_FAILED' && reason === 'TURN_INCOMPLETE'
+    && meta?.serverIterations === 0 && meta.serverLastSequence === 1 && meta.failed === true
+    && !meta.serverPartialText && !meta.toolCalls?.length && !meta.serverArtifactIds?.length
+    && !failure.requiresUserVerification && !failure.modelRequestDiagnostics && !failure.status
+  const setupReason = code === 'TURN_ENVIRONMENT_SETUP_FAILED' ? 'errors.turnEnvironmentSetupFailed'
+    : code === 'TURN_LOOP_START_FAILED' ? 'errors.turnLoopStartFailed'
+      : earlyFailure ? 'errors.turnNoExecutionRecorded' : null
+  if (setupReason) return { kind: 'startup', reasonKey: setupReason, missingKeys: [], nextKey: 'errors.turnStartupNext' }
   let key = DRIFT_COPY.get(code)
   if (code === 'TURN_RECOVERY_BLOCKED' || code === 'TURN_RECOVERY_DEAD_LETTER'
     || (generic && ['RECOVERY_BLOCKED', 'RECOVERY_ATTEMPTS_EXHAUSTED'].includes(reason))) {

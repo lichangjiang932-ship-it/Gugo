@@ -51,6 +51,7 @@ function applyProtocolBudget(body, plan, protocol) {
 export function applyModelWireBudget(request, { budgetContext, config, env, tools }, protocol) {
   const { capability, effort, override, onPlan } = budgetContext
   const limits = { ...override }
+  limits.locale ??= budgetContext.locale
   limits.desiredOutputTokens ??= budgetContext.desiredOutputTokens ?? config.desiredOutputTokens
   const initial = limits.maxTokens == null ? initialStepLimit(capability, tools) : undefined
   const configured = Number(config.maxTokens)
@@ -59,7 +60,9 @@ export function applyModelWireBudget(request, { budgetContext, config, env, tool
     Number.isFinite(configured) && configured > 0 ? configured : Infinity,
   )
   // Keep the request identity used by registered adapters and replay state.
-  const body = JSON.parse(request.init.body)
+  // Built-ins defer encoding until after budgeting. Registered adapters may return JSON.
+  const raw = request.init.body
+  const body = typeof raw === 'string' ? JSON.parse(raw) : raw
   const plan = planBudget(capability, estimateWireInput(body), effort, limits, env)
   if (capability.deepSeekThinking && plan.effort && protocol !== 'openai-responses') {
     const enabled = plan.effort !== 'none'

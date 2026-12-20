@@ -1,3 +1,4 @@
+import { desktopV8Flags, monitorDesktopMemory } from './memory.js'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -12,9 +13,7 @@ import {
 import {
   ensureDesktopRuntimeConfigFile,
   probeDesktopRuntimeMode,
-  resolveAvailableDesktopPort,
-  resolveDesktopDataPaths,
-  resolveDesktopPluginRoots,
+  resolveDesktopStartup,
   waitForDesktopRuntimeFiles,
 } from './runtime.js'
 import { resolveDesktopPetLayout } from '../shared/desktopPetLayout.js'
@@ -41,6 +40,9 @@ import {
 import { configureDesktopUpdates } from './updateSetup.js'
 import { createDesktopFileActionSetup } from './fileActionSetup.js'
 
+// Electron initializes main V8 before application code. Set renderer flags
+// before creating windows, preserving explicit command-line configuration.
+if (!app.commandLine.hasSwitch('js-flags')) app.commandLine.appendSwitch('js-flags', desktopV8Flags().join(' '))
 const { autoUpdater } = updaterPackage
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const preloadPath = path.join(__dirname, 'preload.cjs')
@@ -113,20 +115,7 @@ function sendUpdateStatus(status, details = {}) {
 }
 
 async function configureDesktopRuntime() {
-  const paths = resolveDesktopDataPaths(app.getPath('userData'), {
-    env: process.env,
-    cwd: app.getAppPath(),
-  })
-  const port = await resolveAvailableDesktopPort(process.env.GUGO_DESKTOP_PORT)
-  const pluginRoots = resolveDesktopPluginRoots({
-    configured: process.env.CODEX_PLUGIN_ROOTS,
-    appPath: app.getAppPath(),
-    resourcesPath: process.resourcesPath,
-    userData: app.getPath('userData'),
-    homeDir: app.getPath('home'),
-    documentsDir: app.getPath('documents'),
-  })
-
+  const { paths, port, pluginRoots } = await resolveDesktopStartup(app)
   process.env.NODE_ENV = 'production'
   // A packaged app can be installed next to a source checkout. Never treat a
   // neighbouring developer .env as the desktop user's model configuration.
@@ -205,7 +194,7 @@ async function startBundledServer() {
     if (error?.code === 'ENOENT' && !entryMissing) return startInProcessBundledServer(origin, error)
     throw error
   }
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn(process.execPath, [...desktopV8Flags(), entry], {
     // ASAR is a virtual file, not a Windows CreateProcess working directory.
     cwd: app.isPackaged ? path.dirname(process.execPath) : appPath,
     env: {
@@ -219,6 +208,8 @@ async function startBundledServer() {
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   })
   backendProcess = child
+  // Always drain diagnostics. A full pipe otherwise queues every subsequent log in Node.
+  child.stdout.resume()
   let startupError = ''
   let spawnError = null
   child.stderr?.on('data', (chunk) => {
@@ -307,7 +298,7 @@ function createPetWindow() {
       sandbox: true,
       webSecurity: true,
       webviewTag: false,
-      backgroundThrottling: false,
+      backgroundThrottling: true,
     },
   })
   window.setAlwaysOnTop(true, 'floating')
@@ -512,7 +503,9 @@ async function launch() {
   applicationOrigin = await resolveApplicationUrl()
   configureDesktopMainWindowPermissions({ applicationOrigin })
   mainWindow = createMainWindow()
+  const memory = monitorDesktopMemory(app, applicationOrigin, () => ({ chat: mainWindow, pet: petWindow }), backendProcess)
   await mainWindow.loadURL(applicationOrigin)
+  void memory.sample()
   desktopUpdateRuntime = configureDesktopUpdates({
     isPackaged: app.isPackaged,
     autoUpdater,

@@ -1,3 +1,4 @@
+import { repeatedDeliveryAnswer, verifiedDeliveryIds } from './deliverySource.js'
 import { prepareDraftBatch } from './textDraft.js'
 import { deferredBuiltinSpec } from './toolDiscovery.js'
 import { missingCheckStop, missingRequestedCheckRequirement, requestedCheckCommand } from './requestedProjectCheck.js'
@@ -249,12 +250,13 @@ async function handleDeliveryAndFinalAnswer(s) {
   const i = s.iteration
   const { DELIVERABLE_SELECTION_FALLBACK_MARKER, DELIVERABLE_SELECTION_GUARD_MARKER, SOURCE_HANDOFF_GUARD_MARKER } = s.d
   if (s.needsDeliverableSelection()) {
-    if (s.deliverableSelectionRetries >= MAX_DELIVERABLE_SELECTION_RETRIES || hasSingleVerifiedHtmlAmongLocalOutputs(s)) {
+    const uniqueBatch = verifiedDeliveryIds(s, { requireUnique: true }).length > 1
+    if (uniqueBatch || s.deliverableSelectionRetries >= MAX_DELIVERABLE_SELECTION_RETRIES || hasSingleVerifiedHtmlAmongLocalOutputs(s)) {
       const fallback = s.applySafeDeliverableFallback()
       if (fallback) {
         s.convo.push({
           role: 'system',
-          content: `${DELIVERABLE_SELECTION_FALLBACK_MARKER} The runtime selected only the current turn's verified outputs that satisfy every required generator. Continue with one concise final answer and do not call set_deliverables again unless another artifact is created.`,
+          content: `${DELIVERABLE_SELECTION_FALLBACK_MARKER.wire} The runtime selected only the current turn's verified outputs that satisfy every required generator. Continue with one concise final answer and do not call set_deliverables again unless another artifact is created.`,
         })
         await s.persistTurn()
       } else {
@@ -268,7 +270,7 @@ async function handleDeliveryAndFinalAnswer(s) {
       return persistContinuation(s, i.content, i.steeringLeaseId, {
         extendWindow: true,
         systemContent: [
-          DELIVERABLE_SELECTION_GUARD_MARKER,
+          DELIVERABLE_SELECTION_GUARD_MARKER.wire,
           'The previous completion was discarded because this chat turn created files without explicitly selecting its final deliverables.',
           `Current artifact IDs: ${s.artifactIds.join(', ')}.`,
           'Call set_deliverables now with only the artifact_ids that should appear in the final answer. Use an empty array only when no file should be delivered.',
@@ -346,7 +348,7 @@ async function handleDeliveryAndFinalAnswer(s) {
       return persistContinuation(s, '', i.steeringLeaseId, {
         extendWindow: true,
         systemContent: [
-          SOURCE_HANDOFF_GUARD_MARKER,
+          SOURCE_HANDOFF_GUARD_MARKER.wire,
           `The previous final response was withheld because it contained ${sourceViolation}.`,
           'Return one concise prose-only summary of what was actually executed, changed, and verified.',
           'Do not include fenced blocks, source code, commands for the user to run, or instructions to copy, save, rename, or convert files manually.',
@@ -466,6 +468,16 @@ async function scheduleModelToolCalls(s) {
   }
   if (currentExecutionShortStepReservation(s) && (i.modelOutputTruncated || normalized.length === 0)) {
     return finishSpentShortStep(s, i.modelOutputTruncated)
+  }
+  if (!i.modelOutputTruncated && !i.publication && !currentExecutionShortStepReservation(s)) {
+    const answer = repeatedDeliveryAnswer(s, normalized)
+    if (answer) {
+      i.content = answer
+      i.modelResult = { content: answer, toolCalls: [], modelName: i.modelResult.modelName }
+      i.rawToolCalls = []
+      i.responseTextPublished = false
+      return processCompletionResponse(s)
+    }
   }
   const source = i.publication
   if (source && (normalized.length!==1 || normalized[0].name!=='create_html_app' || normalized[0].args?.html!==source.token)) {
