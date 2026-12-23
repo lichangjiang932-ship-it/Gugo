@@ -10,7 +10,7 @@
  *
  * The host facade supplies defaults for legacy executeServerTool callers.
  */
-import { HOST_TOOL_DISPATCH_FUNCTIONS, isDispatchCapability } from '../utils/toolDispatchContract.js'
+import { HOST_TOOL_DISPATCH_FUNCTIONS, TOOL_DISPATCH_CAPABILITY_VERSION, isDispatchCapability } from '../utils/toolDispatchContract.js'
 import * as localTools from './localToolDispatch.js'
 import * as artifactTools from './artifactToolDispatch.js'
 import { prepareRuntimeSkillActivation } from './runtimeSkillActivation.js'
@@ -41,7 +41,7 @@ import { dispatchSkillResourceTool } from '../utils/skillResourceTools.js'
 import { dispatchLspTool } from '../utils/lspTool.js'
 
 export const TOOL_DISPATCH_CAPABILITY_ID = 'gugo.host-tool-dispatch'
-export const TOOL_DISPATCH_CAPABILITY_VERSION = 1
+export { TOOL_DISPATCH_CAPABILITY_VERSION }
 
 /** @satisfies {Record<import('../utils/toolDispatchContract.js').DispatchName, Function>} */
 const hostCapabilities = Object.freeze({

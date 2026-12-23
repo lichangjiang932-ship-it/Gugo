@@ -1,10 +1,59 @@
+// @ts-check
 import { isArgumentsObject, isModuleNamespaceObject, isProxy } from 'node:util/types'
 import {
   attachRuntimePluginBeginRevoke,
   createRuntimePluginRevokeReceipt,
 } from '../../utils/runtimePluginContributionLifecycle.js'
 
+/** @typedef {ReturnType<typeof createLoopEvents>} LoopEvents */
+/** @typedef {Record<string, unknown> & {approvals?: Record<string, unknown>}} HostServices */
+/**
+ * @typedef {Record<string, unknown> & {
+ *   job?: LoopContext['input']['job'], step?: LoopContext['input']['step'], signal?: AbortSignal,
+ *   runModel?: LoopContext['model']['run'], toolDispatch?: LoopContext['tools']['dispatch'],
+ *   toolsConfig?: LoopContext['tools']['config'], enableToolHooks?: boolean,
+ *   approvalOrigin?: string, approvalSessionId?: string,
+ *   getDefaultLedger?: LoopContext['runtime']['getDefaultLedger'], hostServices?: HostServices,
+ *   bindRuntimePlugins?: LoopContext['runtime']['bindPlugins'], dispatchHooks?: LoopContext['runtime']['dispatchHooks'],
+ *   sessionToolDisclosures?: SessionToolDisclosures | false | null, loopEvents?: LoopEvents, events?: LoopEvents,
+ * }} LoopOptions
+ */
+
+/** @typedef {{userId: string, sessionId: string}} DisclosureScope */
+/**
+ * @typedef {{
+ *   read: (scope: DisclosureScope) => string[],
+ *   write: (input: DisclosureScope & {names: string[]}) => string[],
+ * }} SessionToolDisclosures
+ */
+/**
+ * @typedef {Readonly<{
+ *   input: { job?: { id?: string, userId?: string, sessionId?: string }, step?: { id?: string } },
+ *   model: { run?: (request: unknown) => unknown },
+ *   tools: {
+ *     execute?: unknown,
+ *     sideEffectLedger?: unknown,
+ *     dispatch?: import('../../utils/toolDispatchContract.js').ToolDispatch | null,
+ *     enableHooks?: boolean,
+ *     config?: { editExistingPaths?: string[] },
+ *   },
+ *   approvals: { origin?: string, sessionId?: string },
+ *   runtime: {
+ *     services?: HostServices,
+ *     getDefaultLedger?: () => unknown,
+ *     sessionToolDisclosures?: SessionToolDisclosures | false | null,
+ *     writeToolAudit?: unknown,
+ *     bindPlugins?: false | ((events: LoopEvents) => () => void),
+ *     dispatchHooks?: false | ((input: unknown) => unknown),
+ *   },
+ *   events: LoopEvents,
+ *   withOverrides: (overrides?: LoopOptions) => LoopContext,
+ * }>} LoopContext
+ */
+/** @typedef {(value: unknown, context: unknown) => unknown} LoopListener */
+
 const LOOP_CONTEXT = Symbol('gugo.loopContext')
+/** @type {WeakMap<object, LoopOptions>} */
 const loopContextSources = new WeakMap()
 const externalAbortSignals = new WeakSet()
 
@@ -26,11 +75,10 @@ async function denyExternalModelRequest() {
   const error = new Error(
     'This tool loop adapter cannot call a model because no host-enforced model broker is available.',
   )
-  error.code = 'model_execution_broker_required'
-  error.retryable = false
-  throw error
+  throw Object.assign(error, { code: 'model_execution_broker_required', retryable: false })
 }
 
+/** @param {unknown} value @returns {unknown} */
 function deepFreezeSnapshot(value, seen = new WeakSet()) {
   if (!value || typeof value !== 'object' || ArrayBuffer.isView(value) || seen.has(value)) {
     return value
@@ -40,39 +88,41 @@ function deepFreezeSnapshot(value, seen = new WeakSet()) {
   return Object.freeze(value)
 }
 
+/** @param {unknown} value @param {string} label */
 function rejectSharedMemory(value, label, seen = new WeakSet()) {
   if (!value || typeof value !== 'object' || seen.has(value)) return
   seen.add(value)
   const sharedMemoryAvailable = typeof SharedArrayBuffer === 'function'
   if (sharedMemoryAvailable && value instanceof SharedArrayBuffer) {
     const error = new TypeError(`External tool loop adapter ${label} cannot contain shared memory`)
-    error.code = 'LOOP_ADAPTER_SHARED_MEMORY_FORBIDDEN'
-    throw error
+    throw Object.assign(error, { code: 'LOOP_ADAPTER_SHARED_MEMORY_FORBIDDEN' })
   }
   if (ArrayBuffer.isView(value)
     && sharedMemoryAvailable
     && value.buffer instanceof SharedArrayBuffer) {
     const error = new TypeError(`External tool loop adapter ${label} cannot contain shared memory`)
-    error.code = 'LOOP_ADAPTER_SHARED_MEMORY_FORBIDDEN'
-    throw error
+    throw Object.assign(error, { code: 'LOOP_ADAPTER_SHARED_MEMORY_FORBIDDEN' })
   }
   if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) return
   for (const nested of Object.values(value)) rejectSharedMemory(nested, label, seen)
 }
 
+/** @template T @param {T} value @param {string} label @returns {T} */
 function snapshotExternalData(value, label) {
   if (value === undefined || value === null) return value
   try {
     rejectSharedMemory(value, label)
-    return deepFreezeSnapshot(structuredClone(value))
+    const copy = structuredClone(value)
+    deepFreezeSnapshot(copy)
+    return copy
   } catch (cause) {
-    if (cause?.code === 'LOOP_ADAPTER_SHARED_MEMORY_FORBIDDEN') throw cause
+    if (cause instanceof TypeError && 'code' in cause && cause.code === 'LOOP_ADAPTER_SHARED_MEMORY_FORBIDDEN') throw cause
     const error = new TypeError(`External tool loop adapter ${label} must be cloneable data`, { cause })
-    error.code = 'LOOP_ADAPTER_CONTEXT_UNCLONEABLE'
-    throw error
+    throw Object.assign(error, { code: 'LOOP_ADAPTER_CONTEXT_UNCLONEABLE' })
   }
 }
 
+/** @param {AbortSignal | undefined} signal */
 function deriveExternalAbortSignal(signal) {
   if (!signal || typeof signal.addEventListener !== 'function') return signal
   if (externalAbortSignals.has(signal)) return signal
@@ -84,12 +134,14 @@ function deriveExternalAbortSignal(signal) {
   return controller.signal
 }
 
+/** @param {unknown} options */
 function assertOptions(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('Loop options must be an object')
   }
 }
 
+/** @param {Partial<LoopEvents>} value */
 function isEventBus(value) {
   return value
     && typeof value.on === 'function'
@@ -98,6 +150,7 @@ function isEventBus(value) {
     && typeof value.serial === 'function'
 }
 
+/** @param {LoopOptions} options */
 function resolveEvents(options) {
   const supplied = options.loopEvents || options.events
   if (supplied != null && !isEventBus(supplied)) {
@@ -106,6 +159,7 @@ function resolveEvents(options) {
   return supplied || createLoopEvents()
 }
 
+/** @param {HostServices | undefined} services */
 export function assertLoopHostServices(services) {
   const missing = ['callModelWithContextRecovery', 'resolveForFileTool', 'goalToolContextForTurn', 'resolvePptxRepairToolCall']
     .find(name => typeof services?.[name] !== 'function')
@@ -119,6 +173,7 @@ export function assertLoopHostServices(services) {
   }
 }
 
+/** @param {LoopOptions} options */
 function resolveRuntimeBindings(options) {
   const store = options.sessionToolDisclosures
   if (store != null && store !== false && (typeof store.read !== 'function' || typeof store.write !== 'function')) {
@@ -134,13 +189,17 @@ function resolveRuntimeBindings(options) {
   })
 }
 
+/** @param {unknown} value @returns {value is LoopContext} */
 export function isLoopContext(value) {
-  return Boolean(value?.[LOOP_CONTEXT])
+  return Boolean(value && typeof value === 'object' && LOOP_CONTEXT in value && value[LOOP_CONTEXT])
 }
 
 /**
  * Group the loop's injected dependencies by responsibility. The runtime core
  * receives this one contract instead of a forty-property function signature.
+ * @param {LoopOptions | LoopContext} [inputOptions]
+ * @param {{externalAdapter?: boolean, harness?: unknown}} [scope]
+ * @returns {LoopContext}
  */
 function buildLoopContext(inputOptions = {}, {
   externalAdapter = false,
@@ -149,6 +208,7 @@ function buildLoopContext(inputOptions = {}, {
   if (isLoopContext(inputOptions)) return inputOptions
   assertOptions(inputOptions)
   const events = resolveEvents(inputOptions)
+  /** @type {LoopOptions} */
   const options = externalAdapter
     ? {
         ...inputOptions,
@@ -264,6 +324,7 @@ function buildLoopContext(inputOptions = {}, {
     runtime: resolveRuntimeBindings(options),
     ...(externalAdapter && harness !== undefined ? { harness } : {}),
     events,
+    /** @param {LoopOptions} [overrides] */
     withOverrides(overrides = {}) {
       assertOptions(overrides)
       return buildLoopContext({
@@ -292,6 +353,7 @@ function buildLoopContext(inputOptions = {}, {
   return frozen
 }
 
+/** @param {LoopOptions | LoopContext} [options] */
 export function createLoopContext(options = {}) {
   return buildLoopContext(options)
 }
@@ -301,6 +363,8 @@ export function createLoopContext(options = {}) {
  * the canonical approval/checkpoint/side-effect pipeline. The public execute
  * method stays shape-compatible with contract v1 but fails closed until the
  * host can supply a complete execution broker.
+ * @param {LoopContext} context
+ * @param {{harness?: unknown}} [options]
  */
 export function createExternalToolLoopContext(context, { harness } = {}) {
   if (!isLoopContext(context)) {
@@ -327,14 +391,7 @@ export const LOOP_EVENT_NAMES = Object.freeze([
   'turn-stopping',
 ])
 
-const LOOP_EVENT_NAME_SET = new Set(LOOP_EVENT_NAMES)
-
-function assertEventName(event) {
-  if (!LOOP_EVENT_NAME_SET.has(event)) {
-    throw new TypeError(`Unknown loop event: ${String(event)}`)
-  }
-}
-
+/** @param {LoopListener} listener */
 function assertListener(listener) {
   if (typeof listener !== 'function') {
     throw new TypeError('Loop event listener must be a function')
@@ -346,22 +403,27 @@ function assertListener(listener) {
  * removing a listener during an event only affects subsequent dispatches.
  */
 export function createLoopEvents() {
-  const listeners = new Map(LOOP_EVENT_NAMES.map((event) => [event, new Set()]))
+  /** @type {Map<string, Set<LoopListener>>} */
+  const listeners = new Map(LOOP_EVENT_NAMES.map(event => [event, new Set()]))
 
-  const snapshot = (event) => {
-    assertEventName(event)
-    return [...listeners.get(event)]
+  /** @param {string} event */
+  function listenersFor(event) {
+    const group = listeners.get(event)
+    if (!group) throw new TypeError('Unknown loop event: ' + String(event))
+    return group
   }
 
-  const has = (event) => {
-    assertEventName(event)
-    return listeners.get(event).size > 0
-  }
+  /** @param {string} event */
+  const snapshot = event => [...listenersFor(event)]
 
+  /** @param {string} event */
+  const has = event => listenersFor(event).size > 0
+
+  /** @param {string} event @param {LoopListener} listener */
   const on = (event, listener) => {
-    assertEventName(event)
+    const group = listenersFor(event)
     assertListener(listener)
-    listeners.get(event).add(listener)
+    group.add(listener)
     const dispose = () => off(event, listener)
     return attachRuntimePluginBeginRevoke(dispose, () => {
       dispose()
@@ -369,16 +431,19 @@ export function createLoopEvents() {
     })
   }
 
+  /** @param {string} event @param {LoopListener} listener */
   const off = (event, listener) => {
-    assertEventName(event)
+    const group = listenersFor(event)
     assertListener(listener)
-    return listeners.get(event).delete(listener)
+    return group.delete(listener)
   }
 
+  /** @param {string} event @param {unknown} value @param {unknown} [context] */
   const emit = async (event, value, context) => Promise.all(
     snapshot(event).map((listener) => listener(value, context)),
   )
 
+  /** @param {string} event @param {unknown} value @param {unknown} [context] */
   const serial = async (event, value, context) => {
     const results = []
     for (const listener of snapshot(event)) {
@@ -387,6 +452,7 @@ export function createLoopEvents() {
     return results
   }
 
+  /** @param {string} event @param {unknown} value @param {unknown} [context] */
   const observe = async (event, value, context) => {
     const results = []
     for (const listener of snapshot(event)) {
@@ -399,6 +465,7 @@ export function createLoopEvents() {
     return results
   }
 
+  /** @param {string} event @param {unknown} value @param {unknown} [context] */
   const waterfall = async (event, value, context) => {
     let current = value
     for (const listener of snapshot(event)) {
@@ -411,6 +478,7 @@ export function createLoopEvents() {
   return Object.freeze({ has, on, off, emit, observe, serial, waterfall })
 }
 
+/** @param {unknown} value @returns {unknown} */
 function deepFreeze(value, seen = new Set()) {
   if (!value || typeof value !== 'object' || seen.has(value)) return value
   seen.add(value)
@@ -422,6 +490,7 @@ const nativeCloneRequired = Symbol('nativeCloneRequired')
 
 // Copy containers once, sharing immutable strings even for long conversation histories.
 // Check for getters without allocating a descriptor per field or invoking a getter twice.
+/** @param {unknown} value @param {Map<object, unknown>} copies @returns {unknown} */
 function frozenLoopData(value, copies) {
   if (typeof value === 'function' || typeof value === 'symbol') throw nativeCloneRequired
   if (value === null || typeof value !== 'object') return value
@@ -436,12 +505,13 @@ function frozenLoopData(value, copies) {
     if (isArgumentsObject(value) || isModuleNamespaceObject(value)) throw nativeCloneRequired
   }
 
-  const copy = array ? new Array(value.length) : {}
+  const copy = /** @type {Record<string, unknown>} */ (array ? new Array(value.length) : {})
   copies.set(value, copy)
+  const lookupGetter = Reflect.get(Object.prototype, '__lookupGetter__')
   for (const key in value) {
     if (!Object.hasOwn(value, key)) continue
-    if (Object.prototype.__lookupGetter__.call(value, key)) throw nativeCloneRequired
-    const child = frozenLoopData(value[key], copies)
+    if (lookupGetter.call(value, key)) throw nativeCloneRequired
+    const child = frozenLoopData(/** @type {Record<string, unknown>} */ (value)[key], copies)
     if (key === '__proto__') {
       Object.defineProperty(copy, key, { value: child, enumerable: true })
     } else {
@@ -451,6 +521,7 @@ function frozenLoopData(value, copies) {
   return Object.freeze(copy)
 }
 
+/** @param {unknown} value @param {string} [label] */
 export function immutableEventSnapshot(value, label = 'loop event') {
   if (label === 'pre-step' || label === 'compaction' || label === 'turn-stopping') {
     try {
@@ -469,6 +540,7 @@ export function immutableEventSnapshot(value, label = 'loop event') {
   }
 }
 
+/** @param {{loopEvents?: Partial<LoopEvents>, event?: string, value?: unknown, context?: unknown}} [options] */
 export async function observeLoopEvent({
   loopEvents,
   event,
@@ -476,6 +548,7 @@ export async function observeLoopEvent({
   context = {},
 } = {}) {
   if (!loopEvents) return immutableEventSnapshot(value, event)
+  if (event === undefined) throw new TypeError('Unknown loop event: undefined')
   if (typeof loopEvents.has === 'function' && !loopEvents.has(event)) return null
   const payload = immutableEventSnapshot(value, event)
   const eventContext = immutableEventSnapshot(context, `${event} context`)
@@ -493,7 +566,10 @@ export async function observeLoopEvent({
   return payload
 }
 
-/** Observe one model/tool-loop iteration without granting prompt or tool mutation authority. */
+/**
+ * Observe one model/tool-loop iteration without granting prompt or tool mutation authority.
+ * @param {{loopEvents?: Partial<LoopEvents>, context?: {iteration?: number}, state?: {iteration?: number}}} [options]
+ */
 export async function runPreStep({ loopEvents, context = {}, state = {} } = {}) {
   if (!loopEvents) return state
   await observeLoopEvent({

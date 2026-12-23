@@ -17,39 +17,8 @@ import { createLoopHarnessSession } from '../../core/loopHarnessSession.js'
 let canonicalHarnessModulesPromise = null
 
 /** @typedef {ReturnType<typeof acquireToolLoopAdapterForRun>} LoopLease */
-/** @typedef {ReturnType<typeof createLoopEvents>} LoopEvents */
-/** @typedef {Record<string, unknown>} LoopOverrides */
-/** @typedef {{userId: string, sessionId: string}} DisclosureScope */
-/**
- * @typedef {{
- *   read: (scope: DisclosureScope) => string[],
- *   write: (input: DisclosureScope & {names: string[]}) => string[],
- * }} SessionToolDisclosures
- */
-/**
- * @typedef {Readonly<{
- *   input: { job?: { id?: string, userId?: string, sessionId?: string }, step?: { id?: string } },
- *   model: { run?: (request: unknown) => unknown },
- *   tools: {
- *     execute?: unknown,
- *     sideEffectLedger?: unknown,
- *     dispatch?: Partial<Record<import('../../utils/toolDispatchContract.js').DispatchName, unknown>> | null,
- *     enableHooks?: boolean,
- *     config?: { editExistingPaths?: string[] },
- *   },
- *   approvals: { origin?: string, sessionId?: string },
- *   runtime: {
- *     services?: object,
- *     getDefaultLedger?: () => unknown,
- *     sessionToolDisclosures?: SessionToolDisclosures | false | null,
- *     writeToolAudit?: unknown,
- *     bindPlugins?: false | ((events: LoopEvents) => () => void),
- *     dispatchHooks?: false | ((input: unknown) => unknown),
- *   },
- *   events: LoopEvents,
- *   withOverrides: (overrides?: LoopOverrides) => LoopContext,
- * }>} LoopContext
- */
+/** @typedef {import('./context.js').LoopContext} LoopContext */
+/** @typedef {import('./context.js').LoopOptions} LoopOverrides */
 /** @typedef {LoopContext | LoopOverrides} LoopEntryOptions */
 
 /** @param {LoopLease['binding']} binding */
@@ -190,7 +159,7 @@ function assertHostBindingsForBuiltinLoop(context, { restricted = false } = {}) 
 
 /** @param {LoopEntryOptions} [options] @returns {Promise<unknown>} */
 export async function runToolsLoop(options = {}) {
-  const inputContext = /** @type {LoopContext} */ (createLoopContext(options))
+  const inputContext = createLoopContext(options)
   const restricted = existingFileEditPolicyActive() || Boolean(inputContext.tools.config?.editExistingPaths)
   if (restricted && !currentExistingFileEditBinding()) {
     throw Object.assign(new Error('The restricted edit turn has no verified host file binding.'), { code: 'TURN_EDIT_SCOPE_UNAVAILABLE', retryable: false, unsafeToReplay: true })
@@ -265,7 +234,7 @@ export async function runToolsLoop(options = {}) {
 /** Public shared entry for job, turn, CLI, subagent, and embedded runtimes. */
 /** @param {LoopEntryOptions} [options] @returns {Promise<unknown>} */
 export function runToolLoop(options = {}) {
-  const context = /** @type {LoopContext} */ (createLoopContext(options))
+  const context = createLoopContext(options)
   const job = context.input.job
   return withLogContext(
     { jobId: job?.id, userId: job?.userId, sessionId: job?.sessionId },
@@ -275,7 +244,7 @@ export function runToolLoop(options = {}) {
 
 /** @param {LoopEntryOptions} [options] */
 export function createToolLoop(options = {}) {
-  const context = /** @type {LoopContext} */ (createLoopContext(options))
+  const context = createLoopContext(options)
   assertToolDispatchForBuiltinLoop(context)
   const restricted = existingFileEditPolicyActive() || Boolean(context.tools.config?.editExistingPaths)
   assertHostBindingsForBuiltinLoop(context, { restricted })

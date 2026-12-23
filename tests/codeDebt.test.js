@@ -56,6 +56,7 @@ const TYPE_CHECKED_IMPLEMENTATION_BASELINE = Object.freeze([
   'server/services/codexAppServerToolSpecs.js',
   'server/services/fileToolPathPolicy.js',
   'server/services/headlessApprovalChannel.js',
+  'server/services/loop/context.js',
   'server/services/loop/executionScope.js',
   'server/services/loop/heuristics/htmlArtifactInput.js',
   'server/services/loop/heuristics/windowsCmdInspection.js',

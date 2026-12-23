@@ -23,7 +23,7 @@ import { executeServerTool } from '../server/services/loop/heuristics/toolExecut
 test('host tool dispatch exposes every concrete adapter capability as a frozen table', () => {
   const dispatch = getDefaultToolDispatch()
   assert.equal(Object.isFrozen(dispatch), true)
-  assert.equal(dispatch.contractVersion, 1)
+  assert.equal(dispatch.contractVersion, 2)
   const read = () => null
   let accessCount = 0
   const supplied = createHostToolDispatch({
@@ -38,6 +38,22 @@ test('host tool dispatch exposes every concrete adapter capability as a frozen t
   }
   assert.throws(() => createHostToolDispatch({ unknownCapability: () => null }), /Unknown host tool dispatch capability/u)
   assert.throws(() => createHostToolDispatch({ callMcpTool: 'not-a-function' }), /must be a function/u)
+})
+
+test('dispatch rejects incompatible versions and validates legacy tables before use', () => {
+  const dispatch = getDefaultToolDispatch()
+  const legacy = { ...dispatch, contractVersion: 1 }
+  assert.equal(createToolLoop({ toolDispatch: legacy }).context.tools.dispatch, legacy)
+  const unversioned = Object.fromEntries(HOST_TOOL_DISPATCH_FUNCTIONS.map(name => [name, dispatch[name]]))
+  assert.equal(createToolLoop({ toolDispatch: unversioned }).context.tools.dispatch, unversioned)
+  for (const contractVersion of [0, '1', 3, null]) {
+    assert.throws(() => createToolLoop({ toolDispatch: { ...dispatch, contractVersion } }), {
+      code: 'LOOP_HOST_BINDING_UNAVAILABLE', binding: 'toolDispatch.contractVersion', retryable: false,
+    })
+  }
+  assert.throws(() => createToolLoop({ toolDispatch: { ...legacy, isWebSearchReady: null } }), {
+    code: 'LOOP_HOST_BINDING_UNAVAILABLE', binding: 'toolDispatch.isWebSearchReady',
+  })
 })
 
 test('the loop core requires an injected dispatch table and prefers it over any module default', async () => {
@@ -202,7 +218,7 @@ test('host composition injects the default dispatch outside the loop entry; exte
 
   const hostController = createToolLoop({})
   assert.equal(typeof hostController.context.tools.dispatch.callMcpTool, 'function')
-  assert.equal(hostController.context.tools.dispatch.contractVersion, 1)
+  assert.equal(hostController.context.tools.dispatch.contractVersion, 2)
   assert.equal(typeof hostController.context.runtime.bindPlugins, 'function')
   assert.equal(typeof hostController.context.runtime.dispatchHooks, 'function')
   assert.equal(typeof hostController.context.runtime.sessionToolDisclosures.read, 'function')
