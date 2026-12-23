@@ -11,13 +11,12 @@ import { storedMessageSourceId } from './turnMessageContext.js'
 import { resolveRuntimeContextCompactionStrategy } from './contextCompactionStrategy.js'
 import { assertContextRecoveryActive, withCanonicalContext } from './contextCompactionState.js'
 import { fitCompactionResult } from './contextCompactionFit.js'
-import { projectConfirmedFileCopies } from './contextMicroCompaction.js'
-import { projectDrafts } from './loop/textDraft.js'
+import { projectCompactionMessages } from './contextCompactionProjection.js'
+export { projectCompactionMessages }
 import {
   DEFAULT_ACTIVE_CONTEXT_TOKENS,
   DEFAULT_CONTEXT_WINDOW,
   MAX_COMPACTION_PASSES,
-  applyRollingToolResultBudget,
   calibrateTokenEstimate,
   collapseSupersededToolResults,
   estimateContextTokens,
@@ -167,24 +166,6 @@ async function runCompactionPasses({
     if (fit.ok) break
   }
   return { result, semanticTelemetry, fit, passes, buildError }
-}
-
-// Project verified draft pairs before any receipt can be shortened. Only the
-// provider view uses these reductions, including after a summary replaces a prefix.
-export function projectCompactionMessages(messages, {
-  draftTurn, contextWindow, activeContextTokens, rolling = true, useCurrentProjection = true,
-}) {
-  const projected = projectDrafts(messages, draftTurn)
-  const rollingToolResults = rolling && projected.some((message) => message?.role === 'tool')
-    ? applyRollingToolResultBudget(projected, { contextWindow, activeContextTokens, legacyPaths: !useCurrentProjection })
-    : { messages: projected, compactedCount: 0, supersededCount: 0 }
-  if (!useCurrentProjection || !draftTurn) return { projected, rollingToolResults }
-  const outbound = projectConfirmedFileCopies(rollingToolResults.messages)
-  if (outbound === rollingToolResults.messages) return { projected, rollingToolResults }
-  // Apply the same argument savings to the pre-rolling estimate so historical
-  // writes alone cannot trigger an unnecessary summary model request.
-  const beforeRolling = projected.map((message, index) => message?.role === 'assistant' ? outbound[index] : message)
-  return { projected: beforeRolling, rollingToolResults: { ...rollingToolResults, messages: outbound } }
 }
 
 async function finalizeCompactionResult(convergence, {

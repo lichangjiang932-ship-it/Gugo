@@ -1,7 +1,7 @@
 import '../scripts/testEnvironment.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 async function run({ history, content, prompt = 'Current request', intentMode = 'auto' }) {
   const messages = [...history, { role: 'user', content }]

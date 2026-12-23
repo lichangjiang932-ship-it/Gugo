@@ -1,6 +1,8 @@
 import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
 import { observeToolCalls } from '../../utils/toolProgress.js'
-import { buildJobToolIdempotencyKey, DIRECTORY_REVIEW_GUARD_MARKER, MAX_ARTIFACT_DELIVERY_RETRIES } from '../toolLoopHeuristics.js'
+import { buildJobToolIdempotencyKey } from './heuristics/capabilityChecks.js'
+import { DIRECTORY_REVIEW_GUARD_MARKER } from './heuristics/directoryReview.js'
+import { MAX_ARTIFACT_DELIVERY_RETRIES } from './heuristics/constants.js'
 import { runPreStep } from './context.js'
 /** Passes a paused turn may defer to steering that arrived after its claim. */
 const MAX_PAUSE_DEFERRALS = 3

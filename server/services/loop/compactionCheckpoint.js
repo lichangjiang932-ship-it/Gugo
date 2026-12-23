@@ -1,6 +1,6 @@
 import { getTodoStatuses } from '../todoTracker.js'
 import { fingerprintModelRequest, restoreModelInvocationCheckpoint, snapshotModelResponse } from './modelInvocationCheckpoint.js'
-import { projectCompactionMessages } from '../contextCompactionExecution.js'
+import { projectCompactionMessages } from '../contextCompactionProjection.js'
 import { collapseSupersededToolResults, DEFAULT_CONTEXT_WINDOW } from '../contextCompactionMetrics.js'
 import { withCanonicalContext } from '../contextCompactionState.js'
 

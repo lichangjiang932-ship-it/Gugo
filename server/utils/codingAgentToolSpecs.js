@@ -1,9 +1,10 @@
+// @ts-check
 import {
   HARD_DOWNLOAD_MAX_BYTES,
   MAX_DOCKER_TIMEOUT_MS,
   MAX_DOWNLOAD_TIMEOUT_MS,
   MAX_TEST_TIMEOUT_MS,
-} from './codingAgentToolSupport.js'
+} from './codingAgentSpecConstants.js'
 
 export const CODING_AGENT_TOOL_SPECS = [
   {

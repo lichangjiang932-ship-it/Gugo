@@ -26,7 +26,7 @@ import {
   validateTransformParameters,
 } from './mediaTransformPlan.js'
 
-export { MEDIA_TOOL_SPECS } from './mediaToolSpecs.js'
+export { MEDIA_TOOL_SPECS } from '../utils/mediaToolSpecs.js'
 
 async function probeMedia(args, context) {
   const input = resolveInput(args?.input_path, context.userId)

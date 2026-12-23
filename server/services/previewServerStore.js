@@ -147,7 +147,7 @@ export function readPreviewServerLog({ userId, workspaceRoot, limit = 4_000 } = 
 }
 
 function markReady(record, reason) {
-  if (record.readyAt) return
+  if (record.status !== 'starting' || !record.child) return
   record.readyAt = Date.now()
   record.status = 'ready'
   record.readyReason = reason
@@ -159,9 +159,8 @@ function watchOutput(record, stream) {
     if (record.readyAt) return
     if (record.readyPattern) {
       if (record.log.toLowerCase().includes(record.readyPattern.toLowerCase())) markReady(record, 'pattern')
-    } else if (String(chunk).trim()) {
-      // No pattern declared: the first word from the server is the signal that it
-      // is doing something. The port probe below confirms it independently.
+    } else if (stream === record.child?.stdout && String(chunk).trim()) {
+      // Keep startup errors in the log. Only stdout can signal readiness without a pattern.
       markReady(record, 'output')
     }
   })
@@ -175,6 +174,7 @@ function watchOutput(record, stream) {
  * the panel would look hung while the site was in fact serving.
  */
 function probePort(record) {
+  if (record.readyPattern) return
   const stop = () => {
     if (record.probe) clearInterval(record.probe)
     record.probe = null
@@ -261,7 +261,7 @@ export async function startPreviewServer({ userId, workspaceRoot, name = '', tur
   }
   const key = previewServerKey(userId, workspaceRoot)
   const existing = servers.get(key)
-  if (existing && existing.status !== 'stopped' && existing.name === (name || existing.name)) {
+  if (existing?.child && ['starting', 'ready'].includes(existing.status) && existing.name === (name || existing.name)) {
     return { ok: true, reused: true, ...summaryOf(existing) }
   }
   if (existing) await stopPreviewServer({ userId, workspaceRoot })
@@ -357,8 +357,8 @@ export async function waitForPreviewServer({ userId, workspaceRoot, timeoutMs = 
   const deadline = Date.now() + Math.max(1_000, Number(timeoutMs) || READY_TIMEOUT_MS)
   while (Date.now() < deadline) {
     if (signal?.aborted) return { ok: false, code: 'PREVIEW_ABORTED', error: '已取消' }
-    if (record.readyAt) return { ok: true, ...summaryOf(record) }
-    if (!record.child && record.status !== 'starting') {
+    if (record.status === 'ready' && record.child) return { ok: true, ...summaryOf(record) }
+    if (record.status !== 'starting') {
       return { ok: false, code: 'PREVIEW_EXITED', error: record.error || '预览服务器已退出', log: record.log.slice(-1_000) }
     }
     await new Promise((resolve) => { setTimeout(resolve, 250).unref?.() })

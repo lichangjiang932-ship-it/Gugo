@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import '../server/services/loop/index.js'
+import '../server/services/toolLoopRuntime.js'
 import { createDefaultExecuteStep } from '../server/services/jobStepExecutionRuntime.js'
 import { prepareBackgroundPromptContextAsync } from '../server/services/turnPromptContext.js'
 import { runSubagent } from '../server/services/subagentRuntime.js'

@@ -1,50 +1,51 @@
 import {
   appendJobArtifact,
-} from '../../jobStore.js'
+} from './jobStore.js'
 import {
   appendTurnArtifact,
   getTurnArtifactById,
-} from '../../turnArtifactStore.js'
+} from './turnArtifactStore.js'
 import {
   beginHtmlArtifactAssetInstall,
   discardStagedHtmlArtifactAssets,
   finishHtmlArtifactAssetInstall,
   rollbackHtmlArtifactAssetInstall,
   stageHtmlArtifactAssets,
-} from '../../htmlArtifactAssets.js'
+} from './htmlArtifactAssets.js'
 import {
   deleteArtifactSourceSnapshot,
   writeArtifactSourceSnapshot,
-} from '../../artifactSourceStore.js'
+} from './artifactSourceStore.js'
 import {
   discardInvalidGeneratedArtifactFile,
   validateGeneratedArtifactFile,
-} from '../../generatedArtifactFormatValidation.js'
+} from './generatedArtifactFormatValidation.js'
 import fs from 'node:fs'
+import { GENERATED_ARTIFACT_TYPE } from '../utils/artifactToolPolicy.js'
 import {
   getArtifactDir,
-} from '../../artifactGen.js'
+} from './artifactStorage.js'
 import {
   getDb,
-} from '../../../db.js'
+} from '../db.js'
 import {
   parseMarkdownDocument,
-} from '../../../../src/lib/officeExport/documentExport.js'
-import { canonicalPptxMarkdownSlides } from '../../pptxMarkdownCompatibility.js'
-import { artifactPreviewIdentity } from '../../artifactPreviewIdentity.js'
+} from '../../shared/officeExport/documentExport.js'
+import { canonicalPptxMarkdownSlides } from './pptxMarkdownCompatibility.js'
+import { artifactPreviewIdentity } from './artifactPreviewIdentity.js'
 import {
   parseSpreadsheetRows,
-} from '../../../../src/lib/officeExport/spreadsheetExport.js'
+} from '../../shared/officeExport/spreadsheetExport.js'
 import path from 'node:path'
 import {
   syncGeneratedArtifactToOutputDirectory,
-} from '../../generatedArtifactDelivery.js'
+} from './generatedArtifactDelivery.js'
 import {
   requestedArtifactOutputDirective,
-} from './htmlArtifactInput.js'
+} from './artifactOutputDirective.js'
 import {
   markSideEffectOutcomeKnownFailed,
-} from '../runtimeToolStop.js'
+} from './sideEffectFailureMarker.js'
 
 export function artifactDeliveryError(expectedTools) {
   const names = [...expectedTools].join(', ')
@@ -68,15 +69,7 @@ export function persistGeneratedArtifact({ artifact, args, job, step }) {
     : appendJobArtifact({ ...common, jobId: job.id, stepId: step?.id || null })
 }
 
-export const GENERATED_ARTIFACT_TYPE = Object.freeze({
-  generate_image: 'image',
-  render_pdf_pages: 'image',
-  create_pptx: 'pptx',
-  create_docx: 'docx',
-  create_xlsx: 'xlsx',
-  create_pdf: 'pdf',
-  create_html_app: 'html',
-})
+export { GENERATED_ARTIFACT_TYPE }
 
 export function artifactReplacementError(code, message) {
   const error = new Error(message)

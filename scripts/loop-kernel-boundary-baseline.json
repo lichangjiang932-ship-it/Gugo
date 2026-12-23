@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "description": "Frozen direct host-layer imports from server/services/loop/**. See docs/DEBT.md DEBT-KERNEL-001. New edges fail; remove an edge and lower this baseline in the same change.",
+  "entries": []
+}

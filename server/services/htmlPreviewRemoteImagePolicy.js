@@ -1,5 +1,5 @@
 import { createDocumentDom } from '../utils/documentDom.js'
-import { isPureLocalModeEnabled } from '../utils/outboundNetworkGuard.js'
+import { isPureLocalModeEnabled } from '../utils/pureLocalMode.js'
 
 export const HTML_PREVIEW_REMOTE_IMAGE_ORIGINS_ENV = 'HTML_PREVIEW_REMOTE_IMAGE_ORIGINS'
 const MAX_REMOTE_IMAGE_ORIGINS = 32

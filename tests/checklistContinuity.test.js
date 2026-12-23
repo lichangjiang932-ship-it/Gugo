@@ -1,7 +1,7 @@
 import '../scripts/testEnvironment.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
 import { createTaskWork } from '../server/services/loop/taskWork.js'
 import { getTodoStatuses, clearTodos } from '../server/services/todoTracker.js'
 import { BUILTIN_TOOL_SCHEMA_CATALOG } from '../server/utils/toolSchemaCatalog.js'

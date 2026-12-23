@@ -4,7 +4,7 @@ import { installValidatedSkillPack } from '../server/services/skillImport.js'
 import { prepareSkillsForPrompt, buildSkillsBlockFromPrepared } from '../server/services/promptCompiler.js'
 import { resolveTurnToolSpecs } from '../server/services/turnToolSpecs.js'
 import { getBuiltinSpec, getToolMetadata } from '../server/services/toolRegistry.js'
-import { runToolsLoop } from '../server/services/loop/index.js'
+import { runToolsLoop } from '../server/services/toolLoopRuntime.js'
 import { registerPlugin, unregisterPlugin } from '../server/plugins/pluginRegistry.js'
 
 const owner = 'skill-resource-loop-owner'

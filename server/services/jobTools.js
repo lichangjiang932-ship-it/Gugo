@@ -2,7 +2,7 @@
  * @deprecated Import the shared loop from toolLoopRuntime.js.
  * This facade remains for third-party extensions and older tests.
  */
-import { runToolLoop as runToolLoopRuntime } from './loop/index.js'
+import { runToolLoop as runToolLoopRuntime } from './toolLoopRuntime.js'
 
 export * from './toolLoopRuntime.js'
 

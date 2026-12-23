@@ -14,7 +14,7 @@ import {
   terminalProtectionCopy,
 } from '../server/services/loop/incompleteTerminalPresentation.js'
 import { taskVerificationRepairBlockerText } from '../server/services/loop/taskVerificationRepair.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { normalizeTurnLocale } from '../shared/turnLocale.js'
 
 const testDataDir = mkdtempSync(path.join(os.tmpdir(), 'gugo-incomplete-terminal-'))

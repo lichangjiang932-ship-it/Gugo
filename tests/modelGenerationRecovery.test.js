@@ -5,7 +5,7 @@ import {
   mergeGenerationText, publicModelRequestDiagnostics, snapshotInterruptedModelRequest, snapshotPartialGeneration,
 } from '../server/services/loop/runtimeContextDiagnostics.js'
 import { normalizeModelInvocation } from '../server/services/loop/modelInvocationCheckpoint.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { normalizeTurnFailure } from '../server/services/turnTerminalProjection.js'
 import { createTurnEvent } from '../shared/turnEvents.js'
 import { projectTurnEventForClient } from '../shared/turnEventProjection.js'

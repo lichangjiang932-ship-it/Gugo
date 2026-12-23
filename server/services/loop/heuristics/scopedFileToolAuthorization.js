@@ -2,10 +2,9 @@ import { existingFileEditToolAllowed } from '../../../../shared/existingFileEdit
 import { currentExistingFileEditBinding, existingEditDenied } from '../../../core/existingFileEditPolicy.js'
 import { getBoundRuntimeTool } from '../../../core/runtimeCapabilityState.js'
 import { getDynamicTool } from '../../../utils/toolSchemaCatalog.js'
-import { dispatchHooks } from '../../hooksService.js'
 import { beginScopedVersionRead, exposeScopedReadReference, invalidateScopedReadTarget, resolveScopedReadReference, usesScopedReadReference } from '../steering.js'
 
-async function scopedFileToolDenial({ name, args, job, dynamicToolRegistrationId }) {
+async function scopedFileToolDenial({ name, args, job, dynamicToolRegistrationId, dispatchHooks }) {
   // Builtin entries in the production registry are schema-only. An exec
   // binding is an implementation; it cannot inherit builtin file authority.
   const boundTool = getBoundRuntimeTool(name)
@@ -13,12 +12,19 @@ async function scopedFileToolDenial({ name, args, job, dynamicToolRegistrationId
     || dynamicToolRegistrationId || typeof boundTool?.exec === 'function'
     || getDynamicTool(name, { userId: job?.userId || null })) return existingEditDenied()
 
-  return checkBlockingPolicy({ name, args, job })
+  return checkBlockingPolicy({ name, args, job, dispatchHooks })
 }
 
-async function checkBlockingPolicy({ name, args, job }) {
+async function checkBlockingPolicy({ name, args, job, dispatchHooks }) {
   // Scoped dispatch evaluates the blocking matcher but never runs a hook.
   if (!job?.userId) return null
+  if (typeof dispatchHooks !== 'function') {
+    return {
+      ...existingEditDenied(),
+      code: 'HOOK_DISPATCH_UNAVAILABLE',
+      error: 'Hook dispatch is unavailable for scoped file authorization.',
+    }
+  }
   const hook = await dispatchHooks({ userId: job.userId, event: 'pre_tool_use', tool: name, args })
   return hook?.allow ? null : { ...existingEditDenied(), code: hook?.code, error: hook?.reason }
 }
@@ -31,7 +37,8 @@ function invalidReadReference() {
 }
 
 export async function executeScopedFileTool(context, dispatch, unhandled) {
-  const denied = await scopedFileToolDenial(context)
+  const dispatchHooks = context.toolDispatch?.dispatchHooks
+  const denied = await scopedFileToolDenial({ ...context, dispatchHooks })
   if (denied) return denied
   const { name, args } = context
   let effective = context
@@ -43,7 +50,7 @@ export async function executeScopedFileTool(context, dispatch, unhandled) {
     const sha256 = hasReference && args.expectedSha256 === undefined ? resolveScopedReadReference(lock) : null
     if (!sha256) return invalidReadReference()
     effective = { ...context, args: { ...args, expected_sha256: sha256 } }
-    const convertedDenial = await checkBlockingPolicy(effective)
+    const convertedDenial = await checkBlockingPolicy({ ...effective, dispatchHooks })
     if (convertedDenial) return convertedDenial
     if (resolveScopedReadReference(lock) !== sha256) return invalidReadReference()
   }

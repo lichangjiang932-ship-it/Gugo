@@ -1,10 +1,9 @@
-import { getToolMetadata, filterCurrentDynamicToolSpecs, snapshotDynamicToolSpecRegistrations } from '../toolRegistry.js'
-import { goalToolContextForTurn } from '../goalPlanPrompt.js'
-import { writeToolAudit } from '../../utils/audit.js'
+import { getToolMetadata, filterCurrentDynamicToolSpecs, snapshotDynamicToolSpecRegistrations } from '../../utils/toolSchemaCatalog.js'
+import { assertLoopHostServices } from './context.js'
 import { observeToolCalls } from '../../utils/toolProgress.js'
 import { extractTextToolCalls, salvageBareJsonToolCall } from '../../utils/textToolCalls.js'
 import { createCheckpointBarrier } from './compactionCheckpoint.js'
-import { MAX_ITERS } from '../toolLoopHeuristics.js'
+import { MAX_ITERS } from './heuristics/constants.js'
 import { initializeInputs } from './runtime-initializeInputs.js'
 import { initializeArtifacts } from './runtime-initializeArtifacts.js'
 import { initializeConversation } from './runtime-initializeConversation.js'
@@ -24,6 +23,13 @@ import { assertRuntimeDependencies, assertRuntimeStage } from './runtimeContract
 import { createPhaseStateSurface } from './runtimePhaseSurface.js'
 import { RUNTIME_CONTROLS } from './controlMarkers.js'
 
+function unavailableWriteToolAudit() {
+  throw Object.assign(
+    new TypeError('The built-in loop requires a host-injected writeToolAudit capability'),
+    { code: 'LOOP_HOST_BINDING_UNAVAILABLE', binding: 'writeToolAudit', retryable: false },
+  )
+}
+
 const runtimeDependencies = {
   ARTIFACT_RECOVERY_DIAGNOSIS_MARKER: RUNTIME_CONTROLS.ARTIFACT_RECOVERY_DIAGNOSIS_MARKER,
   ARTIFACT_RECOVERY_FORCE_MARKER: RUNTIME_CONTROLS.ARTIFACT_RECOVERY_FORCE_MARKER,
@@ -35,7 +41,7 @@ const runtimeDependencies = {
   extractTextToolCalls,
   filterCurrentDynamicToolSpecs,
   getToolMetadata,
-  goalToolContextForTurn,
+  goalToolContextForTurn: undefined, // Supplied by the host per run.
   LIVE_ARTIFACT_CONTRACT_MARKER: RUNTIME_CONTROLS.LIVE_ARTIFACT_CONTRACT_MARKER,
   LOCAL_HTML_DELIVERY_GUARD_MARKER: RUNTIME_CONTROLS.LOCAL_HTML_DELIVERY_GUARD_MARKER,
   MAX_ITERS,
@@ -43,7 +49,15 @@ const runtimeDependencies = {
   salvageBareJsonToolCall,
   snapshotDynamicToolSpecRegistrations,
   SOURCE_HANDOFF_GUARD_MARKER: RUNTIME_CONTROLS.SOURCE_HANDOFF_GUARD_MARKER,
-  writeToolAudit,
+  writeToolAudit: unavailableWriteToolAudit,
+}
+
+function runtimeDependenciesForContext(context) {
+  return {
+    ...runtimeDependencies,
+    goalToolContextForTurn: context.runtime.services?.goalToolContextForTurn,
+    writeToolAudit: context.runtime.writeToolAudit === undefined ? unavailableWriteToolAudit : context.runtime.writeToolAudit,
+  }
 }
 
 const PHASE_NAMES = new Map([
@@ -140,12 +154,14 @@ function getPreparedRuntimeRecord(prepared) {
  * opaque, module-branded handle. The handle deliberately has no properties:
  * the handle itself cannot be used to inspect or replace the phase state.
  */
-export async function prepareToolsLoopRuntime(context, dependencies = runtimeDependencies) {
+export async function prepareToolsLoopRuntime(context, dependencies = null) {
   // The generated phases intentionally share this dependency bag. Validate the
   // complete bag here so a missing or wrong-kind symbol fails before any
   // phase, model call or tool execution can start.
-  assertRuntimeDependencies(dependencies)
-  const s = { context, d: dependencies, iteration: null }
+  const effectiveDependencies = dependencies ?? runtimeDependenciesForContext(context)
+  assertRuntimeDependencies(effectiveDependencies)
+  assertLoopHostServices(context.runtime?.services)
+  const s = { context, d: effectiveDependencies, iteration: null }
   let terminalOutcome = null
   for (const phase of [
     initializeInputs,

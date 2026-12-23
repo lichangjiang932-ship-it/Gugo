@@ -28,7 +28,7 @@ const toolImplementations = Object.freeze({
 // must not accidentally stand in for waiting for the crashed worker's lease.
 const { closeDb } = await import('../server/db.js')
 const { TurnEngine } = await import('../server/services/TurnEngine.js')
-const { runToolLoop } = await import('../server/services/loop/index.js')
+const { runToolLoop } = await import('../server/services/toolLoopRuntime.js')
 const { listMessages } = await import('../server/services/sessionStore.js')
 const { listTurnEvents } = await import('../server/services/turnEventStore.js')
 const { getTurnCheckpoint } = await import('../server/services/turnCheckpointStore.js')

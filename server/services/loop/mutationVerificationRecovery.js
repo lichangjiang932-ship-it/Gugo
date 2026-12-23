@@ -9,7 +9,10 @@ import { getDynamicToolRegistrationId } from '../../utils/toolSchemaDynamicRegis
 import { getBoundRuntimeTool } from '../../core/runtimeCapabilityState.js'
 import { getBuiltinSpec, getToolMetadata } from '../../utils/toolSchemaCatalog.js'
 import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
-import { PROJECT_SCOPE_TARGET, buildJobToolIdempotencyKey, normalizeMutationTarget, targetsMatch, toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
+import { buildJobToolIdempotencyKey } from './heuristics/capabilityChecks.js'
+import { normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
+import { toolNameFromSpec } from './heuristics/htmlArtifactInput.js'
 
 export const MAX_AUTOMATIC_VERIFICATION_CALLS = 24
 const MAX_TARGET_ATTEMPTS = 2

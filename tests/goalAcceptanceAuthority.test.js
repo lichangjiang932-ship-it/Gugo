@@ -9,7 +9,7 @@ import { createGoalPlan, getGoalPlan, setGoalStepStatus } from '../server/servic
 import { normalizeStepAcceptance, verifyStepEvidence } from '../server/services/goalPlanEvidence.js'
 import { buildGoalPlanPromptBlock } from '../server/services/goalPlanPrompt.js'
 import { dispatchGoalTool, findActiveGoalPlan } from '../server/utils/goalTools.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
 import { isSubstantiveToolCall } from '../server/utils/toolLoopGuard.js'
 import { installToolFailureRecovery } from '../server/services/loop/executeToolCalls.js'
 

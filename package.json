@@ -54,7 +54,9 @@
     "debt:check": "node --test tests/codeDebt.test.js",
     "i18n:keys": "node scripts/check-i18n-keys.mjs",
     "deps:manifest": "node scripts/generate-loop-dependency-manifest.mjs",
-    "deps:check": "node scripts/generate-loop-dependency-manifest.mjs --check",
+    "deps:check": "node scripts/generate-loop-dependency-manifest.mjs --check && node scripts/check-loop-kernel-boundary.mjs --check",
+    "boundary:check": "node scripts/check-loop-kernel-boundary.mjs --check",
+    "boundary:baseline": "node scripts/check-loop-kernel-boundary.mjs --write-baseline",
     "catalog:generate": "node scripts/generate-model-catalog.mjs",
     "catalog:validate": "node scripts/generate-model-catalog.mjs --validate",
     "catalog:check": "node scripts/generate-model-catalog.mjs --check",
@@ -70,6 +72,7 @@
     "verify:receipt": "node scripts/verify-frozen-release.mjs --run",
     "verify:receipt:check": "node scripts/verify-frozen-release.mjs --check-latest",
     "verify:receipt:current": "node scripts/verify-frozen-release.mjs --check-current",
+    "verify:receipt:source": "node scripts/verify-frozen-release.mjs --check-source",
     "serve": "node server/start.js",
     "hub": "node server/hub/start.js",
     "local": "npm run build && npm run serve",
@@ -90,7 +93,7 @@
     "cli": "node bin/yma-cli.js",
     "cli:demo:prepare": "node scripts/cli-demo/prepare-isolated-workspace.mjs",
     "cli:demo:verify": "node scripts/cli-demo/verify-isolation.mjs",
-    "typecheck": "tsc -p tsconfig.contracts.json && tsc -p tsconfig.protocol-pilot.json && node scripts/check-protocol-type-fixtures.mjs"
+    "typecheck": "tsc -p tsconfig.contracts.json && tsc -p tsconfig.protocol-pilot.json && tsc -p tsconfig.type-ratchet.json && node scripts/check-protocol-type-fixtures.mjs"
   },
   "dependencies": {
     "@e965/xlsx": "^0.20.3",

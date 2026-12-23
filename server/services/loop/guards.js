@@ -1,19 +1,14 @@
 import path from 'node:path'
-import { observeExistingEditPath } from '../../adapters/existingFileEditScope.js'
 import { currentExistingFileEditBinding, existingEditDenied, existingFileEditPolicyActive } from '../../core/existingFileEditPolicy.js'
 import { existingFileEditToolAllowed } from '../../../shared/existingFileEditScope.js'
 import { TOOL_OUTSIDE_ALLOWLIST, turnToolAllowed } from '../../../shared/turnToolAllowlist.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
-import { getToolMetadata } from '../toolRegistry.js'
-import { normalizeServerToolsConfig } from '../turnToolSpecs.js'
-import {
-  PATCH_WRITE_TOOL_NAMES,
-  PROJECT_SCOPE_TARGET,
-  extractMutationTargets,
-  isCommandExecutionTool,
-  isLocalMutationCall,
-  targetsMatch,
-} from '../toolLoopHeuristics.js'
+import { getToolMetadata } from '../../utils/toolSchemaCatalog.js'
+import { normalizeServerToolsConfig } from '../turnToolsConfig.js'
+import { PATCH_WRITE_TOOL_NAMES, PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
+import { extractMutationTargets } from './heuristics/deletionTargets.js'
+import { isCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
+import { isLocalMutationCall, targetsMatch } from './heuristics/mutationClassification.js'
 
 export function createArtifactReplacementGuard({
   revisionMode = 'unspecified',
@@ -111,12 +106,12 @@ export function createArtifactReplacementGuard({
   return Object.freeze({ normalizeCall, validate })
 }
 
-function existingEditPathError(name, args, allowed, projectDirectory) {
+function existingEditPathError(name, args, allowed, projectDirectory, observeExistingEditPath) {
   if (allowed == null || (existingFileEditToolAllowed(name) && name !== 'edit_file')) return null
   if (name !== 'edit_file') return existingEditDenied()
   const targetAllowed = existingFileEditPolicyActive()
     ? currentExistingFileEditBinding()?.lookup(args?.path)
-    : observeExistingEditPath(projectDirectory, allowed, args?.path)
+    : observeExistingEditPath?.(projectDirectory, allowed, args?.path)
   return targetAllowed ? null : existingEditDenied()
 }
 
@@ -124,6 +119,7 @@ export function createWorkspaceTargetGuard({
   enabled = false,
   exactTargetPaths = [],
   editExistingPaths = null,
+  observeExistingEditPath,
   getExecutionScope = () => ({}),
 } = {}) {
   const existing = editExistingPaths == null ? null : Array.isArray(editExistingPaths) ? [...editExistingPaths] : []
@@ -136,7 +132,7 @@ export function createWorkspaceTargetGuard({
   ))
 
   function validate(name, args = {}) {
-    const existingError = existing === null ? null : existingEditPathError(name, args, existing, getExecutionScope()?.projectDirectory)
+    const existingError = existing === null ? null : existingEditPathError(name, args, existing, getExecutionScope()?.projectDirectory, observeExistingEditPath)
     if (existingError || !enabled) return existingError
     const call = { name, args }
     const fileMutationTool = PATCH_WRITE_TOOL_NAMES.has(name)

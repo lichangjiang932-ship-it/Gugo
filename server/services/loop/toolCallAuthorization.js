@@ -1,8 +1,7 @@
 import { localizeForState as localize } from './incompleteTerminalPresentation.js'
 import { requiresPerCallApproval } from '../../utils/approvalPolicy.js'
 import { validateToolCall } from '../../utils/toolCallHarness.js'
-import { resumePersistedApproval, revalidateHookAuthorization, revalidateToolPermission } from '../approvalGate.js'
-import { executeServerTool } from '../toolLoopHeuristics.js'
+import { executeServerTool } from './heuristics/toolExecutor.js'
 import { TOOL_HOOK_RESULT } from './executeToolCalls.js'
 
 export async function resolveResumedAuthorization(s, context, authorization) {
@@ -10,7 +9,7 @@ export async function resolveResumedAuthorization(s, context, authorization) {
   const effectiveArgs = call.checkpointExecutionArgs ?? context.args
   let gate
   if (call.checkpointApprovalId) {
-    gate = await resumePersistedApproval({
+    gate = await s.context.runtime.services.approvals.resumePersistedApproval({
       approvalId: call.checkpointApprovalId,
       signal: s.signal,
       requireTerminal: true,
@@ -34,7 +33,7 @@ export async function resolveResumedAuthorization(s, context, authorization) {
   } else if (authorization.trustedInternalExecution) {
     gate = { proceed: true, args: effectiveArgs, trustedInternal: true }
   } else if (authorization.checkpointHookAuthorizationProvenance) {
-    const hook = revalidateHookAuthorization({
+    const hook = s.context.runtime.services.approvals.revalidateHookAuthorization({
       provenance: authorization.checkpointHookAuthorizationProvenance,
       userId: s.job?.userId || null,
       origin: s.approvalOrigin,
@@ -50,7 +49,7 @@ export async function resolveResumedAuthorization(s, context, authorization) {
     })
     if (!hook.proceed) gate = hook
     else {
-      const policy = revalidateToolPermission({
+      const policy = s.context.runtime.services.approvals.revalidateToolPermission({
         userId: s.job?.userId || null,
         origin: s.approvalOrigin,
         toolName: name,
@@ -65,7 +64,7 @@ export async function resolveResumedAuthorization(s, context, authorization) {
         : policy
     }
   } else {
-    gate = revalidateToolPermission({
+    gate = s.context.runtime.services.approvals.revalidateToolPermission({
       userId: s.job?.userId || null,
       origin: s.approvalOrigin,
       toolName: name,
@@ -90,7 +89,7 @@ export async function resolveFreshAuthorization(s, i, context, authorization) {
   let hookRequiresApproval = false
   let hookApprovalReason = null
   if (call.checkpointStatus === 'awaiting_approval' && call.checkpointApprovalId) {
-    gate = await resumePersistedApproval({
+    gate = await s.context.runtime.services.approvals.resumePersistedApproval({
       approvalId: call.checkpointApprovalId,
       signal: s.signal,
       expectedApprovalContext: authorization.expectedApprovalContext(),
@@ -130,7 +129,7 @@ export async function resolveFreshAuthorization(s, i, context, authorization) {
     gate = authorization.trustedInternalExecution
       ? { proceed: true, args: effectiveArgs, trustedInternal: true }
       : !authorization.hasApprovalSubject
-        ? revalidateToolPermission({
+        ? s.context.runtime.services.approvals.revalidateToolPermission({
             userId: s.job?.userId || null,
             origin: s.approvalOrigin,
             toolName: name,
@@ -177,7 +176,7 @@ export function revalidateAuthorization(s, context, authorization, effectiveArgs
   }
   let verifiedHookAuthorization = false
   if (gate.hookAuthorized) {
-    const hook = revalidateHookAuthorization({
+    const hook = s.context.runtime.services.approvals.revalidateHookAuthorization({
       provenance: gate.hookAuthorizationProvenance,
       userId: s.job?.userId || null,
       origin: s.approvalOrigin,
@@ -194,7 +193,7 @@ export function revalidateAuthorization(s, context, authorization, effectiveArgs
     if (!hook.proceed) return { ...hook, policyProvenance: gate.policyProvenance }
     verifiedHookAuthorization = true
   }
-  const policy = revalidateToolPermission({
+  const policy = s.context.runtime.services.approvals.revalidateToolPermission({
     userId: s.job?.userId || null,
     origin: s.approvalOrigin,
     toolName: context.name,

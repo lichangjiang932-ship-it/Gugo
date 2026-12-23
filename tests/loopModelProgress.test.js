@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import { prepareToolsLoopRuntime, usePreparedToolsLoopRuntime as accessPreparedToolsLoopRuntime } from '../server/services/loop/runtime.js'
 
 function deferred() {
@@ -12,7 +12,7 @@ function deferred() {
 
 async function prepareState(runModel, onModelPhase) {
   const checkpoints = []
-  const context = createLoopContext({
+  const context = createHostLoopContext({
     job: { id: 'model-progress-turn', userId: 'model-progress-user', sessionId: 'model-progress-session',
       origin: 'chat', prompt: 'Answer once.', modelName: 'fixture-model', modelProviderId: 'fixture-provider', modelConfigRevision: 1 },
     step: { id: 'model-progress-turn', kind: 'chat' }, messages: [{ role: 'user', content: 'Answer once.' }],

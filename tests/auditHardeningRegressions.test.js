@@ -3,11 +3,12 @@ import test from 'node:test'
 
 import { createDocx, createPdf, createXlsx } from '../server/services/artifactGen.js'
 import { executeGeneratedArtifactTool } from '../server/services/loop/heuristics/generatedArtifactExecutor.js'
+import { getDefaultToolDispatch } from '../server/services/toolDispatchCapabilities.js'
 import { knownFailedSideEffectOutcome } from '../server/services/loop/runtimeToolStop.js'
 import { parseModelProviderResponse } from '../server/adapters/modelProviderResponse.js'
 import { modelProviderResponseEvents } from '../server/adapters/modelNonStreaming.js'
 import { callBackgroundModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import {
   isLocalMutationCall,
   isReadOnlyNodeProbeCall,
@@ -26,18 +27,21 @@ test('createDocx, createXlsx, and createPdf mark pre-write validation failures a
       images: [{ path: '' }],
     }),
     () => executeGeneratedArtifactTool({
+      toolDispatch: getDefaultToolDispatch(),
       name: 'create_docx',
       args: { title: 'Invalid image', paragraphs: [{ text: 'Body' }], images: [{ path: '' }] },
       job: { id: 'job-docx', userId: null },
       step: { id: 'step-docx' },
     }),
     () => executeGeneratedArtifactTool({
+      toolDispatch: getDefaultToolDispatch(),
       name: 'create_xlsx',
       args: { title: 'Invalid image', sheets: [{ name: 'S1', rows: [['a']] }], images: [{ path: '' }] },
       job: { id: 'job-xlsx', userId: null },
       step: { id: 'step-xlsx' },
     }),
     () => executeGeneratedArtifactTool({
+      toolDispatch: getDefaultToolDispatch(),
       name: 'create_pdf',
       args: { title: 'Invalid image', blocks: [{ type: 'paragraph', text: 'Body' }], images: [{ path: '' }] },
       job: { id: 'job-pdf', userId: null },

@@ -4,7 +4,7 @@ import { normalizeEditExistingPaths, validEditExistingPaths } from '../../../sha
 import { currentExistingFileEditBinding } from '../../core/existingFileEditPolicy.js'
 import { directFileMaintenanceTarget } from '../../utils/executionIntent.js'
 import { isInside } from '../localFileGrantIdentity.js'
-import { toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { toolNameFromSpec } from './heuristics/htmlArtifactInput.js'
 import { parseToolResultMessage } from './heuristics/capabilityChecks.js'
 import { targetsMatch } from './heuristics/mutationClassification.js'
 import { requestedFileMutations } from './requestedMutationContract.js'

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 // A reply of only whitespace used to end the turn as a normal completion with
 // an empty answer in the final slot and no incomplete marker.

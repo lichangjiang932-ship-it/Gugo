@@ -1,6 +1,6 @@
 import JSZip from 'jszip'
 
-import { escapeXml } from '../../src/lib/pptCore.js'
+import { escapeXml } from '../../shared/pptCore.js'
 import { officeImageSize } from './officeImageLayout.js'
 import { validatePreparedOfficeImages } from './officePreparedImageValidation.js'
 

@@ -1,4 +1,4 @@
-import { ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, MAX_DELIVERABLE_SELECTION_RETRIES } from '../toolLoopHeuristics.js'
+import { ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, MAX_DELIVERABLE_SELECTION_RETRIES } from './heuristics/constants.js'
 import { hasSuccessfulDeliverableSelectionCall, mergeCompactionRecovery } from './runtimeState.js'
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
 import { localizedTerminalModelText, budgetExceededCopy } from './incompleteTerminalPresentation.js'

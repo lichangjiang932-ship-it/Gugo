@@ -32,7 +32,7 @@ const { closeDb, createUser, setUserToolPermission } = await import('../server/d
 const { grantLocalPath } = await import('../server/services/localFileAccessService.js')
 const { getBuiltinSpec } = await import('../server/services/toolRegistry.js')
 const { runToolsLoop } = await import('../server/services/toolLoopRuntime.js')
-const { executeServerTool } = await import('../server/services/loop/heuristics/toolExecutor.js')
+const { executeServerTool } = await import('../server/services/toolLoopHeuristics.js')
 
 let permissionUserSequence = 0
 function createPermissionUser(label) {

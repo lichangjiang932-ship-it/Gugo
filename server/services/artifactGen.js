@@ -14,7 +14,7 @@ import { buildXlsxArtifactBuffer } from './xlsxArtifactFormat.js'
 import { snapshotXlsxSheets } from './xlsxArtifactContract.js'
 import { writeGeneratedArtifactAtomically } from './artifactAtomicWriter.js'
 import { artifactNameExists } from './artifactLocalPublicationPaths.js'
-import { markSideEffectOutcomeKnownFailed } from './loop/runtimeToolStop.js'
+import { markSideEffectOutcomeKnownFailed } from './sideEffectFailureMarker.js'
 import {
   ensureArtifactDir,
   hasWindowsReservedDeviceBasename,

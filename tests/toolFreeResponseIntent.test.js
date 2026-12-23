@@ -3,7 +3,7 @@ import test from 'node:test'
 import { allowedArtifactTools, resolveArtifactDeliveryTargets } from '../server/services/artifactIntent.js'
 import { selectChatToolSpecs, shouldInheritExecutionIntent } from '../server/services/chatToolSelection.js'
 import { isToolFreeResponseRequest, shouldRequireExecution } from '../server/utils/executionIntent.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 const webPrompt = '这是隔离网页功能验证，不需要调用工具。请只回复：网页链路正常'
 const reply = '网页链路正常'

@@ -91,7 +91,7 @@ export const CONTROL_MARKER_REGISTRY = Object.freeze([
   }),
   Object.freeze({
     name: 'DYNAMIC_SKILL_SYSTEM_MARKER',
-    definedIn: 'server/services/runtimeSkillActivation.js',
+    definedIn: 'server/services/runtimeSkillActivationContract.js',
     purpose: 'Confirms host-side activation of a dynamically loaded skill for this turn.',
   }),
   Object.freeze({

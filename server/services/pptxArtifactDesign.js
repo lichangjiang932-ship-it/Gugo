@@ -1,4 +1,4 @@
-import { BODY_FONT, CJK_FONT, HEAD_FONT, PREMIUM_THEMES, escapeXml } from '../../src/lib/pptCore.js'
+import { BODY_FONT, CJK_FONT, HEAD_FONT, PREMIUM_THEMES, escapeXml } from '../../shared/pptCore.js'
 import { PPTX_DESIGN_SCHEMA } from './pptxArtifactContract.js'
 import { assertPptxSchema, invalidPptx, pptxColor } from './pptxArtifactValidation.js'
 

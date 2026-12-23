@@ -46,6 +46,47 @@ test.after(() => {
   fs.rmSync(dir, { recursive: true, force: true })
 })
 
+test('a light turn reads one scoped disclosure snapshot and writes through the injected store', async () => {
+  const scope = { userId: USER, sessionId: 'injected-session' }
+  const reads = []
+  const writes = []
+  const sessionToolDisclosures = {
+    read(input) {
+      reads.push(input)
+      return ['slack_send_message']
+    },
+    write(input) {
+      writes.push(input)
+      return input.names
+    },
+  }
+  const turn = { ...job('injected-turn'), ...scope }
+  let visible
+  await runToolsLoop({
+    job: turn,
+    step: { id: turn.id, kind: 'chat' },
+    messages: [{ role: 'user', content: turn.prompt }],
+    toolSpecs: [SEARCH_TOOLS, SLACK_SEND],
+    fallbackToolSpecs: [SEARCH_TOOLS, SLACK_SEND],
+    loopPolicyMode: 'light',
+    sessionToolDisclosures,
+    enableToolHooks: false,
+    maxIters: 2,
+    runModel: async ({ tools }) => {
+      visible = tools.map(spec => spec.function.name)
+      return { content: 'Hello.', toolCalls: [] }
+    },
+    executeTool: async () => assert.fail('no tool execution expected'),
+  })
+  assert.deepEqual(reads, [scope])
+  assert.equal(writes.length, 1)
+  const { names, ...writtenScope } = writes[0]
+  assert.deepEqual(writtenScope, scope)
+  assert.ok(names.includes('slack_send_message'))
+  assert.ok(visible.includes('slack_send_message'))
+  assert.deepEqual(readSessionToolDisclosures(scope), [])
+})
+
 test('a tool activated mid-turn stays disclosed for the next turn', async () => {
   // Turn 1: the tool is not in the mounted set; the model finds it with
   // search_tools, so it was genuinely shown and must not be hidden again.

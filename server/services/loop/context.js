@@ -2,7 +2,7 @@ import { isArgumentsObject, isModuleNamespaceObject, isProxy } from 'node:util/t
 import {
   attachRuntimePluginBeginRevoke,
   createRuntimePluginRevokeReceipt,
-} from '../../plugins/runtimePluginContributionLifecycle.js'
+} from '../../utils/runtimePluginContributionLifecycle.js'
 
 const LOOP_CONTEXT = Symbol('gugo.loopContext')
 const loopContextSources = new WeakMap()
@@ -106,6 +106,34 @@ function resolveEvents(options) {
   return supplied || createLoopEvents()
 }
 
+export function assertLoopHostServices(services) {
+  const missing = ['callModelWithContextRecovery', 'resolveForFileTool', 'goalToolContextForTurn', 'resolvePptxRepairToolCall']
+    .find(name => typeof services?.[name] !== 'function')
+  const approval = ['requestApproval', 'resumePersistedApproval', 'revalidateToolPermission', 'revalidateHookAuthorization', 'formatDeniedToolResult']
+    .find(name => typeof services?.approvals?.[name] !== 'function')
+  if (missing || approval) {
+    const binding = missing ? 'hostServices.' + missing : 'hostServices.approvals.' + approval
+    throw Object.assign(new TypeError('The loop requires ' + binding), {
+      code: 'LOOP_HOST_BINDING_UNAVAILABLE', binding, retryable: false,
+    })
+  }
+}
+
+function resolveRuntimeBindings(options) {
+  const store = options.sessionToolDisclosures
+  if (store != null && store !== false && (typeof store.read !== 'function' || typeof store.write !== 'function')) {
+    throw new TypeError('sessionToolDisclosures requires read and write functions')
+  }
+  return Object.freeze({
+    bindPlugins: options.bindRuntimePlugins,
+    dispatchHooks: options.dispatchHooks,
+    services: options.hostServices,
+    getDefaultLedger: options.getDefaultLedger,
+    sessionToolDisclosures: store,
+    writeToolAudit: options.writeToolAudit,
+  })
+}
+
 export function isLoopContext(value) {
   return Boolean(value?.[LOOP_CONTEXT])
 }
@@ -142,6 +170,13 @@ function buildLoopContext(inputOptions = {}, {
         onModelDelta: undefined,
         onReasoningDelta: undefined,
         executeTool: denyExternalToolExecution,
+        toolDispatch: undefined,
+        bindRuntimePlugins: undefined,
+        dispatchHooks: undefined,
+        hostServices: undefined,
+        getDefaultLedger: undefined,
+        sessionToolDisclosures: undefined,
+        writeToolAudit: undefined,
         sideEffectLedger: undefined,
         onProgress: undefined,
         onToolCall: undefined,
@@ -184,6 +219,7 @@ function buildLoopContext(inputOptions = {}, {
     }),
     tools: Object.freeze({
       execute: options.executeTool,
+      dispatch: options.toolDispatch ?? null,
       specs: options.toolSpecs,
       fallbackSpecs: options.fallbackToolSpecs,
       config: options.toolsConfig,
@@ -225,6 +261,7 @@ function buildLoopContext(inputOptions = {}, {
       loopPolicyMode: options.loopPolicyMode,
     }),
     artifact: Object.freeze({ skillId: options.skillId }),
+    runtime: resolveRuntimeBindings(options),
     ...(externalAdapter && harness !== undefined ? { harness } : {}),
     events,
     withOverrides(overrides = {}) {
@@ -237,6 +274,13 @@ function buildLoopContext(inputOptions = {}, {
               job: source.job,
               step: source.step,
               signal: source.signal,
+              toolDispatch: undefined,
+              bindRuntimePlugins: undefined,
+              dispatchHooks: undefined,
+              hostServices: undefined,
+              getDefaultLedger: undefined,
+              sessionToolDisclosures: undefined,
+              writeToolAudit: undefined,
               loopEvents: events,
             }
           : { loopEvents: overrides.loopEvents || overrides.events || events }),

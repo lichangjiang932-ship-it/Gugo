@@ -27,7 +27,7 @@ import {
 } from '../server/core/hostVerificationPolicy.js'
 import { fetchModelOutbound } from '../server/adapters/modelEndpoint.js'
 import { callBackgroundModel } from '../server/adapters/modelProxy.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
 import { executeServerTool as compatibilityExecutor } from '../server/services/toolLoopHeuristics.js'
 import { createTurnExecutionToolContextRuntime } from '../server/services/turnExecutionToolContextRuntime.js'
 import { projectToolSpecsForRuntimePolicy, resolveTurnToolSpecs } from '../server/services/turnToolSpecs.js'

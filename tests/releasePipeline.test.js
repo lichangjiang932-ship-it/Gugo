@@ -237,7 +237,9 @@ test('CI keeps required Node 22 tests cross-platform and gates Node 20 and 24 ru
   assert.match(compatibilityJob, /run:\s*npm run lint/)
   assert.match(compatibilityJob, /run:\s*npm run build/)
   assert.match(coverageJob, /TEST_CONCURRENCY:\s*1/)
-  assert.match(coverageJob, /run:\s*npm run test:coverage/)
+  assert.match(coverageJob, /run:\s*\|\s*\r?\n\s*set -o pipefail\s*\r?\n\s*npm run test:coverage/)
+  assert.match(coverageJob, /Summarize coverage results/)
+  assert.match(coverageJob, /Upload coverage report log/)
   assert.match(release, /uses:\s*\.\/\.github\/workflows\/ci\.yml/)
   assert.match(release, /node-version:\s*22\.x/)
 })
@@ -314,12 +316,30 @@ test('Web release includes the transitive artifact and skill runtime closure wit
   for (const entry of runtimeFrontendEntries) {
     assert.equal(WEB_RELEASE_ENTRIES.includes(entry), true, `missing runtime parser dependency ${entry}`)
   }
-  const roots = ['server/services/loop/heuristics/artifactPublishing.js', 'server/services/skillRegistry.js', 'server/adapters/modelCapabilityRegistry.js']
+  const roots = ['server/services/artifactGen.js', 'server/services/artifactPublishing.js', 'server/services/skillRegistry.js', 'server/adapters/modelCapabilityRegistry.js']
   const graphs = roots.map((entry) => collectStaticModuleGraph(path.join(ROOT, entry)))
   const relative = (file, root = ROOT) => path.relative(root, file).split(path.sep).join('/')
   const files = new Set(graphs.flatMap((graph) => [...graph.files].map((file) => relative(file))))
   for (const graph of graphs) assert.deepEqual(graph.unresolvedLocalModules, [])
-  assert.deepEqual([...files].filter((file) => file.startsWith('src/')).sort(), [...runtimeFrontendEntries].sort())
+  assert.deepEqual([...files].filter(file => file.startsWith('src/')), [])
+  const sharedParsers = [
+    'shared/skillCatalog.js',
+    'shared/officeExport/documentExport.js',
+    'shared/officeExport/officeCommon.js',
+    'shared/officeExport/spreadsheetExport.js',
+    'shared/pptCore.js',
+    'shared/presentationExport/presentationParseHelpers.js',
+    'shared/presentationExport/presentationParser.js',
+  ]
+  for (const file of sharedParsers) assert.ok(files.has(file), 'missing shared runtime dependency ' + file)
+  // The Web archive still exposes the old entry points to existing clients.
+  // Verify their dependency graphs independently of the server graph.
+  for (const entry of runtimeFrontendEntries) {
+    const graph = collectStaticModuleGraph(path.join(ROOT, entry))
+    assert.deepEqual(graph.unresolvedLocalModules, [])
+    for (const file of graph.files) files.add(relative(file))
+  }
+  assert.deepEqual([...files].filter(file => file.startsWith('src/')).sort(), [...runtimeFrontendEntries].sort())
   for (const module of ['pptxMarkdownCompatibility', 'pptxMarkdownSource', 'pptxMarkdownChart']) {
     assert.equal(files.has(`server/services/${module}.js`), true, `${module} must be reachable through publishing`)
   }
@@ -351,7 +371,15 @@ test('Web release includes the transitive artifact and skill runtime closure wit
   assert.deepEqual(registry.snapshotCapability('group/deepseek').effortLevels, capabilities['group/deepseek'].effortLevels)
   const compatibility = await import(pathToFileURL(path.join(stageDir, 'server/services/pptxMarkdownCompatibility.js')).href)
   assert.deepEqual(compatibility.canonicalPptxMarkdownSlides('# Ordinary page\n- Complete evidence')[0].bullets, ['Complete evidence'])
+  for (const file of sharedParsers) {
+    const legacy = file === 'shared/skillCatalog.js' ? 'src/data/skillCatalog.js' : file.replace('shared/', 'src/lib/')
+    const wrapper = collectStaticModuleGraph(path.join(stageDir, legacy))
+    assert.deepEqual(wrapper.unresolvedLocalModules, [])
+    assert.ok([...wrapper.files].some(entry => relative(entry, stageDir) === file), legacy + ' must load ' + file)
+  }
   const skills = await import(pathToFileURL(path.join(stageDir, 'src/data/skillCatalog.js')).href)
+  const sharedSkills = await import(pathToFileURL(path.join(stageDir, 'shared/skillCatalog.js')).href)
+  assert.equal(skills.SKILLS, sharedSkills.SKILLS)
   const copy = (await import(pathToFileURL(path.join(stageDir, 'src/i18n/domains/skillsMarket.js')).href)).default
   assert.equal(skills.SKILLS.find((skill) => skill.id === 'ppt').desc, copy.zh.builtInPptDescription)
 })

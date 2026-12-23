@@ -1,9 +1,9 @@
 import { needsPlan } from './loop/workCycle.js'
 import { withoutScopedFileProhibitions } from './loop/requestedMutationContract.js'
 import { stableUniqueSpecs, toolName } from './chatToolSpecOrdering.js'
-import { CONNECTOR_TOOL_NAMES } from './connectorTools.js'
-import { getDynamicToolSpecRegistrationId } from './toolRegistry.js'
-import { resolveTurnToolPolicy } from './turnToolSpecs.js'
+import { CONNECTOR_TOOL_NAMES } from '../utils/connectorToolSpecs.js'
+import { getDynamicToolSpecRegistrationId } from '../utils/toolSchemaCatalog.js'
+import { resolveTurnToolPolicy } from './turnToolPolicy.js'
 import { classifySingleFileHtmlIntent, isDirectWebpageOrder, resolveArtifactDeliveryTargets } from '../../shared/artifactIntent.js'
 import {
   isToolFreeResponseRequest,

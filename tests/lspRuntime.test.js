@@ -10,10 +10,8 @@ import {
   hasConfiguredLspProvider,
   startLspRuntime,
 } from '../server/services/lspRuntime.js'
-import {
-  getBuiltinSpec,
-  resolveSpecsForMode,
-} from '../server/utils/toolSchemaCatalog.js'
+import { getBuiltinSpec } from '../server/utils/toolSchemaCatalog.js'
+import { resolveSpecsForMode } from '../server/services/toolSchemaCatalogHost.js'
 import { resolveTurnToolSpecs } from '../server/services/turnToolSpecs.js'
 
 const allowedCommand = fs.realpathSync.native(process.execPath)

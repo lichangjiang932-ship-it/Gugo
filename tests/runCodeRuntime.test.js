@@ -32,7 +32,7 @@ const {
   dispatchRunCodeTool,
   isRunCodeExecutionEnabled,
 } = await import('../server/services/runCodeRuntime.js')
-const { executeServerTool } = await import('../server/services/loop/heuristics/toolExecutor.js')
+const { executeServerTool } = await import('../server/services/toolLoopHeuristics.js')
 
 const userId = `run-code-runtime-${process.pid}`
 createUser({ id: userId, email: `${userId}@example.com` })

@@ -1,8 +1,9 @@
+// @ts-check
 import {
   SHELL_DEFAULT_TIMEOUT_MS,
   SHELL_MAX_ENV_KEYS,
   SHELL_MAX_TIMEOUT_MS,
-} from './fsShellSupport.js'
+} from './shellSpecConstants.js'
 
 export const FS_SHELL_TOOL_SPECS = [
   {

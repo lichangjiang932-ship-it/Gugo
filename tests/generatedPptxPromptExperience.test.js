@@ -26,7 +26,8 @@ const { createTurnEvent } = await import('../shared/turnEvents.js')
 const { getTurnArtifactById, listSessionTurnArtifacts } = await import('../server/services/turnArtifactStore.js')
 const { readArtifactSourceSnapshot } = await import('../server/services/artifactSourceStore.js')
 const { executeGeneratedArtifactTool } = await import('../server/services/loop/heuristics/generatedArtifactExecutor.js')
-const { executeServerTool } = await import('../server/services/loop/heuristics/toolExecutor.js')
+const { getDefaultToolDispatch } = await import('../server/services/toolDispatchCapabilities.js')
+const { executeServerTool } = await import('../server/services/toolLoopHeuristics.js')
 
 const DRAWING_NS = 'http://schemas.openxmlformats.org/drawingml/2006/main'
 const PRESENTATION_NS = 'http://schemas.openxmlformats.org/presentationml/2006/main'
@@ -99,7 +100,7 @@ function requestedDeck() {
 }
 
 function generate(current, args, job = current.job) {
-  return executeGeneratedArtifactTool({ name: 'create_pptx', args, job, step: { id: job.id, kind: 'chat' }, requiresLocalArtifactDelivery: true })
+  return executeGeneratedArtifactTool({ toolDispatch: getDefaultToolDispatch(), name: 'create_pptx', args, job, step: { id: job.id, kind: 'chat' }, requiresLocalArtifactDelivery: true })
 }
 
 const nodes = (element, namespace, name) => [...element.getElementsByTagNameNS(namespace, name)]

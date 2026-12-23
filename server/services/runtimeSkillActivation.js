@@ -2,16 +2,9 @@ import {
   buildSkillsBlockFromPrepared,
   prepareSkillsForPrompt,
 } from './promptCompiler.js'
+import { DYNAMIC_SKILL_SYSTEM_MARKER } from './runtimeSkillActivationContract.js'
 
-export const MAX_DYNAMIC_SKILLS_PER_TURN = 8
-export const DYNAMIC_SKILL_SYSTEM_MARKER = '[HOST-VERIFIED SKILL ACTIVATION]'
-
-export function hasRuntimeSkillActivationBlock(messages, skillId) {
-  const prefix = `${DYNAMIC_SKILL_SYSTEM_MARKER}\n\nskill_id=${JSON.stringify(String(skillId || ''))}\n`
-  return (Array.isArray(messages) ? messages : []).some((message) => (
-    message?.role === 'system' && String(message?.content || '').startsWith(prefix)
-  ))
-}
+export { DYNAMIC_SKILL_SYSTEM_MARKER, MAX_DYNAMIC_SKILLS_PER_TURN, hasRuntimeSkillActivationBlock } from './runtimeSkillActivationContract.js'
 
 function normalizedSkillId(value) {
   const id = String(value || '').trim()

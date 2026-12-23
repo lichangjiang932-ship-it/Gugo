@@ -5,7 +5,7 @@ import {
   callBackgroundModelWithTools,
   callStreamingModelWithTools,
 } from '../server/adapters/modelProxy.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 const MODEL_NAME = 'abort-boundary-model'
 

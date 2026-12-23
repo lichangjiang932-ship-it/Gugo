@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import { prepareToolsLoopRuntime, usePreparedToolsLoopRuntime as accessPreparedToolsLoopRuntime } from '../server/services/loop/runtime.js'
 import { normalizeModelInvocation } from '../server/services/loop/modelInvocationCheckpoint.js'
 import { callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
@@ -11,7 +11,7 @@ const frame = (payload) => `data: ${JSON.stringify(payload)}\n\n`
 async function trackedFixture({ usage, partial = false, checkpoint = null, succeeds = false } = {}) {
   const checkpoints = []
   let requests = 0
-  const context = createLoopContext({
+  const context = createHostLoopContext({
     job: { id: 'context-boundary-turn', userId: 'context-boundary-owner', sessionId: 'context-boundary-session',
       origin: 'chat', prompt: 'Give a short answer.', modelName: 'overflow-fixture' },
     step: { id: 'context-boundary-turn', kind: 'chat' },

@@ -1,4 +1,7 @@
 import { getDb } from '../db.js'
+import {
+  SIDE_EFFECT_OUTCOME_UNKNOWN, SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_LEDGER_OUTCOME_INVALID, sideEffectRecoveryBlock,
+} from './sideEffectRecoveryError.js'
 import { resolveSideEffectExecutionLedgerContract } from './sideEffectExecutionSafety.js'
 
 export { hasUnresolvedJobStepSideEffects } from './sideEffectExecutionSafety.js'
@@ -12,7 +15,6 @@ import {
   DEFAULT_MAX_OUTCOME_BYTES,
   encodeSideEffectOutcome,
   requiredText,
-  sanitizeSideEffectFailure,
 } from './sideEffectExecutionSerialization.js'
 
 export {
@@ -36,9 +38,7 @@ export const DURABLE_SIDE_EFFECT_TOOL_NAMES = new Set([
   'git_rollback',
 ])
 
-export const SIDE_EFFECT_OUTCOME_UNKNOWN = 'SIDE_EFFECT_OUTCOME_UNKNOWN'
-export const SIDE_EFFECT_LEDGER_CONFLICT = 'SIDE_EFFECT_LEDGER_CONFLICT'
-export const SIDE_EFFECT_LEDGER_OUTCOME_INVALID = 'SIDE_EFFECT_LEDGER_OUTCOME_INVALID'
+export { SIDE_EFFECT_OUTCOME_UNKNOWN, SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_LEDGER_OUTCOME_INVALID, sideEffectRecoveryBlock }
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const DEFAULT_RESOLVED_RETENTION_DAYS = 90
@@ -111,24 +111,6 @@ function rowToRecord(row) {
     executingAt: row.executing_at,
     finishedAt: row.finished_at,
   }
-}
-
-export function sideEffectRecoveryBlock(code, message, record = null, { failure = null } = {}) {
-  const sourceFailure = failure || decodeJsonObject(record?.outcomeJson)?.failure
-  const safeFailure = code === SIDE_EFFECT_OUTCOME_UNKNOWN && sourceFailure
-    ? sanitizeSideEffectFailure(sourceFailure)
-    : null
-  return Object.assign(new Error(safeFailure
-    ? message + ' Cause: ' + safeFailure.code + ': ' + safeFailure.message
-    : message), {
-    name: 'SideEffectRecoveryError',
-    code,
-    retryable: false,
-    unsafeToReplay: true,
-    requiresUserVerification: true,
-    sideEffectExecution: record,
-    ...(safeFailure ? { cause: safeFailure } : {}),
-  })
 }
 
 function assertSameIdentity(record, identity) {

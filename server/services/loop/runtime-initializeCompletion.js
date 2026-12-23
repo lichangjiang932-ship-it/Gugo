@@ -16,9 +16,15 @@ import {
   restoreWorkspaceFsBaseline,
 } from './workspaceFsBaseline.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
-import { getProjectDirectory } from '../localFileAccessService.js'
 import { validateLocalHtmlDelivery } from '../localHtmlDeliveryValidation.js'
-import { ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, FILE_WRITE_TOOL_NAMES, GENERATED_ARTIFACT_TYPE, MANAGED_ATTACHMENT_EXECUTION_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PROJECT_SCOPE_TARGET, buildPdfLayoutExecutionContract, executeServerTool, hasSuccessfulLocalPreflightRead, normalizeMutationTarget, restoreExecutionConvergence, shellTargetWithCwd, targetsMatch, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { ADJACENT_ARTIFACT_REVISION_MARKER, ARTIFACT_SOURCE_DELIVERY_POLICY_MARKER, AVAILABLE_TOOL_CAPABILITIES_MARKER, DIRECT_EXECUTION_REQUIRED_MARKER, FILE_WRITE_TOOL_NAMES, MANAGED_ATTACHMENT_EXECUTION_MARKER, PDF_LAYOUT_EXECUTION_CONTRACT_MARKER, PROJECT_SCOPE_TARGET, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE, MAX_ARTIFACT_RECOVERY_DIAGNOSTIC_ROUNDS } from './heuristics/constants.js'
+import { GENERATED_ARTIFACT_TYPE } from '../../utils/artifactToolPolicy.js'
+import { buildPdfLayoutExecutionContract } from './heuristics/capabilityChecks.js'
+import { executeServerTool } from './heuristics/toolExecutor.js'
+import { hasSuccessfulLocalPreflightRead } from './heuristics/directoryReview.js'
+import { normalizeMutationTarget, shellTargetWithCwd, targetsMatch } from './heuristics/mutationClassification.js'
+import { restoreExecutionConvergence } from './heuristics/executionRecovery.js'
+import { isCommandExecutionTool, toolNameFromSpec } from './heuristics/htmlArtifactInput.js'
 import { priorOutcomeStatusCopy } from './incompleteTerminalPresentation.js'
 import { FALSE_SUCCESS_STATUS, INCOMPLETE_STATUS, isTaskContinuation, MUTATION_VERIFICATION_CHECKPOINT_VERSION, shouldRepairLegacyWorkspaceMutationCheckpoint } from './runtimeState.js'
 import { createTaskWork } from './taskWork.js'
@@ -244,7 +250,7 @@ function installLocalHtmlVerification(s) {
     const normalized = normalizeMutationTarget(target)
     if (!normalized || normalized === PROJECT_SCOPE_TARGET) return ''
     if (path.isAbsolute(normalized) || /^[a-z]:\//i.test(normalized)) return path.normalize(normalized)
-    return path.resolve(getProjectDirectory({ userId: s.job?.userId || null }), normalized)
+    return path.resolve(s.toolDispatch.getProjectDirectory({ userId: s.job?.userId || null }), normalized)
   }
   s.readSourceForHtmlTarget = (target) => {
     for (const [candidate, source] of s.localHtmlReadSources) {

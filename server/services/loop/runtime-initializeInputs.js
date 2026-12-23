@@ -1,21 +1,18 @@
+import { assertBuiltinToolDispatch } from '../../utils/toolDispatchContract.js'
 import { userMessageText } from './runtimeState.js'
 import { createLoopExecutionScope } from './executionScope.js'
-import {
-  readSessionToolDisclosures,
-  unionDisclosedToolNames,
-  writeSessionToolDisclosures,
-} from '../sessionToolDisclosureStore.js'
+import { unionDisclosedToolNames } from '../../utils/disclosedToolNames.js'
 import { normalizeTurnLocale } from '../../../shared/turnLocale.js'
-import { requestApproval } from '../approvalGate.js'
-import { isWebSearchReady } from '../webSearchService.js'
 import { hasNativeWebSearch } from '../../utils/nativeWebSearch.js'
 import { isToolFreeResponseRequest } from '../../utils/executionIntent.js'
-import { applyServerToolsConfig } from '../turnToolSpecs.js'
+import { applyServerToolsConfig } from '../turnToolsConfig.js'
 import { allowedArtifactTools, findAdjacentDeliveredArtifacts, findContinuableArtifactTargets, findExplicitlyReferencedDeliveredArtifacts, isArtifactRevisionRequest, isExplicitCodeSnippetRequest, isFileArtifactTool, parseSkillIdFromPrompt, resolveArtifactDeliveryTargets, resolveArtifactRevisionMode } from '../artifactIntent.js'
 import { hasEffectiveReadOnlyBoundary, isStandaloneWebpageRequest, isWebLookupRequest } from '../chatToolSelection.js'
 import { DEFAULT_MODEL_PHASE_HEARTBEAT_MS } from '../modelPhaseHeartbeat.js'
-import { getSideEffectExecutionLedger, resolveSideEffectExecutionLedger } from '../sideEffectExecutionLedger.js'
-import { MANAGED_ATTACHMENT_MARKER, SERVER_TOOL_SPECS, executeServerTool, normalizeLoopPolicyMode, selectJobToolSpecs } from '../toolLoopHeuristics.js'
+import { resolveSideEffectExecutionLedgerContract } from '../../utils/sideEffectLedgerContract.js'
+import { MANAGED_ATTACHMENT_MARKER, normalizeLoopPolicyMode } from './heuristics/constants.js'
+import { SERVER_TOOL_SPECS, selectJobToolSpecs } from './heuristics/toolSelection.js'
+import { executeServerTool } from './heuristics/toolExecutor.js'
 import { createLoopEvents } from './context.js'
 import { createArtifactReplacementGuard } from './guards.js'
 import { STATUS_INQUIRY_PROMPT, isTaskContinuation, latestPriorTurnOutcome } from './runtimeState.js'
@@ -30,10 +27,12 @@ function bindRuntimeInputs(s) {
   ;({ run: s.runModel, reconcileRequest: s.reconcileModelRequest = null, compactionArchivePort: s.compactionArchivePort = null, contextWindow: s.contextWindow, onPhase: s.onModelPhase = null, onDelta: s.onModelDelta = null, onReasoningDelta: s.onReasoningDelta = null } = s.context.model)
   ;({ specs: s.toolSpecs, fallbackSpecs: s.fallbackToolSpecs, config: s.toolsConfig = null, resolutionDecision: s.toolResolutionDecision = null, onProgress: s.onProgress = null, onCall: s.onToolCall = null, onStarted: s.onToolStarted = null, onCompleted: s.onToolCompleted = null } = s.context.tools)
   s.executeTool = s.context.tools.execute === undefined ? executeServerTool : s.context.tools.execute
-  s.sideEffectLedger = resolveSideEffectExecutionLedger({
+  s.toolDispatch = s.context.tools.dispatch || null
+  if (s.executeTool === executeServerTool) assertBuiltinToolDispatch(s.toolDispatch)
+  s.sideEffectLedger = resolveSideEffectExecutionLedgerContract({
     configuredLedger: s.context.tools.sideEffectLedger,
     usesDefaultExecutor: s.context.tools.execute === undefined,
-    getDefaultLedger: getSideEffectExecutionLedger,
+    getDefaultLedger: s.context.runtime?.getDefaultLedger,
   })
   s.enableToolHooks = s.context.tools.enableHooks === undefined ? true : s.context.tools.enableHooks
   s.toolRetryMaxAttempts = s.context.tools.retryMaxAttempts === undefined ? 3 : s.context.tools.retryMaxAttempts
@@ -41,7 +40,7 @@ function bindRuntimeInputs(s) {
   ;({ onPending: s.onApprovalPending = null, onResolved: s.onApprovalResolved = null, sessionId: s.approvalSessionId = null, mode: s.approvalMode = null, context: s.approvalContext = null, principal: s.approvalPrincipal = null } = s.context.approvals)
   s.approvalOrigin = s.context.approvals.origin === undefined ? 'job' : s.context.approvals.origin
   s.requestToolApproval = s.context.approvals.request === undefined
-    ? requestApproval
+    ? s.context.runtime.services.approvals.requestApproval
     : s.context.approvals.request
   ;({ claim: s.claimSteering = null, acknowledge: s.acknowledgeSteering = null, release: s.releaseSteering = null, beforeFinalCompletion: s.beforeFinalCompletion = null } = s.context.steering)
   ;({ load: s.loadCheckpoint = null, save: s.saveCheckpoint = null } = s.context.checkpoint)
@@ -75,10 +74,8 @@ function bindRuntimeInputs(s) {
 // turn asked for, and that narrowing is a delivery guard rather than a size
 // optimisation: the visible list is the execution allow-list, so a generator
 // carried over from an earlier turn would become runnable again.
-function collectHistoricalSessionToolNames(messages, scope) {
-  const names = new Set(
-    scope?.userId && scope?.sessionId ? readSessionToolDisclosures(scope) : [],
-  )
+function collectHistoricalSessionToolNames(messages, disclosed) {
+  const names = new Set(disclosed)
   for (const message of Array.isArray(messages) ? messages : []) {
     if (message?.role !== 'assistant' || !Array.isArray(message.tool_calls)) continue
     for (const call of message.tool_calls) {
@@ -89,11 +86,11 @@ function collectHistoricalSessionToolNames(messages, scope) {
   return [...names].sort()
 }
 
-function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFileArtifactTool, readOnly, getToolMetadata }) {
-  if (!scope.userId || !scope.sessionId || selectedToolSpecs.length === 0) return selectedToolSpecs
+function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, store, disclosed, isFileArtifactTool, readOnly, getToolMetadata }) {
+  if (!store || selectedToolSpecs.length === 0) return selectedToolSpecs
   const nameOf = (spec) => String(spec?.function?.name || '').trim()
   const unionEligible = (name) => Boolean(name) && !isFileArtifactTool(name)
-  const previouslyDisclosed = readSessionToolDisclosures(scope).filter(unionEligible)
+  const previouslyDisclosed = disclosed.filter(unionEligible)
   const merged = unionDisclosedToolNames({
     disclosed: previouslyDisclosed,
     selected: selectedToolSpecs.map(nameOf).filter(unionEligible),
@@ -109,7 +106,7 @@ function applyDisclosedToolUnion({ selectedToolSpecs, toolCatalog, scope, isFile
     }
     byName.set(name, spec)
   }
-  writeSessionToolDisclosures({ ...scope, names: merged })
+  store.write({ ...scope, names: merged })
   // Preserve previously-disclosed tools at the front in their established order
   // and append newly disclosed tools after them to keep prompt tool prefixes stable.
   const priorRank = new Map(previouslyDisclosed.map((name, index) => [name, index]))
@@ -155,7 +152,7 @@ function prepareWebSearch(s) {
     && !isToolFreeResponseRequest(s.artifactAuthorizationText)
   let ready = false
   if (allowed) {
-    try { ready = isWebSearchReady({ userId: s.job.userId }) }
+    try { ready = s.toolDispatch.isWebSearchReady({ userId: s.job.userId }) }
     catch { /* An unreadable configuration cannot supply an external fallback. */ }
   }
   if (!ready) {
@@ -303,8 +300,10 @@ function selectInitialTools(s, { explicitAllowlist, explicitReadOnlyBoundary }) 
   s.chatToolSelectionDecision = null
   const toolCatalog = Array.isArray(s.toolSpecs) ? s.toolSpecs : SERVER_TOOL_SPECS
   const disclosureScope = { userId: s.job?.userId || null, sessionId: s.job?.sessionId || null }
+  const store = disclosureScope.userId && disclosureScope.sessionId && s.context.runtime.sessionToolDisclosures
+  const disclosed = store ? store.read(disclosureScope) : []
   const historicalToolNames = s.loopPolicyMode === 'light'
-    ? collectHistoricalSessionToolNames(s.messages, disclosureScope)
+    ? collectHistoricalSessionToolNames(s.messages, disclosed)
     : []
   s.selectedToolSpecs = selectJobToolSpecs({
       prompt: s.intentText,
@@ -329,6 +328,8 @@ function selectInitialTools(s, { explicitAllowlist, explicitReadOnlyBoundary }) 
     toolCatalog: !s.hasManagedAttachments && s.explicitArtifactTools.has('create_html_app')
       && isStandaloneWebpageRequest(s.artifactAuthorizationText) ? s.selectedToolSpecs : toolCatalog,
     scope: disclosureScope,
+    store,
+    disclosed,
     isFileArtifactTool,
     readOnly: s.intentMode === 'answer'
       || s.approvalMode === 'plan'

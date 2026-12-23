@@ -8,7 +8,7 @@ import { createSideEffectExecutionLedger, createSideEffectScope, sideEffectRecov
   SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN } from '../server/services/sideEffectExecutionLedger.js'
 import { createSideEffectExecution } from '../server/services/loop/runtimeToolStop.js'
 import { executeAuthorizedTool } from '../server/services/loop/runtime-toolCallExecution.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { executeToolWithRetry } from '../server/utils/toolCallErrors.js'
 import { getBuiltinSpec, getToolMetadata } from '../server/utils/toolSchemaCatalog.js'
 

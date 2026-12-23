@@ -1,10 +1,10 @@
 import path from 'node:path'
 import {
   CONNECTOR_WRITE_TOOL_NAMES,
-} from '../../connectorTools.js'
+} from '../../../../shared/connectorWriteTools.js'
 import {
   getToolMetadata,
-} from '../../toolRegistry.js'
+} from '../../../utils/toolSchemaCatalog.js'
 import {
   isFileArtifactTool,
 } from '../../artifactIntent.js'

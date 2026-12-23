@@ -25,7 +25,7 @@ import {
   createModelInvocation,
   normalizeModelInvocation,
 } from '../server/services/loop/modelInvocationCheckpoint.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { createJobLoopModelBridge } from '../server/services/jobModelExecutionRuntime.js'
 
 const MODEL_NAME = 'shared-model'

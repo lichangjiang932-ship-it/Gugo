@@ -24,6 +24,7 @@ const { readArtifactSourceSnapshot } = await import('../server/services/artifact
 const { listTurnArtifacts } = await import('../server/services/turnArtifactStore.js')
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
 const { executeGeneratedArtifactTool } = await import('../server/services/loop/heuristics/generatedArtifactExecutor.js')
+const { getDefaultToolDispatch } = await import('../server/services/toolDispatchCapabilities.js')
 const { createSideEffectExecution } = await import('../server/services/loop/runtimeToolStop.js')
 const {
   createSideEffectScope, getSideEffectExecutionLedger, sideEffectRecoveryBlock,
@@ -115,6 +116,7 @@ test('PPT image-input resolution rejects before generation and keeps its actiona
   const f = fixture('image preparation')
   const args = { ...validArgs('PPT input boundary'), images: [{ path: '' }] }
   await assertKnownFailure(f, args, () => executeGeneratedArtifactTool({
+    toolDispatch: getDefaultToolDispatch(),
     name: 'create_pptx', args, job: f.job, step: f.step,
   }), /images\[0\]\.path is required/u)
 })

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import {
   prepareToolsLoopRuntime,
   usePreparedToolsLoopRuntime as accessPreparedToolsLoopRuntime,
@@ -19,7 +19,7 @@ function deferred() {
 
 async function createTrackedModelState({ runModel }) {
   const checkpoints = []
-  const context = createLoopContext({
+  const context = createHostLoopContext({
     job: {
       id: 'tracked-model-request-fence-turn',
       userId: 'tracked-model-request-fence-user',

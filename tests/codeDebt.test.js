@@ -15,6 +15,102 @@ const LEGACY_EMBER_CEILING = 106
 const TINY_TEXT_CEILING = 132
 const UI_HEX_PATTERN = /#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})\b/gi
 
+// Exact per-file ratchet for direct console.* calls in server/ outside the
+// sanctioned logger outlet. Cleanup lowers this map; a new file starts at zero.
+const SERVER_DIRECT_CONSOLE_BASELINE = Object.freeze({
+  'server/adapters/modelProxyRequestPreparation.js': 2,
+  'server/adapters/modelProxyResponseCoordinator.js': 1,
+  'server/adapters/toolProxy.js': 1,
+  'server/appServer.js': 5,
+  'server/core/lifecycle.js': 4,
+  'server/middleware.js': 1,
+  'server/migrations/legacyV14ToV30.js': 1,
+  'server/plugins/pluginRegistry.js': 1,
+  'server/routes/integrationsRoutes.js': 1,
+  'server/routes/localFileAccessRoutes.js': 1,
+  'server/services/channelDispatcher.js': 1,
+  'server/services/channelStore.js': 1,
+  'server/services/cronScheduler.js': 1,
+  'server/services/hooksService.js': 1,
+  'server/services/jobRuntimeEventHub.js': 1,
+  'server/services/jobRuntimeLoopHost.js': 1,
+  'server/services/jobRuntimeStepExecution.js': 2,
+  'server/services/jobRuntimeTickPreparation.js': 1,
+  'server/services/notificationsStore.js': 1,
+  'server/services/runtimeConfigRecoveryServer.js': 1,
+  'server/services/sessionStore.js': 1,
+  'server/services/socialBridgeManager.js': 1,
+  'server/services/turnEventStore.js': 1,
+  'server/services/turnWebSocket.js': 4,
+  'server/utils/audit.js': 1,
+  'server/utils/modelBudget.js': 1,
+  'server/utils/runtimeEnv.js': 1,
+})
+const SERVER_CONSOLE_PATTERN = /console\.(?:log|warn|error|info|debug)\s*\(/gu
+const TYPE_CHECKED_IMPLEMENTATION_BASELINE = Object.freeze([
+  'server/core/durableAgentEventConsumerHostSupport.js',
+  'server/core/loopHostCapability.js',
+  'server/core/managedAttachmentGovernancePort.js',
+  'server/core/turnWebSocketFrameCodec.js',
+  'server/services/artifactOutputDirective.js',
+  'server/services/codexAppServerToolSpecs.js',
+  'server/services/fileToolPathPolicy.js',
+  'server/services/headlessApprovalChannel.js',
+  'server/services/loop/executionScope.js',
+  'server/services/loop/heuristics/htmlArtifactInput.js',
+  'server/services/loop/heuristics/windowsCmdInspection.js',
+  'server/services/loop/index.js',
+  'server/services/loop/runtimePhaseSurface.js',
+  'server/services/loop/taskWorkPolicy.js',
+  'server/services/loop/verificationObservationStage.js',
+  'server/services/lspServiceBinding.js',
+  'server/services/previewToolSpecs.js',
+  'server/services/promptSafety.js',
+  'server/services/runCodeToolSpecs.js',
+  'server/services/runtimeSkillActivationContract.js',
+  'server/services/sideEffectFailureMarker.js',
+  'server/services/toolDispatchCapabilities.js',
+  'server/services/turnActivityBus.js',
+  'server/utils/agenticToolSpecs.js',
+  'server/utils/applyPatchToolSpecs.js',
+  'server/utils/artifactToolPolicy.js',
+  'server/utils/batchFileToolSpecs.js',
+  'server/utils/codingAgentSpecConstants.js',
+  'server/utils/codingAgentToolSpecs.js',
+  'server/utils/disclosedToolNames.js',
+  'server/utils/experienceToolSpecs.js',
+  'server/utils/fileSnapshotPolicy.js',
+  'server/utils/fsShellToolSpecs.js',
+  'server/utils/gitHistoryToolSpecs.js',
+  'server/utils/gitWorkbenchToolSpecs.js',
+  'server/utils/imageToolSpecs.js',
+  'server/utils/localRequestPolicy.js',
+  'server/utils/lspToolSpecs.js',
+  'server/utils/mediaSpecConstants.js',
+  'server/utils/mediaToolSpecs.js',
+  'server/utils/memoryToolSpecs.js',
+  'server/utils/pdfSpecConstants.js',
+  'server/utils/pdfToolSpecs.js',
+  'server/utils/sideEffectLedgerContract.js',
+  'server/utils/processMemory.js',
+  'server/utils/shellSpecConstants.js',
+  'server/utils/toolDispatchContract.js',
+  'server/utils/workspaceRelativePath.js',
+  'shared/inlineSkillDefinitions.js',
+  'shared/localDateTime.js',
+  'shared/modelContextDiagnostics.js',
+  'shared/modelRequestDiagnosticsSchema.js',
+  'shared/projectCheckNames.js',
+  'shared/taskAcceptanceContract.js',
+  'shared/turnActivity.js',
+  'shared/turnEventLegacyValidation.js',
+  'shared/turnEventTransport.js',
+  'shared/turnEvents.js',
+  'shared/turnFailureCodes.js',
+  'shared/turnFailureSchemas.js',
+  'shared/turnWebSocketProtocol.js',
+])
+
 const DOCUMENT_RENDERING_COLOR_FILES = new Set([
   'src/lib/artifactPreview/htmlDeckEnhancer.js',
   'src/lib/artifactPreview/htmlDocuments.js',
@@ -57,10 +153,6 @@ const UI_HEX_ALLOWLIST = Object.freeze([
     id: 'design-token-source',
     accepts: ({ file, prefix }) => file === 'src/lib/themeAccent.js'
       && /const DEFAULT_HEX\s*=\s*['"]$/.test(prefix),
-  },
-  {
-    id: 'non-ui-skill-prompt-copy',
-    accepts: ({ file }) => file === 'src/data/skillCatalog.js',
   },
 ])
 
@@ -586,5 +678,62 @@ test('engineering debt has a canonical, actionable register', () => {
     for (const field of ['Status', 'Priority', 'Evidence / reproduction', 'Exit criteria', 'Verification']) {
       assert.match(section, new RegExp(`\\*\\*${field}:?\\*\\*`), `${ids[index]} is missing ${field}`)
     }
+  }
+})
+
+test('direct server console calls stay on an exact shrinking baseline outside the logger', () => {
+  const current = {}
+  for (const file of walk('server')) {
+    const relative = file.split(path.sep).join('/')
+    if (relative === 'server/utils/logger.js') continue
+    const count = (readFileSync(file, 'utf8').match(SERVER_CONSOLE_PATTERN) || []).length
+    if (count > 0) current[relative] = count
+  }
+  const sortedCurrent = Object.fromEntries(Object.entries(current).sort(([left], [right]) => left.localeCompare(right)))
+  assert.deepEqual(
+    sortedCurrent,
+    SERVER_DIRECT_CONSOLE_BASELINE,
+    'Use utils/logger.js instead of direct console.* in server/, then lower the exact baseline in the same change',
+  )
+})
+
+test('coverage thresholds cannot be lowered below the recorded CI floors', () => {
+  const source = readFileSync('scripts/run-tests.js', 'utf8')
+  for (const [metric, floor] of [['lines', 37], ['functions', 31], ['branches', 60]]) {
+    const pattern = new RegExp(
+      `--test-coverage-${metric}=\\$\\{process\\.env\\.COVERAGE_${metric.toUpperCase()} \\|\\| '(\\d+)'\\}`,
+    )
+    const match = source.match(pattern)
+    assert.ok(match, `scripts/run-tests.js must keep an explicit ${metric} coverage floor`)
+    assert.ok(Number(match[1]) >= floor, `${metric} coverage floor ${match[1]} is below recorded floor ${floor}`)
+  }
+})
+
+test('strict @ts-check implementation coverage can only grow and must cover the protocol pilot', () => {
+  const roots = ['server', 'shared', 'src', 'desktop', 'bin', 'scripts']
+  const checked = roots
+    .flatMap((root) => walk(root))
+    .filter((file) => /\.(?:[cm]?js)$/.test(file))
+    .filter((file) => /^\s*\/\/\s*@ts-check\b/m.test(readFileSync(file, 'utf8')))
+    .map((file) => repositoryPath(file))
+    .sort()
+  assert.deepEqual(
+    checked,
+    [...TYPE_CHECKED_IMPLEMENTATION_BASELINE].sort(),
+    'Add new @ts-check files to the baseline; do not remove checked implementations without replacing them',
+  )
+  const pilot = JSON.parse(readFileSync('tsconfig.protocol-pilot.json', 'utf8'))
+  const pilotJs = pilot.files.filter((file) => file.endsWith('.js'))
+  for (const file of pilotJs) {
+    assert.ok(checked.includes(file), `protocol pilot JavaScript must carry @ts-check: ${file}`)
+  }
+  const ratchet = JSON.parse(readFileSync('tsconfig.type-ratchet.json', 'utf8'))
+  assert.deepEqual(
+    [...ratchet.files].sort(),
+    [...TYPE_CHECKED_IMPLEMENTATION_BASELINE].sort(),
+    'tsconfig.type-ratchet.json must list every @ts-check implementation file',
+  )
+  for (const file of ratchet.files) {
+    assert.match(readFileSync(file, 'utf8'), /^\s*\/\/\s*@ts-check\b/m, `ratchet file must declare @ts-check: ${file}`)
   }
 })

@@ -2,7 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { createLspService } from './lspService.js'
+import { getLspService, setLspService } from './lspServiceBinding.js'
 import { isRuntimeInjectionEnvKey } from '../utils/sensitiveEnv.js'
+
+export { getLspService, hasConfiguredLspProvider } from './lspServiceBinding.js'
 
 const MAX_PROVIDERS = 8
 const MAX_ALLOWLIST = 16
@@ -61,7 +64,6 @@ const QUERY_FAILURE_CODES = new Set([
   LSP_RUNTIME_CODE.PROVIDER_FAILED,
 ])
 
-let activeService = null
 let activeStatus = runtimeStatus({ reason: LSP_RUNTIME_REASON.NOT_STARTED })
 let startPromise = null
 
@@ -314,10 +316,10 @@ async function startInternal({ env, createProvider }) {
     async query(input, signal = undefined) {
       try {
         const result = await service.query(input, signal)
-        if (activeService === runtimeService) activeStatus = configuredStatus()
+        if (getLspService() === runtimeService) activeStatus = configuredStatus()
         return result
       } catch (cause) {
-        if (activeService === runtimeService && QUERY_FAILURE_CODES.has(cause?.code)) {
+        if (getLspService() === runtimeService && QUERY_FAILURE_CODES.has(cause?.code)) {
           activeStatus = runtimeStatus({
             enabled: true,
             providerCount: providers.length,
@@ -329,29 +331,20 @@ async function startInternal({ env, createProvider }) {
       }
     },
   })
-  activeService = runtimeService
+  setLspService(runtimeService)
   activeStatus = configuredStatus()
   return activeStatus
-}
-
-export function getLspService() {
-  return activeService
 }
 
 export function getLspRuntimeStatus() {
   return activeStatus
 }
 
-export function hasConfiguredLspProvider(filePath = undefined) {
-  if (!activeService) return false
-  return filePath === undefined ? true : activeService.hasProviderForFile(filePath)
-}
-
 export function startLspRuntime({
   env = process.env,
   createProvider = null,
 } = {}) {
-  if (activeService) return Promise.resolve(activeStatus)
+  if (getLspService()) return Promise.resolve(activeStatus)
   if (startPromise) return startPromise
   startPromise = startInternal({ env, createProvider })
     .finally(() => { startPromise = null })
@@ -360,8 +353,8 @@ export function startLspRuntime({
 
 export async function closeLspRuntime() {
   if (startPromise) await startPromise.catch(() => {})
-  const service = activeService
-  activeService = null
+  const service = getLspService()
+  setLspService(null)
   activeStatus = runtimeStatus({ reason: LSP_RUNTIME_REASON.CLOSED })
   if (service) await service.close()
 }

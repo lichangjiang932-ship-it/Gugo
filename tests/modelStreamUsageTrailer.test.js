@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import { callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 const usage = { prompt_tokens: 14, completion_tokens: 64, total_tokens: 78 }
 const expectedUsage = { promptTokens: 14, completionTokens: 64, totalTokens: 78 }

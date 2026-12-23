@@ -15,7 +15,7 @@ import {
   writeFileTool,
 } from './fsFileTools.js'
 import { bashExecTool } from './fsShellExecution.js'
-import { FS_SHELL_TOOL_SPECS } from './fsShellToolSpecs.js'
+import { FS_SHELL_TOOL_SPECS } from '../utils/fsShellToolSpecs.js'
 
 export {
   resolveForFileTool,

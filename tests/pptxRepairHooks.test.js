@@ -12,7 +12,7 @@ import { canonicalSideEffectArgsDigest } from '../server/services/sideEffectExec
 import { hookAuthorizationArgsDigest } from '../server/services/hookAuthorizationProvenance.js'
 import { dispatchHooks, upsertHook } from '../server/services/hooksService.js'
 import { requestApproval } from '../server/services/approvalGate.js'
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import { createLoopEvents } from '../server/services/loop/context.js'
 import { installToolHookBridge, TOOL_HOOK_RESULT } from '../server/services/loop/executeToolCalls.js'
 import { runToolsLoopCore } from '../server/services/loop/runtime.js'
@@ -102,7 +102,7 @@ async function execute(f, { hookOutcome = { allow: true }, afterHook, approvalRe
   const started = []
   const checkpoints = []
   let modelCalls = 0
-  const context = createLoopContext({
+  const context = createHostLoopContext({
     job: f.job, step: f.step, messages: [{ role: 'user', content: f.prompt }],
     loopEvents: events, enableToolHooks: true, approvalOrigin: 'chat', approvalSessionId: f.sessionId,
     toolSpecs: [BUILTIN_ARTIFACT_TOOL_SPECS.create_pptx], fallbackToolSpecs: [],

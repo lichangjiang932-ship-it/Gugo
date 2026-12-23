@@ -9,7 +9,7 @@ import { commitSqliteModelRequestRecoveryResolution, getPendingModelRequestRecov
 import { getPendingJobModelRequestRecovery, readJobModelRequestRecoveryResolution, resolvePendingJobModelRequest } from '../server/services/jobModelRequestRecoveryService.js'
 import { loadRetryCheckpoint, makeRetryCheckpointResumable } from '../server/services/jobRetryRuntime.js'
 import { selectModelRequestRecoverySlot, withModelInvocationAtSlot } from '../server/services/modelRequestInvocationSlots.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { createCompactionArchivePort } from '../server/core/compactionArchivePort.js'
 import { getModelRequestRecoveryApi, resolveModelRequestRecoveryApi } from '../src/lib/modelRequestRecoveryClient.js'
 

@@ -397,7 +397,14 @@ unresolved imports or unrelated errors cannot count as a successful check.
 `tests/protocolTypecheck.test.js` also injects a wrong protocol version into the
 real codec in an in-memory compiler host and requires an implementation error,
 without changing the file. Protocol, codec and real WebSocket tests remain the
-runtime regression baseline.
+runtime regression baseline. `tests/codeDebt.test.js` also freezes the exact
+`@ts-check` implementation list (50 files, including `server/services/loop/index.js`, pure tool-spec modules and spec-constant helpers)
+and `npm run typecheck` now runs
+`tsconfig.type-ratchet.json` with `checkJs: false` so each listed file is
+actually checked under strict per-file `@ts-check` without pulling untyped
+transitive modules into the gate. Removing a checked implementation fails the
+debt gate, adding one requires updating the list and the tsconfig, and every
+JavaScript entry in `tsconfig.protocol-pilot.json` must carry `@ts-check`.
 
 ## DEBT-RELEASE-001 — Desktop signing and provenance
 
@@ -897,6 +904,20 @@ build provenance. Published tags/assets must remain immutable.
 **Verification:** Repository configuration metadata, a successful Release run,
 Authenticode verification and independent `gh attestation verify`. A draft or
 unsigned local installer is not proof that this item is closed.
+
+## DEBT-KERNEL-001 — Loop kernel direct host-layer imports
+
+**Status:** Closed
+**Priority:** P1
+**Area:** Loop architecture
+
+**Evidence / reproduction:** Run `npm run deps:check` to scan both loop entry points. The direct baseline fell from 5 imports to 0. The transitive baseline fell from 136 pairs to 0 across both entry points. Tests require both baselines to remain empty. Both baselines reject new edges and stale entries.
+
+**Progress:** The host supplies local file checks, preview verification, web search readiness, skill activation and artifact dispatch. Restricted edits require a scoped hook policy even when event hooks are disabled. Shared tool canonicalization and prompt safety helpers have independent entry points. The host injects session disclosure storage. The loop shares one read across initial selection and disclosure merging. File snapshots, checkpoint receipt lookup, local publication and artifact ownership checks now use host dispatch. The host now supplies the default ledger factory, approval checks, file path resolution, goal lookup, context recovery and PPT repair. Strict implementation checks cover 61 files.
+
+**Exit criteria:** Met. The direct baseline reaches zero; the transitive baseline shrinks to zero or to explicitly justified host-neutral modules; the loop reaches database, storage, adapter, MCP, plugin and UI capabilities only through ports injected through the loop context; unresolved dynamic loads remain fail-closed.
+
+**Verification:** `npm run boundary:check`, `tests/loopKernelBoundary.test.js`, `tests/toolDispatchPort.test.js`, and `npm run deps:check`. The scan covers relative imports into the listed host layers. Node built-ins and ordinary service imports remain outside this measure.
 
 ## Maintenance rules
 

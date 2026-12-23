@@ -19,7 +19,9 @@ import { getTodoStatuses } from '../todoTracker.js'
 import { inspectToolLoopModelResponse } from '../../core/toolLoopAdapter.js'
 import { applyToolSchemaDefaults, buildAssistantToolCallsMessage, normalizeToolCalls } from '../../utils/toolCallHarness.js'
 import { observeToolCalls } from '../../utils/toolProgress.js'
-import { ARTIFACT_DELIVERY_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, EXECUTION_EVIDENCE_GUARD_MARKER, MAX_DIRECTORY_RESUME_RETRIES, MAX_EXECUTION_EVIDENCE_RETRIES, MAX_MUTATION_VERIFICATION_RETRIES, MAX_PDF_LAYOUT_VERIFICATION_RETRIES, MAX_SOURCE_HANDOFF_RETRIES, PDF_LAYOUT_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_VERIFICATION_OK, POST_MUTATION_VERIFICATION_GUARD_MARKER, PROJECT_SCOPE_TARGET, buildJobToolIdempotencyKey, commandExecutionToolLabel, hasCommandExecutionTool, requestedPdfSectionLabel, scopeTextToolCallIds, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_DELIVERABLE_SELECTION_RETRIES } from '../toolLoopHeuristics.js'
+import { ARTIFACT_DELIVERY_GUARD_MARKER, DIRECTORY_RESUME_GUARD_MARKER, EXECUTION_EVIDENCE_GUARD_MARKER, MAX_DIRECTORY_RESUME_RETRIES, MAX_EXECUTION_EVIDENCE_RETRIES, MAX_MUTATION_VERIFICATION_RETRIES, MAX_PDF_LAYOUT_VERIFICATION_RETRIES, MAX_SOURCE_HANDOFF_RETRIES, PDF_LAYOUT_VERIFICATION_GUARD_MARKER, PDF_LAYOUT_VERIFICATION_OK, POST_MUTATION_VERIFICATION_GUARD_MARKER, PROJECT_SCOPE_TARGET, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, DIRECTORY_AUTHORIZATION_WAIT_CLAIM, MAX_ARTIFACT_DELIVERY_RETRIES, MAX_DELIVERABLE_SELECTION_RETRIES } from './heuristics/constants.js'
+import { buildJobToolIdempotencyKey, requestedPdfSectionLabel, scopeTextToolCallIds } from './heuristics/capabilityChecks.js'
+import { commandExecutionToolLabel, hasCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
 
 /**
  * One-shot, advisory completion check: if this turn built or updated a

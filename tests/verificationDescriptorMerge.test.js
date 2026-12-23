@@ -4,7 +4,7 @@ import { commandCheckDescriptors } from '../server/services/loop/taskVerificatio
 import { isLocalMutationCall, isVerificationCall } from '../server/services/loop/heuristics/mutationClassification.js'
 import { clearVerifiedMutationTargets } from '../server/services/loop/heuristics/mutationVerification.js'
 import { getBuiltinSpec, getToolMetadata } from '../server/utils/toolSchemaCatalog.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 test('a trailing stderr-to-stdout merge preserves verification identity without granting read-only permission', () => {
   for (const command of ['npm test', 'npm run lint', 'python -m pytest -q', 'cd packages/api && npm test']) {

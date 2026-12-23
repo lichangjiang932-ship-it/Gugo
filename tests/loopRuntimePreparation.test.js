@@ -5,9 +5,10 @@ import path from 'node:path'
 import test from 'node:test'
 
 import { createUser } from '../server/db.js'
+import { getSideEffectExecutionLedger } from '../server/services/sideEffectExecutionLedger.js'
 import { upsertSession } from '../server/services/sessionStore.js'
 import { appendTurnArtifact } from '../server/services/turnArtifactStore.js'
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import { grantLocalPath, withTurnProjectDirectory } from '../server/services/localFileAccessService.js'
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopHeuristics.js'
 import {
@@ -15,11 +16,11 @@ import {
   executePreparedToolsLoop,
   prepareToolsLoopRuntime,
   runToolsLoopCore,
-  usePreparedToolsLoopRuntime,
+  usePreparedToolsLoopRuntime as inspectRuntime,
 } from '../server/services/loop/runtime.js'
 
 function runtimeContext(text = 'prepared loop complete', overrides = {}) {
-  return createLoopContext({
+  return createHostLoopContext({
     job: {
       id: 'prepared-loop-runtime',
       userId: 'prepared-loop-user',
@@ -29,6 +30,7 @@ function runtimeContext(text = 'prepared loop complete', overrides = {}) {
     step: { id: 'prepared-loop-step', kind: 'chat' },
     messages: [{ role: 'user', content: 'Answer once.' }],
     toolSpecs: [],
+    writeToolAudit: () => {},
     maxIters: 1,
     runModel: async () => ({ content: text, toolCalls: [] }),
     ...overrides,
@@ -59,7 +61,7 @@ function workspaceCheckpoint(projectDirectory, options) {
   const context = workspaceContext(options)
   return withTurnProjectDirectory({ userId: context.input.job.userId, projectDirectory }, async () => {
     const prepared = await prepareToolsLoopRuntime(context)
-    const checkpoint = usePreparedToolsLoopRuntime(prepared, state => state.buildCheckpointState())
+    const checkpoint = inspectRuntime(prepared, state => state.buildCheckpointState())
     return JSON.parse(JSON.stringify(checkpoint))
   })
 }
@@ -187,11 +189,11 @@ test('concurrent first mutations share one filesystem scan per turn', async (t) 
   const readDirectory = t.mock.method(fs, 'readdirSync')
   const prepared = await withTurnProjectDirectory({ userId: 'workspace-baseline-user', projectDirectory: root },
     () => prepareToolsLoopRuntime(workspaceContext()))
-  const capture = usePreparedToolsLoopRuntime(prepared, state => state.captureWorkspaceBaseline)
+  const capture = inspectRuntime(prepared, state => state.captureWorkspaceBaseline)
   assert.equal(typeof capture, 'function')
   const results = await Promise.allSettled([Promise.resolve().then(capture), Promise.resolve().then(capture)])
   assert.deepEqual(results.map(result => result.status), ['fulfilled', 'fulfilled'])
-  const saved = usePreparedToolsLoopRuntime(prepared, state => state.buildCheckpointState())
+  const saved = inspectRuntime(prepared, state => state.buildCheckpointState())
   assert.equal(readDirectory.mock.calls.filter(call => call.arguments[0] === root).length, 1)
   assert.deepEqual(Object.keys(saved.completionGuards.workspaceFsBaseline.files), ['before.txt'])
   assert.equal(saved.completionGuards.workspaceBaselinePending, undefined)
@@ -203,12 +205,12 @@ test('a failed capture cannot be retried after a write or on restart', async (t)
   fs.mkdirSync(path.join(root, '.git'))
   const prepared = await withTurnProjectDirectory({ userId: 'workspace-baseline-user', projectDirectory: root },
     () => prepareToolsLoopRuntime(workspaceContext()))
-  const capture = usePreparedToolsLoopRuntime(prepared, state => state.captureWorkspaceBaseline)
+  const capture = inspectRuntime(prepared, state => state.captureWorkspaceBaseline)
   capture()
   execFileSync('git', ['init', '-q'], { cwd: root, windowsHide: true })
   fs.writeFileSync(path.join(root, 'during.txt'), 'new')
   capture()
-  const saved = usePreparedToolsLoopRuntime(prepared, state => state.buildCheckpointState())
+  const saved = inspectRuntime(prepared, state => state.buildCheckpointState())
   assert.equal(saved.completionGuards.workspaceBaselinePending, undefined)
   assert.equal(saved.completionGuards.workspaceGitBaseline, undefined)
   assert.equal(saved.completionGuards.workspaceFsBaseline, undefined)
@@ -276,13 +278,47 @@ test('continuing after a status inquiry retains outstanding files, the check and
     messages, intentMode: 'execute', toolSpecs: SERVER_TOOL_SPECS,
   })
   const prepared = await prepareToolsLoopRuntime(context)
-  usePreparedToolsLoopRuntime(prepared, state => {
+  inspectRuntime(prepared, state => {
     assert.deepEqual([...state.pendingMutationTargets], ['src/a.js'])
     assert.deepEqual(state.requestedMutationContract.missing(), ['src/b.js'])
     assert.equal(state.mutationContentBinding.readMatches('src/a.js', { sha256: 'b'.repeat(64) }), false)
     assert.match(state.executionIntentText, /Run npm test/)
     assert.equal(state.hasRequiredExecutionEvidence(), false)
     assert.deepEqual(state.finalAnswerToolEvidence, [])
+  })
+})
+
+test('runtime preparation rejects incomplete built-in dispatch before opening the ledger', async () => {
+  const context = runtimeContext('incomplete', {
+    getDefaultLedger: () => assert.fail('invalid dispatch must stop before opening storage'),
+  })
+  const toolDispatch = { ...context.tools.dispatch, isWebSearchReady: null }
+  await assert.rejects(prepareToolsLoopRuntime(context.withOverrides({ toolDispatch })), {
+    code: 'LOOP_HOST_BINDING_UNAVAILABLE', binding: 'toolDispatch.isWebSearchReady', retryable: false,
+  })
+})
+
+test('the host ledger factory is lazy and only serves the default executor', async () => {
+  const ledger = getSideEffectExecutionLedger()
+  let calls = 0
+  const getDefaultLedger = () => {
+    calls++
+    return ledger
+  }
+  for (const [options, expected] of [
+    [{ executeTool: async () => ({ ok: true }) }, null],
+    [{ sideEffectLedger: null }, null],
+    [{ sideEffectLedger: ledger }, ledger],
+    [{}, ledger],
+  ]) {
+    const context = runtimeContext('done', { ...options, getDefaultLedger })
+    assert.equal(calls, 0)
+    const prepared = await prepareToolsLoopRuntime(context)
+    inspectRuntime(prepared, state => assert.equal(state.sideEffectLedger, expected))
+  }
+  assert.equal(calls, 1)
+  await assert.rejects(prepareToolsLoopRuntime(runtimeContext('missing', { getDefaultLedger: null })), {
+    code: 'LOOP_HOST_BINDING_UNAVAILABLE', binding: 'getDefaultLedger', retryable: false,
   })
 })
 
@@ -296,7 +332,7 @@ test('prepared Tools Loop runtime is opaque and executes the initialized state o
   const terminal = consumePreparedToolsLoopTerminalOutcome(prepared)
   assert.deepEqual(terminal, { terminal: false })
   assert.equal(Object.isFrozen(terminal), true)
-  assert.equal(usePreparedToolsLoopRuntime(prepared, (state) => {
+  assert.equal(inspectRuntime(prepared, (state) => {
     assert.strictEqual(state.context, context)
     assert.equal(state.iter, 0)
     assert.equal(state.maxIters, 1)
@@ -311,7 +347,7 @@ test('prepared Tools Loop runtime is opaque and executes the initialized state o
     hasCode('TOOLS_LOOP_RUNTIME_PREPARED_STALE'),
   )
   assert.throws(
-    () => usePreparedToolsLoopRuntime(prepared, () => {}),
+    () => inspectRuntime(prepared, () => {}),
     hasCode('TOOLS_LOOP_RUNTIME_PREPARED_STALE'),
   )
 })
@@ -327,19 +363,19 @@ test('prepared Tools Loop runtime rejects forged handles and reentrant consumpti
     hasCode('TOOLS_LOOP_RUNTIME_PREPARED_INVALID'),
   )
   assert.throws(
-    () => usePreparedToolsLoopRuntime(forged, null),
+    () => inspectRuntime(forged, null),
     hasCode('TOOLS_LOOP_RUNTIME_PREPARED_INVALID'),
   )
 
   const prepared = await prepareToolsLoopRuntime(runtimeContext('reentrant guard complete'))
   assert.throws(
-    () => usePreparedToolsLoopRuntime(prepared, () => {
-      usePreparedToolsLoopRuntime(prepared, () => {})
+    () => inspectRuntime(prepared, () => {
+      inspectRuntime(prepared, () => {})
     }),
     hasCode('TOOLS_LOOP_RUNTIME_PREPARED_STALE'),
   )
   assert.throws(
-    () => usePreparedToolsLoopRuntime(prepared, null),
+    () => inspectRuntime(prepared, null),
     hasCode('TOOLS_LOOP_RUNTIME_OPERATION_INVALID'),
   )
   const result = await executePreparedToolsLoop(prepared)
@@ -594,7 +630,7 @@ function unselectedArtifactLoopOptions(suffix) {
 test('restored successful final with an unselected artifact enters set_deliverables first', async () => {
   let modelCalls = 0
   const forcedToolChoices = []
-  const prepared = await prepareToolsLoopRuntime(createLoopContext({
+  const prepared = await prepareToolsLoopRuntime(createHostLoopContext({
     ...unselectedArtifactLoopOptions('prose'),
     runModel: async ({ toolChoice }) => {
       modelCalls += 1
@@ -617,8 +653,9 @@ async function runDeliverableSelectionAttempts(options, attempts, restored = nul
   const outcomes = []
   const checkpoints = []
   let dispatches = 0
-  const prepared = await prepareToolsLoopRuntime(createLoopContext({
+  const prepared = await prepareToolsLoopRuntime(createHostLoopContext({
     ...options,
+    writeToolAudit: () => {},
     maxIters: 1,
     ...(restored ? { loadCheckpoint: async () => ({ state: structuredClone(restored) }) } : {}),
     saveCheckpoint: async (state) => { checkpoints.push(structuredClone(state)); return true },
@@ -661,6 +698,16 @@ test('schema-rejected deliverable attempts consume the two allowed tries even ac
   assert.equal(resumed.result.reason, 'deliverable_selection_missing')
   assert.deepEqual(resumed.result.deliveryArtifactIds, [])
   assert.equal(resumed.checkpoints.at(-1)?.completionGuards?.deliverableSelectionRetries, 2)
+})
+
+test('a restored artifact cannot be delivered without host ownership lookup', async () => {
+  const options = unselectedArtifactLoopOptions('missing-lookup')
+  const { state } = await options.loadCheckpoint()
+  const attempt = { id: 'no-ownership', args: { artifact_ids: state.artifactIds } }
+  const result = await runDeliverableSelectionAttempts({ ...options, toolDispatch: {} }, [attempt])
+  assert.equal(result.outcomes[0], 'deliverable_scope_unavailable')
+  assert.deepEqual(result.result.deliveryArtifactIds, [])
+  assert.equal(result.dispatches, 0)
 })
 
 test('a host-rejected selection consumes only one attempt', async () => {
@@ -720,7 +767,7 @@ test('valid selection and safe fallback still deliver only the verified artifact
       && state.modelInvocation?.status === 'in_flight')
     assert.ok(inFlight, 'capture an already-fenced final request from the same run')
     let retried = 0
-    await assert.rejects(runToolsLoopCore(createLoopContext({
+    await assert.rejects(runToolsLoopCore(createHostLoopContext({
       ...options,
       maxIters: 1,
       loadCheckpoint: async () => ({ state: structuredClone(inFlight) }),

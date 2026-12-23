@@ -4,7 +4,7 @@ import { closeDb } from '../server/db.js'
 import { issueEmailCode, verifyEmailCode } from '../server/adapters/authAccount.js'
 import { upsertSession } from '../server/services/sessionStore.js'
 import { createGoalPlan, rewriteGoalPlan } from '../server/services/goalPlanService.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { executeAuthorizedTool } from '../server/services/loop/runtime-toolCallExecution.js'
 
 after(() => closeDb())

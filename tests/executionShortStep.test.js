@@ -9,7 +9,7 @@ import { bindExistingFileEditScope } from '../server/adapters/existingFileEditSc
 import { withExistingFileEditPolicy } from '../server/core/existingFileEditPolicy.js'
 import { prepareRuntimeCapabilitySnapshot } from '../server/core/runtimeCapabilityHost.js'
 import { activateRuntimePolicy, getRuntimeCapabilitySnapshot, replaceRuntimeCapabilitySnapshot } from '../server/core/runtimeCapabilityState.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
 import { getBuiltinSpec, getDynamicTool, registerDynamicTool } from '../server/services/toolRegistry.js'
 import { deleteHook, dispatchHooks, upsertHook } from '../server/services/hooksService.js'
 import { callStreamingModelWithTools } from '../server/adapters/modelProxy.js'

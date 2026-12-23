@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as fingerprints from '../server/services/promptPrefixFingerprint.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { createTurnEvent } from '../shared/turnEvents.js'
 import { summarizeTurnTrace } from '../server/services/localTurnTraceService.js'
 import { formatProgressEvent } from '../bin/cli/runDiagnostics.js'

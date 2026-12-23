@@ -1,54 +1,14 @@
 import path from 'node:path'
+import { GENERATED_ARTIFACT_TYPE } from '../../../utils/artifactToolPolicy.js'
 import { readDeliverySource } from '../deliverySource.js'
-import {
-  createDocx,
-  createHtmlArtifact,
-  createImageArtifact,
-  createPdf,
-  createPptx,
-  createXlsx,
-} from '../../artifactGen.js'
-import {
-  dispatchPdfTool,
-} from '../../../adapters/pdfTools.js'
-import {
-  generateImage,
-  isUnsentImageGenerationError,
-} from '../../mediaModelService.js'
-import {
-  artifactReplacementError,
-  cleanupGeneratedArtifactBatch,
-  docxParagraphsFromArtifactArgs,
-  pdfBlocksFromArtifactArgs,
-  pptxSlidesFromArtifactArgs,
-  publishGeneratedArtifact,
-  publishGeneratedArtifactBatch,
-  publishedArtifactResult,
-  xlsxSheetsFromArtifactArgs,
-} from './artifactPublishing.js'
-import {
-  readDeliveryInput,
-  resolveHtmlArtifactArgs,
-  resolveOfficeArtifactArgs,
-} from './htmlArtifactInput.js'
 import { attachVisionFeedback, resolveVisionFeedbackMaxBytes } from './constants.js'
 import {
   markSideEffectOutcomeKnownFailed,
-} from '../runtimeToolStop.js'
+} from '../../sideEffectFailureMarker.js'
 import { nativePptxPreflightResult } from '../../pptxPreflightResult.js'
 
-const GENERATED_ARTIFACT_TOOL_NAMES = new Set([
-  'generate_image',
-  'render_pdf_pages',
-  'create_pptx',
-  'create_docx',
-  'create_xlsx',
-  'create_pdf',
-  'create_html_app',
-])
-
 export function isGeneratedArtifactTool(name) {
-  return GENERATED_ARTIFACT_TOOL_NAMES.has(name)
+  return typeof name === 'string' && Object.hasOwn(GENERATED_ARTIFACT_TYPE, name)
 }
 
 async function executeRenderedPdfPages({
@@ -58,18 +18,26 @@ async function executeRenderedPdfPages({
   step,
   signal,
   requiresLocalArtifactDelivery,
+  toolDispatch = null,
 }) {
   const replacing = Boolean(String(args?.replace_artifact_id || '').trim())
   const stagedPages = []
   let feedbackBuffer = null
   let rendered
+  const dispatchPdf = toolDispatch?.dispatchPdfTool
+  if (typeof dispatchPdf !== 'function') {
+    throw Object.assign(new TypeError('Host tool dispatch capability dispatchPdfTool is required'), {
+      code: 'TOOL_DISPATCH_UNAVAILABLE',
+      retryable: false,
+    })
+  }
   try {
-    rendered = await dispatchPdfTool(name, args || {}, {
+    rendered = await dispatchPdf(name, args || {}, {
       userId: job?.userId || null,
       signal,
       onRenderPage(page, buffer, { input, renderedPageCount }) {
         if (replacing && renderedPageCount !== 1) {
-          throw artifactReplacementError(
+          throw toolDispatch.artifactReplacementError(
             'artifact_replacement_requires_single_page',
             'Replacing one existing image requires exactly one rendered PDF page.',
           )
@@ -79,7 +47,7 @@ async function executeRenderedPdfPages({
         const title = renderedPageCount === 1 && args?.title
           ? String(args.title)
           : `${baseTitle}-page-${page.page}`
-        const artifact = createImageArtifact({ title, buffer, mimeType: page.mimeType })
+        const artifact = toolDispatch.createImageArtifact({ title, buffer, mimeType: page.mimeType })
         if (!stagedPages.length && buffer.length <= resolveVisionFeedbackMaxBytes()) {
           feedbackBuffer = buffer
         }
@@ -95,27 +63,27 @@ async function executeRenderedPdfPages({
       },
     })
   } catch (error) {
-    cleanupGeneratedArtifactBatch({ artifacts: stagedPages.map(({ artifact }) => artifact) })
+    toolDispatch.cleanupGeneratedArtifactBatch({ artifacts: stagedPages.map(({ artifact }) => artifact) })
     throw error
   }
   let publishedPages
   if (replacing) {
     const [{ page, artifact: stagedArtifact, args: pageArgs, extra }] = stagedPages
-    const artifact = await publishGeneratedArtifact({
+    const artifact = await toolDispatch.publishGeneratedArtifact({
       name, artifact: stagedArtifact, args: pageArgs, job, step, signal,
     })
-    const delivery = publishedArtifactResult({
+    const delivery = toolDispatch.publishedArtifactResult({
       name, artifact, args: pageArgs, job, requiresLocalArtifactDelivery, extra,
     })
     publishedPages = [{ page, artifact, delivery }]
   } else {
     let deliveries
     try {
-      deliveries = await publishGeneratedArtifactBatch({
+      deliveries = await toolDispatch.publishGeneratedArtifactBatch({
         name, entries: stagedPages, job, step, signal, requiresLocalArtifactDelivery,
       })
     } catch (error) {
-      cleanupGeneratedArtifactBatch({ artifacts: stagedPages.map(({ artifact }) => artifact) })
+      toolDispatch.cleanupGeneratedArtifactBatch({ artifacts: stagedPages.map(({ artifact }) => artifact) })
       throw error
     }
     publishedPages = stagedPages.map(({ page, artifact }, index) => ({
@@ -162,9 +130,9 @@ async function executeRenderedPdfPages({
   })
 }
 
-async function generateImageWithKnownFailure(userId, args, signal) {
-  try { return await generateImage({ ...args, userId, signal }) } catch (error) {
-    if (!isUnsentImageGenerationError(error)) throw error
+async function generateImageWithKnownFailure(userId, args, signal, toolDispatch) {
+  try { return await toolDispatch.generateImage({ ...args, userId, signal }) } catch (error) {
+    if (!toolDispatch.isUnsentImageGenerationError(error)) throw error
     if (error?.name === 'AbortError') throw markSideEffectOutcomeKnownFailed(error, { code: 'ABORT_ERR', message: 'Image request cancelled before send.' })
     const message = '图片生成请求未发送：服务未连接或请求在发出前被拒绝。'
     const failure = Object.assign(new Error(message, { cause: error }), { code: 'IMAGE_REQUEST_NOT_SENT', retryable: false })
@@ -174,9 +142,9 @@ async function generateImageWithKnownFailure(userId, args, signal) {
   }
 }
 
-function prepareOfficeArgsBeforeWrite(args, userId, extractPayload) {
+function prepareOfficeArgsBeforeWrite(args, userId, extractPayload, toolDispatch) {
   try {
-    const resolvedArgs = resolveOfficeArtifactArgs(args, { userId })
+    const resolvedArgs = toolDispatch.resolveOfficeArtifactArgs(args, { userId })
     return { resolvedArgs, payload: extractPayload(resolvedArgs) }
   } catch (error) {
     throw markSideEffectOutcomeKnownFailed(error, {
@@ -185,6 +153,31 @@ function prepareOfficeArgsBeforeWrite(args, userId, extractPayload) {
       retryable: error?.retryable === true,
     })
   }
+}
+
+async function executeGeneratedImage({ name, args, job, step, signal, requiresLocalArtifactDelivery, toolDispatch }) {
+  const generated = await generateImageWithKnownFailure(job.userId, args, signal, toolDispatch)
+  const generatedArtifact = toolDispatch.createImageArtifact({
+    title: args.title || args.prompt,
+    buffer: generated.buffer,
+    mimeType: generated.mimeType,
+  })
+  const artifact = await toolDispatch.publishGeneratedArtifact({ name, artifact: generatedArtifact, args, job, step, signal })
+  return await attachVisionFeedback({
+    name,
+    buffer: generated.buffer,
+    result: toolDispatch.publishedArtifactResult({
+      name,
+      artifact,
+      args,
+      job,
+      requiresLocalArtifactDelivery,
+      extra: {
+        revisedPrompt: generated.revisedPrompt,
+        imageMime: generated.mimeType,
+      },
+    }),
+  })
 }
 
 export async function executeGeneratedArtifactTool({
@@ -196,43 +189,28 @@ export async function executeGeneratedArtifactTool({
   requiresLocalArtifactDelivery,
   toolCallId,
   deliverySource,
+  toolDispatch = null,
 }) {
+  if (!toolDispatch || typeof toolDispatch !== 'object') {
+    throw Object.assign(new TypeError('Host tool dispatch capability is required for generated artifact execution'), {
+      code: 'TOOL_DISPATCH_UNAVAILABLE', retryable: false,
+    })
+  }
   if (name === 'generate_image') {
-    const generated = await generateImageWithKnownFailure(job.userId, args, signal)
-    const generatedArtifact = createImageArtifact({
-      title: args.title || args.prompt,
-      buffer: generated.buffer,
-      mimeType: generated.mimeType,
-    })
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args, job, step, signal })
-    return await attachVisionFeedback({
-      name,
-      buffer: generated.buffer,
-      result: publishedArtifactResult({
-        name,
-        artifact,
-        args,
-        job,
-        requiresLocalArtifactDelivery,
-        extra: {
-          revisedPrompt: generated.revisedPrompt,
-          imageMime: generated.mimeType,
-        },
-      }),
-    })
+    return executeGeneratedImage({ name, args, job, step, signal, requiresLocalArtifactDelivery, toolDispatch })
   }
   if (name === 'render_pdf_pages') {
     return executeRenderedPdfPages({
-      name, args, job, step, signal, requiresLocalArtifactDelivery,
+      name, args, job, step, signal, requiresLocalArtifactDelivery, toolDispatch,
     })
   }
   if (name === 'create_pptx') {
     const { resolvedArgs, payload: slides } = prepareOfficeArgsBeforeWrite(
-      args, job?.userId || null, pptxSlidesFromArtifactArgs,
+      args, job?.userId || null, toolDispatch.pptxSlidesFromArtifactArgs, toolDispatch,
     )
     let generatedArtifact
     try {
-      generatedArtifact = await createPptx({
+      generatedArtifact = await toolDispatch.createPptx({
         title: resolvedArgs.title,
         subtitle: resolvedArgs.subtitle,
         theme: resolvedArgs.theme,
@@ -252,58 +230,58 @@ export async function executeGeneratedArtifactTool({
       }
       throw error
     }
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
-    return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
+    const artifact = await toolDispatch.publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
+    return toolDispatch.publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_docx') {
     const { resolvedArgs, payload: paragraphs } = prepareOfficeArgsBeforeWrite(
-      args, job?.userId || null, docxParagraphsFromArtifactArgs,
+      args, job?.userId || null, toolDispatch.docxParagraphsFromArtifactArgs, toolDispatch,
     )
-    const generatedArtifact = await createDocx({
+    const generatedArtifact = await toolDispatch.createDocx({
       title: resolvedArgs.title,
       paragraphs,
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
-    return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
+    const artifact = await toolDispatch.publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
+    return toolDispatch.publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_xlsx') {
     const { resolvedArgs, payload: sheets } = prepareOfficeArgsBeforeWrite(
-      args, job?.userId || null, xlsxSheetsFromArtifactArgs,
+      args, job?.userId || null, toolDispatch.xlsxSheetsFromArtifactArgs, toolDispatch,
     )
-    const generatedArtifact = await createXlsx({
+    const generatedArtifact = await toolDispatch.createXlsx({
       title: resolvedArgs.title,
       sheets,
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
-    return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
+    const artifact = await toolDispatch.publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
+    return toolDispatch.publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_pdf') {
     const { resolvedArgs, payload: blocks } = prepareOfficeArgsBeforeWrite(
-      args, job?.userId || null, pdfBlocksFromArtifactArgs,
+      args, job?.userId || null, toolDispatch.pdfBlocksFromArtifactArgs, toolDispatch,
     )
-    const generatedArtifact = await createPdf({
+    const generatedArtifact = await toolDispatch.createPdf({
       title: resolvedArgs.title,
       blocks,
       images: resolvedArgs._officeImages,
       userId: job?.userId || null,
     })
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
-    return publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
+    const artifact = await toolDispatch.publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
+    return toolDispatch.publishedArtifactResult({ name, artifact, args: resolvedArgs, job, requiresLocalArtifactDelivery })
   }
   if (name === 'create_html_app') {
     let resolvedArgs
     let generatedArtifact
     try {
-      const input = await readDeliverySource(args,deliverySource,job,readDeliveryInput,signal)
-      resolvedArgs = await resolveHtmlArtifactArgs(input, {
+      const input = await readDeliverySource(args,deliverySource,job,toolDispatch.readDeliveryInput,signal)
+      resolvedArgs = await toolDispatch.resolveHtmlArtifactArgs(input, {
         userId: job?.userId || null,
         prompt: job?.userPrompt || job?.prompt || '',
       })
-      generatedArtifact = createHtmlArtifact({
+      generatedArtifact = toolDispatch.createHtmlArtifact({
         title: resolvedArgs.title,
         html: resolvedArgs.html,
         files: resolvedArgs.files,
@@ -317,8 +295,8 @@ export async function executeGeneratedArtifactTool({
         retryable: error?.retryable === true,
       })
     }
-    const artifact = await publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
-    return publishedArtifactResult({
+    const artifact = await toolDispatch.publishGeneratedArtifact({ name, artifact: generatedArtifact, args: resolvedArgs, job, step, signal })
+    return toolDispatch.publishedArtifactResult({
       name,
       artifact,
       args: resolvedArgs,

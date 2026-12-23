@@ -1,7 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 
-import { normalizePluginManifest } from '../../shared/pluginManifest.js'
-import { PLUGIN_CAPABILITIES, PLUGIN_TYPES } from './pluginManifest.js'
+import { normalizePluginManifest, PLUGIN_CAPABILITIES, PLUGIN_TYPES } from '../../shared/pluginManifest.js'
 
 export const RUNTIME_PLUGIN_RELEASE_DIGEST_VERSION = 1
 

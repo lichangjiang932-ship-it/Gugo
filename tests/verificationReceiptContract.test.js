@@ -197,6 +197,7 @@ test('pre-commit hook and package scripts preserve static, behavioral, and recei
   assert.equal(pkg.scripts.prepare, 'node scripts/install-git-hooks.mjs')
   assert.equal(pkg.scripts['verify:receipt'], 'node scripts/verify-frozen-release.mjs --run')
   assert.equal(pkg.scripts['verify:receipt:check'], 'node scripts/verify-frozen-release.mjs --check-latest')
+  assert.equal(pkg.scripts['verify:receipt:source'], 'node scripts/verify-frozen-release.mjs --check-source')
 })
 
 test('every checked-in schemaVersion=2 frozen verification receipt passes machine verification', () => {
@@ -336,4 +337,33 @@ test('a historical receipt can be verified outside Git, but current source canno
   const checked = runReceiptCheck(root, '--check-current')
   assert.equal(checked.status, 1)
   assert.match(checked.stderr, /Could not verify Git HEAD/u)
+})
+
+test('source-only receipt check binds the frozen scope while allowing docs-only follow-up commits', (t) => {
+  const root = tempReceiptProject(t)
+  const releaseSource = 'scripts/release/package-web.mjs'
+  writeProjectFile(root, releaseSource, 'export const version = 1')
+  tempGit(root, ['init', '--quiet'])
+  tempGit(root, ['add', '--', releaseSource])
+  tempGit(root, ['commit', '--quiet', '--no-gpg-sign', '-m', 'Synthetic receipt source'])
+  const head = tempGit(root, ['rev-parse', 'HEAD'])
+  receiptAt(root, head)
+
+  // The commit that records the receipt (or any docs-only follow-up) changes
+  // HEAD but not the frozen source scope. `--check-source` must accept it while
+  // `--check-current` still insists on the exact release commit.
+  writeProjectFile(root, 'docs/release-note.md', '# receipt recorded after the source commit\n')
+  tempGit(root, ['add', '--', 'docs/release-note.md'])
+  tempGit(root, ['commit', '--quiet', '--no-gpg-sign', '-m', 'Docs-only follow-up'])
+  const docsOnly = runReceiptCheck(root, '--check-source')
+  assert.equal(docsOnly.status, 0, docsOnly.stderr)
+  assert.match(docsOnly.stdout, /current frozen source digest verified \(non-frozen HEAD changes allowed\)/u)
+  const exact = runReceiptCheck(root, '--check-current')
+  assert.equal(exact.status, 1)
+  assert.match(exact.stderr, /Git HEAD .* does not match receipt commit/u)
+
+  writeProjectFile(root, releaseSource, 'export const version = 2')
+  const drifted = runReceiptCheck(root, '--check-source')
+  assert.equal(drifted.status, 1)
+  assert.match(drifted.stderr, /drifted from frozen receipt/u)
 })

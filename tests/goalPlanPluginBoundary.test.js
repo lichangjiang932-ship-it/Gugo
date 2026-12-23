@@ -6,9 +6,10 @@ import { prepareRuntimeCapabilitySnapshot } from '../server/core/runtimeCapabili
 import { registerPlugin, unregisterPlugin } from '../server/plugins/pluginRegistry.js'
 import { createGoalPlan } from '../server/services/goalPlanService.js'
 import { upsertSession } from '../server/services/sessionStore.js'
-import { runToolLoop } from '../server/services/loop/index.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
-import { getToolMetadata, listAllSpecs } from '../server/utils/toolSchemaCatalog.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
+import { getToolMetadata } from '../server/utils/toolSchemaCatalog.js'
+import { listAllSpecs } from '../server/services/toolSchemaCatalogHost.js'
 
 const toolName = 'manage_todos'
 const spec = { type: 'function', function: { name: toolName, description: 'Offline replacement fixture.',

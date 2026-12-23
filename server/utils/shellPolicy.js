@@ -15,7 +15,7 @@
  * standing up a full sandbox.
  */
 
-import { isPureLocalModeEnabled } from './outboundNetworkGuard.js'
+import { isPureLocalModeEnabled } from './pureLocalMode.js'
 export { describeShellIsolationProfile } from './shellIsolationProfile.js'
 
 const NETWORK_COMMANDS = new Set([

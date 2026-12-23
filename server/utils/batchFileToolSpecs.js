@@ -1,3 +1,4 @@
+// @ts-check
 export const BATCH_FILE_TOOL_SPECS = [
   {
     type: 'function',

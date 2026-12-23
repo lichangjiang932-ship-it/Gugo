@@ -4,9 +4,8 @@ import {
   callBackgroundModelWithTools,
   getModelContextWindow,
 } from '../adapters/modelProxy.js'
-import { runToolLoop } from './loop/index.js'
 import { ensureSafetySystemMessages } from './promptCompiler.js'
-import { selectToolSpecs, SERVER_TOOL_SPECS } from './toolLoopRuntime.js'
+import { runToolLoop, selectToolSpecs, SERVER_TOOL_SPECS } from './toolLoopRuntime.js'
 import { createJobBudget } from '../utils/jobBudget.js'
 import { buildUserModelEnv } from './modelProviderStore.js'
 

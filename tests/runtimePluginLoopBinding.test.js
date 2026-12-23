@@ -22,7 +22,7 @@ import {
   registerPlugin,
   unregisterPlugin,
 } from '../server/plugins/pluginRegistry.js'
-import { runToolsLoop } from '../server/services/loop/index.js'
+import { runToolsLoop } from '../server/services/toolLoopRuntime.js'
 
 const BUILTIN_LOOP_ID = 'builtin.agent-loop'
 

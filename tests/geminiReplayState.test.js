@@ -6,7 +6,7 @@ import { parseModelProviderResponse } from '../server/adapters/modelProviderResp
 import { snapshotModelResponse } from '../server/services/loop/modelInvocationCheckpoint.js'
 import { buildAssistantToolCallsMessage, normalizeToolCalls } from '../server/utils/toolCallHarness.js'
 import { callBackgroundModel, callBackgroundModelWithTools, callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopRuntime.js'
 import { synchronizeCheckpointToolCallMessages } from '../server/services/loop/runtimeState.js'
 import { consumeNativeProviderStreamPayload, createNativeProviderStreamState } from '../server/adapters/nativeModelProviders.js'

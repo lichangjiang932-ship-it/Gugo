@@ -1,10 +1,11 @@
+// @ts-check
 import {
   DEFAULT_RENDER_DPI,
   MAX_RENDER_DPI,
   MAX_RENDER_PAGES,
   MIN_RENDER_DPI,
   SUPPORTED_OPERATIONS,
-} from './pdfReaderSupport.js'
+} from './pdfSpecConstants.js'
 
 const pageSelectionProperties = {
   pages: {

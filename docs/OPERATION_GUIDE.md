@@ -385,7 +385,7 @@ npm run serve
 - `npm run desktop:soak -- 120 --stream` 在隔离数据库中写入 512 条历史消息。从桌面输入框发送一次请求，本机回环端点每秒返回 10 段 SSE。检查中途文字增长、最终显示条数、完成事件和已保存文本的完整顺序。加 `--restart` 可复用数据库，验证上一轮末条回复并发起第二轮。加 `--steady-window` 可固定窗口尺寸和缩放比例，单独测量流式更新。
 - 每轮报告中的 `zoomReapplications` 是重设操作数。`longChat.reappliedZoomChecks` 按受影响的往返计数，放大和复原都重设时只算一次。`meanZoomRoundTripMs` 保留全部往返耗时，性能对比使用 `cleanZoomChecks` 和 `meanCleanZoomRoundTripMs`，剔除包含重设的整次往返，避免把恢复等待误计为正常渲染时间。没有正常样本时均值为 `null`。两类样本都须通过比例和末条可见检查。
 - 同机对照使用 `npm run desktop:soak -- 120 --stream --default-semi-space`，依次执行两种配置，保持前端构建与时长一致。该选项让 Electron 主进程与渲染进程使用 V8 默认半空间，独立后端仍使用项目配置。比较 `longChat` 中的堆、工作集、私有内存峰值与缩放耗时，查看 `stream` 的首段可见耗时、完整输出耗时和持久化检查。固定速率回放主要衡量渲染和状态同步。
-- `npm run eval:docs` 分开报告文件生成与视觉检查。每日 Ubuntu 工作流安装 LibreOffice Impress 和中文字体，设置 `GUGO_DOCS_MAX_VISUAL_SKIPS=0`，要求 PDF、HTML 和 PPTX 全部渲染通过。GitHub Actions 摘要会记录渲染器及字体安装、npm ci 和文档评测各自的秒数与退出码。对照前两次定时运行的分项耗时、任务总时长、15 分钟超时状态和 Visual 三项结果。若主机在写出摘要前终止，查看运行页中的步骤和作业状态。安装失败或评测提前退出时，查看对应步骤日志。本机可设为 `1` 仅允许 PPTX 跳过，省略时可按渲染器可用性和 Office 会话保护跳过。渲染错误始终导致失败。
+- `npm run eval:docs` 分开报告文件生成与视觉检查。每日 Ubuntu 工作流安装 LibreOffice Impress 和中文字体，设置 `GUGO_DOCS_MAX_VISUAL_SKIPS=0`，要求 PDF、HTML 和 PPTX 全部渲染通过；主 CI 的 `quality-gates` 也会运行默认 `npm run eval:docs`（无 LibreOffice 时按默认跳过策略报告）。GitHub Actions 摘要会记录渲染器及字体安装、npm ci 和文档评测各自的秒数与退出码。定时工作流总超时 40 分钟、安装步骤 25 分钟，并对 apt 启用 4 次重试；对照历史运行的分项耗时、任务总时长、超时状态和 Visual 三项结果。若主机在写出摘要前终止，查看运行页中的步骤和作业状态。安装失败或评测提前退出时，查看对应步骤日志。本机可设为 `1` 仅允许 PPTX 跳过，省略时可按渲染器可用性和 Office 会话保护跳过。渲染错误始终导致失败。
 
 ### 模型返回 401、404 或没有流式输出
 

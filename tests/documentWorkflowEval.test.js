@@ -45,12 +45,17 @@ test('the daily document workflow propagates the eval:docs exit code', () => {
 })
 
 test('nightly runs record setup, dependency and evaluation time even on early failure', () => {
+  assert.ok(Number(job['timeout-minutes']) >= 30, 'cold LibreOffice/font installation needs more than 15 minutes of job budget')
   const steps = job.steps.filter(step => step.run && step.if !== 'always()')
   for (const command of ['sudo apt-get update', 'npm ci', 'npm run eval:docs']) {
     const step = steps.find(item => item.run.includes(command))
     assert.equal(step?.shell, 'bash', command)
     const timing = step.run.match(/trap '[^'\n]*\$SECONDS[^'\n]*GITHUB_STEP_SUMMARY[^'\n]*' EXIT/u)
     assert.ok(timing && timing.index < step.run.indexOf(command), command)
+    if (command === 'sudo apt-get update') {
+      assert.match(step.run, /Acquire::Retries=4/u)
+      assert.ok(Number(step['timeout-minutes']) >= 20, 'installation must have its own bounded timeout')
+    }
   }
 })
 

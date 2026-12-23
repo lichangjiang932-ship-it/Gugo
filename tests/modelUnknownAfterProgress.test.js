@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
 
 test('a tracked model error after confirmed tool progress remains unknown and cannot be resumed by replay', async () => {

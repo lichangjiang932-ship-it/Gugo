@@ -1,0 +1,9 @@
+// @ts-check
+export const DEFAULT_DOWNLOAD_TIMEOUT_MS = 2 * 60 * 1000
+export const MAX_DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000
+export const DEFAULT_DOWNLOAD_MAX_BYTES = 512 * 1024 * 1024
+export const HARD_DOWNLOAD_MAX_BYTES = 4 * 1024 * 1024 * 1024
+export const DEFAULT_TEST_TIMEOUT_MS = 10 * 60 * 1000
+export const MAX_TEST_TIMEOUT_MS = 30 * 60 * 1000
+export const DEFAULT_DOCKER_TIMEOUT_MS = 5 * 60 * 1000
+export const MAX_DOCKER_TIMEOUT_MS = 30 * 60 * 1000

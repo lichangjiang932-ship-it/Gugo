@@ -1,4 +1,4 @@
-import { normalizePluginManifest } from '../../shared/pluginManifest.js'
+import { normalizePluginManifest, PLUGIN_CAPABILITIES, PLUGIN_TYPES } from '../../shared/pluginManifest.js'
 
 /**
  * server/plugins/pluginManifest.js
@@ -27,18 +27,7 @@ import { normalizePluginManifest } from '../../shared/pluginManifest.js'
  *   tags        string[] 可选 每个 ≤ 40，总数 ≤ 20
  */
 
-export const PLUGIN_TYPES = Object.freeze([
-  'ppt-theme',
-  'prompt-template',
-  'asset-pack',
-  'agent-template',
-  'skill-bundle',
-  'transformer',
-])
-
-export const PLUGIN_CAPABILITIES = Object.freeze([
-  'log',
-])
+export { PLUGIN_CAPABILITIES, PLUGIN_TYPES }
 
 const ID_RE = /^[a-z0-9][a-z0-9-]*$/
 // 宽松 semver：MAJOR.MINOR.PATCH(-prerelease)?(+build)?

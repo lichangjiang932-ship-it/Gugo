@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import '../server/services/loop/index.js'
+import '../server/services/toolLoopRuntime.js'
 import { toolStopBoundary } from '../server/services/loop/runtimeToolStop.js'
 import { issueTestSession } from './helpers/testAuth.js'
 import {

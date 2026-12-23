@@ -4,11 +4,12 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { verifyStepEvidence } from '../server/services/goalPlanEvidence.js'
+import { observeExistingEditPath } from '../server/adapters/existingFileEditScope.js'
 import { createWorkspaceTargetGuard } from '../server/services/loop/guards.js'
 import { auditFinalAnswerClaims } from '../server/services/loop/finalAnswerEvidenceReview.js'
 import { DYNAMIC_EXECUTION_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, FILE_WRITE_TOOL_NAMES, PATCH_WRITE_TOOL_NAMES } from '../server/services/loop/heuristics/constants.js'
 import { isLocalMutationCall, isMutationExecutionCall } from '../server/services/loop/heuristics/mutationClassification.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
 import { validateToolCall } from '../server/utils/toolCallArguments.js'
 import { buildRuntimeCapabilityBlock } from '../server/services/runtimeCapabilities.js'
 import { verifyRequirementEvidenceCoverage } from '../server/services/semanticGoalAcceptance.js'
@@ -76,7 +77,7 @@ test('an explicit existing-file scope rejects protected, missing and non-edit ta
   await fs.writeFile(source, 'original\n')
   await fs.writeFile(path.join(root, 'package.json'), '{}\n')
   await fs.link(source, path.join(root, 'src', 'linked.js'))
-  const guard = createWorkspaceTargetGuard({ editExistingPaths: ['src/main.js', 'src/missing.js'],
+  const guard = createWorkspaceTargetGuard({ observeExistingEditPath, editExistingPaths: ['src/main.js', 'src/missing.js'],
     getExecutionScope: () => ({ projectDirectory: root }) })
   assert.equal(guard.validate('read_file', { path: 'package.json' }), null)
   for (const [name, rawPath] of [['edit_file', 'package.json'], ['edit_file', 'src/missing.js'],

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { isContextLengthError } from '../server/adapters/modelProxy.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import {
   callModelWithContextRecovery,
   getAutoCompactionThreshold,

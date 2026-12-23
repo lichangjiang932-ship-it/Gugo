@@ -8,7 +8,7 @@ import { createSubagentApprovalContext } from '../subagentApprovalContext.js'
 import { LIVE_STEERING_GUARD_MARKER } from './heuristics/directoryReview.js'
 import { MAX_INSTALL_ATTEMPT_SIGNATURES } from './heuristics/constants.js'
 import { installAttemptSignature, isProbeLikeCall } from './heuristics/executionRecovery.js'
-import { requestedArtifactOutputDirective } from './heuristics/htmlArtifactInput.js'
+import { requestedArtifactOutputDirective } from '../artifactOutputDirective.js'
 import { randomBytes } from 'node:crypto'
 import { currentExistingFileEditExecution } from '../../core/existingFileEditPolicy.js'
 

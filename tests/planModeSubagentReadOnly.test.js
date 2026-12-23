@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 import { closeDb, createUser } from '../server/db.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { setApprovalMode } from '../server/services/approvalSettingsStore.js'
 import { runSubagentToolLoop } from '../server/services/subagentToolLoop.js'
 import { SUBAGENT_TYPES } from '../server/services/subagentRuntime.js'
