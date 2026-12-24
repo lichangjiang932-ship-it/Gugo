@@ -2492,10 +2492,76 @@ html[data-animations="false"] .chat-run-timeline .chat-tool-step[data-status="ru
   }
 }
 
-/* "Request changes" keeps its words until the pane is very narrow. */
+/* The embedded file header shares its row with the workbench menu. */
+.chat-file-header .chat-direct-file-toolbar {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+
+.chat-file-header .chat-file-actions {
+  flex: 1 1 5rem;
+}
+
+.chat-file-header .chat-file-actions summary {
+  gap: 0.25rem;
+  padding-inline: 0.25rem;
+}
+
+.chat-file-header .chat-file-actions [data-file-name] {
+  display: flex;
+}
+
+.chat-file-header .chat-file-actions [data-filename-extension] {
+  color: var(--color-ink-soft);
+}
+
+.chat-file-header :where(.chat-direct-file-toolbar) summary {
+  padding-inline: 0.375rem;
+  border-color: transparent;
+  border-radius: 0.5rem;
+  box-shadow: none;
+}
+
+.chat-file-header .chat-file-actions [role="group"],
+.chat-file-header .chat-file-actions [role="status"],
+.chat-file-header .chat-file-actions [role="alert"] {
+  max-width: calc(100cqi - 1rem);
+}
+
+.chat-file-header nav [role="menu"] {
+  max-width: calc(100cqi - 5.5rem);
+  max-height: min(60vh, 24rem);
+  overflow-y: auto;
+}
+
+@container chat-preview (max-width: 560px) {
+  .chat-file-header [data-source-switch] .chat-preview-request-label {
+    display: none;
+  }
+}
+
 @container chat-preview (max-width: 420px) {
   .chat-preview-request-label {
     display: none;
+  }
+
+  .chat-file-header .gugo-segmented-option {
+    padding-inline: 0.5rem;
+    font-size: 0;
+    gap: 0;
+  }
+}
+
+@container chat-preview (max-width: 340px) {
+  .chat-file-header .chat-direct-file-toolbar {
+    gap: 0.25rem;
+  }
+
+  .chat-file-header nav {
+    gap: 0;
   }
 }
 

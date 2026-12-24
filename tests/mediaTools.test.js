@@ -5,6 +5,7 @@ import path from 'node:path'
 import test, { after, before } from 'node:test'
 import { spawnSync } from 'node:child_process'
 
+import { createTransformBinaryResolver } from '../server/adapters/mediaToolRuntime.js'
 import { MEDIA_TOOL_SPECS, dispatchMediaTool } from '../server/adapters/mediaTools.js'
 
 function configuredCommand(envName, fallback) {
@@ -151,6 +152,77 @@ after(() => {
     else process.env[key] = value
   }
   if (workspace) fs.rmSync(workspace, { recursive: true, force: true })
+})
+
+function mediaResolverFixture(t, outcomes, platform = 'win32') {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-media-resolver-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const ffmpeg = path.join(root, 'package.exe')
+  const alternative = path.join(root, 'ffmpeg.exe')
+  const ffprobe = path.join(root, 'ffprobe.exe')
+  for (const file of [ffmpeg, alternative, ffprobe]) fs.writeFileSync(file, 'fixture')
+  const calls = []
+  const resolve = createTransformBinaryResolver({
+    platform,
+    env: {},
+    resolveBinary: () => ffmpeg,
+    packagePath: () => ffmpeg,
+    findBinary: () => alternative,
+    run: async (executable, args) => {
+      calls.push(executable)
+      const file = args.at(-1)
+      const outcome = outcomes.shift()
+      if (outcome === 'denied') return { code: 1, stderr: file + ': Permission denied' }
+      if (outcome === 'writable') {
+        fs.writeFileSync(file, 'audio')
+        return { code: 0 }
+      }
+      if (outcome === 'timeout') return { code: 1, timedOut: true, stderr: file + ': Permission denied' }
+      assert.equal(outcome, 'unknown')
+      return { code: 1, stderr: 'decoder unavailable' }
+    },
+  })
+  return { resolve, calls, ffmpeg, alternative, ffprobe }
+}
+
+test('Windows reuses a verified PATH pair and rechecks a replaced package', async (t) => {
+  const { resolve, calls, ffmpeg, alternative, ffprobe } = mediaResolverFixture(t, ['denied', 'writable', 'writable'])
+  const first = await Promise.all([resolve(null, 5000), resolve(null, 5000)])
+  assert.deepEqual(first, [{ ffmpeg: alternative, ffprobe }, { ffmpeg: alternative, ffprobe }])
+  assert.deepEqual(await resolve(null, 5000), first[0])
+  assert.deepEqual(calls, [ffmpeg, alternative])
+  fs.appendFileSync(ffmpeg, 'updated')
+  assert.deepEqual(await resolve(null, 5000), { ffmpeg })
+  assert.deepEqual(await resolve(null, 5000), { ffmpeg })
+  assert.deepEqual(calls, [ffmpeg, alternative, ffmpeg])
+})
+
+test('ambiguous writes, cancellation and failed alternatives cannot pin a fallback', async (t) => {
+  const { resolve, calls, ffmpeg, alternative, ffprobe } = mediaResolverFixture(t, [
+    'unknown', 'timeout', 'denied', 'unknown', 'denied', 'writable',
+  ])
+  assert.deepEqual(await resolve(AbortSignal.abort(), 5000), { ffmpeg })
+  for (let i = 0; i < 3; i += 1) assert.deepEqual(await resolve(null, 5000), { ffmpeg })
+  assert.deepEqual(await resolve(null, 5000), { ffmpeg: alternative, ffprobe })
+  assert.deepEqual(calls, [ffmpeg, ffmpeg, ffmpeg, alternative, ffmpeg, alternative])
+})
+
+test('cancelling one concurrent media probe leaves the other request independent', async (t) => {
+  const { resolve, calls, ffmpeg, alternative, ffprobe } = mediaResolverFixture(t, ['denied', 'denied', 'writable'])
+  const controller = new AbortController()
+  const cancelled = resolve(controller.signal, 5000)
+  const active = resolve(null, 5000)
+  controller.abort()
+  assert.deepEqual(await cancelled, { ffmpeg })
+  assert.deepEqual(await active, { ffmpeg: alternative, ffprobe })
+  assert.deepEqual(await resolve(null, 5000), { ffmpeg: alternative, ffprobe })
+  assert.deepEqual(calls, [ffmpeg, ffmpeg, alternative])
+})
+
+test('non-Windows transforms skip Windows write probes', async (t) => {
+  const { resolve, calls, ffmpeg } = mediaResolverFixture(t, [], 'linux')
+  assert.deepEqual(await resolve(null, 5000), { ffmpeg })
+  assert.deepEqual(calls, [])
 })
 
 test('MEDIA_TOOL_SPECS exposes probe and the bounded transform operation enum', () => {

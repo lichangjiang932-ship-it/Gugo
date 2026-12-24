@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { compactToolResultContent } from '../server/services/contextCompactionMetrics.js'
 
 import {
   applyRollingToolResultBudget,
@@ -144,6 +145,38 @@ test('compaction separates proposals, dry runs, rejected edits, and failed reads
   assert.deepEqual(state.todos, [])
   assert.equal(state.pendingToolCalls[0].id, 'pending')
   assert.ok(state.files.includes('future.js'))
+})
+
+test('repeated compaction cannot turn a proposal or an unknown result into a confirmed edit', () => {
+  for (const flags of [
+    { dry_run: true }, { dryRun: true }, { executed: false }, { deniedByUser: true },
+    { cancelled: true }, { interrupted: true }, { aborted: true }, { timedOut: true },
+    { requiresUserVerification: true }, { changed: false }, { changedAbsolutePaths: [] },
+  ]) {
+    const receipt = { ok: true, path: 'file.js', ...flags }
+    const compact = JSON.parse(compactToolResultContent(compactToolResultContent(receipt)))
+    for (const result of [receipt, compact]) {
+      const state = extractCompactionState(callPair('edit', 'write_file', { path: 'file.js' }, result))
+      assert.deepEqual(state.modifiedFiles, [], JSON.stringify(flags))
+    }
+    if (flags.requiresUserVerification) assert.equal(compact.requiresUserVerification, true)
+  }
+  const partial = JSON.parse(compactToolResultContent({ path: 'proposal.js' }))
+  assert.notEqual(partial.ok, true)
+})
+
+test('compaction preserves command failures and distinguishes HTTP status from process exit', () => {
+  const failed = JSON.parse(compactToolResultContent(compactToolResultContent({
+    ok: true, exit_code: 2, stderr: 'command failed',
+  })))
+  assert.equal(failed.ok, false)
+  assert.equal(failed.stderrTail, 'command failed')
+  const state = extractCompactionState([
+    ...callPair('http', 'web_fetch', {}, { ok: true, statusCode: 200 }),
+    ...callPair('shell', 'bash_exec', { command: 'npm test' }, { ok: true, statusCode: 1 }),
+  ])
+  assert.deepEqual(state.toolResults.map(item => item.ok), [true, false])
+  assert.equal(state.commands[0].exitCode, 1)
 })
 
 test('extractCompactionState and buildCompaction preserve modified vs inspected files, failed diagnostics, todos, and active verification debt', () => {

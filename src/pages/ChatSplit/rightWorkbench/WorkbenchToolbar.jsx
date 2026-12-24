@@ -16,6 +16,7 @@ import { copyTextToClipboard } from '../../../lib/clipboard.js'
 import { isDesktopPageFactsAvailable } from '../../../lib/desktopBrowserClient.js'
 import { usePreviewPageStatus } from '../../../lib/previewPageStore.js'
 import { WORKBENCH_TOOLS, shortcutLabelFor } from '../../../lib/workbenchShortcuts.js'
+import useDetailsDismiss from '../preview/useDetailsDismiss.js'
 import ToolIconTile from './ToolIconTile.jsx'
 import { TOOL_GLYPHS } from './workbenchToolGlyphs.js'
 
@@ -76,6 +77,8 @@ function previewEvent(name) {
  */
 export default function WorkbenchToolbar({
   activeTab,
+  filePreview = false,
+  showPanelControls = true,
   closeLabelKey = 'workbench.close',
   contributedTabs = [],
   inAppPreview = false,
@@ -92,7 +95,8 @@ export default function WorkbenchToolbar({
 }) {
   const [forwardTo, setForwardTo] = useState(null)
   const menuRef = useRef(null)
-  const onPreview = activeTab === 'browser'
+  useDetailsDismiss(menuRef)
+  const onPreview = !filePreview && activeTab === 'browser'
   // The docked page is not the only thing this bar can point at: a preview this
   // app drew into its own tree — a slide, an image, rendered Markdown — answers
   // the same two questions without a host, so those controls are offered there
@@ -137,34 +141,40 @@ export default function WorkbenchToolbar({
     // gap-1 and no extra right padding: eight 28px controls must fit beside the
     // title at the panel's 320px minimum, or the close button is pushed off-screen.
     <nav data-testid="workbench-tool-switch" aria-label={t('workbench.tools')} className="ml-auto flex h-9 shrink-0 items-center justify-end gap-1">
-      <button type="button" data-testid="workbench-tool-entry" disabled={!backEnabled}
-        onClick={goBack} aria-label={backTitle} title={backTitle} className={BUTTON}>
-        <ChevronLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-      </button>
-      <button type="button" data-testid="workbench-tool-forward" disabled={!forwardEnabled}
-        onClick={goForward} aria-label={forwardTitle} title={forwardTitle} className={BUTTON}>
-        <ChevronRight className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-      </button>
-      <button type="button" data-testid="workbench-tool-select"
+      {!filePreview && <>
+        <button type="button" data-testid="workbench-tool-entry" disabled={!backEnabled}
+          onClick={goBack} aria-label={backTitle} title={backTitle} className={BUTTON}>
+          <ChevronLeft className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+        <button type="button" data-testid="workbench-tool-forward" disabled={!forwardEnabled}
+          onClick={goForward} aria-label={forwardTitle} title={forwardTitle} className={BUTTON}>
+          <ChevronRight className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      </>}
+      {(!filePreview || inAppPreview) && <button type="button" data-testid="workbench-tool-select"
         disabled={!pageFactsAvailable()}
         aria-pressed={picking || undefined}
         onClick={() => onPickElement?.()}
         aria-label={t('workbench.selectElement')} title={t('workbench.selectElement')}
         className={`${BUTTON} ${picking ? 'bg-accent-soft text-accent-ink hover:bg-accent-soft' : ''}`}>
         <MousePointer className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-      </button>
-      <button type="button" data-testid="workbench-tool-refresh" disabled={!onPreview}
+      </button>}
+      {!filePreview && <button type="button" data-testid="workbench-tool-refresh" disabled={!onPreview}
         onClick={() => previewEvent(PREVIEW_EVENT.reload)}
         aria-label={t('workbench.browserReload')} title={t('workbench.browserReload')} className={BUTTON}>
         <RotateCw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-      </button>
-      <details ref={menuRef} className="group relative" onKeyDown={(event) => { if (event.key === 'Escape') closeMenu() }}>
+      </button>}
+      <details ref={menuRef} className="group relative" onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !menuRef.current?.open) return
+        event.preventDefault()
+        closeMenu()
+      }}>
         <summary data-testid="workbench-tool-settings" aria-label={t('workbench.moreActions')}
           className={`${BUTTON} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}>
           <MoreVertical className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
           {/* Inside the summary: a closed <details> does not render its slot, so a
               tooltip parked beside the menu would never appear on hover. */}
-          <span className="preview-settings-tip" role="tooltip" data-testid="workbench-settings-tip">{t('workbench.previewSettings')}</span>
+          <span className="preview-settings-tip group-open:hidden" role="tooltip" data-testid="workbench-settings-tip">{t('workbench.previewSettings')}</span>
         </summary>
         <div role="menu" aria-label={t('workbench.moreActions')} className={MENU}>
           <p className={MENU_GROUP}>{t('workbench.tools')}</p>
@@ -201,34 +211,36 @@ export default function WorkbenchToolbar({
           <p className={MENU_GROUP}>{t('workbench.previewSettings')}</p>
           {/* The reference puts this one control on its own, as a raised pill
               inside the menu: it is the action people come to this menu for. */}
-          <button type="button" role="menuitem" data-testid="preview-menu-screenshot"
+          {(!filePreview || inAppPreview) && <button type="button" role="menuitem" data-testid="preview-menu-screenshot"
             disabled={!pageFactsAvailable()}
             title={pageFactsAvailable() ? t('workbench.previewSaveScreenshot') : t('workbench.selectElement')}
             onClick={() => { closeMenu(); onScreenshot?.() }}
             className="preview-menu-pill">
             <Camera className="h-3.5 w-3.5" aria-hidden="true" />
             <span>{t('workbench.previewSaveScreenshot')}</span>
-          </button>
-          <button type="button" role="menuitem" data-testid="preview-menu-reload" disabled={!onPreview}
-            onClick={() => { closeMenu(); previewEvent(PREVIEW_EVENT.reload) }} className={MENU_ITEM}>
-            {t('workbench.browserReload')}
-          </button>
-          <button type="button" role="menuitem" data-testid="preview-menu-open" disabled={!onPreview}
-            onClick={() => { closeMenu(); previewEvent(PREVIEW_EVENT.openExternal) }} className={MENU_ITEM}>
-            {t('workbench.openBrowser')}
-          </button>
-          <button type="button" role="menuitem" data-testid="preview-menu-copy" disabled={!onPreview}
-            onClick={() => { closeMenu(); previewEvent(PREVIEW_EVENT.copyUrl) }} className={MENU_ITEM}>
-            {t('workbench.copyPreviewUrl')}
-          </button>
-          <span className="my-1 block h-px bg-ink/10" aria-hidden="true" />
-          <button type="button" role="menuitem" data-testid="preview-menu-copy-workspace" disabled={!workspacePath}
+          </button>}
+          {!filePreview && <>
+            <button type="button" role="menuitem" data-testid="preview-menu-reload" disabled={!onPreview}
+              onClick={() => { closeMenu(); previewEvent(PREVIEW_EVENT.reload) }} className={MENU_ITEM}>
+              {t('workbench.browserReload')}
+            </button>
+            <button type="button" role="menuitem" data-testid="preview-menu-open" disabled={!onPreview}
+              onClick={() => { closeMenu(); previewEvent(PREVIEW_EVENT.openExternal) }} className={MENU_ITEM}>
+              {t('workbench.openBrowser')}
+            </button>
+            <button type="button" role="menuitem" data-testid="preview-menu-copy" disabled={!onPreview}
+              onClick={() => { closeMenu(); previewEvent(PREVIEW_EVENT.copyUrl) }} className={MENU_ITEM}>
+              {t('workbench.copyPreviewUrl')}
+            </button>
+            <span className="my-1 block h-px bg-ink/10" aria-hidden="true" />
+          </>}
+          {(!filePreview || workspacePath) && <button type="button" role="menuitem" data-testid="preview-menu-copy-workspace" disabled={!workspacePath}
             title={t('workbench.copyWorkspace')}
             onClick={() => { closeMenu(); if (workspacePath) void copyTextToClipboard(workspacePath) }}
             className={MENU_ITEM}>
             <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1">{t('workbench.copyWorkspace')}</span>
-          </button>
+          </button>}
           <span className="my-1 block h-px bg-ink/10" aria-hidden="true" />
           <button type="button" role="menuitem" data-testid="preview-menu-reset" onClick={() => { closeMenu(); onResetWidth?.() }}
             className={MENU_ITEM}>
@@ -236,26 +248,28 @@ export default function WorkbenchToolbar({
           </button>
         </div>
       </details>
-      <button type="button" data-testid="workbench-tool-open-external" disabled={!onPreview}
+      {!filePreview && <button type="button" data-testid="workbench-tool-open-external" disabled={!onPreview}
         onClick={() => previewEvent(PREVIEW_EVENT.openExternal)}
         aria-label={t('workbench.previewOpenWindow')} title={t('workbench.previewOpenWindow')} className={BUTTON}>
         <OpenInWindowIcon />
-      </button>
-      <button type="button" data-testid="workbench-tool-expand" aria-pressed={panelExpanded} onClick={() => onToggleExpand?.()}
-        aria-label={t(panelExpanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')}
-        title={t(panelExpanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')} className={BUTTON}>
-        {panelExpanded
-          ? <Minimize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          : <Maximize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />}
-      </button>
-      {/* The mark says what the press closes, and over a file preview that is the
-          preview — not the tool panel behind it. Saying "close the workbench"
-          there was true of the wiring and wrong for the reader, who saw a page
-          stay on screen after pressing it. */}
-      <button type="button" data-testid="workbench-close" onClick={() => onClose?.()}
-        aria-label={t(closeLabelKey)} title={t(closeLabelKey)} className={BUTTON}>
-        <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-      </button>
+      </button>}
+      {showPanelControls && <>
+        <button type="button" data-testid="workbench-tool-expand" aria-pressed={panelExpanded} onClick={() => onToggleExpand?.()}
+          aria-label={t(panelExpanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')}
+          title={t(panelExpanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')} className={BUTTON}>
+          {panelExpanded
+            ? <Minimize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            : <Maximize2 className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />}
+        </button>
+        {/* The mark says what the press closes, and over a file preview that is the
+            preview — not the tool panel behind it. Saying "close the workbench"
+            there was true of the wiring and wrong for the reader, who saw a page
+            stay on screen after pressing it. */}
+        <button type="button" data-testid="workbench-close" onClick={() => onClose?.()}
+          aria-label={t(closeLabelKey)} title={t(closeLabelKey)} className={BUTTON}>
+          <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      </>}
     </nav>
   )
 }

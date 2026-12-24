@@ -1,5 +1,5 @@
 import { ArrowUp, CornerDownLeft, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { buildPreviewRevisionPrompt } from '../../../lib/documentPresets.js'
 
 const QUICK_LOCATION_KEYS = [
@@ -13,13 +13,15 @@ export default function PreviewAnnotationBar({
   filePath = '',
   filename = '',
   isGenerating = false,
-  onClose,
+  draft,
+  updateDraft,
   onInsertRevision,
   onSendRevision,
   t,
 }) {
-  const [location, setLocation] = useState('')
-  const [note, setNote] = useState('')
+  const { location = '', note = '', request, failed } = draft
+  const sending = Boolean(request)
+  const pendingRef = useRef(false)
   const noteInputRef = useRef(null)
 
   useEffect(() => {
@@ -33,22 +35,33 @@ export default function PreviewAnnotationBar({
     note,
     t,
   })
-  const canSubmit = Boolean(formattedPrompt)
+  const canSubmit = Boolean(formattedPrompt) && !sending
 
-  const handleSend = () => {
-    if (!canSubmit || typeof onSendRevision !== 'function') return
-    onSendRevision(formattedPrompt)
-    setNote('')
-    setLocation('')
-    onClose?.()
+  const dismiss = () => {
+    const pane = noteInputRef.current?.closest('.chat-preview-pane')
+    updateDraft({ open: false })
+    pane?.querySelector('[data-testid="preview-annotate-toggle"]')?.focus({ preventScroll: true })
+  }
+
+  const handleSend = async () => {
+    if (!canSubmit || pendingRef.current || isGenerating || typeof onSendRevision !== 'function') return
+    pendingRef.current = true
+    const token = Symbol()
+    updateDraft({ request: token, failed: false })
+    let accepted = false
+    try {
+      accepted = await onSendRevision(formattedPrompt) === true
+    } catch {
+      // The send flow could not confirm acceptance. Retain the draft for review.
+    } finally {
+      pendingRef.current = false
+      updateDraft(accepted ? null : { request: null, failed: true }, token)
+    }
   }
 
   const handleInsert = () => {
-    if (!canSubmit || typeof onInsertRevision !== 'function') return
-    onInsertRevision(formattedPrompt)
-    setNote('')
-    setLocation('')
-    onClose?.()
+    if (!canSubmit || pendingRef.current || typeof onInsertRevision !== 'function') return
+    if (onInsertRevision(formattedPrompt) !== false) updateDraft(null)
   }
 
   const handleKeyDown = (event) => {
@@ -60,28 +73,30 @@ export default function PreviewAnnotationBar({
     }
     if (event.key === 'Escape' && !event.nativeEvent?.isComposing) {
       event.preventDefault()
-      onClose?.()
+      dismiss()
     }
   }
 
   return (
     <section
       data-testid="preview-annotation-bar"
+      onKeyDown={handleKeyDown}
+      aria-busy={sending}
       aria-label={t('chatPreview.annotateTitle')}
-      className="shrink-0 border-b border-ink/10 bg-paper-2/70 px-3 py-2.5"
+      className="min-h-0 max-h-[55%] shrink-0 overflow-y-auto border-b border-ink/10 bg-paper-2/50 px-3 py-2.5"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="text-xs font-semibold text-ink">{t('chatPreview.annotateTitle')}</span>
+          <span className="shrink-0 text-xs font-semibold text-ink">{t('chatPreview.annotateTitle')}</span>
           {filename && (
-            <span className="max-w-[200px] truncate rounded bg-ink/[0.06] px-1.5 py-0.5 font-mono text-xs text-ink-soft" title={filePath || filename}>
+            <span className="min-w-0 truncate text-xs text-ink-fade" title={filePath || filename}>
               {filename}
             </span>
           )}
         </div>
         <button
           type="button"
-          onClick={onClose}
+          onClick={dismiss}
           aria-label={t('chatPreview.dismissMessage')}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-fade hover:bg-ink/[0.06] hover:text-ink"
         >
@@ -93,7 +108,8 @@ export default function PreviewAnnotationBar({
         <input
           type="text"
           value={location}
-          onChange={(event) => setLocation(event.target.value)}
+          readOnly={sending}
+          onChange={(event) => updateDraft({ location: event.target.value, failed: false })}
           placeholder={t('chatPreview.annotateLocationPlaceholder')}
           aria-label={t('chatPreview.annotateLocationLabel')}
           data-testid="preview-annotation-location"
@@ -107,7 +123,9 @@ export default function PreviewAnnotationBar({
               <button
                 key={key}
                 type="button"
-                onClick={() => setLocation(active ? '' : label)}
+                disabled={sending}
+                aria-pressed={active}
+                onClick={() => updateDraft({ location: active ? '' : label, failed: false })}
                 className={`rounded-full border px-2 py-0.5 text-xs transition-colors ${
                   active
                     ? 'border-ink/30 bg-ink text-paper'
@@ -121,18 +139,19 @@ export default function PreviewAnnotationBar({
         </div>
       </div>
 
-      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
+      <div className="mt-2 flex flex-wrap items-end gap-2">
         <textarea
           ref={noteInputRef}
           rows={2}
           value={note}
-          onChange={(event) => setNote(event.target.value)}
-          onKeyDown={handleKeyDown}
+          readOnly={sending}
+          onChange={(event) => updateDraft({ note: event.target.value, failed: false })}
           placeholder={t('chatPreview.annotateNotePlaceholder')}
           data-testid="preview-annotation-note"
-          className="min-w-0 flex-1 resize-none rounded-md border border-ink/12 bg-paper px-2.5 py-1.5 text-xs leading-relaxed text-ink outline-none placeholder:text-ink-fade focus:border-ink/35"
+          aria-label={t('chatPreview.annotateTitle')}
+          className="min-w-0 flex-[1_1_22rem] resize-none rounded-lg border border-ink/10 bg-paper px-3 py-2 text-[0.8125rem] leading-relaxed text-ink outline-none placeholder:text-ink-fade focus:border-accent/40 focus:ring-2 focus:ring-accent/10"
         />
-        <div className="flex shrink-0 items-center justify-end gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
           {typeof onInsertRevision === 'function' && (
             <button
               type="button"
@@ -159,6 +178,7 @@ export default function PreviewAnnotationBar({
           )}
         </div>
       </div>
+      {failed && <p role="alert" className="mt-2 text-xs text-danger">{t('chatPreview.annotateUnconfirmed')}</p>}
     </section>
   )
 }

@@ -166,9 +166,9 @@ export function resolveMediaBinary(kind) {
 
 // Windows can start a low-integrity npm executable and read inputs while
 // denying writes to ordinary files. Check with synthetic audio only.
-async function checkMediaWrite(executable, directory, signal, timeout) {
+async function checkMediaWrite(executable, directory, signal, timeout, run) {
   const file = path.join(directory, 'probe.wav')
-  const result = await runBinary(executable, [
+  const result = await run(executable, [
     '-nostdin', '-v', 'error', '-n', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono',
     '-frames:a', '1', '-f', 'wav', file,
   ], { cwd: directory, signal, timeout: Math.min(timeout, 3000) })
@@ -178,35 +178,78 @@ async function checkMediaWrite(executable, directory, signal, timeout) {
   return 'unknown'
 }
 
-export async function resolveTransformBinaries(signal, timeout) {
-  const ffmpeg = resolveMediaBinary('ffmpeg')
-  const selected = { ffmpeg }
-  if (process.platform !== 'win32' || signal?.aborted || process.resourcesPath
-    || process.env.GUGO_FFMPEG_PATH?.trim() || process.env.GUGO_FFPROBE_PATH?.trim()
-    || ffmpeg !== packageBinary('ffmpeg')) return selected
-
-  const alternative = findOnPath('ffmpeg.exe')
-  if (!alternative || !path.isAbsolute(alternative) || samePath(ffmpeg, alternative)) return selected
-  const ffprobe = path.join(path.dirname(alternative), 'ffprobe.exe')
-  if (!isExecutableFile(ffprobe)) return selected
-
+async function probeTransformPair(ffmpeg, alternative, signal, timeout, run) {
   let directory
   try {
     directory = fs.mkdtempSync(path.join(tmpdir(), 'gugo-media-check-'))
   } catch (error) {
     // A restricted temp root says nothing about the requested workspace.
-    if (['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR'].includes(error.code)) return selected
+    if (['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR'].includes(error.code)) return null
     throw error
   }
   try {
-    const status = await checkMediaWrite(ffmpeg, directory, signal, timeout)
-    if (status !== 'denied' || signal?.aborted) return selected
-    const fallback = await checkMediaWrite(alternative, directory, signal, timeout)
-    return fallback === 'writable' ? { ffmpeg: alternative, ffprobe } : selected
+    const status = await checkMediaWrite(ffmpeg, directory, signal, timeout, run)
+    if (status === 'writable') return ffmpeg
+    if (status !== 'denied' || signal?.aborted) return null
+    const fallback = await checkMediaWrite(alternative, directory, signal, timeout, run)
+    return fallback === 'writable' ? alternative : null
   } finally {
     fs.rmSync(directory, { recursive: true, force: true })
   }
 }
+
+function mediaProbeKey(paths) {
+  const files = paths.map((file) => {
+    const stat = fs.statSync(file, { throwIfNoEntry: false })
+    return stat && [file, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]
+  })
+  return files.every(Boolean) ? JSON.stringify([tmpdir(), files]) : null
+}
+
+export function createTransformBinaryResolver({
+  platform = process.platform,
+  env = process.env,
+  resolveBinary = resolveMediaBinary,
+  packagePath = packageBinary,
+  findBinary = findOnPath,
+  run = runBinary,
+} = {}) {
+  // Keep only the current installation. A cancelled probe belongs to its caller.
+  let cached
+  let pending
+  return async function resolve(signal, timeout) {
+    const ffmpeg = resolveBinary('ffmpeg')
+    const selected = { ffmpeg }
+    if (platform !== 'win32' || signal?.aborted || process.resourcesPath
+      || env.GUGO_FFMPEG_PATH?.trim() || env.GUGO_FFPROBE_PATH?.trim()
+      || ffmpeg !== packagePath('ffmpeg')) return selected
+
+    const alternative = findBinary('ffmpeg.exe')
+    if (!alternative || !path.isAbsolute(alternative) || samePath(ffmpeg, alternative)) return selected
+    const ffprobe = path.join(path.dirname(alternative), 'ffprobe.exe')
+    if (!isExecutableFile(ffprobe)) return selected
+
+    const key = mediaProbeKey([ffmpeg, alternative, ffprobe])
+    if (!key) return selected
+    if (cached?.key === key) return { ...cached.binaries }
+
+    if (pending?.key !== key || pending.signal !== signal || pending.timeout !== timeout) {
+      pending = { key, signal, timeout, result: probeTransformPair(ffmpeg, alternative, signal, timeout, run) }
+    }
+    const probe = pending
+    try {
+      const writable = await probe.result
+      if (!writable || signal?.aborted) return selected
+      const binaries = writable === alternative ? { ffmpeg: alternative, ffprobe } : selected
+      if (pending === probe) cached = { key, binaries }
+      return { ...binaries }
+    } finally {
+      if (pending === probe) pending = undefined
+    }
+  }
+}
+
+export const resolveTransformBinaries = createTransformBinaryResolver()
 
 export function normalizeTimeout(value, fallback) {
   if (value == null || value === '') return fallback

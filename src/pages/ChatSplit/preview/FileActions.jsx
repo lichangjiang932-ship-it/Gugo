@@ -23,7 +23,7 @@ const PANEL_CLASS = 'rounded-xl border border-ink/10 bg-paper p-1 shadow-[0_12px
  * rather than offering an action that could never work. The actions are listed
  * directly — no "Open with" step in between: there is one way to open a file.
  */
-export default function FileActions({ file, t }) {
+export default function FileActions({ file, tabbed = false, t }) {
   const menuRef = useRef(null)
   useDetailsDismiss(menuRef)
   const [busy, setBusy] = useState(false)
@@ -55,7 +55,7 @@ export default function FileActions({ file, t }) {
       .catch(() => setResult({ error: true, key: 'chatPreview.pathCopyFailed' }))
   }
   return (
-    <div className="relative min-w-0 shrink">
+    <div className="chat-file-actions relative min-w-0 shrink">
       <details ref={menuRef} className="group min-w-0" onKeyDown={(event) => {
         if (event.key !== 'Escape' || !menuRef.current?.open) return
         event.preventDefault()
@@ -66,8 +66,8 @@ export default function FileActions({ file, t }) {
         <summary data-testid="preview-open-menu" aria-label={t('chatPreview.fileActions')}
           title={filePath || filename} className={`${CHIP_CLASS} max-w-full cursor-pointer list-none`}>
           <FileTypeGlyph name={filename} type={file?.type} size={15} />
-          <span data-testid="preview-file-path" title={filePath || filename} className="min-w-0 flex-1">
-            {busy ? t('chatPreview.fileOpening') : <FileNameLabel value={filename} />}
+          <span data-testid="preview-file-path" title={filePath || filename} className="min-w-0 flex-1 truncate">
+            {busy ? t('chatPreview.fileOpening') : tabbed ? t('chatPreview.fileActions') : <FileNameLabel value={filename} />}
           </span>
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-fade transition-transform group-open:rotate-180" aria-hidden="true" />
         </summary>

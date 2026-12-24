@@ -8,6 +8,10 @@ export function memberOutcome(run) {
   const value = typeof run?.status === 'string' ? run.status.trim().toLowerCase() : ''
   if (value === 'needs_verification') return value
   if (['completed', 'success', ''].includes(value)) {
+    if (run?.cancelled === true || run?.aborted === true) return 'cancelled'
+    if (run?.paused === true) return 'paused'
+    if (run?.interrupted === true || run?.deniedByUser === true || run?.incomplete === true
+      || run?.budgetExceeded === true || run?.noProgress === true || run?.timedOut === true) return 'interrupted'
     if (run?.ok === false) return 'failed'
     return (value || run?.ok === true) ? 'completed' : 'unknown'
   }

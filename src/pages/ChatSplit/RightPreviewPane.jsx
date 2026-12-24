@@ -51,6 +51,28 @@ export default function RightPreviewPane({
     : fallbackTabState
   const activeTab = tabState.tabs.find((tab) => tab.id === tabState.activeId) || tabState.tabs[0] || null
   const activeArtifact = activeTab?.artifact || null
+  const [drafts, setDrafts] = useState(() => new Map())
+  const activeId = activeTab?.id
+  const draft = drafts.get(activeId) || {}
+  const updateDraft = (patch, request) => {
+    setDrafts(current => {
+      const previous = current.get(activeId)
+      // A late acknowledgement must not clear a reopened tab's new draft.
+      if (request && previous?.request !== request) return current
+      const next = new Map(current)
+      if (patch === null) next.delete(activeId)
+      else next.set(activeId, { ...previous, ...patch })
+      return next
+    })
+  }
+
+  // Drop closed tabs before rendering, including tabs removed by the parent.
+  if (drafts.size) {
+    const ids = new Set(tabState.tabs.map(tab => tab.id))
+    if ([...drafts.keys()].some(id => !ids.has(id))) {
+      setDrafts(new Map([...drafts].filter(([id]) => ids.has(id))))
+    }
+  }
 
   useEffect(() => {
     if (typeof document === 'undefined') return
@@ -119,7 +141,7 @@ export default function RightPreviewPane({
       if (activeElement && activeElement !== document.body && typeof activeElement.focus === 'function') {
         returnFocusRef.current = activeElement
       }
-      paneRef.current?.querySelector('[data-testid="preview-back-to-chat"]')?.focus({ preventScroll: true })
+      paneRef.current?.querySelector('[data-testid="preview-back-to-chat"], [data-testid="preview-open-menu"]')?.focus({ preventScroll: true })
     }
     return restore
   }, [pane.overlay, pane.maximized])
@@ -145,6 +167,7 @@ export default function RightPreviewPane({
     if (!focusActiveTabRef.current || !activeTab) return
     focusActiveTabRef.current = false
     const target = paneRef.current?.querySelector('[role="tab"][aria-selected="true"]')
+      || paneRef.current?.querySelector('[data-testid="preview-open-menu"]')
     if (typeof target?.focus !== 'function') return
     try {
       target.focus({ preventScroll: true })
@@ -155,10 +178,12 @@ export default function RightPreviewPane({
 
   if (!activeTab || !activeArtifact) return null
   const testId = activeArtifact.directFile ? 'direct-file-pane' : 'preview-pane'
+  const compactFile = Boolean(activeArtifact.directFile && residentToolbar)
+  const multiple = tabState.tabs.length > 1
   return (
     <PreviewShell embedded={embedded} pane={pane} paneRef={paneRef} onClose={closePane} t={t} testId={testId} shellKey="preview-pane">
-      {residentToolbar ? <ResidentToolbar pane={pane} resident={residentToolbar} t={t} /> : null}
-      <PreviewHeader
+      {residentToolbar && !compactFile && <ResidentToolbar pane={pane} resident={residentToolbar} t={t} />}
+      {(!compactFile || multiple) && <PreviewHeader
         tabs={tabState.tabs}
         activeId={activeTab.id}
         maximized={pane.maximized}
@@ -168,25 +193,33 @@ export default function RightPreviewPane({
         onCloseTab={closeTab}
         onClose={closePane}
         t={t}
-      />
+      />}
       {activeArtifact.directFile ? (
         <DirectFileContent
           key={activeTab.id}
           file={activeArtifact.directFile}
+          resident={residentToolbar}
+          multiple={multiple}
+          closePane={closePane}
           pane={pane}
           isGenerating={isGenerating}
+          draft={draft}
+          updateDraft={updateDraft}
           onSendRevision={onSendRevision}
           onInsertRevision={onInsertRevision}
           t={t}
         />
       ) : activeArtifact.preview ? (
         <PreviewContent
+          key={activeTab.id}
           tabId={activeTab.id}
           preview={activeArtifact.preview}
           content={activeArtifact.content}
           pane={pane}
           onMessage={onMessage}
           isGenerating={isGenerating}
+          draft={draft}
+          updateDraft={updateDraft}
           onSendRevision={onSendRevision}
           onInsertRevision={onInsertRevision}
           t={t}
@@ -198,9 +231,9 @@ export default function RightPreviewPane({
   )
 }
 
-function DirectFileContent({ file, pane, isGenerating, onSendRevision, onInsertRevision, t }) {
+function DirectFileContent({ file, pane, resident, multiple, closePane, draft, updateDraft, isGenerating, onSendRevision, onInsertRevision, t }) {
   const zoom = usePreviewZoomState()
-  const [annotateOpen, setAnnotateOpen] = useState(false)
+  const annotateOpen = draft.open === true
   const canAnnotate = typeof onSendRevision === 'function' || typeof onInsertRevision === 'function'
   const filename = String(file?.filename || file?.title || 'artifact')
   const filePath = String(file?.path || file?.localPath || '').trim()
@@ -209,26 +242,35 @@ function DirectFileContent({ file, pane, isGenerating, onSendRevision, onInsertR
   const type = rawType.includes('/') ? (extension || rawType.split('/').pop()) : rawType
   const downloadUrl = file?.url ? withDownloadToken(file.url) : ''
   const previewUrl = withArtifactPreviewMode(downloadUrl)
+  const toolbar = (
+    <DirectFileToolbar
+      filename={filename}
+      type={type}
+      file={file}
+      tabbed={Boolean(resident && multiple)}
+      view={pane.view}
+      setView={pane.setView}
+      zoom={zoom}
+      annotateOpen={annotateOpen}
+      onToggleAnnotate={canAnnotate ? () => updateDraft({ open: !annotateOpen }) : null}
+      t={t}
+    />
+  )
   return (
     <PreviewZoomProvider value={zoom}>
-      <DirectFileToolbar
-        filename={filename}
-        type={type}
-        file={file}
-        url={downloadUrl}
-        view={pane.view}
-        setView={pane.setView}
-        zoom={zoom}
-        annotateOpen={annotateOpen}
-        onToggleAnnotate={canAnnotate ? () => setAnnotateOpen((open) => !open) : null}
-        t={t}
-      />
+      {resident ? (
+        <header className="chat-file-header flex min-h-12 shrink-0 items-center gap-1 border-b border-ink/10 bg-paper px-2 py-1.5">
+          {toolbar}
+          <ResidentToolbar pane={pane} resident={resident} filePreview multiple={multiple} onClose={closePane} t={t} />
+        </header>
+      ) : toolbar}
       {annotateOpen && canAnnotate && (
         <PreviewAnnotationBar
           filePath={filePath}
           filename={filename}
           isGenerating={isGenerating}
-          onClose={() => setAnnotateOpen(false)}
+          draft={draft}
+          updateDraft={updateDraft}
           onInsertRevision={onInsertRevision}
           onSendRevision={onSendRevision}
           t={t}
@@ -250,9 +292,9 @@ function DirectFileContent({ file, pane, isGenerating, onSendRevision, onInsertR
   )
 }
 
-function PreviewContent({ tabId, preview, content, pane, onMessage, isGenerating, onSendRevision, onInsertRevision, t }) {
+function PreviewContent({ tabId, preview, content, pane, onMessage, draft, updateDraft, isGenerating, onSendRevision, onInsertRevision, t }) {
   const exports = useArtifactExports({ preview, content, onMessage, t })
-  const [annotateOpen, setAnnotateOpen] = useState(false)
+  const annotateOpen = draft.open === true
   const canAnnotate = typeof onSendRevision === 'function' || typeof onInsertRevision === 'function'
   const filename = String(preview?.filename || preview?.title || '')
   const filePath = String(preview?.path || preview?.localPath || '').trim()
@@ -265,7 +307,7 @@ function PreviewContent({ tabId, preview, content, pane, onMessage, isGenerating
         setView={pane.setView}
         exports={exports}
         annotateOpen={annotateOpen}
-        onToggleAnnotate={canAnnotate ? () => setAnnotateOpen((open) => !open) : null}
+        onToggleAnnotate={canAnnotate ? () => updateDraft({ open: !annotateOpen }) : null}
         t={t}
       />
       {annotateOpen && canAnnotate && (
@@ -273,7 +315,8 @@ function PreviewContent({ tabId, preview, content, pane, onMessage, isGenerating
           filePath={filePath}
           filename={filename}
           isGenerating={isGenerating}
-          onClose={() => setAnnotateOpen(false)}
+          draft={draft}
+          updateDraft={updateDraft}
           onInsertRevision={onInsertRevision}
           onSendRevision={onSendRevision}
           t={t}
@@ -312,31 +355,34 @@ function PreviewRendererBoundary({ children, filename, t }) {
 }
 
 /**
- * The sidebar's top bar, kept resident while a file is open so the tool switch
- * and panel controls never vanish behind a preview. It is the same button row
- * the workbench shows (WorkbenchToolbar); only the width/expando act on this
- * pane instead of the workbench. Rendered inside the pane's shell so it stays
- * visible even when the pane is maximized.
+ * Direct files share a row with file actions. With multiple tabs the tab strip
+ * already owns maximize and close, so only tool switching belongs here.
  */
-function ResidentToolbar({ pane, resident, t }) {
+function ResidentToolbar({ pane, resident, t, filePreview = false, multiple = false, onClose }) {
+  const tools = (
+    <WorkbenchToolbar
+      filePreview={filePreview}
+      showPanelControls={!multiple}
+      activeTab={resident.activeTab}
+      closeLabelKey={resident.closeLabelKey}
+      contributedTabs={resident.contributedTabs || []}
+      inAppPreview={resident.inAppPreview === true}
+      onClose={onClose || resident.onClose}
+      onPickElement={resident.onPickElement}
+      onResetWidth={() => pane.setPaneWidth(DEFAULT_PREVIEW_PANE_WIDTH)}
+      onScreenshot={resident.onScreenshot}
+      onTabChange={resident.onTabChange}
+      onToggleExpand={() => pane.setMaximized(!pane.maximized)}
+      panelExpanded={pane.maximized}
+      picking={resident.picking}
+      t={t}
+      workspacePath={resident.workspacePath}
+    />
+  )
+  if (filePreview) return tools
   return (
     <header className="flex h-12 shrink-0 items-center border-b border-ink/10 px-3">
-      <WorkbenchToolbar
-        activeTab={resident.activeTab}
-        closeLabelKey={resident.closeLabelKey}
-        contributedTabs={resident.contributedTabs || []}
-        inAppPreview={resident.inAppPreview === true}
-        onClose={resident.onClose}
-        onPickElement={resident.onPickElement}
-        onResetWidth={() => pane.setPaneWidth(DEFAULT_PREVIEW_PANE_WIDTH)}
-        onScreenshot={resident.onScreenshot}
-        onTabChange={resident.onTabChange}
-        onToggleExpand={() => pane.setMaximized(!pane.maximized)}
-        panelExpanded={pane.maximized}
-        picking={resident.picking}
-        t={t}
-        workspacePath={resident.workspacePath}
-      />
+      {tools}
     </header>
   )
 }

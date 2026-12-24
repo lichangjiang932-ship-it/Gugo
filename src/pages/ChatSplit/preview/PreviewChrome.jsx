@@ -8,7 +8,7 @@ import {
   Download,
   Eye,
   Maximize2,
-  MessageSquarePlus,
+  SquareDashedMousePointer,
   Minimize2,
   Presentation,
   Sparkles,
@@ -125,16 +125,7 @@ export function PreviewToolbar({ preview, content, view, setView, exports, annot
     <div data-testid="preview-command-bar" className="chat-preview-toolbar flex min-h-11 shrink-0 items-center gap-3 border-b border-ink/10 bg-paper px-3 py-1.5">
       <FileIdentity preview={preview} t={t} />
       <div className="chat-preview-toolbar-actions ml-auto flex shrink-0 items-center gap-1.5">
-        {typeof onToggleAnnotate === 'function' && (
-          <ActionButton
-            onClick={onToggleAnnotate}
-            primary={annotateOpen}
-            testId="preview-annotate-toggle"
-            icon={<MessageSquarePlus className="h-3.5 w-3.5" />}
-            label={t('chatPreview.annotateToggle')}
-            compact
-          />
-        )}
+        <RequestChangesButton open={annotateOpen} onToggle={onToggleAnnotate} t={t} />
         {actions.canToggleView && (
           <FileViewToggle view={view} setView={setView} t={t} />
         )}
@@ -166,40 +157,50 @@ export function PreviewToolbar({ preview, content, view, setView, exports, annot
  * the view switch for files with a readable source or the zoom for a laid-out
  * page.
  */
-export function DirectFileToolbar({ filename, type, file = {}, view = 'preview', setView, zoom = null, annotateOpen = false, onToggleAnnotate = null, t }) {
+export function DirectFileToolbar({ filename, type, file = {}, tabbed = false, view = 'preview', setView, zoom = null, annotateOpen = false, onToggleAnnotate = null, t }) {
   const preview = { ...file, filename, type, label: type.toUpperCase() }
   const kind = classifyDirectFile(preview)
+  const showSourceSwitch = setView && canViewDirectFileSource(preview)
   return (
-    <div data-testid="preview-command-bar" className="chat-preview-toolbar chat-direct-file-toolbar flex min-h-12 shrink-0 items-center gap-2 border-b border-ink/10 bg-paper px-3 py-2">
-      <FileActions key={`${file.url || ''}:${file.path || ''}:${file.previewRevision || ''}`} file={preview} t={t} />
+    <div data-testid="preview-command-bar" data-source-switch={showSourceSwitch || undefined} className="chat-preview-toolbar chat-direct-file-toolbar flex min-h-12 shrink-0 items-center gap-2 border-b border-ink/10 bg-paper px-3 py-2">
+      <FileActions key={`${file.url || ''}:${file.path || ''}:${file.previewRevision || ''}`} file={preview} tabbed={tabbed} t={t} />
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        {typeof onToggleAnnotate === 'function' && (
-          <ActionButton
-            onClick={onToggleAnnotate}
-            primary={annotateOpen}
-            testId="preview-annotate-toggle"
-            icon={<MessageSquarePlus className="h-3.5 w-3.5" />}
-            label={t('chatPreview.annotateToggle')}
-            compact
-          />
-        )}
-        {setView && canViewDirectFileSource(preview) && <FileViewToggle view={view} setView={setView} t={t} />}
+        {showSourceSwitch && <FileViewToggle view={view} setView={setView} t={t} />}
         {zoom && ZOOMABLE_KINDS.has(kind) && view !== 'source' && <ZoomControl state={zoom} t={t} />}
+        <RequestChangesButton open={annotateOpen} onToggle={onToggleAnnotate} t={t} />
       </div>
     </div>
   )
 }
 
-function ActionButton({ compact = false, disabled, icon, label, onClick, primary = false, testId = undefined }) {
+function RequestChangesButton({ open, onToggle, t }) {
+  if (typeof onToggle !== 'function') return null
+  const label = t('chatPreview.annotateToggle')
   return (
     <button
       type="button"
-      data-testid={testId}
+      data-testid="preview-annotate-toggle"
+      aria-expanded={open}
+      aria-label={label}
+      title={label}
+      onClick={onToggle}
+      className="chat-preview-request inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-ink/10 bg-paper px-2 text-xs font-medium text-ink shadow-sm transition-colors hover:bg-paper-2 focus-visible:ring-2 focus-visible:ring-ink/25 aria-expanded:border-accent/25 aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
+    >
+      <SquareDashedMousePointer className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+      <span className="chat-preview-request-label">{label}</span>
+    </button>
+  )
+}
+
+function ActionButton({ compact = false, disabled, icon, label, onClick }) {
+  return (
+    <button
+      type="button"
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
       title={label}
-      className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50 ${primary ? 'bg-ink text-paper hover:bg-ink-soft' : 'border border-ink/10 bg-paper text-ink-soft hover:bg-paper-2 hover:text-ink'} ${compact ? 'chat-preview-compact-action' : ''}`}
+      className={`inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors disabled:opacity-50 border border-ink/10 bg-paper text-ink-soft hover:bg-paper-2 hover:text-ink ${compact ? 'chat-preview-compact-action' : ''}`}
     >
       {icon}<span className={compact ? 'chat-preview-action-label' : ''}>{label}</span>
     </button>
@@ -208,6 +209,6 @@ function ActionButton({ compact = false, disabled, icon, label, onClick, primary
 
 function FileViewToggle({ view, setView, t }) {
   return <Segmented value={view} onChange={setView} label={t('chatPreview.preview') + ' / ' + t('chatPreview.source')}
-    options={[{ value: 'preview', label: t('chatPreview.preview'), icon: <Eye className="h-3.5 w-3.5" /> },
-      { value: 'source', label: t('chatPreview.source'), icon: <Code className="h-3.5 w-3.5" /> }]} />
+    options={[{ value: 'preview', label: t('chatPreview.preview'), buttonProps: { title: t('chatPreview.preview') }, icon: <Eye className="h-3.5 w-3.5" /> },
+      { value: 'source', label: t('chatPreview.source'), buttonProps: { title: t('chatPreview.source') }, icon: <Code className="h-3.5 w-3.5" /> }]} />
 }

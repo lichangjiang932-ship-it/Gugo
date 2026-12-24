@@ -64,6 +64,28 @@ test('production audit remains fail closed after bounded transport retries', () 
   assert.equal(calls, 3)
 })
 
+test('production audit rejects incomplete reports and failed subprocesses even with JSON output', () => {
+  const check = (body, processResult = {}) => runProductionAudit({
+    delays: [0], run: () => ({ status: 0, stdout: JSON.stringify(body), ...processResult }),
+  })
+  const clean = { vulnerabilities: {} }
+  for (const invalid of [{}, null, { vulnerabilities: [] }, { vulnerabilities: { pkg: {} } }]) {
+    assert.throws(() => check(invalid), /Production dependency audit could not run/)
+  }
+  assert.throws(() => check(clean, { status: 1 }), /exit/i)
+  assert.throws(() => check(clean, { status: null, signal: 'SIGTERM' }), /SIGTERM/)
+  assert.throws(() => check(clean, { error: { code: 'ETIMEDOUT' } }), /ETIMEDOUT/)
+  assert.throws(() => check({ error: 'registry unavailable' }), /registry unavailable/)
+  assert.throws(() => check({ ...clean, metadata: { vulnerabilities: { high: 1 } } }), /high/i)
+  assert.deepEqual(check(clean), clean)
+  assert.deepEqual(check(report(), { status: 1 }), report())
+})
+
+test('an unresolved high severity dependency chain cannot count as clean', () => {
+  const malformed = { vulnerabilities: { parent: { severity: 'high', via: ['absent'] } } }
+  assert.ok(inspectProductionAudit(malformed, lock()).problems.length > 0)
+})
+
 test('production audit permits only the reviewed image-size advisories', () => {
   const result = inspectProductionAudit(report(), lock(), new Date('2026-08-08T00:00:00Z'))
   assert.deepEqual(result.problems, [])

@@ -83,6 +83,28 @@ test('failed prerequisites, unknown effects and cancellation block acceptance wi
   assert.equal(cancelled.seen.length, 0)
 })
 
+test('a positive status cannot advance a delivery cycle after an explicit stop signal', async () => {
+  for (const [flag, expected] of [
+    ['cancelled', 'cancelled'], ['interrupted', 'interrupted'], ['deniedByUser', 'interrupted'],
+    ['paused', 'paused'], ['incomplete', 'interrupted'], ['requiresUserVerification', 'needs_verification'],
+    ['timedOut', 'interrupted'], ['noProgress', 'interrupted'], ['budgetExceeded', 'interrupted'],
+  ]) {
+    const { result, seen } = await runFixture([{ status: 'completed', ok: true, [flag]: true }, ...finished.slice(1)])
+    assert.equal(result.ok, false, flag)
+    assert.deepEqual(seen.map(item => item.index), [0], flag)
+    assert.deepEqual(result.batchOutcome.states, [expected, 'skipped', 'skipped'])
+    assert.equal(result.batchOutcome.completed, 0)
+    assert.equal(result.deliveryAcceptance.status, 'blocked')
+    const compact = JSON.parse(compactToolResultContent(result))
+    assert.deepEqual(compact.batchOutcome, result.batchOutcome)
+    assert.equal(compact.ok, false)
+    if (flag === 'requiresUserVerification') {
+      const stale = JSON.parse(compactToolResultContent({ ...result, requiresUserVerification: false }))
+      assert.equal(stale.requiresUserVerification, true)
+    }
+  }
+})
+
 test('ordinary one-off and parallel reviews do not inherit delivery cycle acceptance', async () => {
   const ordinary = await runFixture(finished, {
     request: { subagent_type: 'explore', prompt: 'Inspect only.' },

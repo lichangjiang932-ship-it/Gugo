@@ -1,4 +1,5 @@
 import { checklistUpdate, TODO_LIMIT } from '../../shared/taskChecklist.js'
+import { compactionToolOutcome } from './contextMicroCompaction.js'
 import { inheritedCompactionDirections } from './contextCompactionDirections.js'
 
 const COMMAND_EXECUTION_TOOL_NAMES = new Set(['bash_exec', 'run_command'])
@@ -206,14 +207,11 @@ export function extractCompactionState(messages = [], activeState = null) {
       const result = parseToolResult(message)
       const call = pending.get(message.tool_call_id)
       const name = message.name || call?.name || 'tool'
-      const exitCode = result?.exitCode ?? result?.exit_code ?? result?.statusCode ?? null
+      const { exitCode, failed, executed } = compactionToolOutcome(result, name)
       if (COMMAND_EXECUTION_TOOL_NAMES.has(name)) {
         const command = commandsByToolCallId.get(message.tool_call_id)
         if (command) command.exitCode = exitCode
       }
-      const failed = result?.ok === false || (Number.isInteger(exitCode) && exitCode !== 0)
-      const executed = !failed && result?.ok === true && result.executed !== false && !result.denied
-        && !result.dryRun && !result.dry_run && !result.cancelled && !result.interrupted
       if (executed && name === 'manage_todos') {
         const update = checklistUpdate(result, call?.args)
         if (update) latestTodos = normalizeTodoItems(update)

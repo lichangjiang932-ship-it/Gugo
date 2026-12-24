@@ -152,10 +152,11 @@ function retainSubagentPolicyTrace(trace, context, userId) {
 
 function subagentStatusForLoopResult(result) {
   if (result?.paused) return 'paused'
-  if (result?.interrupted || result?.incomplete || result?.budgetExceeded || result?.noProgress) {
+  if (result?.interrupted || result?.incomplete || result?.budgetExceeded || result?.noProgress
+    || result?.cancelled || result?.aborted || result?.deniedByUser || result?.timedOut || result?.truncated) {
     return 'interrupted'
   }
-  return 'completed'
+  return result?.ok === false ? 'failed' : 'completed'
 }
 
 export function newSubagentRunId() {

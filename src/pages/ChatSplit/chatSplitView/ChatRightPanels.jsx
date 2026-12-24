@@ -123,6 +123,7 @@ export default function ChatRightPanels({
           key: 'right',
           node: (
             <RightPreviewPane
+          key={JSON.stringify([ownerScope, sessionId, selectedWorkspacePath])}
           embedded
           artifact={previewArtifact}
           previewTabs={previewTabs}

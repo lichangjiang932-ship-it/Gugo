@@ -5,6 +5,7 @@ import {
   reconcileSemanticReviewVerdict,
   verifyRequirementEvidenceCoverage,
 } from '../server/services/semanticGoalAcceptance.js'
+import { evaluateTaskAcceptance } from '../server/services/jobTaskAcceptance.js'
 import { createTaskReviewer } from '../server/services/taskReviewer.js'
 import {
   auditFinalAnswerClaims,
@@ -75,6 +76,65 @@ test('verifyRequirementEvidenceCoverage rejects stale and foreign-scope evidence
   assert.equal(cov.summary.rejectedForeignOrStale, 2)
   assert.equal(cov.coverage[0].status, 'contradicted')
   assert.equal(cov.coverage[1].status, 'contradicted')
+})
+
+test('task acceptance requires current receipts for the actual deliverable path', () => {
+  const path = 'docs/report.md'
+  const write = { tool: 'write_file', succeeded: true, arguments: { path }, result: { ok: true, path } }
+  const evaluate = (toolEvidence, verifiedLocalFiles = []) => evaluateTaskAcceptance({
+    job: { id: 'current', sessionId: 'session' },
+    step: { input: { acceptance: [path + ' exists'] } },
+    text: '<task_evaluation>{"verdict":"pass","evidence":["done"]}</task_evaluation>',
+    toolEvidence, verifiedLocalFiles,
+  }).verdict
+  assert.equal(evaluate([], [{ jobId: 'other', path }]), 'fixable')
+  assert.equal(evaluate([], [{ path, invalidated: true }]), 'fixable')
+  assert.equal(evaluate([{ ...write, stale: true }]), 'fixable')
+  assert.equal(evaluate([{ ...write, sessionId: 'other' }]), 'fixable')
+  assert.equal(evaluate([{ ...write, result: { ok: true, path: 'other.md' } }]), 'fixable')
+  assert.equal(evaluate([{ ...write, result: { ok: false, path } }]), 'fixable')
+  assert.equal(evaluate([{ ...write, result: { executed: false, path } }]), 'fixable')
+  const deletion = { tool: 'apply_patch', succeeded: true, result: { changes: [{ op: 'delete', path }] } }
+  assert.equal(evaluate([write, deletion], [path]), 'fixable')
+  assert.equal(evaluate([], ['archive/docs/report.md']), 'fixable')
+  const unrelated = { ...deletion, result: { changes: [{ op: 'delete', path: 'report.md' }] } }
+  assert.equal(evaluate([write, unrelated]), 'pass')
+  assert.equal(evaluate([deletion, write], [path]), 'pass')
+  assert.equal(evaluate([write]), 'pass')
+  assert.equal(evaluate([], [path]), 'pass')
+})
+
+test('patch previews, deletes and moves distinguish touched paths from surviving files', () => {
+  const path = 'docs/report.md'
+  const movedTo = 'docs/final.md'
+  const requirements = extractObjectiveRequirements('', [path + ' exists', movedTo + ' exists', 'Do not modify ' + path])
+  const statuses = (...toolEvidence) => verifyRequirementEvidenceCoverage(requirements, { toolEvidence })
+    .coverage.map(item => item.status)
+  const patch = (change, dry_run = false) => ({
+    tool: 'apply_patch', succeeded: true,
+    result: JSON.stringify({ ok: true, dry_run, changes: [change], changedPaths: change.movedTo ? [path, movedTo] : [path] }),
+  })
+  const add = patch({ op: 'add', path })
+  const remove = patch({ op: 'delete', path })
+  const move = patch({ op: 'update', path, movedTo })
+  assert.deepEqual(statuses(patch({ op: 'add', path }, true)), ['contradicted', 'contradicted', 'unverified'])
+  assert.deepEqual(statuses(add, remove), ['contradicted', 'contradicted', 'contradicted'])
+  assert.deepEqual(statuses(add, move), ['contradicted', 'verified', 'contradicted'])
+  assert.deepEqual(statuses(remove, add), ['verified', 'contradicted', 'contradicted'])
+})
+
+test('out-of-scope tool checks cannot replace a current failure', () => {
+  const reqs = extractObjectiveRequirements('', ['npm test passes'])
+  const result = verifyRequirementEvidenceCoverage(reqs, {
+    expectedScope: { turnId: 'current' },
+    toolEvidence: [
+      { tool: 'run_test', succeeded: false, turnId: 'current' },
+      { tool: 'run_test', succeeded: true, turnId: 'previous' },
+    ],
+    verifiedLocalFiles: [{ path: 'a.md', stale: true }],
+  })
+  assert.equal(result.coverage[0].status, 'contradicted')
+  assert.equal(result.summary.rejectedForeignOrStale, 2)
 })
 
 test('reconcileSemanticReviewVerdict overrides rubber-stamp pass on missing, omitted, or contradicted requirements', () => {
@@ -170,6 +230,94 @@ test('createTaskReviewer passes structured requirements and overrides a sloppy p
   assert.equal(rejected.source, 'semantic_acceptance_reconciler')
   assert.equal(rejected.semanticAcceptance.overridden, true)
   assert.deepEqual(rejected.semanticAcceptance.contradictedIds, ['R1', 'R2'])
+})
+
+test('worker self-review cannot hide negative verdicts or replace a failed host receipt', () => {
+  const evaluate = (requirementVerdicts, evidence = []) => evaluateTaskAcceptance({
+    job: { id: 'job', prompt: 'Run lint; Run tests' },
+    step: { input: { acceptance: ['lint passes', 'npm test passes'] } },
+    text: '<task_evaluation>' + JSON.stringify({
+      verdict: 'pass', evidence: ['lint passed', 'npm test passed'], requirementVerdicts,
+    }) + '</task_evaluation>',
+    evidence,
+  })
+  const first = { id: 'R1', status: 'satisfied' }
+  const second = { id: 'R2', status: 'satisfied' }
+  const receipts = ['lint passed', 'npm test passed']
+  assert.equal(evaluate([first, second, { id: 'r1', status: 'contradicted' }], receipts).verdict, 'fixable')
+  assert.equal(evaluate([first, { id: 'R2', status: 'unverifiable' }], receipts).verdict, 'blocked')
+  assert.equal(evaluate([first], receipts).verdict, 'fixable')
+  assert.equal(evaluate([first, second], ['lint passed']).verdict, 'fixable')
+  assert.equal(evaluate([first, second], receipts).verdict, 'pass')
+  assert.equal(evaluate(undefined, ['npm test: 0 failed, build: 2 failed']).verdict, 'fixable')
+  assert.equal(evaluate(undefined, receipts).verdict, 'pass')
+})
+
+test('separate check families retain their own evidence and failures in a multi-step objective', () => {
+  const objective = 'Run lint; Run tests; Run build; Run typecheck'
+  const requirements = extractObjectiveRequirements(objective, ['lint passes'])
+  assert.deepEqual(requirements.map(req => req.text), ['lint passes', 'Run tests', 'Run build', 'Run typecheck'])
+  const toolEvidence = [
+    { tool: 'bash_exec', arguments: { command: 'npm run lint' }, succeeded: true },
+    { tool: 'run_test', succeeded: true },
+    { tool: 'bash_exec', arguments: { command: 'npm run build' }, succeeded: false },
+  ]
+  const { coverage } = verifyRequirementEvidenceCoverage(requirements, { toolEvidence })
+  assert.deepEqual(coverage.map(item => item.status), ['verified', 'verified', 'contradicted', 'unverified'])
+  const snapshot = buildFinalAnswerEvidenceSnapshot({ objective, mutationExecutionObserved: true, toolEvidence })
+  const audit = auditFinalAnswerClaims('Everything is ready.', snapshot)
+  assert.ok(audit.violations.some(item => item.code === 'semantic_objective_check_contradiction'))
+  for (const prompt of [
+    '测试通过；构建成功；类型检查通过',
+    '测试通过，构建成功，类型检查通过',
+    'Run lint. Run tests. Run build.',
+    'Run lint, run tests, then run build',
+    'Run lint and run tests and run build',
+  ]) {
+    assert.deepEqual(extractObjectiveRequirements(prompt).map(req => req.kind),
+      ['test_check', 'test_check', 'test_check'], prompt)
+  }
+  assert.deepEqual(extractObjectiveRequirements('Preserve docs/test.md and docs/build.md')[0].fileTargets,
+    ['docs/test.md', 'docs/build.md'])
+})
+
+test('independent review rejects conflicting, foreign and omitted verdicts regardless of order', async () => {
+  const review = async (requirementVerdicts, evidence = ['lint passed', 'npm test passed']) => createTaskReviewer({
+    reviewerModelName: 'reviewer',
+    runReviewerModel: async () => '<task_evaluation>' + JSON.stringify({
+      verdict: 'pass', summary: 'ready', evidence: ['lint passed'], requirementVerdicts,
+    }) + '</task_evaluation>',
+  })({
+    job: { id: 'job', userId: 'user', prompt: 'Run lint; Run tests', modelName: 'worker', steps: [] },
+    step: { id: 'verify', kind: 'verify', input: { acceptance: [] } },
+    evidence, workerModelName: 'worker',
+    requireExplicitRequirementVerdicts: true,
+  })
+  const first = { id: 'R1', status: 'satisfied' }
+  const second = { id: 'R2', status: 'satisfied' }
+  const failure = { id: 'r1', status: 'contradicted', reason: 'regression' }
+  for (const entries of [[first, failure, second], [failure, first, second]]) {
+    const result = await review(entries)
+    assert.equal(result.verdict, 'fixable')
+    assert.deepEqual(result.semanticAcceptance.contradictedIds, ['R1'])
+    assert.equal(result.semanticAcceptance.satisfiedCount, 1)
+  }
+  const omitted = await review([first, { id: 'R99', status: 'satisfied' }])
+  assert.equal(omitted.verdict, 'fixable')
+  assert.deepEqual(omitted.semanticAcceptance.missingIds, ['R2'])
+  assert.equal(omitted.semanticAcceptance.satisfiedCount, 1)
+  assert.equal((await review([first, second, { id: 'R1', status: 'unverifiable' }])).verdict, 'blocked')
+  assert.equal((await review([first, first, second])).verdict, 'pass')
+  const unsupported = await review([first, second], ['lint passed'])
+  assert.equal(unsupported.verdict, 'fixable')
+  assert.deepEqual(unsupported.semanticAcceptance.missingIds, ['R2'])
+  assert.equal(unsupported.semanticAcceptance.satisfiedCount, 1)
+  const partial = await review([first])
+  assert.equal(partial.verdict, 'fixable')
+  assert.deepEqual(partial.semanticAcceptance.missingIds, ['R2'])
+  assert.equal((await review([first, second, { id: 'R99', status: 'satisfied' }])).verdict, 'fixable')
+  const repeated = Array(35).fill(first)
+  assert.equal((await review([...repeated, second, failure])).verdict, 'fixable')
 })
 
 test('auditFinalAnswerClaims catches semantic check contradictions against the stated objective', () => {

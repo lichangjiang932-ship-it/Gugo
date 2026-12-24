@@ -1,13 +1,15 @@
-import { normalizeRequirementVerdicts } from './semanticGoalAcceptance.js'
+import { isFailingText } from './checkEvidence.js'
+import {
+  extractObjectiveRequirements,
+  normalizeRequirementVerdicts,
+  reconcileSemanticReviewVerdict,
+  verifyRequirementEvidenceCoverage,
+} from './semanticGoalAcceptance.js'
 
 const VERIFICATION_FAILURE = /(未通过|不通过|未能|没能|无法(?:完成|修复|运行|验证)|执行失败|构建失败|测试失败|验证失败|仍然?报错|没有(?:完成|修复|通过)|未完成|尚未(?:修复|完成)|仍(?:然)?存在阻塞|仍有错误|not\s+(?:complete|completed|fixed|passing|working)|tests?\s+failed|build\s+failed)/i
 const VERIFICATION_NEEDS_USER = /(需要(?:用户|你)(?:提供|补充|确认|选择|授权)|等待(?:用户|你)|缺少(?:凭据|授权|输入|信息)|needs?\s+(?:user|input|approval)|waiting\s+for\s+(?:user|approval))/i
 const VERIFICATION_BLOCKED = /(外部(?:服务|依赖).*?(?:不可用|阻塞)|权限不足|环境(?:不可用|缺失)|无法在当前环境|blocked\s+by|environment\s+(?:is\s+)?unavailable|missing\s+(?:dependency|credential|permission))/i
 const ACCEPTANCE_VERDICTS = new Set(['pass', 'fixable', 'blocked', 'needs_user'])
-import {
-  extractObjectiveRequirements,
-  verifyRequirementEvidenceCoverage,
-} from './semanticGoalAcceptance.js'
 
 const COMPLETED_TASK_VERIFICATION_STATUSES = new Set([
   'pass',
@@ -151,15 +153,6 @@ export function evaluateTaskVerificationAcceptance({ taskVerification, evidence 
   }
 }
 
-const EVIDENCE_FAILURE_SIGNAL = /(?:exit(?:Code)?\s*[=:]\s*[1-9]\d*|\b(?:[1-9]\d*\s+failed|tests?\s+failed|build\s+failed|assertion(?:error)?\s+failed)\b|测试失败|构建失败|验证失败|未通过)/iu
-
-function findContradictingFailureEvidence(evidenceList = []) {
-  return evidenceList.filter((line) => (
-    EVIDENCE_FAILURE_SIGNAL.test(line)
-    && !/\b0\s+failed\b|fail(?:ed)?\s*[:=]\s*0\b/iu.test(line)
-  ))
-}
-
 function applyDeterministicSemanticGate(acceptance, {
   job = null,
   step = null,
@@ -172,9 +165,9 @@ function applyDeterministicSemanticGate(acceptance, {
   if (!acceptance || acceptance.verdict !== 'pass') return acceptance
   const objective = String(job?.prompt || '').trim()
   const criteria = Array.isArray(step?.input?.acceptance) ? step.input.acceptance : []
-  if (!objective && criteria.length === 0) return acceptance
   const requirements = extractObjectiveRequirements(objective, criteria)
-  if (requirements.length === 0) return acceptance
+  const hasVerdicts = Boolean(acceptance.requirementVerdicts?.length)
+  if (!requirements.length && !hasVerdicts) return acceptance
   const coverageResult = verifyRequirementEvidenceCoverage(requirements, {
     evidence,
     artifactIds,
@@ -186,6 +179,11 @@ function applyDeterministicSemanticGate(acceptance, {
       sessionId: job?.sessionId,
     },
   })
+  if (hasVerdicts) {
+    return reconcileSemanticReviewVerdict({
+      ...acceptance, requirementCoverage: coverageResult.coverage,
+    }, { requirements, coverageResult, requireExplicitVerdicts: true })
+  }
   const contradicted = coverageResult.coverage.filter((item) => item.status === 'contradicted')
   if (contradicted.length === 0) {
     return { ...acceptance, requirementCoverage: coverageResult.coverage }
@@ -221,7 +219,8 @@ export function evaluateTaskAcceptance({
 
   const structured = parseTaskEvaluation(text)
   if (structured) {
-    const mergedEvidence = structured.evidence.length ? structured.evidence : normalizeJobStringList(evidence)
+    const hostEvidence = normalizeJobStringList(evidence)
+    const mergedEvidence = [...new Set([...hostEvidence, ...structured.evidence])]
     if (structured.verdict === 'pass') {
       if (mergedEvidence.length === 0) {
         return {
@@ -232,7 +231,7 @@ export function evaluateTaskAcceptance({
           evidence: [],
         }
       }
-      const failingEvidence = findContradictingFailureEvidence(mergedEvidence)
+      const failingEvidence = mergedEvidence.filter(isFailingText)
       if (failingEvidence.length > 0) {
         return {
           ...structured,
@@ -246,7 +245,7 @@ export function evaluateTaskAcceptance({
     return applyDeterministicSemanticGate({
       ...structured,
       evidence: mergedEvidence,
-    }, { job, step, evidence: mergedEvidence, artifactIds, verifiedLocalFiles, toolEvidence, taskVerification })
+    }, { job, step, evidence, artifactIds, verifiedLocalFiles, toolEvidence, taskVerification })
   }
 
   const conclusion = stripEchoedAcceptance(text)
@@ -296,7 +295,7 @@ export function evaluateTaskAcceptance({
       source: 'fallback',
     }
   }
-  const failingFallbackEvidence = findContradictingFailureEvidence(normalizedEvidence)
+  const failingFallbackEvidence = normalizedEvidence.filter(isFailingText)
   if (failingFallbackEvidence.length > 0) {
     return {
       verdict: 'fixable',
