@@ -118,6 +118,52 @@ test('validateVerificationReceipt accepts complete CI-parity receipts and reject
   assert.ok(driftRes.errors.some((e) => e.includes('drifted')))
 })
 
+test('a later success cannot mask failed, duplicated or missing gate runs', () => {
+  const { receipt, manifest } = makeValidBundle()
+  const check = () => validateVerificationReceipt(receipt, manifest)
+  receipt.gates.unshift({ ...receipt.gates[0], exitCode: 1 })
+  assert.match(check().errors.join(' '), /duplicate gate: lint/u)
+  receipt.gates.shift()
+  const offline = receipt.gates.find((gate) => gate.name === 'eval:offline')
+  offline.fail = 1
+  assert.equal(check().ok, false)
+  offline.fail = 0
+  receipt.executionConfig.consecutiveFullRuns = 2
+  assert.match(check().errors.join(' '), /missing required gate: full-test-suite-repeat/u)
+  const repeat = { ...receipt.gates.at(-1), name: 'full-test-suite-repeat' }
+  receipt.gates.push(repeat)
+  assert.equal(check().ok, true)
+  repeat.fail = 1
+  assert.equal(check().ok, false)
+  repeat.fail = 0
+  repeat.exitCode = 1
+  assert.equal(check().ok, false)
+})
+
+test('receipt freshness rejects future dates and invalid age limits', () => {
+  const { receipt, manifest } = makeValidBundle()
+  const nowMs = Date.parse(receipt.generatedAt)
+  assert.equal(validateVerificationReceipt(receipt, manifest, { nowMs: nowMs - 86400000 }).ok, false)
+  for (const maxAgeDays of [NaN, Infinity, -1]) {
+    assert.equal(validateVerificationReceipt(receipt, manifest, { maxAgeDays }).ok, false)
+  }
+})
+
+test('receipt CLI rejects ambiguous options before selecting a historical receipt', (t) => {
+  const root = tempReceiptProject(t)
+  writeProjectFile(root, 'server/index.js', 'export const a = 1')
+  const bundle = receiptAt(root, 'd'.repeat(40))
+  for (const args of [
+    ['--check-soruce'], ['--max-age-days'], ['--max-age-days', 'invalid'],
+    ['--max-age-days', '7', '--max-age-days', '30'], ['--verify'], ['--repeat'],
+  ]) {
+    const result = runReceiptCheck(root, '--check-latest', ...args)
+    assert.equal(result.status, 2, args.join(' '))
+    assert.doesNotMatch(result.stdout, /PASS/u)
+  }
+  assert.equal(runReceiptCheck(root, '--verify', bundle, '--max-age-days', '30').status, 0)
+})
+
 test('verifyReceiptDirectory validates on-disk receipt + frozen-source.json bundles', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-receipt-test-'))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
@@ -125,6 +171,38 @@ test('verifyReceiptDirectory validates on-disk receipt + frozen-source.json bund
   fs.writeFileSync(path.join(dir, 'verification.json'), JSON.stringify(receipt, null, 2))
   fs.writeFileSync(path.join(dir, 'frozen-source.json'), JSON.stringify(manifest, null, 2))
   assert.deepEqual(verifyReceiptDirectory(dir), { ok: true, errors: [] })
+})
+
+test('explicit verification binds the requested directory or verification.json file', (t) => {
+  const root = tempReceiptProject(t)
+  writeProjectFile(root, 'server/index.js', 'export const a = 1')
+  const bundle = receiptAt(root, 'd'.repeat(40))
+  const verify = (target) => runReceiptCheck(root, '--verify', target)
+  assert.equal(verify(bundle + '/verification.json').status, 0)
+  writeProjectFile(root, bundle + '/other.json', '{}')
+  for (const file of ['missing.json', 'other.json', 'frozen-source.json']) {
+    const result = verify(bundle + '/' + file)
+    assert.equal(result.status, 1, file)
+    assert.doesNotMatch(result.stdout, /PASS/u)
+  }
+  fs.renameSync(path.join(root, bundle), path.join(root, bundle + '.json'))
+  assert.equal(verify(bundle + '.json').status, 0)
+})
+
+test('receipt manifests stay inside their bundle and corrupt JSON returns a diagnostic', (t) => {
+  const root = tempReceiptProject(t)
+  const dir = path.join(root, 'bundle')
+  const { receipt, manifest } = makeValidBundle()
+  writeProjectFile(root, 'outside.json', JSON.stringify(manifest))
+  receipt.frozenSource.manifest = '../outside.json'
+  writeProjectFile(dir, 'verification.json', JSON.stringify(receipt))
+  assert.equal(verifyReceiptDirectory(dir).ok, false)
+  receipt.frozenSource.manifest = 'frozen-source.json'
+  writeProjectFile(dir, 'verification.json', JSON.stringify(receipt))
+  writeProjectFile(dir, 'frozen-source.json', '{')
+  assert.match(verifyReceiptDirectory(dir).errors.join(' '), /frozen-source\.json/u)
+  writeProjectFile(dir, 'verification.json', '{')
+  assert.match(verifyReceiptDirectory(dir).errors.join(' '), /verification\.json/u)
 })
 
 test('license gates require all conjuncts while permitting a complete alternative', () => {
@@ -294,6 +372,22 @@ function runReceiptCheck(root, ...args) {
   assert.ifError(result.error)
   return result
 }
+
+test('receipt generation rejects dirty checkouts before running gates or writing evidence', (t) => {
+  const root = tempReceiptProject(t)
+  tempGit(root, ['init', '--quiet'])
+  writeProjectFile(root, 'server/index.js', 'export const a = 1')
+  tempGit(root, ['add', '--', 'server/index.js'])
+  tempGit(root, ['commit', '--quiet', '--no-gpg-sign', '-m', 'Fixture'])
+  tempGit(root, ['config', 'status.showUntrackedFiles', 'no'])
+  writeProjectFile(root, 'pending.txt', 'pending')
+  const result = runReceiptCheck(root, '--run', '--repeat', '--out-dir', 'receipts')
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /clean working tree/u)
+  assert.equal(fs.existsSync(path.join(root, 'receipts')), false)
+  assert.equal(runReceiptCheck(root, '--run', '--check-current').status, 2)
+  assert.equal(runReceiptCheck(root, '--run', '--out-dir').status, 2)
+})
 
 test('historical receipt stays valid while current check binds both release bytes and actual checkout HEAD', (t) => {
   const root = tempReceiptProject(t)
