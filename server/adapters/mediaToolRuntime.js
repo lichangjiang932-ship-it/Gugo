@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { tmpdir } from 'node:os'
 import crypto from 'node:crypto'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -161,6 +162,50 @@ export function resolveMediaBinary(kind) {
     statusCode: 503,
     hint: `Set GUGO_${upper}_PATH, bundle ${kind} under process.resourcesPath/bin, install an optional static package, or add ${kind} to PATH.`,
   })
+}
+
+// Windows can start a low-integrity npm executable and read inputs while
+// denying writes to ordinary files. Check with synthetic audio only.
+async function checkMediaWrite(executable, directory, signal, timeout) {
+  const file = path.join(directory, 'probe.wav')
+  const result = await runBinary(executable, [
+    '-nostdin', '-v', 'error', '-n', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono',
+    '-frames:a', '1', '-f', 'wav', file,
+  ], { cwd: directory, signal, timeout: Math.min(timeout, 3000) })
+  if (result.aborted || result.timedOut || result.outputLimited) return 'unknown'
+  if (result.code === 0 && fs.statSync(file, { throwIfNoEntry: false })?.size > 0) return 'writable'
+  if (result.code === 1 && result.stderr.includes(file + ': Permission denied')) return 'denied'
+  return 'unknown'
+}
+
+export async function resolveTransformBinaries(signal, timeout) {
+  const ffmpeg = resolveMediaBinary('ffmpeg')
+  const selected = { ffmpeg }
+  if (process.platform !== 'win32' || signal?.aborted || process.resourcesPath
+    || process.env.GUGO_FFMPEG_PATH?.trim() || process.env.GUGO_FFPROBE_PATH?.trim()
+    || ffmpeg !== packageBinary('ffmpeg')) return selected
+
+  const alternative = findOnPath('ffmpeg.exe')
+  if (!alternative || !path.isAbsolute(alternative) || samePath(ffmpeg, alternative)) return selected
+  const ffprobe = path.join(path.dirname(alternative), 'ffprobe.exe')
+  if (!isExecutableFile(ffprobe)) return selected
+
+  let directory
+  try {
+    directory = fs.mkdtempSync(path.join(tmpdir(), 'gugo-media-check-'))
+  } catch (error) {
+    // A restricted temp root says nothing about the requested workspace.
+    if (['ENOENT', 'EACCES', 'EPERM', 'ENOTDIR'].includes(error.code)) return selected
+    throw error
+  }
+  try {
+    const status = await checkMediaWrite(ffmpeg, directory, signal, timeout)
+    if (status !== 'denied' || signal?.aborted) return selected
+    const fallback = await checkMediaWrite(alternative, directory, signal, timeout)
+    return fallback === 'writable' ? { ffmpeg: alternative, ffprobe } : selected
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
 }
 
 export function normalizeTimeout(value, fallback) {

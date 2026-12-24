@@ -13,6 +13,7 @@ import {
   resolveMediaBinary,
   resolveOutput,
   resolveSafeOutputMuxer,
+  resolveTransformBinaries,
   runBinary,
   samePath,
   toolError,
@@ -60,7 +61,7 @@ async function probeTransformInputs(inputs, context, timeout, {
   purpose = '媒体处理',
   failureCode = 'MEDIA_TRANSFORM_PROBE_FAILED',
 } = {}) {
-  const executable = resolveMediaBinary('ffprobe')
+  const executable = context.ffprobe ?? resolveMediaBinary('ffprobe')
   const metadata = []
   for (const input of inputs) {
     const result = await runBinary(executable, [
@@ -181,11 +182,11 @@ async function transformMedia(args, context) {
   const subtitleTempPath = operation === 'add_subtitles'
     ? uniqueSiblingPath(output.fullPath, 'subtitles', path.extname(inputs[1].fullPath).toLowerCase())
     : null
-  const executable = resolveMediaBinary('ffmpeg')
   const timeout = normalizeTimeout(args?.timeout_ms, DEFAULT_TRANSFORM_TIMEOUT_MS)
 
   try {
-    const metadata = await prepareTransformMetadata(operation, inputs, context, timeout, selectedConcatMode)
+    const { ffmpeg: executable, ffprobe } = await resolveTransformBinaries(context.signal, timeout)
+    const metadata = await prepareTransformMetadata(operation, inputs, { ...context, ffprobe }, timeout, selectedConcatMode)
     if (metadata.failure) return metadata.failure
     if (concatListPath) writeConcatList(concatListPath, inputs)
     if (subtitleTempPath) fs.copyFileSync(inputs[1].fullPath, subtitleTempPath, fs.constants.COPYFILE_EXCL)
