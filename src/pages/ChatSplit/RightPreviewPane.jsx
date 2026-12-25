@@ -231,6 +231,12 @@ export default function RightPreviewPane({
   )
 }
 
+function toggleAnnotation(draft, updateDraft) {
+  const open = !draft.open
+  const picking = open && !draft.target && !draft.note && !draft.location
+  updateDraft({ open, picking })
+}
+
 function DirectFileContent({ file, pane, resident, multiple, closePane, draft, updateDraft, isGenerating, onSendRevision, onInsertRevision, t }) {
   const zoom = usePreviewZoomState()
   const annotateOpen = draft.open === true
@@ -252,7 +258,7 @@ function DirectFileContent({ file, pane, resident, multiple, closePane, draft, u
       setView={pane.setView}
       zoom={zoom}
       annotateOpen={annotateOpen}
-      onToggleAnnotate={canAnnotate ? () => updateDraft({ open: !annotateOpen }) : null}
+      onToggleAnnotate={canAnnotate ? () => toggleAnnotation(draft, updateDraft) : null}
       t={t}
     />
   )
@@ -264,19 +270,19 @@ function DirectFileContent({ file, pane, resident, multiple, closePane, draft, u
           <ResidentToolbar pane={pane} resident={resident} filePreview multiple={multiple} onClose={closePane} t={t} />
         </header>
       ) : toolbar}
-      {annotateOpen && canAnnotate && (
-        <PreviewAnnotationBar
-          filePath={filePath}
-          filename={filename}
-          isGenerating={isGenerating}
-          draft={draft}
-          updateDraft={updateDraft}
-          onInsertRevision={onInsertRevision}
-          onSendRevision={onSendRevision}
-          t={t}
-        />
-      )}
-      <div className="chat-direct-file-content min-h-0 flex-1 overflow-hidden" data-testid="direct-file-content">
+      <div className="chat-direct-file-content relative isolate min-h-0 flex-1 overflow-hidden" data-testid="direct-file-content">
+        {annotateOpen && canAnnotate && (
+          <PreviewAnnotationBar
+            filePath={filePath}
+            filename={filename}
+            isGenerating={isGenerating}
+            draft={draft}
+            updateDraft={updateDraft}
+            onInsertRevision={onInsertRevision}
+            onSendRevision={onSendRevision}
+            t={t}
+          />
+        )}
         {previewUrl ? (
           <PreviewRendererBoundary key={previewUrl} filename={filename} t={t}>
             <DirectFilePreview file={{ ...file, filename, type }} url={previewUrl} view={pane.view} t={t} />
@@ -307,22 +313,22 @@ function PreviewContent({ tabId, preview, content, pane, onMessage, draft, updat
         setView={pane.setView}
         exports={exports}
         annotateOpen={annotateOpen}
-        onToggleAnnotate={canAnnotate ? () => updateDraft({ open: !annotateOpen }) : null}
+        onToggleAnnotate={canAnnotate ? () => toggleAnnotation(draft, updateDraft) : null}
         t={t}
       />
-      {annotateOpen && canAnnotate && (
-        <PreviewAnnotationBar
-          filePath={filePath}
-          filename={filename}
-          isGenerating={isGenerating}
-          draft={draft}
-          updateDraft={updateDraft}
-          onInsertRevision={onInsertRevision}
-          onSendRevision={onSendRevision}
-          t={t}
-        />
-      )}
-      <div data-testid="preview-scroll-region" className="chat-preview-scroll-region min-h-0 flex-1 overflow-hidden overscroll-contain">
+      <div data-testid="preview-scroll-region" className="chat-preview-scroll-region relative isolate min-h-0 flex-1 overflow-hidden overscroll-contain">
+        {annotateOpen && canAnnotate && (
+          <PreviewAnnotationBar
+            filePath={filePath}
+            filename={filename}
+            isGenerating={isGenerating}
+            draft={draft}
+            updateDraft={updateDraft}
+            onInsertRevision={onInsertRevision}
+            onSendRevision={onSendRevision}
+            t={t}
+          />
+        )}
         <PreviewRendererBoundary key={tabId} filename={preview?.filename || preview?.title || ''} t={t}>
           <PreviewBody preview={preview} content={content} view={pane.view} t={t} />
         </PreviewRendererBoundary>
@@ -368,13 +374,11 @@ function ResidentToolbar({ pane, resident, t, filePreview = false, multiple = fa
       contributedTabs={resident.contributedTabs || []}
       inAppPreview={resident.inAppPreview === true}
       onClose={onClose || resident.onClose}
-      onPickElement={resident.onPickElement}
       onResetWidth={() => pane.setPaneWidth(DEFAULT_PREVIEW_PANE_WIDTH)}
       onScreenshot={resident.onScreenshot}
       onTabChange={resident.onTabChange}
       onToggleExpand={() => pane.setMaximized(!pane.maximized)}
       panelExpanded={pane.maximized}
-      picking={resident.picking}
       t={t}
       workspacePath={resident.workspacePath}
     />

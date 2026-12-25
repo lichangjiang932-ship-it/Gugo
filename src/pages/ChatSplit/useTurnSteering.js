@@ -68,7 +68,7 @@ export default function useTurnSteering({
   const pendingScopesRef = useRef(new Set())
   const uncertainRequestsRef = useRef(new Map())
 
-  return useCallback((rawContent, { keepDraft = false, retryOnly = false, isDraftEdited } = {}) => {
+  return useCallback((rawContent, { keepDraft = false, retryOnly = false, isDraftEdited, draftText } = {}) => {
     const content = normalizeText(rawContent)
     if (!content) return retryOnly ? null : false
     const state = stateRef.current
@@ -129,7 +129,7 @@ export default function useTurnSteering({
         if (sameScope() && sameTurn()) {
           // Approval-card feedback owns no composer draft. A late receipt also
           // cannot clear newer typing, a switched conversation, or its attachments.
-          if (!keepDraft && !isDraftEdited?.() && normalizeText(draftSnapshot) === content && inputRef.current === draftSnapshot) {
+          if (!keepDraft && !isDraftEdited?.() && normalizeText(draftSnapshot) === normalizeText(draftText ?? content) && inputRef.current === draftSnapshot) {
             inputRef.current = ''
             setInput('')
             dispatch({ type: 'SET_SESSION_DRAFT', payload: { sessionId, text: '' } })

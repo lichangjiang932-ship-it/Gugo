@@ -1,4 +1,5 @@
 import { Activity, useRef, useState } from 'react'
+import { useReviewInput } from './preview/reviewComments.js'
 import AppLayout from '../../components/AppLayout.jsx'
 import DirectoryApprovalModal from '../../components/DirectoryApprovalModal.jsx'
 import ToolApprovalCard from '../../components/ToolApprovalCard.jsx'
@@ -129,7 +130,7 @@ export default function ChatSplitView({
   const contextUsage = useChatContextUsage({
     messages, contextToolSpecs, contextSystemPrompt, contextWindow, contextWindowAuthoritative,
     contextWindowEstimated, contextWindowKnown, contextWindowSource,
-    recoveryOwnerScope, activeSessionId, input, attachments, selectedModel, selectedModelProviderId, selectedConfigRevision,
+    recoveryOwnerScope, activeSessionId, input: useReviewInput(input), attachments, selectedModel, selectedModelProviderId, selectedConfigRevision,
   })
   const [viewTabState, setViewTabState] = useState({ sessionKey: '', tab: 'chat' })
   const revealMessage = useRef(null)

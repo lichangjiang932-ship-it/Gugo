@@ -3,6 +3,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { UiContributionRenderer } from '../../../plugins/uiContributionRegistry.js'
+import PreviewAnnotationBar from '../preview/PreviewAnnotationBar.jsx'
 import EmbeddedBrowser from '../../../components/EmbeddedBrowser.jsx'
 import { createTerminalTranscript } from '../../../lib/terminalTranscript.js'
 import { isDesktopTerminalAvailable } from '../../../lib/desktopTerminalClient.js'
@@ -87,7 +88,15 @@ export default function RightWorkbenchContent(props) {
       {activeTab === 'browser' && (
         <section className="flex min-h-0 flex-1 flex-col">
           <PreviewServerBar active t={t} workspacePath={workspacePath} />
-          <EmbeddedBrowser t={t} />
+          <EmbeddedBrowser t={t} annotation={props.annotation && (
+            <PreviewAnnotationBar
+              {...props.annotation}
+              t={t}
+              onSendRevision={onSendMessage}
+              onInsertRevision={props.onInsertText}
+              isGenerating={isGenerating}
+            />
+          )} />
         </section>
       )}
       {/* The desktop app gets a real shell; the web build keeps the command console.

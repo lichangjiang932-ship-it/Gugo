@@ -4,6 +4,8 @@ import SlashCommandMenu from './SlashCommandMenu.jsx'
 import MentionMenu from './MentionMenu.jsx'
 import useMentionMenu from './useMentionMenu.js'
 import ComposerActions from './chatComposer/ComposerActions.jsx'
+import ComposerComments from './chatComposer/ComposerComments.jsx'
+import { useReviewComments } from './preview/reviewComments.js'
 import ComposerAttachments from './chatComposer/ComposerAttachments.jsx'
 import ComposerContextHeader from './chatComposer/ComposerContextHeader.jsx'
 import {
@@ -65,6 +67,9 @@ export default function ChatComposer({
   messages = [],
 }) {
   const { t } = useT()
+  const review = useReviewComments()
+  const hasComments = Boolean(review?.items.length)
+  const emptyComment = review?.items.some(item => !item.note.trim())
   // Keep the original draft recoverable until ACK. Only the next draft belongs
   // in the editor and action bar, even when the local run registers early.
   const pendingSendRef = useRef(new Map())
@@ -84,7 +89,7 @@ export default function ChatComposer({
   }
   const requestSend = () => {
     const pending = pendingSendRef.current
-    if (pending.has(sendScope)) return
+    if (pending.has(sendScope) || emptyComment) return
     const token = { edited: false }
     pending.set(sendScope, token)
     // Steering submits text only. Files remain in the next draft.
@@ -99,7 +104,11 @@ export default function ChatComposer({
       })
     }
     try {
-      const result = onSend?.({ onReceipt: settle, isDraftEdited: () => token.edited })
+      const result = onSend?.({
+        onReceipt: settle,
+        isDraftEdited: () => token.edited,
+        ...(hasComments && { commentText: review.text, onCommentsAccepted: review.accept }),
+      })
       if (typeof result?.then === 'function') result.then(settle, settle)
       else settle()
     } catch (error) {
@@ -133,14 +142,14 @@ export default function ChatComposer({
   const attachmentState = attachmentSendState(attachments)
   const draftText = String(input || '').trim()
   const hasAttachments = (attachments?.length || 0) > 0
-  const hasSendableContent = Boolean(draftText) || hasAttachments
-  const sendBlockedReason = directoryApprovalOpen
+  const hasSendableContent = Boolean(draftText) || hasAttachments || hasComments
+  const sendBlockedReason = emptyComment ? t('chatPreview.emptyComment') : directoryApprovalOpen
     ? t('chatSteering.directoryAuthorizationRequired')
     : attachmentState.uploading
       ? t('chatAttachments.waitingForUploads')
       : attachmentState.failed
         ? t('chatAttachments.removeFailed')
-        : isGenerating && !draftText && hasAttachments
+        : isGenerating && !hasComments && !draftText && hasAttachments
           ? t('chatSteering.textOnly')
           : !hasSendableContent
             ? t('chatComposer.emptySend')
@@ -148,14 +157,14 @@ export default function ChatComposer({
   const activeSendBlocker = directoryApprovalOpen
     || attachmentState.uploading
     || attachmentState.failed
-    || (isGenerating && !draftText && hasAttachments)
+    || (isGenerating && !hasComments && !draftText && hasAttachments)
     ? sendBlockedReason
     : ''
   const sendDisabled = Boolean(sendBlockedReason)
     || attachmentState.uploading
     || attachmentState.failed
     || directoryApprovalOpen
-    || (isGenerating && !draftText)
+    || (isGenerating && !hasComments && !draftText)
 
   useEffect(() => {
     if (!slashMenuOpen) return undefined
@@ -304,6 +313,7 @@ export default function ChatComposer({
           }}
           className="chat-composer-surface flex min-h-[108px] flex-col justify-between rounded-[22px] border bg-paper px-3.5 py-3"
         >
+          {hasComments && <ComposerComments key={review.scope} review={review} t={t} />}
           <ComposerAttachments
             attachments={attachments}
             onClear={() => setAttachments(current => current.filter(item => !attachments.includes(item)))}
@@ -413,7 +423,7 @@ export default function ChatComposer({
             approvalMode={approvalMode}
             contextPanelOpen={contextPanelOpen}
             contextUsage={contextUsage}
-            hasDraftText={Boolean(String(input || '').trim())}
+            hasDraftText={hasComments || Boolean(String(input || '').trim())}
             hasAttachments={Array.isArray(attachments) && attachments.length > 0}
             fileInputRef={fileInputRef}
             isGenerating={isGenerating}

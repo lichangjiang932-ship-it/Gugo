@@ -4,7 +4,6 @@ import { useT } from '../../../i18n/I18nProvider.jsx'
 import { savePreviewScreenshot } from '../../../lib/previewScreenshot.js'
 import { useUiContributions } from '../../../plugins/uiContributionRegistry.js'
 import { previewDrawsInApp } from '../preview/previewDrawsInApp.js'
-import usePreviewElementPicker from '../rightWorkbench/usePreviewElementPicker.js'
 import DockHost from '../dock/DockHost.jsx'
 import { closeDock, readDockState, subscribeDock } from '../dock/dockStore.js'
 import RightPaneGrid from '../rightPanes/RightPaneGrid.jsx'
@@ -47,10 +46,6 @@ export default function ChatRightPanels({
   const { t } = useT()
   const toast = useToast()
   const contributedTabs = useUiContributions('workbench-tab')
-  // The reader points at preview content and the selector goes to the composer.
-  // The panel is the only thing that can see the content, so this is answered
-  // here, where the open file is known, rather than guessed from the DOM later.
-  const elementPicker = usePreviewElementPicker({ insertText: onInsertText, t, toast })
   const inAppPreview = previewArtifact?.directFile
     ? previewDrawsInApp(previewArtifact.directFile)
     : false
@@ -145,9 +140,7 @@ export default function ChatRightPanels({
             contributedTabs,
             inAppPreview,
             onClose: onClosePreview,
-            onPickElement: elementPicker.toggle,
             onScreenshot: takeScreenshot,
-            picking: elementPicker.picking,
             onTabChange: onWorkbenchTabChange,
             workspacePath: selectedWorkspacePath,
           }}

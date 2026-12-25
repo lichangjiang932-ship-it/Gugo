@@ -92,6 +92,7 @@ export default function useModalFocusTrap({
   initialFocusRef,
   onClose,
   restoreFocusSelector,
+  preservePanelFocus = false,
 }) {
   const scheduledRestoreRef = useRef(null)
 
@@ -112,7 +113,7 @@ export default function useModalFocusTrap({
     const isTopModal = () => ACTIVE_MODAL_STACK[ACTIVE_MODAL_STACK.length - 1] === dialog
 
     const initialFocus = initialFocusRef?.current || getModalFocusableElements(dialog)[0] || dialog
-    focusWithoutScrolling(initialFocus)
+    if (!preservePanelFocus || !dialog.contains(previouslyFocused)) focusWithoutScrolling(initialFocus)
 
     const keepFocusInside = (event) => {
       if (!isTopModal()) return
@@ -172,6 +173,8 @@ export default function useModalFocusTrap({
         document.body.style.overflow = savedBodyOverflow ?? ''
         savedBodyOverflow = null
       }
+      // Responsive panels can leave modal mode while their editor stays mounted.
+      if (preservePanelFocus && dialog.isConnected && dialog.contains(document.activeElement)) return
       scheduledRestoreRef.current = scheduleRestore(() => {
         const topRemaining = ACTIVE_MODAL_STACK[ACTIVE_MODAL_STACK.length - 1] || null
         const canRestorePrevious = previouslyFocused
@@ -187,5 +190,5 @@ export default function useModalFocusTrap({
         scheduledRestoreRef.current = null
       })
     }
-  }, [dialogRef, initialFocusRef, onClose, restoreFocusSelector])
+  }, [dialogRef, initialFocusRef, onClose, preservePanelFocus, restoreFocusSelector])
 }

@@ -112,8 +112,9 @@ export default function RightWorkbench({
   // The capture is of the docked view, so it is the panel's own pixels; the toast
   // is where a failure explains itself, since a menu that closes on click has
   // nowhere left to say anything.
-  // Picking hands the selector to the composer so the next message names it.
-  const elementPicker = usePreviewElementPicker({ insertText: onInsertText, t, toast })
+  const elementPicker = usePreviewElementPicker({
+    activeTab, sessionId, ownerScope, workspacePath: selectedWorkspacePath, t, toast,
+  })
   const takeScreenshot = () => {
     void savePreviewScreenshot().then((result) => {
       if (result.ok) toast.success(t('workbench.previewScreenshotSaved', { width: result.width, height: result.height }))
@@ -189,6 +190,8 @@ export default function RightWorkbench({
           )}
         />
         <RightWorkbenchContent
+          annotation={elementPicker.annotation}
+          onInsertText={onInsertText}
           activeTab={activeTab}
           artifacts={artifacts}
           attachments={attachments}

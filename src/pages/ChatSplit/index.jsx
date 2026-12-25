@@ -15,6 +15,7 @@ import { useToast } from '../../components/Toast.jsx'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import usePlanCardState from './usePlanCardState.js'
 import useChatOverlays from './useChatOverlays.js'
+import ReviewCommentsProvider from './preview/ReviewCommentsProvider.jsx'
 import ChatSplitView from './ChatSplitView.jsx'
 import useInputHistory from './useInputHistory.js'
 import useChatApprovals from './useChatApprovals.js'
@@ -228,7 +229,8 @@ export default function ChatSplit() {
     dispatch, isGenerating, messages, sessionId: activeSessionId || '',
     setWorkbenchOpen, setWorkbenchTab, workspacePath: selectedWorkspacePath || activeSession?.workspacePath || '',
   })
-  return <ChatSplitView
+  return <ReviewCommentsProvider state={state} workspace={selectedWorkspacePath}>
+    <ChatSplitView
       agentBudget={agentBudget}
       activeSession={activeSession} activeSessionId={activeSessionId} approvalMode={approvals.approvalSettings?.mode || 'normal'}
       attachments={attachments} contextSystemPrompt={contextSystemPrompts[state.activeSessionId || '__draft__'] || ''}
@@ -290,4 +292,5 @@ export default function ChatSplit() {
       workbenchMessage={workbenchMessage} workbenchOpen={workbenchOpen} workbenchTab={workbenchTab}
       previewOpen={workbenchOpen && workbenchTab === 'browser'} onOpenPreview={openPreview}
     />
+  </ReviewCommentsProvider>
 }

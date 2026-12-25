@@ -1,3 +1,4 @@
+import RequestChangesIcon from '../preview/RequestChangesIcon.jsx'
 import { useRef, useState } from 'react'
 import {
   Camera,
@@ -7,11 +8,11 @@ import {
   Home,
   Maximize2,
   Minimize2,
-  MousePointer,
   MoreVertical,
   RotateCw,
   X,
 } from 'lucide-react'
+import useAnnotationShortcut from '../preview/useAnnotationShortcut.js'
 import { copyTextToClipboard } from '../../../lib/clipboard.js'
 import { isDesktopPageFactsAvailable } from '../../../lib/desktopBrowserClient.js'
 import { usePreviewPageStatus } from '../../../lib/previewPageStore.js'
@@ -93,6 +94,7 @@ export default function WorkbenchToolbar({
   t,
   workspacePath = '',
 }) {
+  const shortcut = useAnnotationShortcut()
   const [forwardTo, setForwardTo] = useState(null)
   const menuRef = useRef(null)
   useDetailsDismiss(menuRef)
@@ -151,13 +153,17 @@ export default function WorkbenchToolbar({
           <ChevronRight className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
         </button>
       </>}
-      {(!filePreview || inAppPreview) && <button type="button" data-testid="workbench-tool-select"
-        disabled={!pageFactsAvailable()}
+      {!filePreview && onPickElement && <button type="button" data-testid="workbench-tool-select"
+        ref={shortcut}
+        aria-keyshortcuts={onPreview ? 'Control+Shift+Period' : undefined}
+        disabled={!pageFactsAvailable() && !(onPreview && page.backend === 'frame' && page.url)}
         aria-pressed={picking || undefined}
         onClick={() => onPickElement?.()}
-        aria-label={t('workbench.selectElement')} title={t('workbench.selectElement')}
-        className={`${BUTTON} ${picking ? 'bg-accent-soft text-accent-ink hover:bg-accent-soft' : ''}`}>
-        <MousePointer className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+        aria-label={t('chatPreview.annotateToggle')}
+        title={t(page.backend === 'frame' ? 'chatPreview.regionHint' : 'workbench.selectElement') + ' · Ctrl+Shift+.'}
+        className={`${BUTTON} ${onPreview && page.url ? 'workbench-request' : ''} ${picking ? 'bg-accent-soft text-accent-ink hover:bg-accent-soft' : ''}`}>
+        <RequestChangesIcon />
+        {onPreview && page.url && <span className="hidden">{t('chatPreview.annotateToggle')}</span>}
       </button>}
       {!filePreview && <button type="button" data-testid="workbench-tool-refresh" disabled={!onPreview}
         onClick={() => previewEvent(PREVIEW_EVENT.reload)}
@@ -213,7 +219,7 @@ export default function WorkbenchToolbar({
               inside the menu: it is the action people come to this menu for. */}
           {(!filePreview || inAppPreview) && <button type="button" role="menuitem" data-testid="preview-menu-screenshot"
             disabled={!pageFactsAvailable()}
-            title={pageFactsAvailable() ? t('workbench.previewSaveScreenshot') : t('workbench.selectElement')}
+            title={t('workbench.previewSaveScreenshot')}
             onClick={() => { closeMenu(); onScreenshot?.() }}
             className="preview-menu-pill">
             <Camera className="h-3.5 w-3.5" aria-hidden="true" />

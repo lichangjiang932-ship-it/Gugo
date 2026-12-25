@@ -2598,6 +2598,28 @@ html[data-animations="false"] .chat-run-timeline .chat-tool-step[data-status="ru
   container: workbench-surface / inline-size;
 }
 
+@container workbench-surface (min-width: 460px) {
+  .workbench-request {
+    width: auto;
+    gap: 0.375rem;
+    padding-inline: 0.625rem;
+    background-color: rgb(var(--color-ink-rgb) / 0.05);
+    color: var(--color-ink);
+  }
+
+  .workbench-request[aria-pressed="true"] {
+    background-color: var(--color-accent-soft);
+    color: var(--color-accent-ink);
+  }
+
+  .workbench-request > span {
+    display: inline;
+    white-space: nowrap;
+    font-size: 0.75rem;
+    font-weight: 500;
+  }
+}
+
 @container workbench-surface (max-width: 272px) {
   .workbench-entry-key {
     display: none;

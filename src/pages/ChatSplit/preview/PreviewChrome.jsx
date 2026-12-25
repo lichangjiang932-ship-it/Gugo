@@ -1,4 +1,6 @@
+import RequestChangesIcon from './RequestChangesIcon.jsx'
 import { useEffect, useRef, useState } from 'react'
+import useAnnotationShortcut from './useAnnotationShortcut.js'
 import Segmented from '../../../components/ui/Segmented.jsx'
 import {
   Check,
@@ -8,7 +10,6 @@ import {
   Download,
   Eye,
   Maximize2,
-  SquareDashedMousePointer,
   Minimize2,
   Presentation,
   Sparkles,
@@ -174,6 +175,7 @@ export function DirectFileToolbar({ filename, type, file = {}, tabbed = false, v
 }
 
 function RequestChangesButton({ open, onToggle, t }) {
+  const shortcut = useAnnotationShortcut()
   if (typeof onToggle !== 'function') return null
   const label = t('chatPreview.annotateToggle')
   return (
@@ -182,11 +184,13 @@ function RequestChangesButton({ open, onToggle, t }) {
       data-testid="preview-annotate-toggle"
       aria-expanded={open}
       aria-label={label}
-      title={label}
+      ref={shortcut}
+      aria-keyshortcuts="Control+Shift+Period"
+      title={t('chatPreview.pickHint') + ' · Ctrl+Shift+.'}
       onClick={onToggle}
       className="chat-preview-request inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-ink/10 bg-paper px-2 text-xs font-medium text-ink shadow-sm transition-colors hover:bg-paper-2 focus-visible:ring-2 focus-visible:ring-ink/25 aria-expanded:border-accent/25 aria-expanded:bg-accent-soft aria-expanded:text-accent-ink"
     >
-      <SquareDashedMousePointer className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+      <RequestChangesIcon />
       <span className="chat-preview-request-label">{label}</span>
     </button>
   )

@@ -33,7 +33,7 @@ function controlClass(enabled) {
  * because an iframe that a site refuses to be embedded in renders blank with no
  * error of any kind — which looks like a broken product instead of a refusal.
  */
-export default function EmbeddedBrowser({ active = true, t }) {
+export default function EmbeddedBrowser({ active = true, t, annotation }) {
   const containerRef = useRef(null)
   const browser = useEmbeddedBrowser({ containerRef, active })
   // The top bar names preview intents; this component owns the URL, so it is
@@ -220,7 +220,9 @@ export default function EmbeddedBrowser({ active = true, t }) {
         </div>
       )}
 
-      <div ref={containerRef} data-testid="embedded-browser-viewport" className="relative min-h-0 flex-1 overflow-hidden">
+      {hosted && annotation}
+      <div ref={containerRef} data-testid="embedded-browser-viewport" className="relative isolate min-h-0 flex-1 overflow-hidden">
+        {!hosted && annotation}
         {!browser.url && <BrowserStart browser={browser} addressRef={addressRef} t={t} />}
         {frameFailed && (
           <div role="alert" data-testid="embedded-browser-failed" className="flex flex-col items-center gap-2 border-b border-ink/10 bg-paper-2/60 px-3 py-2.5 text-xs leading-5 text-ink-soft">

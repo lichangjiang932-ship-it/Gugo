@@ -120,7 +120,7 @@ test('local mutation receipts stay visible when managed-artifact acceptance fail
 test('composer sends steering drafts while preserving a pause-only interruption control', () => {
   assert.match(composerActionsSource, /<ModelPicker/)
   assert.match(composerActionsSource, /data-testid="context-ring"/)
-  assert.match(composerSource, /hasDraftText=\{Boolean\(String\(input \|\| ''\)\.trim\(\)\)\}/)
+  assert.match(composerSource, /hasDraftText=\{hasComments \|\| Boolean\(String\(input \|\| ''\)\.trim\(\)\)\}/)
   assert.match(composerSource, /hasAttachments=\{Array\.isArray\(attachments\) && attachments\.length > 0\}/)
   assert.match(composerActionsSource, /const hasDraftContent = hasDraftText \|\| hasAttachments/)
   assert.match(composerActionsSource, /const primaryActionPausesTurn = isGenerating && !hasDraftContent/)
