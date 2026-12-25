@@ -76,6 +76,9 @@ export function readStartupCoreBuildInputs(root) {
 
 function priorityTests(root, changes) {
   const priority = new Set()
+  if ([...changes].some(file => file.startsWith('src/') && file.endsWith('.jsx'))) {
+    priority.add('tests/hostUiBoundary.test.js')
+  }
   for (const [test, inputs] of Object.entries(PRIORITY_INPUTS)) {
     if (inputs.some(file => changes.has(file))) priority.add(test)
   }

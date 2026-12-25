@@ -307,7 +307,7 @@ export default function PreviewAnnotationBar({
             data-testid="preview-annotation-note"
             aria-label={t('chatPreview.annotateTitle')}
             className={compact
-              ? 'min-h-5 max-h-24 min-w-0 flex-1 resize-none bg-transparent py-0 pl-2.5 text-[13px] leading-5 text-ink placeholder:text-ink-fade [field-sizing:content] focus:!outline-none'
+              ? 'min-h-5 max-h-24 min-w-0 flex-1 resize-none bg-transparent py-0 pl-2.5 text-[0.8125rem] leading-5 text-ink placeholder:text-ink-fade [field-sizing:content] focus:!outline-none'
               : picking
               ? 'h-5 min-w-0 flex-1 resize-none overflow-hidden bg-transparent text-xs leading-5 text-ink outline-none! placeholder:text-ink-soft'
               : 'min-w-0 flex-[1_1_22rem] resize-none rounded-lg bg-paper-2 px-2.5 py-2 text-[0.8125rem] leading-relaxed text-ink outline-none! placeholder:text-ink-fade focus:ring-1 focus:ring-focus/50'}

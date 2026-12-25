@@ -17,6 +17,14 @@ function fixture(t, files) {
   return { root, maxTests: Infinity }
 }
 
+test('JSX changes prioritize the host boundary scan even without a direct import', (t) => {
+  const boundary = 'tests/hostUiBoundary.test.js'
+  const options = fixture(t, { [boundary]: '', 'tests/Widget.test.js': '' })
+  assert.deepEqual(selectAffectedTests(['src/components/Widget.jsx'], { ...options, maxTests: 1 }), [boundary])
+  assert.deepEqual(selectAffectedTests(['src/components/Widget.jsx'], options), ['tests/Widget.test.js', boundary])
+  assert.deepEqual(selectAffectedTests(['server/Widget.jsx'], options), ['tests/Widget.test.js'])
+})
+
 test('generic words, partial filenames and other directories do not imply dependencies', (t) => {
   const options = fixture(t, {
     'tests/runtime.test.js': 'const context = "runtime"',

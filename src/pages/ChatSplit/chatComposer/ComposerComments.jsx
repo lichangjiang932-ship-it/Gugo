@@ -74,15 +74,15 @@ export default function ComposerComments({ review, t }) {
             <li key={item.id} className={startsGroup && index ? 'mt-1 border-t border-ink/[0.07]' : ''}>
               {startsGroup && <CommentSource item={item} />}
               <div className="mx-1 flex min-w-0 items-start gap-2 rounded-lg px-1.5 py-1.5 hover:bg-ink/[0.025] focus-within:bg-paper focus-within:ring-1 focus-within:ring-focus/30">
-                <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-focus px-1 text-[11px] font-medium tabular-nums text-white">
+                <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-focus px-1 text-[0.6875rem] font-medium tabular-nums text-white">
                   {index + 1}
                 </span>
                 <div className="min-w-0 flex-1">
                   <textarea rows={1} aria-label={t('chatPreview.editComment', { number: index + 1 })}
                     aria-invalid={empty} aria-describedby={empty ? errorId : undefined}
                     value={item.note} onChange={event => save({ ...item, note: event.target.value })}
-                    className="block max-h-20 min-h-5 w-full resize-none bg-transparent p-0 text-[13px] leading-5 text-ink [field-sizing:content] focus:outline-none!" />
-                  {target && <p className="mt-0.5 truncate text-[11px] leading-4 text-ink-fade"
+                    className="block max-h-20 min-h-5 w-full resize-none bg-transparent p-0 text-[0.8125rem] leading-5 text-ink [field-sizing:content] focus:outline-none!" />
+                  {target && <p className="mt-0.5 truncate text-[0.6875rem] leading-4 text-ink-fade"
                     title={[item.location, item.target?.label].filter(Boolean).join(' · ')}>{target}</p>}
                   {empty && <p id={errorId} role="alert" className="text-danger">{t('chatPreview.emptyComment')}</p>}
                 </div>
