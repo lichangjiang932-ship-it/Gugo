@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
 import { failedRetryCheckpointState } from '../server/services/turnFailedRetryCheckpoint.js'
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import { prepareToolsLoopRuntime, usePreparedToolsLoopRuntime as inspectRuntime } from '../server/services/loop/runtime.js'
 import { createOutcomeRecorder } from '../server/services/loop/runtime-createOutcomeRecorder.js'
 import { processModelResult } from '../server/services/loop/runtime-processModelResult.js'
@@ -15,7 +15,7 @@ async function prepare(prompt, checkpoint = null) {
   const specs = ['create_docx', 'set_deliverables'].map(name => ({
     type: 'function', function: { name, parameters: { type: 'object', properties: {} } },
   }))
-  const runtime = await prepareToolsLoopRuntime(createLoopContext({
+  const runtime = await prepareToolsLoopRuntime(createHostLoopContext({
     job: { id: 'offline-turn', origin: 'chat', userId: null, prompt, userPrompt: prompt },
     step: { id: 'offline-step', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],

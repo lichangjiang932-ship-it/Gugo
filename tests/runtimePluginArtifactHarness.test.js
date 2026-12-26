@@ -13,7 +13,7 @@ import {
 } from '../server/services/artifactHarnessBoundary.js'
 import {
   executeServerTool,
-} from '../server/services/loop/heuristics/toolExecutor.js'
+} from '../server/services/toolLoopHeuristics.js'
 import {
   getBuiltinSpec,
   getDynamicTool,

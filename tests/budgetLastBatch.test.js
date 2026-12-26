@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 // The model budget can run out with the very response that proposed a batch.
 // Only the first call of that batch used to run; the rest were recorded as

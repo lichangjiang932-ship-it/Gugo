@@ -277,7 +277,7 @@ test('PPTX format leaf has an explicit pure dependency boundary and artifactGen 
     fileURLToPath(new URL('../server/services/pptxArtifactValidation.js', import.meta.url)),
     fileURLToPath(new URL('../server/services/officeImageLayout.js', import.meta.url)),
     fileURLToPath(new URL('../server/services/officePreparedImageValidation.js', import.meta.url)),
-    fileURLToPath(new URL('../src/lib/pptCore.js', import.meta.url)),
+    fileURLToPath(new URL('../shared/pptCore.js', import.meta.url)),
   ].map((file) => path.resolve(file)))
 
   assert.deepEqual(graph.unresolvedLoads, [], 'computed module loads must be statically reviewable')

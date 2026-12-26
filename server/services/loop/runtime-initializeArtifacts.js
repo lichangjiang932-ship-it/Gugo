@@ -7,10 +7,13 @@ import { getSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
 import { allowedArtifactTools, isFileArtifactTool, resolveArtifactDeliveryTargets } from '../artifactIntent.js'
 import { hasEffectiveReadOnlyBoundary, isStandaloneWebpageRequest, resolveChatCapabilityMode, shouldInheritExecutionIntent } from '../chatToolSelection.js'
 import { createPartialResultFallback } from '../partialResultFallback.js'
-import { MAX_DYNAMIC_SKILLS_PER_TURN, hasRuntimeSkillActivationBlock } from '../runtimeSkillActivation.js'
-import { EXPLICIT_LOCAL_DIRECTORY_CONTEXT, FILE_WRITE_TOOL_NAMES, PROJECT_SCOPE_TARGET, SERVER_TOOL_SPECS, VERIFICATION_TOOLS, hasCommandExecutionTool, shouldRequirePdfLayoutVerification, toolNameFromSpec, DYNAMIC_EXECUTION_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, CAPABILITY_CONTROL_TOOL_NAMES, MAX_CAPABILITY_TOOL_NAMES, isCommandExecutionTool } from '../toolLoopHeuristics.js'
+import { MAX_DYNAMIC_SKILLS_PER_TURN, hasRuntimeSkillActivationBlock } from '../runtimeSkillActivationContract.js'
+import { EXPLICIT_LOCAL_DIRECTORY_CONTEXT, FILE_WRITE_TOOL_NAMES, PROJECT_SCOPE_TARGET, VERIFICATION_TOOLS, DYNAMIC_EXECUTION_TOOL_NAMES, DYNAMIC_MUTATION_TOOL_NAMES, CAPABILITY_CONTROL_TOOL_NAMES, MAX_CAPABILITY_TOOL_NAMES } from './heuristics/constants.js'
+import { SERVER_TOOL_SPECS } from './heuristics/toolSelection.js'
+import { hasCommandExecutionTool, toolNameFromSpec, isCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
+import { shouldRequirePdfLayoutVerification } from './heuristics/capabilityChecks.js'
 import { normalizeDirectoryAuthorizationResolutions } from '../turnResolutionRuntime.js'
-import { applyServerToolsConfig, restoreDirectoryAuthorizationToolSpecs } from '../turnToolSpecs.js'
+import { applyServerToolsConfig, restoreDirectoryAuthorizationToolSpecs } from '../turnToolsConfig.js'
 import { createDisabledToolGuard, createExplicitReadOnlyGuard, createRedundantImageGuard, createWorkspaceTargetGuard } from './guards.js'
 import { isExplicitLocalMutationRetryRequest, isLocalMutationContinuationRequest, recoverPriorLocalMutationTargets, restoreNamedToolSpecs } from './runtimeState.js'
 
@@ -235,6 +238,7 @@ function initializeExecutionIntent(s) {
     enabled: s.exactWorkspaceTargetConstraint,
     exactTargetPaths: s.exactWorkspaceTargetPaths,
     editExistingPaths: s.toolsConfig?.editExistingPaths,
+    observeExistingEditPath: s.toolDispatch?.observeExistingEditPath,
     getExecutionScope: () => s.executionScope,
   })
   s.workspaceTargetValidationError = (name, args) => workspaceTargetGuard.validate(name, args)

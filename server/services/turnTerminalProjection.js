@@ -3,7 +3,7 @@ import {
 } from './turnEventEmitter.js'
 import { normalizePublicFailureCode, normalizePublicModelRequestDiagnostics, toolApprovalFollowUp } from '../../shared/turnEventProjection.js'
 import { modelProviderStopDiagnostic } from '../../shared/modelProviderStopDiagnostic.js'
-import { isContextLengthError } from '../adapters/modelProxyErrors.js'
+import { isContextLengthError } from '../utils/modelProxyErrors.js'
 
 export const ARTIFACT_DELIVERY_INCOMPLETE_REASON = 'artifact_delivery_not_converged'
 

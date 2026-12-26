@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 const spec = { type: 'function', function: { name: 'echo_tool', description: 'Isolated approval fixture.',
   parameters: { type: 'object', properties: { note: { type: 'string' } }, required: ['note'] } } }

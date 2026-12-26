@@ -13,7 +13,7 @@ import { approveGoalPlan, createGoalPlan } from '../server/services/goalPlanServ
 import { buildGoalPlanPromptBlock, goalToolContextForTurn } from '../server/services/goalPlanPrompt.js'
 import { GOAL_TOOL_NAMES, dispatchGoalTool } from '../server/utils/goalTools.js'
 import { initializeGoalToolVisibility } from '../server/services/loop/runtime-initializeArtifacts.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
 import { filterCurrentDynamicToolSpecs } from '../server/utils/toolSchemaCatalog.js'
 import { prepareTurnPromptContext } from '../server/services/turnPromptContext.js'
 

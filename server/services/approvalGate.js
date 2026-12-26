@@ -20,6 +20,7 @@ import {
 } from './approvalStore.js'
 import { createNotification, jobApprovalNotificationData } from './notificationsStore.js'
 import { resolveApprovalTimeoutMs } from '../utils/approvalPolicy.js'
+import { logError } from '../utils/logger.js'
 import { getActiveRuntimePolicyProvenance } from '../core/runtimePolicyRuntime.js'
 import {
   authorizeApprovalRequest,
@@ -230,7 +231,7 @@ export function enqueueApprovalRequest({
     })
   } catch (err) {
     // The durable inbox row is authoritative; realtime notification is best effort.
-    console.error('[approval] 通知发送失败:', err?.stack || err)
+    logError('approval.notify', err, { approvalId: approval.id, userId, origin, toolName })
   }
   return approval
 }
@@ -306,7 +307,7 @@ export async function requestApproval({
   } catch (err) {
     // 写不进审批表 = 无法保证门控 → 保守拒绝,不静默放行。
     // 但要让 caller 知道这是系统故障而非用户拒绝,否则模型会当成「用户不同意」放弃任务。
-    console.error('[approval] 创建审批失败,保守拒绝:', err?.stack || err)
+    logError('approval.create', err, { userId, origin, jobId, stepId, sessionId, toolName })
     return {
       proceed: false,
       reason: localized(locale, '审批系统暂时不可用,已保守拒绝', 'The approval system is temporarily unavailable; execution was conservatively rejected.'),
@@ -320,7 +321,7 @@ export async function requestApproval({
     try {
       await onPending(approval)
     } catch (err) {
-      console.error('[approval] onPending 回调失败:', err?.stack || err)
+      logError('approval.on_pending', err, { approvalId: approval.id, userId, origin, toolName })
     }
   }
 
@@ -397,10 +398,11 @@ export function waitForDecision({
         consecutiveReadFailures = 0
       } catch (err) {
         consecutiveReadFailures += 1
-        console.error(
-          `[approval] 读取审批状态失败(${consecutiveReadFailures}/${MAX_READ_FAILURES}):`,
-          err?.stack || err,
-        )
+        logError('approval.read', err, {
+          approvalId,
+          consecutiveReadFailures,
+          maxReadFailures: MAX_READ_FAILURES,
+        })
         if (consecutiveReadFailures >= MAX_READ_FAILURES) {
           settle({
             proceed: false,
@@ -442,7 +444,7 @@ export function waitForDecision({
           cancelPendingApproval({ userId: cancelOnAbort.userId, id: approvalId })
           notifyWaiters(approvalId)
         } catch (err) {
-          console.error('[approval] 取消断连审批失败:', err?.stack || err)
+          logError('approval.cancel_on_abort', err, { approvalId, userId: cancelOnAbort.userId })
         }
       }
       settle({

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import '../server/services/loop/index.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
+import '../server/services/toolLoopRuntime.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
 
 test('direct loop/index import initializes the default Agent batch dependency', async () => {
   const result = await executeServerTool({

@@ -14,7 +14,6 @@ const BASELINE = {
   'src/lib/attachments.js': 35,
   'src/lib/localSkills.js': 12,
   'src/lib/officeExtract.js': 59,
-  'src/lib/pptCore.js': 102,
   'src/lib/reasonixClient.js': 4,
   'src/lib/sessionExport.js': 60,
   'src/lib/toolPermissionClient.js': 22,

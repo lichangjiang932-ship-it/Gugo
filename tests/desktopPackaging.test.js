@@ -218,7 +218,7 @@ test('desktop packaging covers transitive artifact parsers, process isolation an
   const patterns = [...fileSection.matchAll(/^\s*-\s+(\S+)\s*$/gm)].map((match) => match[1])
   const matches = (file, pattern) => file === pattern
     || (pattern.endsWith('/**/*') && file.startsWith(pattern.slice(0, -4)))
-  for (const entry of ['server/services/loop/heuristics/artifactPublishing.js', 'server/services/skillRegistry.js', 'server/utils/windowsTreeKillRuntime.js']) {
+  for (const entry of ['server/services/artifactPublishing.js', 'server/services/skillRegistry.js', 'server/utils/windowsTreeKillRuntime.js']) {
     const graph = collectStaticModuleGraph(path.join(root, entry))
     assert.deepEqual(graph.unresolvedLocalModules, [])
     for (const file of graph.files) {

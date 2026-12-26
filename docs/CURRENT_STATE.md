@@ -17,6 +17,6 @@
 ## 当前验收与发布
 
 - 本机 Windows 桌面为主要运行环境，网页用于开发。版本与启动脚本见 [package.json](../package.json)。
-- 合并前检查以 [CI 工作流](../.github/workflows/ci.yml) 为准。发布前用 npm run verify:receipt 核对对应提交的冻结回执。
+- 合并前检查以 [CI 工作流](../.github/workflows/ci.yml) 为准。发布前用 npm run verify:receipt 核对对应提交的冻结回执；回执提交之后或仅涉及非冻结文件（如 docs/）的提交用 npm run verify:receipt:source 核对当前冻结源码摘要，精确提交匹配仍用 npm run verify:receipt:current。
 - 签名和 Windows 子进程网络隔离的适用范围及关闭条件见 [开放债务](DEBT.md)。
 - [历史验收、工作树记录与报告导航](STATE_HISTORY.md)

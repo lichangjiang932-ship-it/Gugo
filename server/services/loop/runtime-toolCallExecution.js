@@ -161,6 +161,7 @@ function authorizedToolInput({
       read: () => sideEffectExecution.readRecoveryPlan(sideEffectInput),
     }) : null,
     approvalContext, allowedArtifactTools: state.stepArtifactTools,
+    toolDispatch: state.toolDispatch || null,
     ...(toolName === 'edit_file' && existingFileEditPolicyActive() ? {
       scopedReadReferenceRequired: usesScopedReadReference(call.args?.expected_sha256),
     } : {}),

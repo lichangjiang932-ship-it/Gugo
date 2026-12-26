@@ -1,6 +1,6 @@
 import { PRIOR_TURN_OUTCOME_MARKER } from './controlMarkers.js'
 import { shouldInheritExecutionIntent } from '../chatToolSelection.js'
-import { cloneProviderReplay, geminiReplayParts } from '../../adapters/providerReplayState.js'
+import { cloneProviderReplay, geminiReplayParts } from '../../utils/providerReplayState.js'
 import { STATUS_INQUIRY_PROMPT } from '../../utils/executionIntent.js'
 import { LIVE_STEERING_GUARD_MARKER } from './heuristics/directoryReview.js'
 import {

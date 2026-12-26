@@ -1,4 +1,4 @@
-import { shape } from '../../src/lib/pptCore.js'
+import { shape } from '../../shared/pptCore.js'
 import { PPTX_ELEMENT_SCHEMA, PPTX_LIMITS } from './pptxArtifactContract.js'
 import { addPptxText, fittingPptxFont } from './pptxArtifactDesign.js'
 import { assertPptxSchema, invalidPptx, normalizePptxChart, normalizePptxTable, pptxColor } from './pptxArtifactValidation.js'

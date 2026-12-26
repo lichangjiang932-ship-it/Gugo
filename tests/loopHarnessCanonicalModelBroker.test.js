@@ -10,8 +10,7 @@ import {
   CANONICAL_HARNESS_MODEL_BROKER_ERROR_CODES,
   createCanonicalHarnessModelBroker,
 } from '../server/services/loop/canonicalHarnessModelBroker.js'
-import { createLoopContext } from '../server/services/loop/context.js'
-import { runToolsLoop } from '../server/services/loop/index.js'
+import { createHostLoopContext, runToolsLoop } from '../server/services/toolLoopRuntime.js'
 import {
   finishUnsatisfiedTerminalGate,
   protectTerminalCandidate,
@@ -41,7 +40,7 @@ function modelContext({
   runModel,
   saveCheckpoint,
 } = {}) {
-  return createLoopContext({
+  return createHostLoopContext({
     job: {
       id: 'canonical-harness-turn',
       userId: 'canonical-harness-user',
@@ -64,6 +63,7 @@ function modelContext({
         parameters: { type: 'object', properties: {} },
       },
     }],
+    writeToolAudit: () => {},
     maxIters: 1,
     loadCheckpoint,
     saveCheckpoint: saveCheckpoint || (async (state, meta = {}) => {

@@ -14,8 +14,8 @@ import {
   createRuntimePluginRevokeReceipt,
 } from '../server/plugins/runtimePluginContributionLifecycle.js'
 import { createLoopEvents } from '../server/services/loop/context.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { classifyToolRisk } from '../server/utils/approvalPolicy.js'
 import {
   getDynamicTool,

@@ -14,7 +14,7 @@ const { appendTurnArtifact, getTurnArtifactById, listTurnArtifacts } = await imp
 const { mapArtifact: mapJobArtifact } = await import('../server/services/jobStoreProjection.js')
 const { getSessionSnapshot, upsertMessage, upsertSession } = await import('../server/services/sessionStore.js')
 const { createPptx } = await import('../server/services/artifactGen.js')
-const { publishedArtifactResult } = await import('../server/services/loop/heuristics/artifactPublishing.js')
+const { publishedArtifactResult } = await import('../server/services/artifactPublishing.js')
 const { createTurnEvent, parseTurnEvent } = await import('../shared/turnEvents.js')
 test.after(() => { closeDb(); process.chdir(initialCwd) })
 

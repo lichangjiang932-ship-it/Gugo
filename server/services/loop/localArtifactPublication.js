@@ -1,6 +1,7 @@
 import { artifactPreviewIdentity } from '../artifactPreviewIdentity.js'
-import { listTurnArtifacts } from '../turnArtifactStore.js'
-import { clearVerifiedDeletionTargets, isCommandExecutionTool, persistLocalToolArtifactsAsync, targetsMatch } from '../toolLoopHeuristics.js'
+import { clearVerifiedDeletionTargets } from './heuristics/mutationVerification.js'
+import { isCommandExecutionTool, LOCAL_ARTIFACT_TOOL_NAMES } from './heuristics/htmlArtifactInput.js'
+import { targetsMatch } from './heuristics/mutationClassification.js'
 import { canVerifyCleanup, isRequiredRequestedTarget } from './existingHtmlDelivery.js'
 import { currentTurnMessageStart, recoverCleanupTargets } from './runtimeState.js'
 
@@ -33,8 +34,9 @@ export async function publishLocalArtifacts(s, outcome, executedCall, succeeded)
     ))
   if (!succeeded || outcome.artifactId || (!s.localArtifactPublicationAllowed
     && !(s.requiresPersistedArtifact && declaredOutput))) return
+  if (!LOCAL_ARTIFACT_TOOL_NAMES.has(executedCall?.name)) return
   if (!writeFileEligibleForLocalArtifactPublication(s, executedCall, outcome)) return
-  const localArtifacts = await persistLocalToolArtifactsAsync({
+  const localArtifacts = await s.toolDispatch.persistLocalToolArtifactsAsync({
     call: executedCall,
     result: outcome.result,
     job: s.job,
@@ -100,7 +102,7 @@ export function reconcileRemovedPreviewArtifacts(s, call, result) {
   if (!userId || !sessionId || !turnId || s.job.origin !== 'chat' || s.requiresPersistedArtifact
     || !s.artifactIds.length || s.hasCurrentDeliverableSelection() || !s.localHtmlDeliveryTargets.size
     || !targetsMatch(result.path, s.executionScope.projectDirectory, s.executionScope)) return
-  const owned = new Map(listTurnArtifacts({ userId, sessionId, turnId }).map(item => [item.id, item]))
+  const owned = new Map(s.toolDispatch.listTurnArtifacts({ userId, sessionId, turnId }).map(item => [item.id, item]))
   const sources = new Set()
   for (const id of s.artifactIds) {
     const source = owned.get(id)?.title

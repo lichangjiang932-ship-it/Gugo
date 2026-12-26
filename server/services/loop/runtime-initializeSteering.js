@@ -1,5 +1,5 @@
 import { observeLoopEvent } from './context.js'
-import { nextBudgetOverride, budgetStopError } from '../../adapters/modelBudget.js'
+import { nextBudgetOverride, budgetStopError } from '../../utils/modelBudget.js'
 import { emitWirePreparation, contextUsageObservation, publishContextUsage, publicModelRequestDiagnostics, snapshotInterruptedModelRequest } from './runtimeContextDiagnostics.js'
 import { prepareWorkRequest, grossEvaluation, runModelStep, applyTimeoutRecoveryHintToRequest, budgetRetryRequest } from './step.js'
 import {
@@ -20,12 +20,11 @@ import {
 import { assertContextRecoveryActive } from '../contextCompactionState.js'
 import { SEMANTIC_SUMMARY_CACHE_HIT, semanticSummaryError } from '../contextSemanticSummaryPolicy.js'
 import { normalizeModelUsage } from '../../../shared/modelUsage.js'
-import { isContextOverflowWithoutGeneration } from '../../adapters/modelContextOverflow.js'
+import { isContextOverflowWithoutGeneration } from '../../utils/modelContextOverflow.js'
 import { createSummaryReuse, snapshotActiveCompactionState, assertCompactionRequestSettled, assertMainRequestSettled, cachedCompactionResponse, cacheCompactionResponse, compactionInvocationState, createCompactionRecoveryCheckpoint, restoreCompactionCheckpoint } from './compactionCheckpoint.js'
-import { isContextLengthError } from '../../adapters/modelProxy.js'
+import { isContextLengthError } from '../../utils/modelProxyErrors.js'
 import { recordRecoveredModelResult, runWithModelBudget } from '../../utils/jobBudget.js'
 import { stripEphemeralToolMediaMessages } from '../../utils/toolCallHarness.js'
-import { callModelWithContextRecovery } from '../contextCompactionRuntime.js'
 import { createModelPhaseHeartbeat } from '../modelPhaseHeartbeat.js'
 import { isForcedToolChoiceCompatibilityError } from './runtimeState.js'
 import { currentExecutionShortStepReservation, projectScopedEditInstruction, SCOPED_VISIBLE_EDIT_CUE } from './executionShortStep.js'
@@ -456,7 +455,7 @@ async function callTrackedModel(s, options, summaries) {
   }
   try {
     assertActive()
-    const request = await callModelWithContextRecovery({
+    const request = await s.context.runtime.services.callModelWithContextRecovery({
       messages,
       ephemeralMessages,
       tools,

@@ -28,10 +28,10 @@ function withTempRepo() {
   fs.mkdirSync(path.join(cwd, 'src'))
   fs.writeFileSync(path.join(cwd, 'src', 'lib.js'), 'export const lib = true\n', 'utf8')
   git(cwd, ['add', '.'])
-  git(cwd, ['-c', 'user.name=First Author', 'commit', '-m', 'feat: initial commit'])
+  git(cwd, ['commit', '--author=First Author <history@example.com>', '-m', 'feat: initial commit'])
   fs.writeFileSync(path.join(cwd, 'app.js'), 'const one = 1\nconst two = 2\nconst three = 3\n', 'utf8')
   git(cwd, ['add', 'app.js'])
-  git(cwd, ['-c', 'user.name=Second Author', 'commit', '-m', 'feat: add three'])
+  git(cwd, ['commit', '--author=Second Author <history@example.com>', '-m', 'feat: add three'])
   return cwd
 }
 
@@ -157,7 +157,7 @@ test('the history dispatcher routes both tools and rejects anything else', async
 
 test('history tools are offered in chat, plan and code modes without approval', async () => {
   const { NEVER_APPROVE_TOOLS } = await import('../server/utils/approvalPolicy.js')
-  const { resolveSpecsForMode } = await import('../server/utils/toolSchemaCatalog.js')
+  const { resolveSpecsForMode } = await import('../server/services/toolSchemaCatalogHost.js')
   for (const mode of ['chat', 'plan', 'code']) {
     const names = resolveSpecsForMode(mode).map((spec) => spec.name)
     for (const name of ['git_log', 'git_blame']) {

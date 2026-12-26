@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 import { classifyResponse } from '../server/adapters/modelBudget.js'
 import { callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 import {
   buildOpenAIResponsesRequest,

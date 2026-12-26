@@ -25,14 +25,14 @@ import {
   registerPlugin,
   unregisterPlugin,
 } from '../server/plugins/pluginRegistry.js'
-import { runToolsLoop } from '../server/services/loop/index.js'
-import { executeServerTool } from '../server/services/loop/heuristics/toolExecutor.js'
+import { runToolsLoop } from '../server/services/toolLoopRuntime.js'
+import { executeServerTool } from '../server/services/toolLoopHeuristics.js'
 import { resolveTurnToolSpecs } from '../server/services/turnToolSpecs.js'
 import {
   getBuiltinSpec,
   getDynamicTool,
-  listAllSpecs,
 } from '../server/utils/toolSchemaCatalog.js'
+import { listAllSpecs } from '../server/services/toolSchemaCatalogHost.js'
 
 function manifest(id, contributes, overrides = {}) {
   return {

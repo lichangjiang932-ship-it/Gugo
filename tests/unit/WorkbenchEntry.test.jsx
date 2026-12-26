@@ -98,3 +98,35 @@ test('Enter navigates or searches the web while local names, paths and unsafe UR
   assert.ok(searches.includes('D:/project/my report.pdf'))
   assert.ok(searches.includes('D:\\project\\private.txt'))
 })
+
+test('recent rows show distinct safe locations and keep each file identity', async context => {
+  const dom = setupDom()
+  const root = createRoot(document.getElementById('root'))
+  context.after(async () => {
+    await act(async () => root.unmount())
+    dom.window.close()
+  })
+  const opened = []
+  const first = { id: 'one', filename: 'report.md', path: 'd:\\PROJECT\\first\\report.md' }
+  const second = { id: 'two', filename: 'report.md', path: 'D:/project/second/report.md', relativePath: 'second/report.md' }
+  const outside = { id: 'outside', filename: 'note.md', path: 'D:/project-other/note.md' }
+  const rootFile = { id: 'root', filename: 'README.md', path: 'D:/project/README.md' }
+  const remote = { id: 'remote', filename: 'remote.md', path: 'https://example.invalid/file?token=hidden' }
+  const tab = file => ({ id: 'tab-' + file.id, kind: 'artifact',
+    artifact: { directFile: file }, preview: { type: 'markdown', filename: file.filename } })
+  await act(async () => root.render(<WorkbenchEntry workspacePath="D:/project" t={t}
+    resourceTabs={[tab(first), tab(second)]} artifacts={[first, outside, rootFile, remote]}
+    onActivateResource={id => opened.push(id)} onOpenArtifact={artifact => opened.push(artifact.directFile.id)} />))
+
+  const recent = [...document.querySelectorAll('[data-testid="workbench-recent-file"]')]
+  const recommended = [...document.querySelectorAll('[data-testid="workbench-recommended-file"]')]
+  const location = row => row.querySelector('[data-testid="workbench-recent-location"]')?.textContent
+  assert.deepEqual(recent.map(location), ['second', 'first'])
+  assert.deepEqual(recent.map(row => row.getAttribute('aria-label')), ['report.md · second', 'report.md · first'])
+  assert.equal(recommended.length, 3, 'an already opened artifact is not repeated')
+  assert.deepEqual(recommended.map(location), ['…/project-other', 'workbench.workspaceRoot', undefined])
+  assert.equal(recommended[2].title, 'remote.md')
+  assert.ok(!recommended[2].outerHTML.includes('token=hidden'))
+  await act(async () => { recent[0].click(); recent[1].click(); recommended[0].click() })
+  assert.deepEqual(opened, ['tab-two', 'tab-one', 'outside'])
+})

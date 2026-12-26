@@ -1,6 +1,9 @@
 import { observeLoopEvent } from './context.js'
 import { isSubstantiveToolCall } from '../../utils/toolCallHarness.js'
-import { FAILURE_RECOVERY_MARKER, FAILURE_RECOVERY_THRESHOLD, isSuccessfulToolResult, restoreFailureRecovery, shouldReflectOnFailure, isCommandExecutionTool, toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { FAILURE_RECOVERY_MARKER, FAILURE_RECOVERY_THRESHOLD } from './heuristics/constants.js'
+import { isSuccessfulToolResult } from './heuristics/capabilityChecks.js'
+import { restoreFailureRecovery, shouldReflectOnFailure } from './heuristics/executionRecovery.js'
+import { isCommandExecutionTool, toolNameFromSpec } from './heuristics/htmlArtifactInput.js'
 
 function assertToolCall(call) {
   if (!call || typeof call !== 'object' || Array.isArray(call)) {
@@ -14,7 +17,18 @@ function assertToolCall(call) {
 
 export const TOOL_HOOK_RESULT = Symbol('loop.toolHookResult')
 
-/** Register the existing process hook service as a loop event consumer. */
+/**
+ * Register the existing process hook service as a loop event consumer.
+ * @param {{
+ *   loopEvents?: ReturnType<typeof import('./context.js').createLoopEvents>,
+ *   dispatchHooks?: (request: unknown) => unknown,
+ *   enabled?: boolean,
+ *   job?: { id?: string, userId?: string } | null,
+ *   step?: { id?: string } | null,
+ *   approvalOrigin?: string,
+ *   approvalSessionId?: string | null,
+ * }} [options]
+ */
 export function installToolHookBridge({
   loopEvents,
   dispatchHooks,

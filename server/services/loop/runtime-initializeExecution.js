@@ -1,5 +1,5 @@
 import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.js'
-import { snapshotDynamicToolSpecRegistrations } from '../toolRegistry.js'
+import { snapshotDynamicToolSpecRegistrations } from '../../utils/toolSchemaCatalog.js'
 import { missingRequestedCheck } from './requestedProjectCheck.js'
 import { observeLoopEvent } from './context.js'
 import { hasUnverifiedExternalAppLaunch } from './runtime-recordMutationEvidence.js'
@@ -14,7 +14,9 @@ import { restoreCompactionCheckpoint, snapshotCompactionCheckpoint } from './com
 import { createRepeatCallGuard } from '../../utils/repeatCallGuard.js'
 import { normalizeToolResult } from '../../utils/toolCallHarness.js'
 import { observeToolCalls, recordToolProgress, restoreToolProgress, serializeToolProgress, toolProgressPayload } from '../../utils/toolProgress.js'
-import { FAILURE_RECOVERY_THRESHOLD, buildJobToolIdempotencyKey, isSuccessfulToolResult, progressChangesFor, restoreFailureRecovery, serializeExecutionConvergence, serializeFailureRecovery, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE } from '../toolLoopHeuristics.js'
+import { FAILURE_RECOVERY_THRESHOLD, ARTIFACT_RECOVERY_PHASE_DIAGNOSE, ARTIFACT_RECOVERY_PHASE_FORCE } from './heuristics/constants.js'
+import { buildJobToolIdempotencyKey, isSuccessfulToolResult } from './heuristics/capabilityChecks.js'
+import { progressChangesFor, restoreFailureRecovery, serializeExecutionConvergence, serializeFailureRecovery } from './heuristics/executionRecovery.js'
 import { resolveIterationWindow } from './guards.js'
 
 function initializeExecutionState(s) {

@@ -1,16 +1,18 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  DEFAULT_RENDER_DPI,
+  MAX_RENDER_DPI,
+  MAX_RENDER_PAGES,
+  MIN_RENDER_DPI,
+} from '../utils/pdfSpecConstants.js'
+export { SUPPORTED_OPERATIONS } from '../utils/pdfSpecConstants.js'
 
-export const SUPPORTED_OPERATIONS = new Set(['merge', 'split', 'rotate', 'watermark', 'overlay_text', 'fill_form'])
 const DEFAULT_MAX_INPUT_BYTES = 256 * 1024 * 1024
 const DEFAULT_MAX_OUTPUT_BYTES = 512 * 1024 * 1024
 const DEFAULT_MAX_TEXT_PAGES = 200
 const DEFAULT_MAX_TEXT_CHARACTERS = 1_000_000
 const DEFAULT_MAX_TEXT_ITEMS = 50_000
-const DEFAULT_RENDER_DPI = 144
-const MIN_RENDER_DPI = 36
-const MAX_RENDER_DPI = 300
-const MAX_RENDER_PAGES = 100
 const MAX_RENDER_DIMENSION = 32_768
 const MAX_RENDER_PAGE_PIXELS = 40_000_000
 const MAX_RENDER_TOTAL_PIXELS = 200_000_000

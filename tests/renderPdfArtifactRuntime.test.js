@@ -19,6 +19,8 @@ fs.mkdirSync(workspace, { recursive: true })
 
 const { dispatchPdfTool } = await import('../server/adapters/pdfTools.js')
 const { executeGeneratedArtifactTool } = await import('../server/services/loop/heuristics/generatedArtifactExecutor.js')
+const { createHostToolDispatch } = await import('../server/services/toolDispatchCapabilities.js')
+const directToolDispatch = createHostToolDispatch({ dispatchPdfTool })
 const { runToolsLoop, SERVER_TOOL_SPECS } = await import('../server/services/jobTools.js')
 const { createUser, closeDb } = await import('../server/db.js')
 const { setDefaultOutputDirectory } = await import('../server/services/localFileAccessService.js')
@@ -275,6 +277,7 @@ function renderJob(id) {
       name: 'render_pdf_pages', args: { dpi: 72, ...args }, signal,
       job: { userId, sessionId, id: turnId, origin: 'chat' },
       step: { id: turnId, kind: 'chat' }, requiresLocalArtifactDelivery: true,
+      toolDispatch: directToolDispatch,
     }),
   }
 }

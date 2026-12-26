@@ -61,6 +61,9 @@ jobs:
       - name: Bilingual i18n runtime checks
         run: npm run i18n:check
 
+      - name: Document workflow evaluation
+        run: npm run eval:docs
+
       - name: Frozen verification receipt contract
         run: npm run verify:receipt:check
 
@@ -219,7 +222,31 @@ jobs:
         env:
           TEST_CONCURRENCY: 1
           TEST_COVERAGE_TIMEOUT_MS: 2400000
-        run: npm run test:coverage
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run test:coverage 2>&1 | tee coverage-report.log
+      - name: Summarize coverage results
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '### Coverage gate'
+            echo '```text'
+            if [[ -f coverage-report.log ]]; then
+              grep -E '^(# (tests|suites|pass|fail|cancelled|skipped|todo|duration_ms|start of coverage report|end of coverage report|all files|file )|# -{10,})' coverage-report.log | tail -80 || true
+            else
+              echo 'No coverage report produced.'
+            fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload coverage report log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-report-log
+          path: coverage-report.log
+          if-no-files-found: warn
 
   dependency-audit:
     name: production dependency audit

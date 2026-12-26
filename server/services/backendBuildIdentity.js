@@ -13,7 +13,7 @@ export const STARTUP_CORE_BUILD_INPUTS = Object.freeze([
   'package.json',
   'config/models.capabilities.json',
   'server/adapters/agentBudgetRuntime.js',
-  'server/adapters/modelBudget.js',
+  'server/utils/modelBudget.js',
   'server/adapters/modelCapabilityRegistry.js',
   'server/adapters/modelInvocationRuntime.js',
   'server/adapters/modelRequestBuilder.js',

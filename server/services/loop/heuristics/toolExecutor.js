@@ -1,46 +1,22 @@
-import { CONNECTOR_TOOL_NAMES, CONNECTOR_WRITE_TOOL_NAMES, executeConnectorTool } from '../../connectorTools.js'
-import { callTool as callMcpTool } from '../../../mcp/mcpManager.js'
-import { dispatchAgenticTool } from '../../../utils/agenticTools.js'
-import { dispatchApplyPatchTool } from '../../../utils/applyPatch.js'
-import { dispatchBatchFileTool } from '../../../adapters/batchFileTools.js'
-import { dispatchCodeSearchTool } from '../../../utils/codeSearch.js'
-import { dispatchCodingAgentTool } from '../../../adapters/codingAgentTools.js'
+import { shouldRecordFileSnapshot } from '../../../utils/fileSnapshotPolicy.js'
+import { CONNECTOR_TOOL_NAMES } from '../../../utils/connectorToolSpecs.js'
+import { CONNECTOR_WRITE_TOOL_NAMES } from '../../../../shared/connectorWriteTools.js'
 import { isArtifactValidationInterruption } from '../../generatedArtifactFormatValidationError.js'
-import { dispatchFsShellTool } from '../../../adapters/fsShellTools.js'
-import { dispatchGitTool } from '../../../adapters/gitWorkbench.js'
-import { dispatchGitHistoryTool, isGitHistoryTool } from '../../../adapters/gitHistoryTools.js'
 import { storeDraft } from '../textDraft.js'
 import { updateChecklist } from '../../todoTracker.js'
-import { dispatchImageTool } from '../../../adapters/imageTools.js'
-import { dispatchMediaTool } from '../../../adapters/mediaTools.js'
-import { dispatchMemoryTool } from '../../../utils/memoryTools.js'
-import { dispatchExperienceTool, EXPERIENCE_TOOL_NAMES } from '../../../utils/experienceTools.js'
-import { GOAL_TOOL_NAMES, dispatchGoalTool } from '../../../utils/goalTools.js'
-import { dispatchSkillResourceTool, SKILL_RESOURCE_TOOL_NAME } from '../../../utils/skillResourceTools.js'
-import { dispatchPdfTool } from '../../../adapters/pdfTools.js'
-import { executeBrowserTool } from '../../browserToolExecutor.js'
-import { executePreviewTool } from '../../previewTools.js'
-import { getProjectDirectory, getScopedJobProjectDirectory } from '../../localFileAccessService.js'
-import { executeSubagentBatch } from '../../subagentBatchBridge.js'
-import { fetchAndExtract } from '../../../adapters/toolProxy.js'
-import { getTurnArtifactById } from '../../turnArtifactStore.js'
+import { EXPERIENCE_TOOL_NAMES } from '../../../utils/experienceToolSpecs.js'
+import { GOAL_TOOL_NAMES } from '../../../utils/goalToolSpecs.js'
+import { SKILL_RESOURCE_TOOL_NAME } from '../../../utils/skillResourceToolSpecs.js'
 import { isFileArtifactTool } from '../../artifactIntent.js'
-import { killBackgroundProcess, listBackgroundProcesses, startBackgroundProcess } from '../../backgroundProcessStore.js'
 import { normalizeToolError } from '../../../utils/toolCallHarness.js'
 import { assertToolCall } from '../../../core/hostVerificationPolicy.js'
 import { existingFileEditPolicyActive } from '../../../core/existingFileEditPolicy.js'
 import { getBoundRuntimeTool } from '../../../core/runtimeCapabilityState.js'
 import { executeScopedFileTool } from './scopedFileToolAuthorization.js'
 import { getDynamicTool } from '../../../utils/toolSchemaCatalog.js'
-import { publishTurnActivity } from '../../turnActivityBus.js'
-import { readArtifactSourcePage } from '../../artifactSourceStore.js'
-import { rewindFromToolCall } from '../../fileSnapshotStore.js'
-import { searchWeb } from '../../webSearchService.js'
-import { dispatchLspTool } from '../../../utils/lspTool.js'
-import { dispatchRunCodeTool } from '../../runCodeRuntime.js'
 import { buildSubagentRequest, inheritedJobSkillIds } from './directoryReview.js'
 import { executeGeneratedArtifactTool, isGeneratedArtifactTool } from './generatedArtifactExecutor.js'
-import { CODEX_MODELS_TOOL_NAME, dispatchCodexAppServerTool } from '../../codexAppServerTool.js'
+import { CODEX_MODELS_TOOL_NAME } from '../../codexAppServerToolSpecs.js'
 import {
   BATCH_FILE_TOOL_NAMES,
   CODING_AGENT_TOOL_NAMES,
@@ -49,21 +25,24 @@ import {
   MEDIA_TOOL_NAMES,
   PDF_TOOL_NAMES,
 } from './htmlArtifactInput.js'
-import { finalizePreMutationSnapshot, recordPreMutationSnapshot } from '../localReadEvidenceGate.js'
 import { attachVisionFeedback } from './constants.js'
-import { inspectVisualArtifact } from '../../windowsVisualRenderer.js'
 
 const UNHANDLED = Symbol('unhandled-tool')
 
+// The core executor never selects host adapters itself. Production receives
+// `context.tools.dispatch` from host composition; direct legacy callers use
+// the host facade `server/services/toolLoopHeuristics.js` which injects the
+// default dispatch table before calling this core.
+
 async function executeLocalCodeCapabilityTool({
-  name, args, userId = null, signal = null, toolCallId = null,
+  name, args, userId = null, signal = null, toolCallId = null, toolDispatch,
 }) {
   if (name === 'lsp') {
-    try { return await dispatchLspTool(args || {}, { userId, signal }) }
+    try { return await toolDispatch.dispatchLspTool(args || {}, { userId, signal }) }
     catch (err) { return normalizeToolError(err, { fallbackCode: 'lsp_tool_failed' }) }
   }
   try {
-    return await dispatchRunCodeTool(name, args || {}, { userId, signal, audit: !toolCallId })
+    return await toolDispatch.dispatchRunCodeTool(name, args || {}, { userId, signal, audit: !toolCallId })
   } catch (err) {
     if (signal?.aborted || err?.name === 'AbortError') throw err
     const normalized = normalizeToolError(err, { fallbackCode: 'code_mode_tool_failed' })
@@ -74,10 +53,10 @@ async function executeLocalCodeCapabilityTool({
 }
 
 function publishLiveToolOutput(context, delta) {
-  const { job, name, toolCallId } = context
-  if (job?.origin !== 'chat' || !job?.sessionId || !job?.id) return
+  const { job, name, toolCallId, toolDispatch } = context
+  if (job?.origin !== 'chat' || !job?.sessionId || !job?.id || toolDispatch.publishTurnActivity === false) return
   try {
-    publishTurnActivity({
+    toolDispatch.publishTurnActivity({
       userId: job.userId,
       activity: {
         sessionId: job.sessionId,
@@ -121,10 +100,10 @@ async function executeBoundTool(context, boundTool) {
 }
 
 async function executeProcessOrSourceTool(context) {
-  const { name, args, job, toolCallId, signal } = context
+  const { name, args, job, toolCallId, signal, toolDispatch } = context
   if (name === 'bash_background') {
     try {
-      const process = startBackgroundProcess({
+      const process = toolDispatch.startBackgroundProcess({
         userId: job?.userId || null, sessionId: job?.sessionId || null,
         turnId: job?.id || null, toolCallId: toolCallId || null,
         command: args?.command, cwd: args?.cwd || undefined,
@@ -138,12 +117,12 @@ async function executeProcessOrSourceTool(context) {
     } catch (error) { return normalizeToolError(error, { fallbackCode: 'bash_background_failed' }) }
   }
   if (name === 'process_list') {
-    try { return { ok: true, processes: listBackgroundProcesses({ userId: job?.userId || null }) } }
+    try { return { ok: true, processes: toolDispatch.listBackgroundProcesses({ userId: job?.userId || null }) } }
     catch (error) { return normalizeToolError(error, { fallbackCode: 'process_list_failed' }) }
   }
   if (name === 'process_kill') {
     try {
-      const process = await killBackgroundProcess({
+      const process = await toolDispatch.killBackgroundProcess({
         userId: job?.userId || null, id: args?.process_id,
       })
       if (!process) {
@@ -172,7 +151,7 @@ async function executeProcessOrSourceTool(context) {
       return { ok: false, code: 'REWIND_TARGET_UNAVAILABLE', error: '回退目标上下文不可用' }
     }
     try {
-      const result = rewindFromToolCall({
+      const result = toolDispatch.rewindFromToolCall({
         userId: job.userId,
         sessionId: job.sessionId,
         turnId: job.id,
@@ -204,14 +183,14 @@ async function executeProcessOrSourceTool(context) {
   }
   if (name === 'web_search') {
     try {
-      return await searchWeb({
+      return await toolDispatch.searchWeb({
         userId: job.userId, query: args?.query, maxResults: args?.max_results ?? args?.maxResults,
       })
     } catch (error) { return normalizeToolError(error, { fallbackCode: 'WEB_SEARCH_ERROR' }) }
   }
   if (name === 'inspect_visual_artifact') {
     try {
-      return await inspectVisualArtifact({
+      return await toolDispatch.inspectVisualArtifact({
         path: args?.path,
         page: args?.page,
         width: args?.width,
@@ -231,7 +210,7 @@ async function executeProcessOrSourceTool(context) {
         retryable: false,
       }
     }
-    const artifact = getTurnArtifactById({
+    const artifact = toolDispatch.getTurnArtifactById({
       id: String(args?.artifact_id || '').trim(), userId: job.userId, sessionId: job.sessionId,
     })
     if (!artifact) {
@@ -240,25 +219,35 @@ async function executeProcessOrSourceTool(context) {
         error: 'The artifact does not exist in this user and session scope.', retryable: false,
       }
     }
-    try { return readArtifactSourcePage({ artifact, offset: args?.offset, limit: args?.limit }) }
+    try { return toolDispatch.readArtifactSourcePage({ artifact, offset: args?.offset, limit: args?.limit }) }
     catch (error) { return normalizeToolError(error, { fallbackCode: 'artifact_source_read_failed' }) }
   }
   if (name === 'fetch_url') {
-    try { return await fetchAndExtract({ url: args?.url }) }
+    try { return await toolDispatch.fetchAndExtract({ url: args?.url }) }
     catch (error) { return { ok: false, error: error?.message || String(error) } }
   }
   return UNHANDLED
 }
 
+async function prepareFileSnapshot({ name, args, job, toolCallId, idempotentResume, toolDispatch }) {
+  if (idempotentResume || !shouldRecordFileSnapshot({ name, args, job, toolCallId })) return null
+  // Validate both operations before a write can change the file.
+  if (typeof toolDispatch.recordPreMutationSnapshot !== 'function'
+    || typeof toolDispatch.finalizePreMutationSnapshot !== 'function') {
+    throw Object.assign(new TypeError('Host file snapshot capabilities are required for this mutation'), {
+      code: 'TOOL_DISPATCH_UNAVAILABLE', retryable: false,
+    })
+  }
+  return toolDispatch.recordPreMutationSnapshot({ name, args, job, toolCallId })
+}
+
 async function executeFileOrMediaTool(context) {
   const { name, args, job, signal, toolCallId, idempotencyKey,
-    idempotentResume, sideEffectRecoveryPlan } = context
+    idempotentResume, sideEffectRecoveryPlan, toolDispatch } = context
   if (FS_SHELL_TOOL_NAMES.has(name)) {
     try {
-      const snapshot = !idempotentResume
-        ? await recordPreMutationSnapshot({ name, args, job, toolCallId })
-        : null
-      const result = await dispatchFsShellTool(name, args || {}, {
+      const snapshot = await prepareFileSnapshot(context)
+      const result = await toolDispatch.dispatchFsShellTool(name, args || {}, {
         userId: job?.userId || null,
         signal,
         toolCallId,
@@ -268,7 +257,7 @@ async function executeFileOrMediaTool(context) {
         onResolvedReadTarget: context.onResolvedReadTarget,
         onOutput: (delta) => publishLiveToolOutput(context, delta),
       })
-      finalizePreMutationSnapshot({ snapshot, result })
+      if (snapshot) toolDispatch.finalizePreMutationSnapshot({ snapshot, result })
       return result
     } catch (error) {
       if (name === 'read_file' && isArtifactValidationInterruption(error)) throw error
@@ -281,7 +270,9 @@ async function executeFileOrMediaTool(context) {
   }
   if (IMAGE_TOOL_NAMES.has(name) || MEDIA_TOOL_NAMES.has(name)) {
     try {
-      const dispatch = IMAGE_TOOL_NAMES.has(name) ? dispatchImageTool : dispatchMediaTool
+      const dispatch = IMAGE_TOOL_NAMES.has(name)
+        ? toolDispatch.dispatchImageTool
+        : toolDispatch.dispatchMediaTool
       const result = await dispatch(name, args || {}, {
         userId: job?.userId || null,
         signal,
@@ -297,8 +288,8 @@ async function executeFileOrMediaTool(context) {
     }
   }
   const dispatchers = [
-    [PDF_TOOL_NAMES, dispatchPdfTool, 'pdf_tool_failed'],
-    [BATCH_FILE_TOOL_NAMES, dispatchBatchFileTool, 'batch_file_tool_failed'],
+    [PDF_TOOL_NAMES, toolDispatch.dispatchPdfTool, 'pdf_tool_failed'],
+    [BATCH_FILE_TOOL_NAMES, toolDispatch.dispatchBatchFileTool, 'batch_file_tool_failed'],
   ]
   for (const [names, dispatch, fallbackCode] of dispatchers) {
     if (!names.has(name)) continue
@@ -312,13 +303,11 @@ async function executeFileOrMediaTool(context) {
   }
   if (CODING_AGENT_TOOL_NAMES.has(name)) {
     try {
-      const snapshot = name === 'patch_file' && !idempotentResume
-        ? await recordPreMutationSnapshot({ name, args, job, toolCallId })
-        : null
-      const result = await dispatchCodingAgentTool(name, args || {}, {
+      const snapshot = await prepareFileSnapshot(context)
+      const result = await toolDispatch.dispatchCodingAgentTool(name, args || {}, {
         userId: job?.userId || null, signal, toolCallId, idempotencyKey,
       })
-      finalizePreMutationSnapshot({ snapshot, result })
+      if (snapshot) toolDispatch.finalizePreMutationSnapshot({ snapshot, result })
       return result
     } catch (error) {
       return {
@@ -329,24 +318,22 @@ async function executeFileOrMediaTool(context) {
     }
   }
   if (['grep_code', 'find_symbol', 'list_imports', 'find_files'].includes(name)) {
-    try { return await dispatchCodeSearchTool(name, args || {}, { userId: job?.userId || null, signal }) }
+    try { return await toolDispatch.dispatchCodeSearchTool(name, args || {}, { userId: job?.userId || null, signal }) }
     catch (error) { return { ok: false, error: error?.message || String(error) } }
   }
   if (name === 'lsp' || name === 'run_code') {
     return executeLocalCodeCapabilityTool({
-      name, args, userId: job?.userId || null, signal, toolCallId,
+      name, args, userId: job?.userId || null, signal, toolCallId, toolDispatch,
     })
   }
   if (name === CODEX_MODELS_TOOL_NAME) {
-    return dispatchCodexAppServerTool(name, args || {}, { userId: job?.userId || null, signal })
+    return toolDispatch.dispatchCodexAppServerTool(name, args || {}, { userId: job?.userId || null, signal })
   }
   if (name === 'apply_patch') {
     try {
-      const snapshot = !idempotentResume
-        ? await recordPreMutationSnapshot({ name, args, job, toolCallId })
-        : null
-      const result = await dispatchApplyPatchTool(name, args || {}, { userId: job?.userId || null })
-      finalizePreMutationSnapshot({ snapshot, result })
+      const snapshot = await prepareFileSnapshot(context)
+      const result = await toolDispatch.dispatchApplyPatchTool(name, args || {}, { userId: job?.userId || null })
+      if (snapshot) toolDispatch.finalizePreMutationSnapshot({ snapshot, result })
       return result
     }
     catch (error) {
@@ -365,39 +352,39 @@ async function executeFileOrMediaTool(context) {
 
 async function executeAgentOrExternalTool(context, registeredTool) {
   const { name, args, job, step, signal, budget, skillId,
-    approvalContext, toolCallId, idempotencyKey, dynamicToolRegistrationId } = context
+    approvalContext, toolCallId, idempotencyKey, dynamicToolRegistrationId, toolDispatch } = context
   if (name === 'search_tools') {
     return { ok: true, query: String(args?.query || '').trim(), requestedLimit: args?.limit }
   }
   if (name === 'load_skill') {
     return { ok: true, requestedSkillId: String(args?.skill_id || '').trim() }
   }
-  if (name === 'remember') return dispatchMemoryTool(name, args || {}, {
+  if (name === 'remember') return toolDispatch.dispatchMemoryTool(name, args || {}, {
     userId: job?.userId || null,
     agentId: job?.agentId || null,
     sessionId: job?.sessionId || null,
   })
-  if (EXPERIENCE_TOOL_NAMES.includes(name)) return dispatchExperienceTool(name, args || {}, {
+  if (EXPERIENCE_TOOL_NAMES.includes(name)) return toolDispatch.dispatchExperienceTool(name, args || {}, {
     userId: job?.userId || null,
     sessionId: job?.sessionId || null,
     // Left empty on purpose: the recorder resolves the turn's project directory
     // from the ambient turn context, which is the same directory the other file
     // tools were authorized against.
   })
-  if (GOAL_TOOL_NAMES.includes(name)) return dispatchGoalTool(name, args || {}, {
+  if (GOAL_TOOL_NAMES.includes(name)) return toolDispatch.dispatchGoalTool(name, args || {}, {
     userId: job?.userId || null,
     sessionId: job?.sessionId || null,
     turnId: job?.id || null,
   })
   if (['reflect', 'request_clarification', 'request_directory', 'sleep_until'].includes(name)) {
     try {
-      const result = await dispatchAgenticTool(name, args || {}, { userId: job?.userId || null })
+      const result = await toolDispatch.dispatchAgenticTool(name, args || {}, { userId: job?.userId || null })
       return result && typeof result === 'object' ? { ok: true, ...result } : { ok: true, result }
     } catch (error) { return normalizeToolError(error, { fallbackCode: `${name}_failed` }) }
   }
   if (name === 'Agent') {
     try {
-      return await executeSubagentBatch({
+      return await toolDispatch.executeSubagentBatch({
         userId: job?.userId || null,
         locale: job?.locale || 'zh',
         request: buildSubagentRequest(
@@ -417,16 +404,16 @@ async function executeAgentOrExternalTool(context, registeredTool) {
       })
     } catch (error) { return { ok: false, error: error?.message || String(error) } }
   }
-  if (isGitHistoryTool(name)) {
+  if (toolDispatch.isGitHistoryTool(name)) {
     try {
-      return await dispatchGitHistoryTool(name, args || {}, {
+      return await toolDispatch.dispatchGitHistoryTool(name, args || {}, {
         userId: job?.userId || null, cwd: args?.cwd,
       })
     } catch (error) { return { ok: false, error: error?.message || String(error) } }
   }
   if (['git_status', 'git_diff', 'run_project_check', 'git_commit', 'git_push', 'git_rollback', 'git_write'].includes(name)) {
     try {
-      return await dispatchGitTool(name, args || {}, {
+      return await toolDispatch.dispatchGitTool(name, args || {}, {
         userId: job?.userId || null, signal, toolCallId, idempotencyKey,
       })
     } catch (error) { return { ok: false, error: error?.message || String(error) } }
@@ -434,13 +421,13 @@ async function executeAgentOrExternalTool(context, registeredTool) {
   if (name === 'draft_text') return storeDraft(args,job?.origin === 'chat' ? job.id : null)
   if (name === 'manage_todos') return updateChecklist(args, job?.sessionId)
   if (CONNECTOR_TOOL_NAMES.includes(name)) {
-    return executeConnectorTool(name, args || {}, {
+    return toolDispatch.executeConnectorTool(name, args || {}, {
       userId: job?.userId || null, toolCallId, idempotencyKey,
     })
   }
   if (name.startsWith('browser_')) {
     try {
-      const result = await executeBrowserTool(name, args || {}, {
+      const result = await toolDispatch.executeBrowserTool(name, args || {}, {
         userId: job?.userId || null, toolCallId, idempotencyKey, signal,
       })
       return result && typeof result === 'object' ? { ok: true, ...result } : { ok: true, result }
@@ -458,9 +445,9 @@ async function executeAgentOrExternalTool(context, registeredTool) {
     try {
       // The project the reader picked is the workspace the preview belongs to;
       // without one there is no launch.json to honour and no panel to ask.
-      return await executePreviewTool(name, args || {}, {
+      return await toolDispatch.executePreviewTool(name, args || {}, {
         userId: job?.userId || null,
-        workspaceRoot: getProjectDirectory({ userId: job?.userId || null }) || '',
+        workspaceRoot: toolDispatch.getProjectDirectory({ userId: job?.userId || null }) || '',
         signal,
       })
     } catch (error) {
@@ -475,7 +462,7 @@ async function executeAgentOrExternalTool(context, registeredTool) {
   }
   if (name.startsWith('mcp__')) {
     try {
-      const result = await callMcpTool({
+      const result = await toolDispatch.callMcpTool({
         userId: job?.userId || null,
         fullToolName: name,
         args: args || {},
@@ -498,9 +485,23 @@ async function executeAgentOrExternalTool(context, registeredTool) {
 }
 
 export async function executeServerTool(context) {
+  const toolDispatch = context?.toolDispatch
+  if (!toolDispatch || typeof toolDispatch !== 'object') {
+    throw Object.assign(new TypeError('Host tool dispatch capability is required for tool execution'), {
+      code: 'TOOL_DISPATCH_UNAVAILABLE',
+      retryable: false,
+    })
+  }
+  if (context.job?.origin === 'chat' && context.job.sessionId && context.job.id
+    && toolDispatch.publishTurnActivity !== false && typeof toolDispatch.publishTurnActivity !== 'function') {
+    throw Object.assign(new TypeError('Chat tool execution requires publishTurnActivity or explicit false'), {
+      code: 'TOOL_DISPATCH_UNAVAILABLE', binding: 'publishTurnActivity', retryable: false,
+    })
+  }
+  const executionContext = context
   try {
     // Approval may have suspended this call after the job's tick preflight.
-    getScopedJobProjectDirectory({ userId: context.job?.userId })
+    toolDispatch.getScopedJobProjectDirectory({ userId: context.job?.userId })
     assertToolCall(context.name, context.args)
   } catch (error) {
     // A host refusal proves dispatch did not start. Return a known denial so the
@@ -511,8 +512,8 @@ export async function executeServerTool(context) {
     }
   }
   const { name, args, job, step, signal, allowedArtifactTools,
-    requiresLocalArtifactDelivery, dynamicToolRegistrationId } = context
-  if (existingFileEditPolicyActive()) return executeScopedFileTool(context, executeFileOrMediaTool, UNHANDLED)
+    requiresLocalArtifactDelivery, dynamicToolRegistrationId } = executionContext
+  if (existingFileEditPolicyActive()) return executeScopedFileTool(executionContext, executeFileOrMediaTool, UNHANDLED)
   if (isFileArtifactTool(name) && !allowedArtifactTools?.has(name)) {
     return {
       ok: false, code: 'artifact_tool_not_requested',
@@ -529,8 +530,8 @@ export async function executeServerTool(context) {
   }
   if (isGeneratedArtifactTool(name)) {
     return executeGeneratedArtifactTool({
-      name, args, job, step, signal, requiresLocalArtifactDelivery, toolCallId: context.toolCallId,
-      deliverySource:context.deliverySource,
+      name, args, job, step, signal, requiresLocalArtifactDelivery, toolCallId: executionContext.toolCallId,
+      deliverySource: executionContext.deliverySource, toolDispatch: executionContext.toolDispatch,
     })
   }
   const boundTool = getBoundRuntimeTool(name)
@@ -542,14 +543,14 @@ export async function executeServerTool(context) {
         retryable: false, refreshToolCatalog: true,
       }
     }
-    return executeBoundTool(context, boundTool)
+    return executeBoundTool(executionContext, boundTool)
   }
-  if (name === SKILL_RESOURCE_TOOL_NAME) return dispatchSkillResourceTool(args || {}, context)
+  if (name === SKILL_RESOURCE_TOOL_NAME) return toolDispatch.dispatchSkillResourceTool(args || {}, executionContext)
   for (const execute of [executeProcessOrSourceTool, executeFileOrMediaTool]) {
-    const result = await execute(context)
+    const result = await execute(executionContext)
     if (result !== UNHANDLED) return result
   }
-  const external = await executeAgentOrExternalTool(context, registeredTool)
+  const external = await executeAgentOrExternalTool(executionContext, registeredTool)
   return external === UNHANDLED ? { ok: false, error: `unknown tool: ${name}` } : external
 }
 

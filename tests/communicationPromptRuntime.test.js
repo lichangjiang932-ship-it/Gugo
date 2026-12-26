@@ -2,7 +2,7 @@ import '../scripts/testEnvironment.mjs'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { closeDb } from '../server/db.js'
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import { executePreparedToolsLoop, prepareToolsLoopRuntime, usePreparedToolsLoopRuntime } from '../server/services/loop/runtime.js'
 import { ASSISTANT_COMMUNICATION_POLICY } from '../shared/assistantCommunicationPolicy.js'
 
@@ -14,11 +14,12 @@ for (const origin of ['chat', 'cli', 'job']) {
     const messages = [{ role: 'user', content: prompt }]
     const original = structuredClone(messages)
     const requests = []
-    const context = createLoopContext({
+    const context = createHostLoopContext({
       job: { id: `communication-policy-${origin}`, userId: null, origin, prompt, userPrompt: prompt },
       step: { id: 'communication-step', kind: 'chat' },
       messages, intentMode: 'answer', toolSpecs: [], fallbackToolSpecs: [],
       maxIters: 1, enableToolHooks: false, semanticSummary: false,
+      writeToolAudit: () => {},
       runModel: async ({ messages: outbound }) => {
         requests.push(structuredClone(outbound))
         return { content: 'The formats depend on the installed tools.', toolCalls: [], finishReason: 'stop' }

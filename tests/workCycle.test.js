@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { createJobBudget } from '../server/utils/jobBudget.js'
 import { needsPlan, workCycle, cycleTools, matchesCycleScope, planningRates } from '../server/services/loop/workCycle.js'
 import { createTaskWork } from '../server/services/loop/taskWork.js'

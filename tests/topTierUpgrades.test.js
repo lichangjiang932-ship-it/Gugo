@@ -41,6 +41,7 @@ import {
 } from '../server/services/loop/localReadEvidenceGate.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
 import { trustedInternalLoopPrincipal } from '../server/services/loop/executionScope.js'
+import { resolveForFileTool } from '../server/services/fileToolPathPolicy.js'
 import { validateReadBeforeOverwrite } from '../server/services/loop/localReadEvidenceGate.js'
 import { prepareBackgroundPromptContext } from '../server/services/turnPromptContext.js'
 import {
@@ -533,6 +534,7 @@ test('validateReadBeforeOverwrite blocks editing unread existing files (FILE_REA
     // 1. Brand-new file is always allowed without prior read.
     assert.equal(
       validateReadBeforeOverwrite({
+        resolveForFileTool,
         toolName: 'write_file',
         args: { path: 'fresh.md', content: '# New\n' },
         messages: [],
@@ -541,8 +543,15 @@ test('validateReadBeforeOverwrite blocks editing unread existing files (FILE_REA
       null,
     )
 
+    const unbound = validateReadBeforeOverwrite({
+      toolName: 'write_file', args: { path: 'notes.md' }, projectDirectory: tmpDir,
+    })
+    assert.equal(unbound.code, 'LOOP_HOST_BINDING_UNAVAILABLE')
+    assert.equal(unbound.executed, false)
+
     // 2. Unread existing file is hard-rejected with FILE_READ_REQUIRED.
     const blocked = validateReadBeforeOverwrite({
+      resolveForFileTool,
       toolName: 'write_file',
       args: { path: 'notes.md', content: '# Blind overwrite\n' },
       messages: [],
@@ -553,6 +562,7 @@ test('validateReadBeforeOverwrite blocks editing unread existing files (FILE_REA
 
     // 3. After read_file succeeds in conversation, write_file / edit_file is allowed.
     const afterRead = validateReadBeforeOverwrite({
+      resolveForFileTool,
       toolName: 'edit_file',
       args: { path: 'notes.md', old_string: 'Existing', new_string: 'Updated' },
       messages: [
@@ -564,6 +574,7 @@ test('validateReadBeforeOverwrite blocks editing unread existing files (FILE_REA
 
     // 4. Supplying an explicit 64-char expected_sha256 bypasses unread block (and defers to sha256 check).
     const withSha = validateReadBeforeOverwrite({
+      resolveForFileTool,
       toolName: 'write_file',
       args: { path: 'notes.md', content: '# With sha\n', expected_sha256: 'a'.repeat(64) },
       messages: [],

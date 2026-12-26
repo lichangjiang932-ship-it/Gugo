@@ -23,7 +23,7 @@ import {
   toolError,
 } from './codingAgentToolSupport.js'
 
-export { CODING_AGENT_TOOL_SPECS } from './codingAgentToolSpecs.js'
+export { CODING_AGENT_TOOL_SPECS } from '../utils/codingAgentToolSpecs.js'
 export { fileDownloadTool } from './codingAgentDownload.js'
 
 function inferTestCommand(cwd, requestedFramework = 'auto') {

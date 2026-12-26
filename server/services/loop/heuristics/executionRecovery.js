@@ -1,6 +1,6 @@
 import {
   getToolMetadata,
-} from '../../toolRegistry.js'
+} from '../../../utils/toolSchemaCatalog.js'
 import {
   isCommandExecutionTool,
 } from './htmlArtifactInput.js'

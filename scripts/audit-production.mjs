@@ -66,6 +66,10 @@ export function inspectProductionAudit(report, lock, now = new Date()) {
     const problems = []
     for (const via of vulnerability.via || []) {
       if (typeof via === 'string') {
+        if (!Object.hasOwn(vulnerabilities, via)) {
+          problems.push(`${name}: missing vulnerability details for ${via}`)
+          continue
+        }
         problems.push(...inspectPackage(via, nextStack))
         continue
       }
@@ -111,16 +115,35 @@ function runAuditCommand() {
 }
 
 function parseAuditResult(result) {
+  const fail = detail => { throw new Error(`Production dependency audit could not run: ${detail}`) }
+  if (result?.error) fail(result.error.code || result.error.message)
+  if (result?.signal) fail(`terminated by ${result.signal}`)
   let report
   try {
     report = JSON.parse(result?.stdout || '')
   } catch {
     const detail = String(result?.stderr || result?.error?.message || result?.stdout || 'npm audit returned no JSON').trim()
-    throw new Error(`Production dependency audit could not run: ${detail}`)
+    fail(detail)
   }
-  if (report.error) {
-    const detail = report.error.summary || report.error.message || report.error.code || 'unknown npm audit error'
-    throw new Error(`Production dependency audit could not run: ${detail}`)
+  if (report?.error) {
+    const error = report.error
+    fail(typeof error === 'string' ? error : error.summary || error.message || error.code || 'unknown npm audit error')
+  }
+  const entries = report?.vulnerabilities
+  if (!entries || typeof entries !== 'object' || Array.isArray(entries)) fail('missing vulnerabilities object')
+  const counts = { info: 0, low: 0, moderate: 0, high: 0, critical: 0 }
+  for (const item of Object.values(entries)) {
+    if (!Object.hasOwn(counts, item?.severity) || !Array.isArray(item.via)) fail('invalid vulnerability entry')
+    counts[item.severity] += 1
+  }
+  for (const level of ['high', 'critical']) {
+    const reported = report.metadata?.vulnerabilities?.[level]
+    if (reported !== undefined && reported !== counts[level]) fail(`inconsistent ${level} vulnerability count`)
+  }
+  // npm audit exits 1 for actionable findings. The exception policy still inspects those.
+  if (result.status !== undefined && result.status !== 0
+    && !(result.status === 1 && counts.high + counts.critical > 0)) {
+    fail(`unexpected exit status ${result.status}`)
   }
   return report
 }

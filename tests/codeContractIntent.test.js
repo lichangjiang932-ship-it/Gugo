@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { hasMutationExecutionIntent, shouldRequireExecution } from '../server/utils/executionIntent.js'
 import { isExplicitReadOnlyRequest, selectChatToolSpecs } from '../server/services/chatToolSelection.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 const prompt = 'Harden src/config.js against prototype-pollution keys while preserving ordinary own configuration values. Do not change the exported function name. Run the provided project checks.'
 const scopedCodingPrompt = 'Explore the repository first (package.json, src/parser.js, src/ledger.js, src/format.js, and tests/ledger.test.js). Fix the cross-module bugs: (1) parser must ignore malformed/non-finite rows without throwing; (2) ledger must group totals by currency preserving negative refunds and never mutating inputs; (3) formatSummary must sort currencies alphabetically with 2 decimal places. Keep exported function names unchanged and run npm test.\nOnly operate in this task workspace. Do not fetch anything or change package.json or the tests. Run tests only if the existing permissions allow it; do not request additional access. Tell me exactly what you changed and which checks you did or did not run.'

@@ -6,6 +6,7 @@ import test from 'node:test'
 import { detectArtifactIntent } from '../shared/artifactIntent.js'
 import { buildToolResultMessageBundle } from '../server/utils/toolCallResults.js'
 import { executeGeneratedArtifactTool } from '../server/services/loop/heuristics/generatedArtifactExecutor.js'
+import { getDefaultToolDispatch } from '../server/services/toolDispatchCapabilities.js'
 import { knownFailedSideEffectOutcome } from '../server/services/loop/runtimeToolStop.js'
 import { encodeSideEffectOutcome } from '../server/services/sideEffectExecutionSerialization.js'
 import { createWindowsTreeKillWorkerManager } from '../server/utils/windowsTreeKillRuntime.js'
@@ -52,7 +53,7 @@ test('unsupported/invalid MCP images are bounded and not retained as opaque text
 })
 
 async function generationFailure(fetchImpl) {
-  try { await executeGeneratedArtifactTool({ name: 'generate_image', args: { prompt: 'fixture', fetchImpl }, job: { userId }, step: {}, requiresLocalArtifactDelivery: false }) }
+  try { await executeGeneratedArtifactTool({ toolDispatch: getDefaultToolDispatch(), name: 'generate_image', args: { prompt: 'fixture', fetchImpl }, job: { userId }, step: {}, requiresLocalArtifactDelivery: false }) }
   catch (error) { return error }
   throw Error('Expected failure')
 }
@@ -66,7 +67,7 @@ test('trusted initial image connection refusal is known not executed', async () 
 test('missing image provider fails before dispatch instead of asking about unknown generation', async () => {
   const noProviderUser = issueTestSession({ email: 'no-image-provider@example.test' }).userId
   let failure
-  try { await executeGeneratedArtifactTool({ name: 'generate_image', args: { prompt: 'fixture' }, job: { userId: noProviderUser }, step: {} }) }
+  try { await executeGeneratedArtifactTool({ toolDispatch: getDefaultToolDispatch(), name: 'generate_image', args: { prompt: 'fixture' }, job: { userId: noProviderUser }, step: {} }) }
   catch (error) { failure = error }
   assert.ok(knownFailedSideEffectOutcome(failure))
 })
@@ -75,7 +76,7 @@ test('already-cancelled image work does not dispatch a generation request', asyn
   const controller = new AbortController()
   controller.abort()
   let requests = 0, failure
-  try { await executeGeneratedArtifactTool({ name: 'generate_image', args: { prompt: 'fixture', fetchImpl: async () => { requests++; throw Error('must not fetch') } }, job: { userId }, step: {}, signal: controller.signal }) }
+  try { await executeGeneratedArtifactTool({ toolDispatch: getDefaultToolDispatch(), name: 'generate_image', args: { prompt: 'fixture', fetchImpl: async () => { requests++; throw Error('must not fetch') } }, job: { userId }, step: {}, signal: controller.signal }) }
   catch (error) { failure = error }
   assert.equal(requests, 0)
   assert.equal(failure.name, 'AbortError')

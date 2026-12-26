@@ -6,8 +6,10 @@ import { classifyDirectFile } from '../../../lib/directFilePreview.js'
 import { fileTypeFamily } from '../../../lib/fileTypeFamily.js'
 import { searchWorkspaceFiles, openWorkspaceFile } from '../../../lib/workspaceFileClient.js'
 import FileTypeGlyph from '../../../components/FileTypeGlyph.jsx'
-import ToolIconTile from './ToolIconTile.jsx'
+import FileNameLabel from '../../../components/FileNameLabel.jsx'
+import { workspaceRelativePath } from '../../../lib/sessionChanges.js'
 import { TOOL_GLYPHS } from './workbenchToolGlyphs.js'
+import './workbenchChrome.css'
 
 const HOME_TOOLS = ['browser', 'terminal', 'files']
 // Explicit addresses always navigate. File-like input stays in the authorized
@@ -58,26 +60,72 @@ function useFileSearch(query, workspacePath) {
   return result?.needle === needle && result.workspacePath === workspacePath ? result : null
 }
 
-function RecentFiles({ artifacts, openTabs, onActivate, onOpenArtifact, t }) {
+// Location labels use only known file metadata. Never mistake a download URL,
+// credential-bearing URI or traversal-like text for a workspace directory.
+function displayPathText(value) {
+  const path = String(value || '').replaceAll('\\', '/').trim()
+  if (!path || (/[?#]/u.test(path) || Array.from(path).some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) || path.split('/').includes('..')
+    || (/^[a-z][a-z\d+.-]*:/iu.test(path) && !/^[a-z]:\//iu.test(path))
+    || /^\/(?:api|__local-file-reference__)\//iu.test(path)) return ''
+  return path
+}
+
+function relativeDisplayPath(value) {
+  const path = displayPathText(value)
+  return /^(?:\/|[a-z]:)/iu.test(path) ? '' : path.replace(/^\.\/+/u, '')
+}
+
+function recentLocation(file, workspacePath) {
+  const path = displayPathText(file?.path)
+  const relative = relativeDisplayPath(file?.relativePath)
+    || relativeDisplayPath(workspaceRelativePath(path, workspacePath))
+  if (relative) {
+    const slash = relative.lastIndexOf('/')
+    return { title: path || relative, location: slash < 0 ? '.' : relative.slice(0, slash) }
+  }
+  // Files outside the current workspace keep the last directory only as a
+  // hint, rather than exposing an unrelated absolute path in every row.
+  const folder = path.split('/').filter(Boolean).at(-2)
+  return { title: path, location: folder && !/^[a-z]:$/iu.test(folder) ? '…/' + folder : '' }
+}
+
+function RecentFileRow({ file, workspacePath, filename, type, testId, onClick, t }) {
+  const name = filename || file?.filename || t('workbench.untitledArtifact')
+  const { title, location: rawLocation } = recentLocation(file, workspacePath)
+  const location = rawLocation === '.' ? t('workbench.workspaceRoot') : rawLocation
+  return <button type="button" data-testid={testId} title={title || name}
+    aria-label={location ? name + ' · ' + location : name} onClick={onClick}
+    className="flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left hover:bg-ink/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/40">
+    <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+      <FileTypeGlyph name={name} type={type || file?.type} size={18} />
+    </span>
+    <span className="min-w-0 flex-1">
+      <FileNameLabel value={name} className="text-xs font-medium text-ink" />
+      {location && <span data-testid="workbench-recent-location" className="block truncate text-meta text-ink-fade">{location}</span>}
+    </span>
+  </button>
+}
+
+function RecentFiles({ artifacts, openTabs, onActivate, onOpenArtifact, workspacePath, t }) {
   const open = openTabs.filter(tab => tab.kind !== 'tool' && tab.artifact).slice(-5).reverse()
   const known = new Set(open.map(tab => tab.artifact?.directFile?.id).filter(Boolean))
   const recommended = artifacts.filter(file => !known.has(file.id)).slice(0, Math.max(0, 5 - open.length))
   if (!open.length && !recommended.length) return null
-  return <div className="mt-5">
-    <h3 className="mb-1.5 text-xs font-semibold text-ink-fade">{t('workbench.recommended')}</h3>
-    {open.map(tab => <button key={tab.id} type="button" data-testid="workbench-recent-file"
-      title={tab.artifact?.directFile?.path || tab.preview?.filename} onClick={() => onActivate?.(tab.id)}
-      className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-2 text-left text-xs text-ink-soft hover:bg-ink/5">
-      <FileTypeGlyph name={tab.preview?.filename} type={tab.preview?.type} size={15} />
-      <span className="truncate">{tab.preview?.filename}</span>
-    </button>)}
-    {recommended.map(file => <button key={file.id || file.url} type="button" data-testid="workbench-recommended-file"
-      onClick={() => onOpenArtifact?.(file.previewArtifact || { messageId: file.messageId || '', content: '', preview: null, directFile: file })}
-      className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-2 text-left text-xs text-ink-soft hover:bg-ink/5">
-      <FileTypeGlyph name={file.filename} type={file.type} size={15} />
-      <span className="truncate">{file.filename}</span>
-    </button>)}
+  return <div className="mt-6">
+    <h3 className="mb-1.5 px-2.5 text-xs font-medium text-ink-fade">{t('workbench.recommended')}</h3>
+    <div className="space-y-0.5">
+      {open.map(tab => <RecentFileRow key={tab.id} testId="workbench-recent-file"
+        file={tab.artifact?.directFile || tab.artifact?.preview} workspacePath={workspacePath}
+        filename={tab.preview?.filename} type={tab.preview?.type} t={t} onClick={() => onActivate?.(tab.id)} />)}
+      {recommended.map(file => <RecentFileRow key={file.id || file.url} testId="workbench-recommended-file"
+        file={file} workspacePath={workspacePath} t={t}
+        onClick={() => onOpenArtifact?.(file.previewArtifact || { messageId: file.messageId || '', content: '', preview: null, directFile: file })} />)}
+    </div>
   </div>
+}
+
+function LauncherGlyph({ icon: Icon }) {
+  return Icon ? <Icon className="h-5 w-5 shrink-0 text-ink-soft group-hover:text-ink" strokeWidth={1.7} aria-hidden="true" /> : null
 }
 
 export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOpenArtifact, onActivateResource,
@@ -158,9 +206,9 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOp
     }
   }
   return (
-    <section className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-6 sm:px-6" data-testid="workbench-entry">
-      <div className="mx-auto w-full max-w-[560px]">
-        <form onSubmit={submit} className="flex h-11 w-full min-w-0 items-center gap-2 rounded-xl border border-ink/10 bg-surface px-3 shadow-sm focus-within:border-ink/35">
+    <section className="workbench-launcher flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-6" data-testid="workbench-entry">
+      <div className="m-auto w-full max-w-[560px] shrink-0">
+        <form onSubmit={submit} className="flex h-11 w-full min-w-0 items-center gap-2 rounded-xl border border-ink/10 bg-surface px-3 focus-within:border-ink/35 focus-within:ring-1 focus-within:ring-focus/20">
           {['url', 'domain'].includes(target.kind) ? <Globe className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" /> : <Search className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" />}
           <input type="search" data-testid="workbench-search-input" aria-label={t('workbench.searchFilesOrUrl')}
             placeholder={t('workbench.searchFilesOrUrl')} spellCheck={false} autoComplete="off"
@@ -169,7 +217,7 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOp
             className="workbench-search-input min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-fade" />
           <button type="submit" data-testid="workbench-search-open" disabled={opening || (!target.url && !(workspacePath && target.kind === 'file'))}
             aria-label={submitLabel} title={submitLabel}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:bg-ink/5 disabled:text-ink-fade">
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control bg-accent text-accent-contrast disabled:bg-transparent disabled:text-ink-fade/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40">
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </button>
         </form>
@@ -196,23 +244,23 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOp
           </div>
         ) : (
           <>
-            <div className="mt-4 grid grid-cols-3 gap-2">
+            <div className="workbench-launcher-tools mt-3.5">
               {HOME_TOOLS.map(id => {
                 const tool = WORKBENCH_TOOLS.find(item => item.id === id)
                 const shortcut = shortcutLabelFor(tool)
                 return <button key={id} type="button" data-testid="workbench-entry-row" data-tool={id}
                   onClick={() => onTabChange?.(id)} title={shortcut}
-                  className="flex min-w-0 flex-col items-center gap-2 rounded-xl border border-ink/10 bg-surface px-1.5 py-3 text-center text-xs text-ink-soft shadow-sm hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40">
-                  <ToolIconTile icon={TOOL_GLYPHS[id]} toolId={id} />
-                  <span className="w-full truncate font-medium">{t(tool.labelKey)}</span>
-                  {shortcut && <kbd data-testid="workbench-entry-shortcut" className="text-[10px] text-ink-fade">{shortcut}</kbd>}
+                  className="workbench-launcher-tool group flex min-w-0 items-center rounded-lg bg-ink/[0.035] text-xs text-ink hover:bg-ink/[0.065] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/40">
+                  <LauncherGlyph icon={TOOL_GLYPHS[id]} />
+                  <span className="workbench-launcher-tool-label min-w-0 truncate font-medium">{t(tool.labelKey)}</span>
+                  {shortcut && <kbd data-testid="workbench-entry-shortcut" className="shrink-0 whitespace-nowrap text-meta text-ink-fade">{shortcut}</kbd>}
                 </button>
               })}
             </div>
-            <RecentFiles artifacts={artifacts} openTabs={resourceTabs} onActivate={onActivateResource} onOpenArtifact={onOpenArtifact} t={t} />
+            <RecentFiles artifacts={artifacts} openTabs={resourceTabs} onActivate={onActivateResource} onOpenArtifact={onOpenArtifact} workspacePath={workspacePath} t={t} />
             {contributedTabs.map(item => <button key={item.key} type="button" data-testid={`workbench-tool-${item.tabId}`}
-              onClick={() => onTabChange?.(item.tabId)} className="mt-2 flex w-full items-center gap-2 rounded-control px-2 py-2 text-xs text-ink-soft hover:bg-ink/5">
-              <ToolIconTile icon={item.icon} toolId="fallback" size="sm" />{item.labelKey ? t(item.labelKey) : item.label}
+              onClick={() => onTabChange?.(item.tabId)} className="group mt-2 flex w-full items-center gap-2 rounded-control px-2 py-2 text-xs text-ink-soft hover:bg-ink/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/40">
+              <LauncherGlyph icon={item.icon} />{item.labelKey ? t(item.labelKey) : item.label}
             </button>)}
           </>
         )}

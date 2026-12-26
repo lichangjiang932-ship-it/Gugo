@@ -91,6 +91,10 @@ test('vite config has no eager server imports and gates runtime behind non-previ
   )
 })
 
+test('vite dev prebundles lazy Office readers without enabling a build-time runtime', () => {
+  assert.match(source(), /runsDevelopmentRuntime \? \{\s*optimizeDeps: \{ include: \['jszip', '@e965\/xlsx', '@xlscalc\/formula-engine'\] \}/)
+})
+
 test('vite dev mounts the same production HTTP capability catalog', () => {
   const configSource = source()
 

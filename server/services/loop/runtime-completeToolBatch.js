@@ -5,7 +5,8 @@ import { publishContextUsage } from './runtimeContextDiagnostics.js'
 import { reconcileRepairAdvice } from './taskVerificationRepairPresentation.js'
 import { buildToolResultMessage, isSubstantiveToolCall, mapWithConcurrency, resolveToolResultMaxChars } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
-import { EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD, EXECUTION_CONVERGENCE_MARKER, EXECUTION_CONVERGENCE_ROUND_THRESHOLD, JOB_READ_CONCURRENCY, REPEAT_CALL_GUARD_MARKER, TOOL_FAILURE_STRATEGY_MARKER, isCommandExecutionTool } from '../toolLoopHeuristics.js'
+import { EXECUTION_CONVERGENCE_LIGHT_ROUND_THRESHOLD, EXECUTION_CONVERGENCE_MARKER, EXECUTION_CONVERGENCE_ROUND_THRESHOLD, JOB_READ_CONCURRENCY, REPEAT_CALL_GUARD_MARKER, TOOL_FAILURE_STRATEGY_MARKER } from './heuristics/constants.js'
+import { isCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
 
 /** A call that will not run still gets its completed row, like every other call. */
 async function reportUnrunCall(s, call, result) {

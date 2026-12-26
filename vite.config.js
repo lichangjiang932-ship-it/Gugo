@@ -375,6 +375,11 @@ export default defineConfig(async ({ command, mode, isPreview }) => {
     root: runtimeCwd,
     plugins: [...(development?.plugins || []), react()],
     base: serverEnv.PUBLIC_BASE_PATH || '/',
+    // Lazy office readers must not invalidate Vite's optimized dependency graph
+    // on their first open. Keep this optimization out of production builds.
+    ...(runsDevelopmentRuntime ? {
+      optimizeDeps: { include: ['jszip', '@e965/xlsx', '@xlscalc/formula-engine'] },
+    } : {}),
     server: {
       host: devHost,
       port: devPort,

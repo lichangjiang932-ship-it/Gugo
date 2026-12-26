@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { PURE_LOCAL_MODE_ENV_KEY } from './pureLocalMode.js'
 import { validateRuntimeStoragePath } from './runtimeStoragePath.js'
 
 // 只在第一次没找到 .env 时提示一次,避免每次调用都刷屏
@@ -35,7 +36,7 @@ export const WORKSPACE_FEATURE_ENV_KEYS = Object.freeze([
   'WORKSPACE_GIT_MUTATION_ENABLED',
 ])
 
-export const PURE_LOCAL_MODE_ENV_KEY = 'GUGO_PURE_LOCAL_MODE'
+export { PURE_LOCAL_MODE_ENV_KEY }
 
 function runtimeConfigFileError(message, {
   code = 'RUNTIME_CONFIG_FILE_INVALID',

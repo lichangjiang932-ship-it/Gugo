@@ -1,15 +1,8 @@
 import { getDb } from '../db.js'
 import { logWarn } from '../utils/logger.js'
+import { normalizeDisclosedToolNames } from '../utils/disclosedToolNames.js'
 
-/**
- * Which tools a conversation has already been shown.
- *
- * Names are stored sorted and de-duplicated so two turns that disclosed the same
- * set produce the same row — the point is to compare them, not to remember the
- * order they arrived in. Anything unreadable degrades to "nothing disclosed",
- * which costs a cache miss and never a wrong tool set.
- */
-const MAX_DISCLOSED_TOOLS = 512
+export { unionDisclosedToolNames } from '../utils/disclosedToolNames.js'
 
 /** A conversation untouched for this long is not coming back. */
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000
@@ -24,14 +17,6 @@ function warnStorage(operation, error) {
   } catch { /* Optional storage diagnostics must not own task execution. */ }
 }
 
-function normalizeNames(names) {
-  return [...new Set(
-    (Array.isArray(names) ? names : [])
-      .map((name) => String(name || '').trim())
-      .filter(Boolean),
-  )].sort().slice(0, MAX_DISCLOSED_TOOLS)
-}
-
 export function readSessionToolDisclosures({ userId, sessionId } = {}) {
   if (!userId || !sessionId) return []
   try {
@@ -39,7 +24,7 @@ export function readSessionToolDisclosures({ userId, sessionId } = {}) {
       'SELECT tool_names FROM session_tool_disclosures WHERE user_id = ? AND session_id = ?',
     ).get(String(userId), String(sessionId))
     if (!row?.tool_names) return []
-    return normalizeNames(JSON.parse(row.tool_names))
+    return normalizeDisclosedToolNames(JSON.parse(row.tool_names))
   } catch (error) {
     warnStorage('read', error)
     return []
@@ -48,7 +33,7 @@ export function readSessionToolDisclosures({ userId, sessionId } = {}) {
 
 export function writeSessionToolDisclosures({ userId, sessionId, names, now = Date.now() } = {}) {
   if (!userId || !sessionId) return []
-  const normalized = normalizeNames(names)
+  const normalized = normalizeDisclosedToolNames(names)
   if (!normalized.length) return normalized
   const stamp = Number(now) || Date.now()
   try {
@@ -85,17 +70,4 @@ export function clearSessionToolDisclosures({ userId, sessionId } = {}) {
     warnStorage('clear', error)
     return 0
   }
-}
-
-/**
- * The set the next request should carry: everything this conversation has already
- * been shown, plus whatever this turn selected.
- *
- * Growth is the whole point — a tool that has been disclosed stays disclosed, so
- * the prefix stops being rewritten every turn. Narrowing still happens when the
- * user turns a tool off, because the caller resolves these names against the
- * current configuration and a disabled tool simply has no spec to resolve to.
- */
-export function unionDisclosedToolNames({ disclosed = [], selected = [] } = {}) {
-  return normalizeNames([...disclosed, ...selected])
 }

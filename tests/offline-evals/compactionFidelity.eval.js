@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import {
   buildCompaction,
   MAX_OUTBOUND_MESSAGES,
+  toolPairingBalanced,
+  validateCompactCheckpointSource,
 } from '../../server/services/compactionService.js'
+import { createCompactionArchivePort } from '../../server/core/compactionArchivePort.js'
+import { compactForModel, estimateContextTokens } from '../../server/services/contextCompactionRuntime.js'
+import { canonicalContextMessages } from '../../server/services/contextCompactionState.js'
+import { inheritedCompactionDirections } from '../../server/services/contextCompactionDirections.js'
 import { defineOfflineEvalCase, defineOfflineEvalSuite } from '../helpers/offlineEvalHarness.js'
 
 /**
@@ -40,7 +46,79 @@ function case_(id, title, run) {
   return defineOfflineEvalCase({ id, category: 'compaction-fidelity', title, run })
 }
 
+// Re-enter through the archived checkpoint on every cycle. The text budget is
+// measured with the same estimator used to choose the model's outbound view.
+async function measureRetention(sizeK, ctx) {
+  const directions = [
+    '仅修改 report.pdf。\n## 2. 修改范围\n保留原始引用。',
+    'Keep the deployment window: Friday 14:00 UTC.\n~~~md\n## 3. Example\n~~~',
+    'Do not publish or upload the result.',
+  ]
+  const rows = new Map()
+  const port = createCompactionArchivePort({
+    apiVersion: 1, id: 'offline.retention',
+    create(input) {
+      const row = { ...input, id: 'archive-' + rows.size, createdAt: 1, replacedMessageCount: input.archivedMessages.length }
+      rows.set(row.id, structuredClone(row))
+      return row
+    },
+    get: ({ id }) => rows.get(id),
+    cleanup: () => ({ removed: 0 }),
+  })
+  const host = { role: 'system', content: SYSTEM_PROMPT }
+  const padding = assistantText('ordinary project observation '.repeat(128))
+  const increment = estimateContextTokens([padding]) - estimateContextTokens([])
+  let history = [host]
+  for (let round = 1; round <= 5; round++) {
+    const pending = 'Verify report revision ' + round
+    const latest = user('Continue step ' + round)
+    const callId = 'read-' + round
+    const tail = [assistantToolCall(callId, 'read_file', { path: 'report.txt' }),
+      toolResult(callId, JSON.stringify({ ok: true, content: 'receipt ' + round })), latest]
+    const gap = sizeK * 1024 - estimateContextTokens([...history, ...tail])
+    const filler = Array.from({ length: Math.ceil(gap / increment) }, () => padding)
+    if (round === 1) {
+      directions.forEach((text, index) => filler.splice(Math.floor(index * filler.length / 4), 0, user(text)))
+    }
+    const messages = [...history, ...filler, ...tail]
+    const input = estimateContextTokens(messages)
+    const prepared = await compactForModel({
+      messages, contextWindow: 32768, activeContextTokens: 24576, semanticSummary: false,
+      userId: 'offline', sessionId: 'retention', compactionArchivePort: port, signal: ctx.signal,
+      activeState: { todos: [{ content: pending, status: 'in_progress' }], pendingMutations: ['report.pdf'] },
+    })
+    const output = prepared.messages
+    const summary = output.find(message => message.meta?.compaction)
+    const outputTokens = estimateContextTokens(output)
+    const kept = inheritedCompactionDirections(summary)
+    const retained = directions.filter(text => kept.includes(text)).length
+    const prefix = 'round' + round + '.'
+    ctx.metric(prefix + 'inputTokens', input)
+    ctx.metric(prefix + 'outputTokens', outputTokens)
+    ctx.metric(prefix + 'retainedDirections', retained)
+    assert.ok(input >= sizeK * 1024 && input < sizeK * 1024 + 2048)
+    assert.equal(prepared.compacted, true)
+    assert.ok(outputTokens < prepared.threshold)
+    assert.deepEqual(kept, [...directions, ...Array.from({ length: round - 1 }, (_, i) => 'Continue step ' + (i + 1))])
+    assert.ok(summary.content.includes('[in_progress] ' + pending))
+    assert.ok(summary.content.includes('Verify mutated target(s) before declaring completion: report.pdf'))
+    assert.deepEqual(output[0], host)
+    assert.deepEqual(output.slice(-3), tail)
+    assert.equal(toolPairingBalanced(output).ok, true)
+    const archive = await port.get({ id: prepared.archiveId, userId: 'offline' })
+    assert.equal(validateCompactCheckpointSource(prepared.compactCheckpointSource, archive.archivedMessages).ok, true)
+    assert.deepEqual(archive.archivedMessages, messages.slice(1, 1 + prepared.replacedMessageCount))
+    history = JSON.parse(JSON.stringify(canonicalContextMessages(prepared)))
+  }
+}
+
 const CASES = [
+  ...[32, 128, 256].map(size => defineOfflineEvalCase({
+    id: 'retention-' + size + 'k', category: 'compaction-fidelity',
+    title: 'Preserve instructions, open work and receipts across five ' + size + 'K compressions',
+    timeoutMs: 30_000,
+    run: ctx => measureRetention(size, ctx),
+  })),
   case_(
     'tool-round-boundary-stays-paired',
     'a keep-window that would cut a parallel tool round moves back to its assistant turn',
@@ -146,7 +224,7 @@ const CASES = [
   ),
 ]
 
-assert.ok(CASES.length >= 5)
+assert.ok(CASES.length >= 8)
 
 export default defineOfflineEvalSuite({
   id: 'compaction-fidelity',

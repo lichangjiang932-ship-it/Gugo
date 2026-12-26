@@ -3,6 +3,7 @@ import { DEFAULT_CLOUD_CONTEXT_WINDOW } from '../utils/endpointProfile.js'
 import { compactionDirectionSection } from './contextCompactionDirections.js'
 import {
   collapseSupersededToolResults as collapseSupersededWithCompactor,
+  compactionToolOutcome,
   findLatestToolBatchIds,
 } from './contextMicroCompaction.js'
 
@@ -179,13 +180,14 @@ function tailExcerpt(value, maxChars = COMPACTED_TOOL_DIAGNOSTIC_TAIL_CHARS) {
   return text.length > maxChars ? `…${text.slice(-maxChars)}` : text
 }
 
-export function compactToolResultContent(value, extraFields = null) {
+export function compactToolResultContent(value, extraFields = null, toolName) {
   const text = typeof value === 'string' ? value : JSON.stringify(value ?? '')
   let parsed = null
   try { parsed = JSON.parse(text) } catch { /* non-JSON tool output */ }
 
+  const { executed, failed } = compactionToolOutcome(parsed, toolName)
   const summary = {
-    ok: parsed && typeof parsed === 'object' ? parsed.ok !== false : true,
+    ok: failed ? false : executed ? true : null,
     contextCompacted: true,
     originalChars: text.length,
     note: 'Earlier tool output was compacted. Re-read the source if exact content is needed.',
@@ -208,7 +210,7 @@ export function compactToolResultContent(value, extraFields = null) {
     }
     const preservedKeys = [
       'code', 'artifactId', 'filename', 'path', 'url', 'sha256', 'scope',
-      'command', 'cwd', 'exitCode', 'exit_code', 'replacedCount', 'bytes',
+      'command', 'cwd', 'exitCode', 'exit_code', 'statusCode', 'replacedCount', 'bytes',
       'totalLines', 'lineCount', 'offset', 'returnedLines', 'matchCount',
       'logPath', 'fullLogPath', 'fullOutputPath',
     ]
@@ -216,15 +218,17 @@ export function compactToolResultContent(value, extraFields = null) {
       const bounded = boundedSummaryValue(parsed[key])
       if (bounded !== undefined && bounded !== '') summary[key] = bounded
     }
-    const failed = parsed.ok === false
-      || (Number.isInteger(parsed.exitCode) && parsed.exitCode !== 0)
-      || (Number.isInteger(parsed.exit_code) && parsed.exit_code !== 0)
+    for (const flag of ['executed', 'changed', 'requiresUserVerification', 'denied', 'deniedByUser',
+      'cancelled', 'interrupted', 'aborted', 'timedOut', 'dryRun', 'dry_run', 'retryable']) {
+      if (typeof parsed[flag] === 'boolean' && summary[flag] === undefined) summary[flag] = parsed[flag]
+    }
+    if (Array.isArray(parsed.changedAbsolutePaths) && !parsed.changedAbsolutePaths.length) summary.changed = false
     if (failed && parsed.error) {
       summary.error = String(parsed.error).slice(0, COMPACTED_TOOL_ERROR_CHARS)
     }
     if (failed) {
-      const stderrTail = tailExcerpt(parsed.stderr)
-      const stdoutTail = tailExcerpt(parsed.stdout)
+      const stderrTail = tailExcerpt(parsed.stderrTail || parsed.stderr)
+      const stdoutTail = tailExcerpt(parsed.stdoutTail || parsed.stdout)
       if (stderrTail) summary.stderrTail = stderrTail
       if (stdoutTail && stdoutTail !== stderrTail) summary.stdoutTail = stdoutTail
     }
@@ -323,7 +327,7 @@ export function applyRollingToolResultBudget(messages = [], {
       continue
     }
 
-    const compactedContent = compactToolResultContent(message.content)
+    const compactedContent = compactToolResultContent(message.content, null, message.name)
     const compactedTokens = 6 + textTokens(compactedContent)
     if (compactedTokens >= originalTokens) {
       remainingTokens = Math.max(0, remainingTokens - originalTokens)

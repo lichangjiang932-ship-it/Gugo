@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopRuntime.js'
 import { snapshotModelResponse } from '../server/services/loop/modelInvocationCheckpoint.js'
 

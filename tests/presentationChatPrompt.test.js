@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { closeDb } from '../server/db.js'
 import { SKILLS } from '../src/data.js'
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import {
   executePreparedToolsLoop,
   prepareToolsLoopRuntime,
@@ -32,7 +32,7 @@ async function prepareChat({ text = PPT_REQUEST, history = [], checkpoint, inten
   const original = structuredClone(messages)
   const requests = []
   let executions = 0
-  const context = createLoopContext({
+  const context = createHostLoopContext({
     job: {
       id: `presentation-prompt-${++fixtureId}`, userId: null, origin: 'chat',
       prompt: text, userPrompt: text,

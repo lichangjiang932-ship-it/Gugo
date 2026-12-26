@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 
 export const RECEIPT_SCHEMA_VERSION = 2
 export const DEFAULT_MAX_AGE_DAYS = 30
@@ -18,6 +19,7 @@ export const SCOPED_DIRS = Object.freeze([
 export const SCOPED_ROOT_FILES = Object.freeze([
   '.nvmrc', 'package.json', 'package-lock.json', 'vite.config.js',
   'eslint.config.js', 'tsconfig.contracts.json', 'tsconfig.protocol-pilot.json',
+  'tsconfig.type-ratchet.json',
 ])
 
 export const REQUIRED_GATE_NAMES = Object.freeze([
@@ -187,9 +189,12 @@ export function validateVerificationReceipt(receipt, manifest, {
   if (receipt.schemaVersion !== RECEIPT_SCHEMA_VERSION) {
     errors.push(`schemaVersion must be ${RECEIPT_SCHEMA_VERSION} (got ${receipt.schemaVersion})`)
   }
+  if (!Number.isFinite(maxAgeDays) || maxAgeDays < 0) errors.push('maxAgeDays must be finite and non-negative')
   const generatedMs = Date.parse(String(receipt.generatedAt || ''))
   if (!Number.isFinite(generatedMs)) {
     errors.push('generatedAt must be a valid ISO-8601 timestamp')
+  } else if (generatedMs > nowMs) {
+    errors.push('generatedAt must not be in the future')
   } else if (maxAgeDays > 0 && nowMs - generatedMs > maxAgeDays * 86_400_000) {
     errors.push(`receipt is stale (older than ${maxAgeDays} days)`)
   }
@@ -247,19 +252,33 @@ export function validateVerificationReceipt(receipt, manifest, {
 
   if (receipt.allGatesPassed !== true) errors.push('allGatesPassed must be true')
   const gates = Array.isArray(receipt.gates) ? receipt.gates : []
-  const byName = new Map(gates.map((g) => [g?.name, g]))
-  for (const required of REQUIRED_GATE_NAMES) {
-    const gate = byName.get(required)
-    if (!gate) {
-      errors.push(`missing required gate: ${required}`)
+  const seen = new Set()
+  for (const gate of gates) {
+    const name = gate?.name
+    if (typeof name !== 'string' || !name.trim()) {
+      errors.push('gate name is required')
       continue
     }
-    if (gate.exitCode !== 0) errors.push(`gate ${required} failed with exitCode=${gate.exitCode}`)
-    if (!Number.isFinite(gate.durationMs) || gate.durationMs < 0) errors.push(`gate ${required} missing valid durationMs`)
+    if (seen.has(name)) errors.push(`duplicate gate: ${name}`)
+    seen.add(name)
+    if (gate.exitCode !== 0) errors.push(`gate ${name} failed with exitCode=${gate.exitCode}`)
+    if (!Number.isFinite(gate.durationMs) || gate.durationMs < 0) errors.push(`gate ${name} missing valid durationMs`)
+    if (name === 'full-test-suite' || name === 'full-test-suite-repeat') {
+      if (!Number.isInteger(gate.testFiles) || gate.testFiles < 1 || !Number.isInteger(gate.pass) || gate.pass < 1 || gate.fail !== 0) {
+        errors.push(`${name} gate must report positive testFiles/pass and fail === 0`)
+      }
+    } else if (gate.fail !== undefined && gate.fail !== 0) {
+      errors.push(`gate ${name} reported fail=${gate.fail}`)
+    }
   }
-  const full = byName.get('full-test-suite')
-  if (full && (!Number.isInteger(full.testFiles) || full.testFiles < 1 || !Number.isInteger(full.pass) || full.pass < 1 || full.fail !== 0)) {
-    errors.push('full-test-suite gate must report positive testFiles/pass and fail === 0')
+  for (const required of REQUIRED_GATE_NAMES) {
+    if (!seen.has(required)) errors.push(`missing required gate: ${required}`)
+  }
+  const hasRepeat = seen.has('full-test-suite-repeat')
+  if (execCfg.consecutiveFullRuns === 2 && !hasRepeat) {
+    errors.push('missing required gate: full-test-suite-repeat')
+  } else if (execCfg.consecutiveFullRuns !== (hasRepeat ? 2 : 1)) {
+    errors.push('executionConfig.consecutiveFullRuns must match the full suite gates')
   }
   if (!receipt.ciJobParity || typeof receipt.ciJobParity !== 'object') {
     errors.push('ciJobParity report is required')
@@ -267,16 +286,19 @@ export function validateVerificationReceipt(receipt, manifest, {
   return { ok: errors.length === 0, errors }
 }
 
-function currentCheckoutHead(root) {
+function checkoutGit(root, args) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/iu.test(name)))
-  const options = { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  return execFileSync('git', args, { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+}
+
+function currentCheckoutHead(root) {
   const key = value => {
     const resolved = fs.realpathSync.native(value)
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved
   }
-  const top = execFileSync('git', ['rev-parse', '--show-toplevel'], options).trim()
+  const top = checkoutGit(root, ['rev-parse', '--show-toplevel'])
   if (key(top) !== key(root)) throw new Error('not at repository root')
-  const head = execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], options).trim()
+  const head = checkoutGit(root, ['rev-parse', '--verify', 'HEAD^{commit}'])
   if (!/^[0-9a-f]{40}$/u.test(head)) throw new Error('invalid commit identity')
   return head
 }
@@ -292,21 +314,45 @@ function currentCheckoutSource(root) {
   }
 }
 
+function readBundleJson(dir, name) {
+  const file = path.join(dir, name)
+  try {
+    if (!fs.lstatSync(file).isFile()) return { error: `expected a regular file: ${file}` }
+    return { value: JSON.parse(fs.readFileSync(file, 'utf8')) }
+  } catch (error) {
+    if (error.code === 'ENOENT') return { error: `missing ${file}` }
+    if (error instanceof SyntaxError) return { error: `invalid JSON in ${file}` }
+    return { error: `cannot read ${file}: ${error.code || error.message}` }
+  }
+}
+
 export function verifyReceiptDirectory(dirPath, {
   root = process.cwd(),
   maxAgeDays = DEFAULT_MAX_AGE_DAYS,
   strictHead = false,
+  sourceOnly = false,
   nowMs = Date.now(),
 } = {}) {
-  const receiptPath = path.join(dirPath, 'verification.json')
-  if (!fs.existsSync(receiptPath)) return { ok: false, errors: [`missing ${receiptPath}`] }
-  const receipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8'))
-  const manifestPath = path.join(dirPath, receipt?.frozenSource?.manifest || 'frozen-source.json')
-  if (!fs.existsSync(manifestPath)) return { ok: false, errors: [`missing ${manifestPath}`] }
-  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-  const current = strictHead ? currentCheckoutSource(root) : {}
+  const { value: receipt, error: receiptError } = readBundleJson(dirPath, 'verification.json')
+  if (receiptError) return { ok: false, errors: [receiptError] }
+  const name = receipt?.frozenSource?.manifest ?? 'frozen-source.json'
+  if (typeof name !== 'string' || !name || /[/\\:\0]/u.test(name) || name === '.' || name === '..') {
+    return { ok: false, errors: ['frozenSource.manifest must name a file in the receipt directory'] }
+  }
+  const { value: manifest, error: manifestError } = readBundleJson(dirPath, name)
+  if (manifestError) return { ok: false, errors: [manifestError] }
+  // `strictHead` binds the exact commit recorded in the receipt.
+  // `sourceOnly` binds only the frozen source digest, so docs-only or other
+  // non-frozen follow-up commits (for example the commit that adds the
+  // receipt itself) remain verifiable without weakening the source claim.
+  const current = strictHead || sourceOnly ? currentCheckoutSource(root) : {}
   if (current.error) return { ok: false, errors: [current.error] }
-  return validateVerificationReceipt(receipt, manifest, { nowMs, maxAgeDays, ...current })
+  return validateVerificationReceipt(receipt, manifest, {
+    nowMs,
+    maxAgeDays,
+    liveScope: current.liveScope ?? null,
+    liveHead: strictHead ? current.liveHead : null,
+  })
 }
 
 export function inspectEvidenceInventory(root = process.cwd()) {
@@ -362,7 +408,7 @@ function writeReceiptBundle({ outDir, verification, manifest }) {
   const readme = `# Frozen 16-Gate Verification Receipt (${path.basename(outDir)})
 
 - **Schema Version**: \`${verification.schemaVersion}\` (generated by \`scripts/verify-frozen-release.mjs\`)
-- **Branch / Commit**: \`${verification.baseline.branch}\` @ \`${verification.baseline.headCommit}\` (\`pushed: false\`, clean tree: \`${verification.baseline.codeCommitted}\`)
+- **Branch / Commit**: \`${verification.baseline.branch}\` @ \`${verification.baseline.headCommit}\` (push state: ${verification.baseline.pushed === true ? 'pushed' : verification.baseline.pushed === false ? 'not pushed' : 'not verified'}, clean tree: \`${verification.baseline.codeCommitted}\`)
 - **Runtime**: Node \`${verification.runtime.nodeVersion}\` (ABI \`${verification.runtime.nodeModuleAbi}\`, \`${verification.runtime.nodeExecPath}\`, \`.nvmrc = ${verification.runtime.nvmrcPin}\`)
 - **Host / Config**: \`${verification.runtime.platform}\` (${verification.runtime.osRelease}), ${verification.runtime.cpuCount} CPUs (${verification.runtime.cpuModel}), ${verification.runtime.totalMemGb} GiB RAM, \`TEST_CONCURRENCY=${verification.executionConfig.testConcurrency}\`, batch size \`${verification.executionConfig.windowsDefaultBatchSize}\`, isolated concurrency \`${verification.executionConfig.windowsIsolatedConcurrencyDefault}\`
 - **Frozen Source**: \`${verification.frozenSource.fileCount}\` files · SHA-256 \`${verification.frozenSource.aggregateSha256Before}\` · \`hashesUnchanged: ${verification.frozenSource.hashesUnchanged}\`
@@ -374,7 +420,11 @@ function writeReceiptBundle({ outDir, verification, manifest }) {
 # Verify the stored historical receipt only (no current-source claim).
 npm run verify:receipt:check
 
-# Require this checkout's Git HEAD and frozen source digest to match.
+# Require the current frozen source scope to match the latest receipt
+# (docs-only or other non-frozen commits after the receipt are allowed).
+npm run verify:receipt:source
+
+# Require the checkout to be the exact commit recorded by the receipt.
 node scripts/verify-frozen-release.mjs --check-current
 \`\`\`
 
@@ -393,21 +443,23 @@ ${ciRows}
   fs.writeFileSync(path.join(outDir, 'README.md'), readme)
 }
 
-function runFrozenVerification(root, argv) {
-  const outIdx = argv.indexOf('--out-dir')
+function runFrozenVerification(root, { 'out-dir': output, repeat }) {
   const dateTag = new Date().toISOString().slice(0, 10)
-  const outDir = outIdx >= 0 && argv[outIdx + 1]
-    ? path.resolve(root, argv[outIdx + 1])
+  const outDir = output
+    ? path.resolve(root, output)
     : path.join(root, 'docs', 'review-evidence', `remediation-${dateTag}`)
-  const repeat = argv.includes('--repeat')
   const defaultConc = process.platform === 'win32' ? 1 : Math.max(1, Math.min(4, os.availableParallelism()))
   const envConc = Number(process.env.TEST_CONCURRENCY)
   const testConcurrency = Number.isInteger(envConc) && envConc > 0 ? envConc : defaultConc
 
-  const headCommit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
-  const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
-  const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' })
+  const headCommit = currentCheckoutHead(root)
+  const branch = checkoutGit(root, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  const dirty = checkoutGit(root, ['status', '--porcelain', '--untracked-files=normal'])
     .split(/\r?\n/u).filter(Boolean)
+  if (dirty.length) {
+    console.error(`[verify-frozen] A clean working tree is required before running gates (${dirty.length} pending entries).`)
+    return 1
+  }
   const nvmrcPin = fs.readFileSync(path.join(root, '.nvmrc'), 'utf8').trim()
   const before = computeFrozenSourceScope(root)
   console.log(`[verify-frozen] head=${headCommit} files=${before.fileCount} sha256=${before.aggregateSha256} TEST_CONCURRENCY=${testConcurrency}`)
@@ -458,7 +510,7 @@ function runFrozenVerification(root, argv) {
       headCommit,
       codeCommitted: dirty.length === 0,
       uncommittedEntriesAtVerification: dirty.length,
-      pushed: false,
+      pushed: null,
     },
     executionConfig: {
       testConcurrency,
@@ -529,19 +581,67 @@ function runFrozenVerification(root, argv) {
   return allPassed && selfCheck.ok ? 0 : 1
 }
 
+function parseReceiptOptions(args) {
+  const runOptions = {
+    run: { type: 'boolean' },
+    repeat: { type: 'boolean' },
+    'out-dir': { type: 'string' },
+  }
+  const checkOptions = {
+    verify: { type: 'string' },
+    'check-latest': { type: 'boolean' },
+    'check-current': { type: 'boolean' },
+    'check-source': { type: 'boolean' },
+    'strict-head': { type: 'boolean' },
+    'max-age-days': { type: 'string' },
+  }
+  const options = args.includes('--run') ? runOptions : checkOptions
+  const { values, tokens } = parseArgs({ args, options, tokens: true })
+  const seen = new Set()
+  for (const token of tokens) {
+    if (token.kind !== 'option') continue
+    if (seen.has(token.name)) throw new Error(`duplicate option --${token.name}`)
+    if (token.value?.trim() === '') throw new Error(`empty value for --${token.name}`)
+    seen.add(token.name)
+  }
+  if (values['max-age-days'] !== undefined && !/^\d+(?:\.\d+)?$/u.test(values['max-age-days'])) {
+    throw new Error('--max-age-days requires a non-negative number')
+  }
+  return values
+}
+
 function main(argv) {
   const root = process.cwd()
-  if (argv.includes('--run')) return runFrozenVerification(root, argv)
-  const strictHead = argv.includes('--strict-head') || argv.includes('--check-current')
+  let options
+  try {
+    options = parseReceiptOptions(argv)
+  } catch (error) {
+    console.error(`[verify-receipt] ${error.message}`)
+    return 2
+  }
+  if (options.run) return runFrozenVerification(root, options)
+  const strictHead = Boolean(options['strict-head'] || options['check-current'])
+  const sourceOnly = Boolean(options['check-source'])
   const scope = strictHead ? 'current source verified: Git HEAD and frozen source digest matched'
-    : 'historical receipt only: current source not checked'
-  const maxAgeIdx = argv.indexOf('--max-age-days')
-  const maxAgeDays = maxAgeIdx >= 0 ? Number(argv[maxAgeIdx + 1]) : DEFAULT_MAX_AGE_DAYS
-  const verifyIdx = argv.indexOf('--verify')
-  if (verifyIdx >= 0 && argv[verifyIdx + 1]) {
-    const target = path.resolve(root, argv[verifyIdx + 1])
-    const dir = target.endsWith('.json') ? path.dirname(target) : target
-    const res = verifyReceiptDirectory(dir, { root, maxAgeDays, strictHead })
+    : sourceOnly ? 'current frozen source digest verified (non-frozen HEAD changes allowed)'
+      : 'historical receipt only: current source not checked'
+  const maxAgeDays = Number(options['max-age-days'] ?? DEFAULT_MAX_AGE_DAYS)
+  if (options.verify) {
+    const target = path.resolve(root, options.verify)
+    let dir = target
+    try {
+      if (!fs.statSync(target).isDirectory()) {
+        if (path.basename(target) !== 'verification.json') {
+          console.error(`[verify-receipt] FAIL ${target}: expected a receipt directory or verification.json`)
+          return 1
+        }
+        dir = path.dirname(target)
+      }
+    } catch (error) {
+      console.error(`[verify-receipt] FAIL ${target}: ${error.code || error.message}`)
+      return 1
+    }
+    const res = verifyReceiptDirectory(dir, { root, maxAgeDays, strictHead, sourceOnly: sourceOnly && !strictHead })
     if (!res.ok) {
       console.error(`[verify-receipt] FAIL ${dir}:\n- ${res.errors.join('\n- ')}`)
       return 1
@@ -549,7 +649,7 @@ function main(argv) {
     console.log(`[verify-receipt] PASS ${dir} (${scope})`)
     return 0
   }
-  if (argv.includes('--check-latest') || argv.includes('--check-current')) {
+  if (options['check-latest'] || options['check-current'] || sourceOnly) {
     const inventory = inspectEvidenceInventory(root)
     const found = inventory.v2Receipts
     if (found.length === 0) {
@@ -557,7 +657,7 @@ function main(argv) {
       return 1
     }
     const latest = found[0]
-    const res = verifyReceiptDirectory(latest.dir, { root, maxAgeDays, strictHead })
+    const res = verifyReceiptDirectory(latest.dir, { root, maxAgeDays, strictHead, sourceOnly: sourceOnly && !strictHead })
     if (!res.ok) {
       console.error(`[verify-receipt] FAIL ${latest.name}:\n- ${res.errors.join('\n- ')}`)
       return 1
@@ -568,7 +668,7 @@ function main(argv) {
     )
     return 0
   }
-  console.error('Usage: node scripts/verify-frozen-release.mjs [--run [--repeat] [--out-dir DIR] | --verify DIR [--strict-head] | --check-latest [--strict-head] | --check-current]')
+  console.error('Usage: node scripts/verify-frozen-release.mjs [--run [--repeat] [--out-dir DIR] | --verify DIR [--strict-head] [--check-source] | --check-latest [--strict-head | --check-source] | --check-current | --check-source]')
   return 2
 }
 

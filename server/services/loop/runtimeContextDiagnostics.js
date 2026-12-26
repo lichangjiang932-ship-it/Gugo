@@ -1,7 +1,7 @@
 import { modelRequestSourceSchema } from '../../../shared/modelRequestSource.js'
 import { normalizePublicModelRequestDiagnostics } from '../../../shared/turnEventProjection.js'
 import { normalizeToolLoopModelResponse } from '../../core/toolLoopModelResponse.js'
-import { cloneProviderReplay } from '../../adapters/providerReplayState.js'
+import { cloneProviderReplay } from '../../utils/providerReplayState.js'
 import { modelContextDiagnosticsSchema } from '../../../shared/modelContextDiagnostics.js'
 import { createHash } from 'node:crypto'
 import { modelWireDiagnosticsSchema } from '../../../shared/modelWireDiagnostics.js'

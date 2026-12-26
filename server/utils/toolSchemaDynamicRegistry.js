@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import {
   attachRuntimePluginBeginRevoke,
   createRuntimePluginRevokeReceipt,
-} from '../plugins/runtimePluginContributionLifecycle.js'
+} from './runtimePluginContributionLifecycle.js'
 import { normalizeToolRiskMetadata } from './toolRiskMetadata.js'
 import { validateToolSchemaDefinition } from './toolJsonSchema.js'
 

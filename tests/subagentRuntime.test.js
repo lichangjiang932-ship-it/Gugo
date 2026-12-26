@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import '../server/services/loop/index.js'
+import '../server/services/toolLoopRuntime.js'
 import { toolStopBoundary } from '../server/services/loop/runtimeToolStop.js'
 import { issueTestSession } from './helpers/testAuth.js'
 import {
@@ -850,6 +850,20 @@ test('a human refusal in a real child loop stops queued writers and reaches the 
   assert.equal(saved.deniedByUser, true)
 })
 
+test('cancelled child results stay interrupted when reloaded from persistence', async () => {
+  const run = await runSubagent({
+    id: `subagent-cancelled-${Date.now()}`,
+    userId,
+    type: 'explore',
+    prompt: 'inspect one file',
+    runToolLoop: async () => ({ text: 'partial', cancelled: true }),
+  })
+  assert.equal(run.status, 'interrupted')
+  const stored = await readSubagentRun({ userId, id: run.id })
+  assert.equal(stored.status, 'interrupted')
+  assert.equal(stored.trace.at(-1).type, 'interrupted')
+})
+
 test('runSubagent persists paused and interrupted loop terminals without claiming completion', async () => {
   for (const terminal of [
     { paused: true, expected: 'paused' },
@@ -857,6 +871,12 @@ test('runSubagent persists paused and interrupted loop terminals without claimin
     { incomplete: true, expected: 'interrupted' },
     { budgetExceeded: true, expected: 'interrupted' },
     { noProgress: true, expected: 'interrupted' },
+    { cancelled: true, expected: 'interrupted' },
+    { aborted: true, expected: 'interrupted' },
+    { deniedByUser: true, expected: 'interrupted' },
+    { timedOut: true, expected: 'interrupted' },
+    { truncated: true, expected: 'interrupted' },
+    { ok: false, expected: 'failed' },
     { text: 'done', expected: 'completed' },
   ]) {
     assert.equal(_testing.subagentStatusForLoopResult(terminal), terminal.expected)

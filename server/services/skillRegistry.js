@@ -1,4 +1,4 @@
-import { SKILLS } from '../../src/data.js'
+import { SKILLS } from '../../shared/skillCatalog.js'
 import { canonicalizeSkillId, PPT_SKILL_ID_ALIASES } from '../../shared/artifactIntent.js'
 import { getCodexPluginSkill, listCodexPluginSkills } from '../adapters/codexPluginSkills.js'
 import { getImportedSkill, listAllSkillIds, listImportedSkills } from './skillStore.js'

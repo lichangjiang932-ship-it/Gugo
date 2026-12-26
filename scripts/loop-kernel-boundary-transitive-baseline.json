@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "description": "Frozen sensitive host layers transitively reachable from server/services/loop/runtime.js and index.js through relative imports. See docs/DEBT.md DEBT-KERNEL-001. New reachable layers fail; removal must lower this baseline.",
+  "entries": []
+}

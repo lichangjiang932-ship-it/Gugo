@@ -1,3 +1,16 @@
+export const PLUGIN_TYPES = Object.freeze([
+  'ppt-theme',
+  'prompt-template',
+  'asset-pack',
+  'agent-template',
+  'skill-bundle',
+  'transformer',
+])
+
+export const PLUGIN_CAPABILITIES = Object.freeze([
+  'log',
+])
+
 const PLUGIN_ID_RE = /^[a-z0-9][a-z0-9-]*$/
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
 const PERMISSION_RE = /^[a-z0-9][a-z0-9._:-]{0,127}$/

@@ -11,7 +11,11 @@ permissions:
 jobs:
   eval-docs:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # LibreOffice/font installation on a cold Ubuntu runner can take longer than
+    # the evaluation itself; 15 minutes cancelled the first scheduled run while
+    # apt-get was still installing. Keep the visual gate strict, but give setup
+    # and retries enough room to finish.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -22,10 +26,13 @@ jobs:
           cache: npm
       - name: Install the slide renderer and Chinese fonts
         shell: bash
+        timeout-minutes: 25
         run: |
-          trap 'echo "Renderer setup took $SECONDS seconds (exit $?)." >> "$GITHUB_STEP_SUMMARY"' EXIT
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libreoffice-impress fonts-noto-cjk
+          set -euo pipefail
+          echo "Renderer setup started at $(date -u +%FT%TZ)"
+          trap 'code=$?; echo "Renderer setup took $SECONDS seconds (exit $code)." >> "$GITHUB_STEP_SUMMARY"' EXIT
+          sudo apt-get update -o Acquire::Retries=4 -o Acquire::http::Timeout=30
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends -o Acquire::Retries=4 -o Acquire::http::Timeout=30 libreoffice-impress fonts-noto-cjk
           libreoffice --version
       - name: Install project dependencies
         shell: bash

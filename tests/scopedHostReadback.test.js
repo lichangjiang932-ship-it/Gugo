@@ -4,6 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 import { createUser } from '../server/db.js'
+import { resolveForFileTool } from '../server/services/fileToolPathPolicy.js'
+import { dispatchFsShellTool } from '../server/adapters/fsShellTools.js'
 import { bindExistingFileEditScope } from '../server/adapters/existingFileEditScope.js'
 import { withExistingFileEditPolicy } from '../server/core/existingFileEditPolicy.js'
 import { grantLocalPath, withTurnProjectDirectory } from '../server/services/localFileAccessService.js'
@@ -32,6 +34,8 @@ function fixture(label) {
   const config = { allowed: ['read_file', 'edit_file'], editExistingPaths: names, hostVerificationHandoff: 'project_tests_by_host' }
   const phases = []
   const defaults = {
+    context: { runtime: { services: { resolveForFileTool } } },
+    toolDispatch: { dispatchFsShellTool },
     job: { origin: 'chat', userId }, loopPolicyMode: 'light', toolsConfig: config, verificationProjectDirectory: binding.root,
     requestedMutationContract: { requiresConcreteMutationEvidence: false }, mutationExecutionObserved: true,
     hasRequiredExecutionEvidence: () => true, hasRequiredArtifacts: () => true, needsDeliverableSelection: () => false,
@@ -126,6 +130,7 @@ test('scoped read-back keeps default tools and rejects incomplete, stale or unre
   const f = fixture('closed')
   for (const option of [
     { scoped: false },
+    { toolDispatch: {} },
     { toolsConfig: { ...f.config, hostVerificationHandoff: undefined } },
     { appliedSteeringIds: new Set(['new-direction']) },
     { pendingDeletionTargets: new Set(['removed.js']) },

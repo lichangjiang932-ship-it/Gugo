@@ -1,5 +1,5 @@
-import { cleanTitle, parseDataPoint } from '../../src/lib/presentationExport/presentationParseHelpers.js'
-import { parseMarkdownSlides } from '../../src/lib/presentationExport/presentationParser.js'
+import { cleanTitle, parseDataPoint } from '../../shared/presentationExport/presentationParseHelpers.js'
+import { parseMarkdownSlides } from '../../shared/presentationExport/presentationParser.js'
 import { PPTX_LIMITS, PPTX_SLIDE_SCHEMA } from './pptxArtifactContract.js'
 import { assertPptxSchema, invalidPptx, normalizePptxTable } from './pptxArtifactValidation.js'
 import { canonicalMarkdownChart } from './pptxMarkdownChart.js'

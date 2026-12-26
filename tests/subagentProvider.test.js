@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import '../server/services/loop/index.js'
+import '../server/services/toolLoopRuntime.js'
 import { issueTestSession } from './helpers/testAuth.js'
 import { getDb } from '../server/db.js'
 import { createSqliteSubagentRunPersistenceAdapter } from '../server/adapters/sqliteSubagentRunPersistenceAdapter.js'

@@ -2,7 +2,7 @@ import { archiveList } from './batchArchiveCatalog.js'
 import { archiveCreate } from './batchArchiveZip.js'
 import { archiveExtract } from './batchArchiveExtract.js'
 import { batchRename } from './batchRenameRuntime.js'
-import { BATCH_FILE_TOOL_SPECS } from './batchFileToolSpecs.js'
+import { BATCH_FILE_TOOL_SPECS } from '../utils/batchFileToolSpecs.js'
 import { toolError } from './batchFileSupport.js'
 import { fileHashManifest } from './batchHashManifest.js'
 

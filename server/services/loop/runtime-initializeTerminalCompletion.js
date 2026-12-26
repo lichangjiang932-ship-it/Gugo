@@ -13,7 +13,8 @@ import { formatIncompleteTerminalText } from './incompleteTerminalPresentation.j
 import { sourceHandoffViolation } from './runtimeState.js'
 import { missingRequirementsForIncompleteReason, normalizeIncompleteReason } from '../turnTerminalProjection.js'
 import { completionPolicyDiagnostics } from './completionPolicy.js'
-import { MAX_LOCAL_HTML_DELIVERY_RETRIES, PROJECT_SCOPE_TARGET, isSuccessfulPdfLayoutVerification, requestedPdfSectionLabel } from '../toolLoopHeuristics.js'
+import { MAX_LOCAL_HTML_DELIVERY_RETRIES, PROJECT_SCOPE_TARGET } from './heuristics/constants.js'
+import { isSuccessfulPdfLayoutVerification, requestedPdfSectionLabel } from './heuristics/capabilityChecks.js'
 
 /** Structured completion-policy diagnostics for an incomplete terminal. */
 function completionPolicyMetadata(s) {

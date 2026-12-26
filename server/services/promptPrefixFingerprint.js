@@ -11,7 +11,7 @@
  * Pure functions: no DB, no I/O, no logging.
  */
 import { createHash } from 'node:crypto'
-import { canonicalizeModelTools } from '../adapters/modelRequestCache.js'
+import { canonicalizeModelTools } from '../utils/modelToolCanonicalization.js'
 
 export const PROMPT_PREFIX_SCHEMA_VERSION = 1
 const RUNTIME_PROMPT_SNAPSHOT_VERSION = 2

@@ -4,7 +4,7 @@ import {
   addFooter, renderBullets, renderChart, renderCover, renderEnd, renderKpi,
   renderProcess, renderQuote, renderSection, renderSplit, renderStatement, renderTable,
 } from './pptxArtifactSlideRendering.js'
-import { injectEaFontWithReceipt } from '../../src/lib/pptCore.js'
+import { injectEaFontWithReceipt } from '../../shared/pptCore.js'
 import { PPTX_LIMITS } from './pptxArtifactContract.js'
 import { applyPptxRunFonts, resolvePptxDesign, slidePptxDesign } from './pptxArtifactDesign.js'
 import { addPreparedPptxImage, renderPptxElements } from './pptxArtifactElements.js'

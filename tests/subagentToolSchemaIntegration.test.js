@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
-import '../server/services/loop/index.js'
+import '../server/services/toolLoopRuntime.js'
 import { closeDb, createUser } from '../server/db.js'
 import { revalidateToolPermission } from '../server/services/approvalGate.js'
 import { grantLocalPath } from '../server/services/localFileAccessService.js'

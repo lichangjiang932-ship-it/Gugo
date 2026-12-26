@@ -3,7 +3,7 @@ import { normalizeMutationTarget, targetIsWithinDirectory, targetsMatch, isLocal
 import fs from 'node:fs'
 import path from 'node:path'
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../utils/toolSchemaMetadata.js'
-import { getToolMetadata } from '../toolRegistry.js'
+import { getToolMetadata } from '../../utils/toolSchemaCatalog.js'
 import { isCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
 import { isTaskVerificationCommand } from './taskVerificationCheckScope.js'
 

@@ -19,16 +19,18 @@ import {
   finalizeToolCallOutcome,
   truncatedToolOutcome,
 } from './runtime-toolCallExecution.js'
-import { isLoopPauseResult } from '../../utils/agenticTools.js'
+import { isLoopPauseResult } from '../../utils/agenticToolSpecs.js'
 import { executeToolWithRetry, normalizeToolError, validateToolCall } from '../../utils/toolCallHarness.js'
 import { createToolAbortScope } from '../../utils/toolCancellation.js'
-import { formatDeniedToolResult, revalidateHookAuthorization } from '../approvalGate.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
 import { canMountDeferredTool, deferredBuiltinSpec, mountCalledBuiltin } from './toolDiscovery.js'
-import { SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN, createSideEffectScope, sideEffectRecoveryBlock } from '../sideEffectExecutionLedger.js'
+import { createSideEffectScope } from '../sideEffectExecutionScope.js'
+import { SIDE_EFFECT_LEDGER_CONFLICT, SIDE_EFFECT_OUTCOME_UNKNOWN, sideEffectRecoveryBlock } from '../sideEffectRecoveryError.js'
 import { rememberApprovedSubagentCall } from '../subagentApprovalContext.js'
-import { contradictedCapabilityClarification, executeServerTool, isSuccessfulToolResult, supportsIdempotentResume, toolNameFromSpec } from '../toolLoopHeuristics.js'
-import { matchesDynamicToolRegistration } from '../toolRegistry.js'
+import { contradictedCapabilityClarification, isSuccessfulToolResult, supportsIdempotentResume } from './heuristics/capabilityChecks.js'
+import { executeServerTool } from './heuristics/toolExecutor.js'
+import { toolNameFromSpec } from './heuristics/htmlArtifactInput.js'
+import { matchesDynamicToolRegistration } from '../../utils/toolSchemaCatalog.js'
 import { CHECKPOINT_FLUSH_ERROR_CODE } from './compactionCheckpoint.js'
 import { runPostTool, runPreTool } from './executeToolCalls.js'
 import { isTrustedInternalLoopPrincipal } from './executionScope.js'
@@ -236,6 +238,7 @@ function applyToolExecutionGuards(s, context) {
   }
   if (!context.result && s.job?.origin === 'chat' && !context.resumedExecutingSideEffect) {
     context.result = validateReadBeforeOverwrite({
+      resolveForFileTool: s.context.runtime.services.resolveForFileTool,
       toolName: name,
       args,
       messages: s.convo,
@@ -299,7 +302,7 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
   if (context.result) return
   gate = revalidateAuthorization(s, context, authorization, effectiveArgs, gate)
   if (gate && !gate.proceed) {
-    context.result = formatDeniedToolResult(gate, s.locale)
+    context.result = s.context.runtime.services.approvals.formatDeniedToolResult(gate, s.locale)
     context.auditTerminalStage = 'denied'
     context.audit.auditStage('denied', {
       auditArgs: gate.args ?? effectiveArgs,
@@ -327,6 +330,7 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
       || s.workspaceTargetValidationError(context.name, executionArgs)
       || (s.job?.origin === 'chat' && !context.resumedExecutingSideEffect && executionArgs !== context.args
         ? validateReadBeforeOverwrite({
+            resolveForFileTool: s.context.runtime.services.resolveForFileTool,
             toolName: context.name,
             args: executionArgs,
             messages: s.convo,
@@ -358,7 +362,7 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
         finalAuthorizationCheck: context.automaticVerification || gate.hookAuthorized ? () => {
           const violation = context.verificationIntentError(executionArgs)
           if (violation) return { proceed: false, code: violation.code, reason: violation.error }
-          return gate.hookAuthorized ? revalidateHookAuthorization({
+          return gate.hookAuthorized ? s.context.runtime.services.approvals.revalidateHookAuthorization({
               provenance: gate.hookAuthorizationProvenance,
               userId: s.job?.userId || null,
               origin: s.approvalOrigin,
@@ -379,7 +383,7 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
           createToolAbortScope: createToolAbortScope,
           executeToolWithRetry: executeToolWithRetry,
           getToolMetadata: s.d.getToolMetadata,
-          isLoopPauseResult: isLoopPauseResult,
+          isLoopPauseResult,
           isSuccessfulToolResult: isSuccessfulToolResult,
           normalizeArtifactIdList: normalizeArtifactIdList,
           rememberApprovedSubagentCall: rememberApprovedSubagentCall,
@@ -440,6 +444,7 @@ async function executeOneToolCall(s, call, { durableExecution = true } = {}) {
     s.deliverableSelectionRetries += 1
   }
   recordKnownFilePaths(s.knownReadOrOwnedPaths, {
+    resolveForFileTool: s.context.runtime.services.resolveForFileTool,
     toolName: call.name,
     args: context.executionArgsUsed,
     result: context.result,

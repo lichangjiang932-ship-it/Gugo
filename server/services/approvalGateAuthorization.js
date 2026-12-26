@@ -11,9 +11,10 @@ import {
 import { getEffectiveApprovalSettings as getApprovalSettings } from './approvalSettingsStore.js'
 import { NO_APPROVAL_CHANNEL_DECIDED_BY } from './headlessApprovalChannel.js'
 import { enforceMandatoryPerCallApproval } from './approvalGateAuthorizationSupport.js'
-import { getHook } from './hooksService.js'
+import { getHook } from './hooksStore.js'
 import { validateHookAuthorizationProvenance } from './hookAuthorizationProvenance.js'
-import { getDynamicTool, getToolMetadata } from './toolRegistry.js'
+import { getDynamicTool, getToolMetadata } from '../utils/toolSchemaCatalog.js'
+import { logError } from '../utils/logger.js'
 
 const POLICY_PROVENANCE_FIELDS = Object.freeze([
   'id',
@@ -365,7 +366,7 @@ export function revalidateToolPermission({
       policyProvenance: classified.policyProvenance,
     }
   } catch (err) {
-    console.error('[approval] 重验当前权限失败,已保守拒绝:', err?.stack || err)
+    logError('approval.reauthorize', err, { userId, origin, toolName })
     return {
       proceed: false,
       reason: localized(locale, '无法确认当前权限模式,已保守拒绝', 'The current permission mode could not be confirmed; execution was conservatively rejected.'),
@@ -430,7 +431,7 @@ export function authorizeApprovalRequest({
   try {
     settings = getApprovalSettings({ userId })
   } catch (err) {
-    console.error('[approval] 读取用户档位失败,按默认最严处理:', err?.stack || err)
+    logError('approval.settings', err, { userId, origin, jobId, stepId, sessionId, toolName })
   }
   const { isRuntimePlugin, riskOverride, metadata } = resolvePolicyInputs({
     userId,

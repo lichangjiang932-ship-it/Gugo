@@ -5,16 +5,13 @@ import { synchronizePresentationPromptContext, synchronizeWebpagePromptContext }
 import { withAssistantCommunicationPolicy } from '../../../shared/assistantCommunicationPolicy.js'
 import { messageTextContent, sourceHandoffViolation } from './runtimeState.js'
 import { completionPolicyAttempts } from './completionPolicy.js'
-import { createPreviewVerification } from '../previewVerification.js'
 import { createLoopExecutionScope } from './executionScope.js'
 import { resolveLocalReadEvidenceRequirement } from './localReadEvidenceGate.js'
 import { stripEphemeralToolMediaMessages } from '../../utils/toolCallHarness.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
-import { getDefaultOutputDirectory, getProjectDirectory } from '../localFileAccessService.js'
-import { ensureSafetySystemMessages } from '../promptCompiler.js'
+import { ensureSafetySystemMessages } from '../promptSafety.js'
 import { replaceRuntimeCapabilityBlock } from '../runtimeCapabilities.js'
-import { DIRECTORY_REVIEW_INTENT, buildRepresentativeReadCalls, successfulReadFileInMessages, DIRECTORY_REVIEW_GUARD_MARKER } from '../toolLoopHeuristics.js'
-import { listTurnArtifacts } from '../turnArtifactStore.js'
+import { DIRECTORY_REVIEW_INTENT, buildRepresentativeReadCalls, successfulReadFileInMessages, DIRECTORY_REVIEW_GUARD_MARKER } from './heuristics/directoryReview.js'
 import { normalizeArtifactIdList, sameArtifactIdList, sanitizeIncompleteTerminalText } from './runtimeState.js'
 
 // Exact legacy host records, not a substring/marker match: quoted examples,
@@ -40,8 +37,8 @@ function initializeConversationContext(s) {
   s.outputDirectoryContext = {}
   try {
     s.outputDirectoryContext = {
-      defaultOutputDirectory: getDefaultOutputDirectory({ userId: s.job?.userId || null }),
-      projectDirectory: getProjectDirectory({ userId: s.job?.userId || null }),
+      defaultOutputDirectory: s.toolDispatch.getDefaultOutputDirectory({ userId: s.job?.userId || null }),
+      projectDirectory: s.toolDispatch.getProjectDirectory({ userId: s.job?.userId || null }),
     }
   } catch { /* prompt context is best-effort */ }
   const authorizedRoots = s.directoryAuthorizationResolutions
@@ -63,7 +60,7 @@ function initializeConversationContext(s) {
   s.verificationProjectDirectories = [...new Set([configuredRoot, ...authorizedRoots].filter(Boolean))]
   // The preview verifies this conversation's own project, one observation per
   // edit batch, and obeys that project's .gugo/launch.json about whether to run.
-  s.previewVerification = createPreviewVerification({
+  s.previewVerification = s.toolDispatch?.createPreviewVerification?.({
     userId: s.job?.userId || null,
     sessionId: s.job?.sessionId || s.job?.id || '',
     workspaceRoot: s.verificationProjectDirectory,
@@ -327,11 +324,12 @@ function installArtifactRecording(s) {
     s.deliveryArtifactSelectionExplicit = true
   }
   s.selectDeliverables = (args = {}) => {
-    if (s.job?.origin !== 'chat' || !s.job?.userId || !s.job?.sessionId || !s.job?.id) {
+    if (s.job?.origin !== 'chat' || !s.job?.userId || !s.job?.sessionId || !s.job?.id
+      || typeof s.toolDispatch?.listTurnArtifacts !== 'function') {
       return {
         ok: false,
         code: 'deliverable_scope_unavailable',
-        error: 'Final deliverables can only be selected for a persisted chat turn.',
+        error: 'Final deliverables require a persisted chat turn and host artifact ownership lookup.',
         retryable: false,
       }
     }
@@ -346,7 +344,7 @@ function installArtifactRecording(s) {
         retryable: false,
       }
     }
-    const ownedIds = new Set(listTurnArtifacts({
+    const ownedIds = new Set(s.toolDispatch.listTurnArtifacts({
       userId: s.job.userId,
       sessionId: s.job.sessionId,
       turnId: s.job.id,

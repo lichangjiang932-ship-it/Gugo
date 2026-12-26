@@ -26,7 +26,7 @@ const {
   CODEX_MODELS_TOOL_NAME,
   dispatchCodexAppServerTool,
 } = await import('../server/services/codexAppServerTool.js')
-const { executeServerTool } = await import('../server/services/loop/heuristics/toolExecutor.js')
+const { executeServerTool } = await import('../server/services/toolLoopHeuristics.js')
 const { resolveTurnToolSpecs } = await import('../server/services/turnToolSpecs.js')
 const { getBuiltinSpec } = await import('../server/services/toolRegistry.js')
 const {

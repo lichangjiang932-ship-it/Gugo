@@ -1,0 +1,64 @@
+/* Layout follows the workbench pane, not the desktop window. */
+.workbench-launcher {
+  container: workbench-launcher / inline-size;
+}
+
+.workbench-launcher-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.375rem;
+}
+
+.workbench-launcher-tool {
+  min-height: 2.75rem;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  text-align: left;
+}
+
+.workbench-launcher-tool-label {
+  flex: 1;
+}
+
+@container workbench-launcher (min-width: 344px) {
+  .workbench-launcher-tools {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .workbench-launcher-tool {
+    min-height: 5.75rem;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.375rem;
+    padding-inline: 0.5rem;
+    text-align: center;
+  }
+
+  .workbench-launcher-tool-label {
+    flex: initial;
+    width: 100%;
+  }
+}
+
+/* A rendered-null contextual toolbar must not consume document space. */
+.workbench-context-row:empty {
+  display: none;
+}
+
+.workbench-context-row > nav {
+  margin-inline-start: 0;
+}
+
+/* Keep the close affordance's space stable; reveal it on interaction.
+   Touch/pen users without hover always see the control. */
+@media (hover: hover) and (pointer: fine) {
+  .workbench-resource-tab:not([data-active="true"]) .workbench-tab-close {
+    opacity: 0;
+  }
+
+  .workbench-resource-tab:hover .workbench-tab-close,
+  .workbench-resource-tab:focus-within .workbench-tab-close {
+    opacity: 1;
+  }
+}

@@ -1,4 +1,4 @@
-import { PDF_TOOL_SPECS } from './pdfToolSpecs.js'
+import { PDF_TOOL_SPECS } from '../utils/pdfToolSpecs.js'
 import { pdfError } from './pdfReaderSupport.js'
 
 export { PDF_TOOL_SPECS }

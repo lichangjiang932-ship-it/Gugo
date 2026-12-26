@@ -1,10 +1,13 @@
 import { createRequestedMutationContract } from './requestedMutationContract.js'
 import { isRequiredRequestedTarget } from './existingHtmlDelivery.js'
-import { checkpointToolReceipts } from '../turnEventStore.js'
 import { cleanupTargetsFromReceipts, recoverCleanupTargets, trackInspectedHtmlSource } from './runtimeState.js'
 import path from 'node:path'
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../../utils/toolSchemaMetadata.js'
-import { GENERATED_ARTIFACT_TYPE, extractMutationTargets, isCommandExecutionTool, isMutationExecutionCall, isProbeLikeCall } from '../toolLoopHeuristics.js'
+import { GENERATED_ARTIFACT_TYPE } from '../../utils/artifactToolPolicy.js'
+import { extractMutationTargets } from './heuristics/deletionTargets.js'
+import { isCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
+import { isMutationExecutionCall } from './heuristics/mutationClassification.js'
+import { isProbeLikeCall } from './heuristics/executionRecovery.js'
 import { PROBE_SCRIPT_PATH } from './heuristics/constants.js'
 import { probePathsFromCall } from './heuristics/executionRecovery.js'
 import { hasInlinePythonMutation, normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
@@ -265,7 +268,7 @@ export function restoreMutationContract(s) {
     const relevant = history.slice((start >= 0 ? start : fallback) + 1)
     const compacted = s.restoredState && history.some(message => message.meta?.compaction)
     const receipts = compacted && !s.pendingCleanupTargets.size
-      ? checkpointToolReceipts(s.job, s.restoredState.progress?.completedCallIds) : []
+      ? s.toolDispatch.checkpointToolReceipts(s.job, s.restoredState.progress?.completedCallIds) : []
     const candidates = receipts.length
       ? cleanupTargetsFromReceipts(receipts, s.pendingMutationTargets, s.executionScope)
       : recoverCleanupTargets(relevant, s.pendingMutationTargets, s.executionScope)

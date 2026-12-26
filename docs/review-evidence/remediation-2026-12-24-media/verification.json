@@ -1,0 +1,216 @@
+{
+  "schemaVersion": 2,
+  "kind": "remediation-2026-12-24-media-frozen-snapshot",
+  "generatedAt": "2026-12-24T09:28:41.418Z",
+  "generatorScript": "scripts/verify-frozen-release.mjs",
+  "runtime": {
+    "nodeVersion": "v22.20.0",
+    "nodeModuleAbi": 127,
+    "nodeExecPath": "D:\\app.json\\node.exe",
+    "nvmrcPin": "22",
+    "nvmrcAligned": true,
+    "platform": "win32",
+    "osRelease": "10.0.26300",
+    "cpuModel": "12th Gen Intel(R) Core(TM) i7-12800HX",
+    "cpuCount": 24,
+    "totalMemGb": 31.7
+  },
+  "baseline": {
+    "branch": "fix/loop-kernel-round-4",
+    "headCommit": "b23ed67ae30ad2e8f69dd2b8cf0702d1330b93b8",
+    "codeCommitted": true,
+    "uncommittedEntriesAtVerification": 0,
+    "pushed": null
+  },
+  "executionConfig": {
+    "testConcurrency": 1,
+    "windowsDefaultBatchSize": 50,
+    "perBatchIsolatedTempRoots": true,
+    "windowsIsolatedConcurrencyDefault": 1,
+    "consecutiveFullRuns": 1,
+    "ciParityProfile": "windows-ci-serial"
+  },
+  "frozenSource": {
+    "manifest": "frozen-source.json",
+    "fileCount": 3921,
+    "aggregateSha256Before": "15cdefb2b355e8d6a717550c5c28f30730855deb31e88bbeda8cd6608df4abd3",
+    "aggregateSha256After": "15cdefb2b355e8d6a717550c5c28f30730855deb31e88bbeda8cd6608df4abd3",
+    "hashesUnchanged": true,
+    "changedDuringRun": [],
+    "scope": "server/, src/, shared/, scripts/, evals/, benchmarks/, tests/, types/, bin/, desktop/, sdk/, extensions/, .github/workflows/, .githooks/ plus root .nvmrc, package.json, package-lock.json, vite.config.js, eslint.config.js, tsconfig.contracts.json, tsconfig.protocol-pilot.json, tsconfig.type-ratchet.json; excludes __pycache__, docs/, output/, dist/, server-data/, node_modules/, and generated root release/ (includes scripts/release/ source)"
+  },
+  "suites": {
+    "fullSerialAllTestFiles": {
+      "executedInThisReceipt": true,
+      "consecutiveFullRuns": 1,
+      "testConcurrency": 1,
+      "testFiles": 1364,
+      "passedTests": 11714,
+      "failedTests": 0,
+      "exitCode": 0,
+      "durationMs": 2002204,
+      "nativeCrashRetriesObserved": 0
+    },
+    "offline": {
+      "passedTests": 79,
+      "failedTests": 0,
+      "exitCode": 0,
+      "durationMs": 50135,
+      "realProvider": false
+    },
+    "debtCheck": {
+      "passedTests": 17,
+      "failedTests": 0,
+      "exitCode": 0
+    },
+    "evalDocs": {
+      "summary": "14/14 (100%)",
+      "exitCode": 0
+    }
+  },
+  "auditFunctionsComplexViolations": 0,
+  "ciJobParity": {
+    "test (windows-latest, Node 22)": {
+      "status": "verified_local",
+      "note": "Executed locally with CI-matched TEST_CONCURRENCY=1 on Node 22."
+    },
+    "test (ubuntu-latest, Node 22)": {
+      "status": "remote_ci_required",
+      "note": "Cross-platform Ubuntu CI has not run locally on win32."
+    },
+    "node-runtime-compatibility (20.19.x, 24.x)": {
+      "status": "remote_ci_required",
+      "note": "Multi-major Node 20/24 compatibility matrix runs in GitHub Actions CI."
+    },
+    "coverage (ubuntu-latest)": {
+      "status": "remote_ci_required",
+      "note": "Windows CreateProcess 32 KiB argv limit prevents single-process whole-suite coverage (scripts/run-tests.js)."
+    },
+    "dependency-audit": {
+      "status": "verified_local",
+      "note": "Covered locally by audit:prod + licenses."
+    },
+    "secret-scan": {
+      "status": "remote_ci_required",
+      "note": "Full git history Gitleaks scan runs in GitHub Actions CI."
+    },
+    "docker": {
+      "status": "remote_ci_required",
+      "note": "Docker Compose validation and image build run in GitHub Actions CI."
+    }
+  },
+  "allGatesPassed": true,
+  "gates": [
+    {
+      "name": "lint",
+      "command": "npm run lint",
+      "exitCode": 0,
+      "durationMs": 41537
+    },
+    {
+      "name": "audit:functions",
+      "command": "npm run audit:functions -- --check",
+      "exitCode": 0,
+      "durationMs": 1809,
+      "complexViolations": 0
+    },
+    {
+      "name": "audit:prod",
+      "command": "npm run audit:prod",
+      "exitCode": 0,
+      "durationMs": 3528
+    },
+    {
+      "name": "licenses",
+      "command": "npm run licenses",
+      "exitCode": 0,
+      "durationMs": 360
+    },
+    {
+      "name": "deps:check",
+      "command": "npm run deps:check",
+      "exitCode": 0,
+      "durationMs": 1780
+    },
+    {
+      "name": "typecheck",
+      "command": "npm run typecheck",
+      "exitCode": 0,
+      "durationMs": 7207
+    },
+    {
+      "name": "debt:check",
+      "command": "npm run debt:check",
+      "exitCode": 0,
+      "durationMs": 1161,
+      "pass": 17,
+      "fail": 0
+    },
+    {
+      "name": "i18n:keys",
+      "command": "npm run i18n:keys",
+      "exitCode": 0,
+      "durationMs": 411
+    },
+    {
+      "name": "i18n:check",
+      "command": "npm run i18n:check",
+      "exitCode": 0,
+      "durationMs": 494,
+      "pass": 23,
+      "fail": 0
+    },
+    {
+      "name": "desktop:check",
+      "command": "npm run desktop:check",
+      "exitCode": 0,
+      "durationMs": 1781,
+      "pass": 75,
+      "fail": 0
+    },
+    {
+      "name": "benchmark:checkpoint",
+      "command": "npm run benchmark:checkpoint",
+      "exitCode": 0,
+      "durationMs": 8354
+    },
+    {
+      "name": "benchmark:search",
+      "command": "npm run benchmark:search",
+      "exitCode": 0,
+      "durationMs": 999
+    },
+    {
+      "name": "eval:docs",
+      "command": "npm run eval:docs",
+      "exitCode": 0,
+      "durationMs": 3956,
+      "summary": "14/14 (100%)"
+    },
+    {
+      "name": "eval:offline",
+      "command": "npm run eval:offline",
+      "exitCode": 0,
+      "durationMs": 50135,
+      "pass": 79,
+      "fail": 0,
+      "testFiles": 1
+    },
+    {
+      "name": "build",
+      "command": "npm run build",
+      "exitCode": 0,
+      "durationMs": 3105
+    },
+    {
+      "name": "full-test-suite",
+      "command": "npm test",
+      "exitCode": 0,
+      "durationMs": 2002204,
+      "pass": 11714,
+      "fail": 0,
+      "testFiles": 1364,
+      "nativeCrashRetriesObserved": 0
+    }
+  ]
+}

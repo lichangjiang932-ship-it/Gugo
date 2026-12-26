@@ -76,7 +76,7 @@ const OFFLINE_EVAL_SUITE_CONTRACTS = Object.freeze({
     ],
   },
   'compaction-fidelity': {
-    minimumCases: 5,
+    minimumCases: 8,
     requiredCategories: ['compaction-fidelity'],
     coverageSignals: [
       ['tool-round-boundary-stays-paired', 'compaction-fidelity'],
@@ -84,6 +84,9 @@ const OFFLINE_EVAL_SUITE_CONTRACTS = Object.freeze({
       ['outbound-view-respects-message-budget', 'compaction-fidelity'],
       ['unbalanced-tool-chain-refused', 'compaction-fidelity'],
       ['mechanical-fallback-summary-always-present', 'compaction-fidelity'],
+      ['retention-32k', 'compaction-fidelity'],
+      ['retention-128k', 'compaction-fidelity'],
+      ['retention-256k', 'compaction-fidelity'],
     ],
   },
   'desktop-execution': {

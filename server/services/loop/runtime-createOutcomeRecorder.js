@@ -1,5 +1,5 @@
 import { assertRuntimeStage } from './runtimeContract.js'
-import { withProviderExecutionArguments } from '../../adapters/providerReplayState.js'
+import { withProviderExecutionArguments } from '../../utils/providerReplayState.js'
 import { recordMutationVerificationRecoveryOutcome } from './mutationVerificationRecovery.js'
 import { recordPdfLayoutMutation, recordVerificationObservations } from './runtime-initializeTerminalCompletion.js'
 import { observedPatchPaths, recordMutationEvidence } from './runtime-recordMutationEvidence.js'
@@ -15,8 +15,14 @@ import { canVerifyCleanup, forgetVerifiedCleanup, isRequiredRequestedTarget, mat
 import { buildToolResultMessageBundle, isSubstantiveToolCall, normalizeToolResult } from '../../utils/toolCallHarness.js'
 import { recordToolProgress } from '../../utils/toolProgress.js'
 import { isFileArtifactTool } from '../artifactIntent.js'
-import { MAX_DYNAMIC_SKILLS_PER_TURN, prepareRuntimeSkillActivation } from '../runtimeSkillActivation.js'
-import { AVAILABLE_TOOL_CAPABILITIES_MARKER, COMMAND_EXECUTION_TOOL_NAMES, PROJECT_SCOPE_TARGET, SCHEDULED_WAIT_INTENT, VERIFICATION_TOOLS, clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets, hasCommandExecutionTool, installAttemptSignature, isExplorationOnlyCall, isLocalMutationCall, isProductiveExecutionOutcome, isSuccessfulToolResult, isVerificationCall, looksLikeDeletionCommand, normalizeMutationTarget, progressChangesFor, shouldRequirePdfLayoutVerification, staticDeletionTargets, targetsMatch, toolNameFromSpec, isCommandExecutionTool, DYNAMIC_MUTATION_TOOL_NAMES, PATCH_WRITE_TOOL_NAMES, extractMutationTargets } from '../toolLoopHeuristics.js'
+import { MAX_DYNAMIC_SKILLS_PER_TURN } from '../runtimeSkillActivationContract.js'
+import { AVAILABLE_TOOL_CAPABILITIES_MARKER, PROJECT_SCOPE_TARGET, SCHEDULED_WAIT_INTENT, VERIFICATION_TOOLS, DYNAMIC_MUTATION_TOOL_NAMES, PATCH_WRITE_TOOL_NAMES } from './heuristics/constants.js'
+import { COMMAND_EXECUTION_TOOL_NAMES, hasCommandExecutionTool, toolNameFromSpec, isCommandExecutionTool } from './heuristics/htmlArtifactInput.js'
+import { clearArtifactValidatedMutationTargets, clearVerifiedDeletionTargets, clearVerifiedMutationTargets } from './heuristics/mutationVerification.js'
+import { installAttemptSignature, isExplorationOnlyCall, isProductiveExecutionOutcome, progressChangesFor } from './heuristics/executionRecovery.js'
+import { isLocalMutationCall, isVerificationCall, normalizeMutationTarget, targetsMatch } from './heuristics/mutationClassification.js'
+import { isSuccessfulToolResult, shouldRequirePdfLayoutVerification } from './heuristics/capabilityChecks.js'
+import { looksLikeDeletionCommand, staticDeletionTargets, extractMutationTargets } from './heuristics/deletionTargets.js'
 import { appendFinalAnswerToolEvidence } from './finalAnswerEvidenceReview.js'
 import { currentTurnMessageStart, normalizeArtifactIdList, trackInspectedHtmlSource } from './runtimeState.js'
 
@@ -38,7 +44,7 @@ function activateRequestedSkill(s, outcome, executedCall) {
   }
   let activation
   try {
-    activation = prepareRuntimeSkillActivation({
+    activation = s.toolDispatch.prepareRuntimeSkillActivation({
       userId: s.job?.userId || null,
       skillId,
     })

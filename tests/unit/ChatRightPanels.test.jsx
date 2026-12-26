@@ -5,6 +5,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { I18nProvider } from '../../src/i18n/I18nProvider.jsx'
+import ChatComposer from '../../src/pages/ChatSplit/ChatComposer.jsx'
+import ReviewCommentsProvider from '../../src/pages/ChatSplit/preview/ReviewCommentsProvider.jsx'
 import { createPreviewTab } from '../../src/pages/ChatSplit/preview/previewTabs.js'
 import { ChatRightPanels } from '../../src/pages/ChatSplit/ChatSplitView.jsx'
 import { resetDockForTests } from '../../src/pages/ChatSplit/dock/dockStore.js'
@@ -294,6 +296,129 @@ test('a native page pick opens a draft and discards an answer from a previous pa
     assert.equal(document.activeElement, find('preview-annotation-note'))
     assert.equal(find('preview-annotation-send').disabled, true)
     assert.deepEqual(inserted, [])
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('continuous comments reach the composer together and ACK only clears submitted versions', async () => {
+  const dom = setupDom()
+  const root = createRoot(document.getElementById('root'))
+  const sends = []
+  const find = id => document.querySelector(`[data-testid="${id}"]`)
+  const pins = () => [...document.querySelectorAll('[data-testid="preview-comment-pin"]')]
+  const click = node => act(async () => node.click())
+  const render = (session = 'one', input = '') => act(async () => root.render(
+    <I18nProvider>
+      <ReviewCommentsProvider state={{ activeSessionId: session }} workspace="project">
+        <ChatComposer input={input} activeSessionId={session} setInput={noop} attachments={[]} setAttachments={noop}
+          modelOptions={[]} onSend={options => { sends.push(options); return false }} />
+        <ChatRightPanels {...baseProps({
+          sessionId: session, workbenchOpen: true,
+          workbenchScopeKey: JSON.stringify([session, 'project']),
+          previewTabs: [createPreviewTab(PREVIEW_ARTIFACT)],
+          previewActiveId: createPreviewTab(PREVIEW_ARTIFACT).id,
+        })} />
+      </ReviewCommentsProvider>
+    </I18nProvider>,
+  ))
+  const type = (field, text) => act(async () => {
+    field.focus()
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(field, text)
+    field.dispatchEvent(new KeyboardEvent('keyup', { key: 'g', bubbles: true }))
+  })
+  const select = async x => {
+    const layer = find('preview-selection')
+    layer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 200 })
+    await act(async () => layer.dispatchEvent(new MouseEvent('pointerdown', { clientX: x, clientY: 20, bubbles: true })))
+    await act(async () => layer.dispatchEvent(new MouseEvent('pointerup', { clientX: x + 60, clientY: 60, bubbles: true })))
+  }
+  try {
+    await render()
+    await click(find('preview-annotate-toggle'))
+    for (const [x, note] of [[40, 'fix title'], [150, 'move legend']]) {
+      await select(x)
+      await type(find('preview-annotation-note'), note)
+      await click(find('preview-add-comment'))
+      assert.equal(find('preview-annotate-toggle').getAttribute('aria-expanded'), 'true')
+      assert.equal(find('preview-annotation-note').value, '')
+    }
+    assert.deepEqual(pins().map(pin => pin.textContent), ['1', '2'])
+    await click(pins()[0])
+    assert.equal(find('preview-annotation-note').value, 'fix title')
+    await type(find('preview-annotation-note'), 'center title')
+    await click(find('preview-add-comment'))
+    await select(240)
+    await act(async () => find('preview-annotation-note').dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    })))
+    assert.equal(pins().length, 2)
+    await click(find('preview-annotate-toggle'))
+    assert.equal(find('preview-selection'), null)
+    assert.equal(sends.length, 0)
+    await render('two')
+    assert.equal(find('composer-comments'), null)
+    await render()
+    assert.equal(find('composer-primary-action').disabled, false)
+    await click(find('composer-primary-action'))
+    assert.equal(sends.length, 1)
+    assert.match(sends[0].commentText, /final-report\.pdf[^]*center title[^]*move legend/)
+    assert.ok(find('composer-comments'), 'no acceptance yet')
+    const summary = find('composer-comments').querySelector('button')
+    assert.match(summary.textContent, /move legend/)
+    assert.doesNotMatch(summary.textContent, /center title/)
+    await click(summary)
+    const comments = find('composer-comments')
+    assert.equal(comments.querySelectorAll('[data-file-name]').length, 1)
+    assert.equal(comments.querySelector('[data-filename-extension]').textContent, '.pdf')
+    assert.equal(comments.querySelectorAll('textarea').length, 2)
+    await type(comments.querySelector('textarea'), '   ')
+    assert.equal(find('composer-primary-action').disabled, true)
+    const warning = comments.querySelector('[role="alert"]').textContent
+    await act(async () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    })))
+    assert.equal(summary.getAttribute('aria-expanded'), 'false')
+    assert.ok(document.activeElement === summary)
+    assert.ok(summary.textContent.includes(warning))
+    await click(summary)
+    await type(comments.querySelector('textarea'), 'new title')
+    assert.equal(find('composer-primary-action').disabled, false)
+    await act(async () => sends[0].onCommentsAccepted({ sessionId: 'one' }))
+    const remaining = find('composer-comments').querySelectorAll('textarea')
+    assert.equal(remaining.length, 1)
+    assert.equal(remaining[0].value, 'new title')
+    await click(find('composer-comments').querySelector('li button'))
+    assert.equal(find('composer-comments'), null)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('a workspace file stays read-only even with the scoped review composer present', async () => {
+  const dom = setupDom()
+  const root = createRoot(document.getElementById('root'))
+  const workspacePdf = createPreviewTab({
+    directFile: { id: 'workspace-pdf', workspaceFile: true, filename: 'workspace-report.pdf', type: 'pdf', path: 'D:/project/workspace-report.pdf' },
+  })
+  const find = id => visibleFind('[data-testid="' + id + '"]')
+  try {
+    await act(async () => root.render(
+      <I18nProvider>
+        <ReviewCommentsProvider state={{ activeSessionId: 'one' }} workspace="D:/project">
+          <ChatRightPanels {...baseProps({
+            sessionId: 'one', workbenchScopeKey: 'verify-workspace-review-scope', previewTabs: [workspacePdf],
+            previewActiveId: workspacePdf.id, selectedWorkspacePath: 'D:/project',
+          })} />
+        </ReviewCommentsProvider>
+      </I18nProvider>,
+    ))
+    assert.ok(find('direct-file-pane'))
+    assert.ok(find('workspace-tabbar').contains(find('preview-open-menu')))
+    assert.equal(find('preview-annotate-toggle'), null)
+    assert.equal(find('preview-annotation-bar'), null)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

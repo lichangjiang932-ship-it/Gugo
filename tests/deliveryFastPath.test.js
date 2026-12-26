@@ -9,7 +9,7 @@ import { canonicalContextMessages } from '../server/services/contextCompactionSt
 import { deliverySource, deliveryCue, readDeliverySource, publicationHandoff, publicationTools } from '../server/services/loop/deliverySource.js'
 import { createMutationContentBinding } from '../server/services/loop/runtime-recordMutationEvidence.js'
 import { SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { createUser } from '../server/db.js'
 import { upsertSession } from '../server/services/sessionStore.js'
 import path from 'node:path'

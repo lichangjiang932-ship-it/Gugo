@@ -13,6 +13,7 @@ import { hasTemporaryArtifactPreviewGrant } from './artifactPreviewGrantStore.js
 import { ARTIFACT_DIR, ensureArtifactDir, isSafeArtifactFilename } from './artifactStorage.js'
 import { listTurnArtifactsByFilename } from './turnArtifactStore.js'
 import { detectVisualRenderers, renderPptxPageToPng } from './windowsVisualRenderer.js'
+import { logError } from '../utils/logger.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -287,7 +288,7 @@ function handleArtifactAssetDownload(req, res, artifact, assetId) {
   if (req.method === 'HEAD') { res.end(); return }
   const stream = fs.createReadStream(asset.fullPath, range || undefined)
   stream.on('error', (error) => {
-    console.error('[artifactGen] asset read stream error:', error?.message)
+    logError('artifact.asset_stream', error, { artifactId: artifact.id, assetId })
     if (!res.headersSent) { res.statusCode = 500; res.end('read error') }
   })
   stream.pipe(res)
@@ -348,7 +349,7 @@ export function handleArtifactDownload(req, res) {
         }),
       ), 'utf8')
     } catch (error) {
-      console.error('[artifactGen] offline HTML expansion failed:', error?.message)
+      logError('artifact.offline_html', error, { artifactId: artifact?.id || null, filename })
       const assetError = String(error?.code || '').startsWith('HTML_ASSET_')
       const tooLarge = error?.code === 'HTML_ASSET_OFFLINE_TOO_LARGE'
       const status = tooLarge ? 413 : assetError ? 409 : 500
@@ -405,7 +406,7 @@ export function handleArtifactDownload(req, res) {
   }
   const stream = fs.createReadStream(full, range || undefined)
   stream.on('error', (error) => {
-    console.error('[artifactGen] read stream error:', error?.message)
+    logError('artifact.read_stream', error, { artifactId: artifact?.id || null, filename })
     if (!res.headersSent) {
       res.statusCode = 500; res.end('read error')
     }

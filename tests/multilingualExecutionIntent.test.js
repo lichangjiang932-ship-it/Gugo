@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 import { SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
 import { hasMutationExecutionIntent, shouldRequireExecution } from '../server/utils/executionIntent.js'
 

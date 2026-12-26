@@ -1,27 +1,26 @@
 import { TODO_LIMIT } from '../../shared/taskChecklist.js'
-import { MEMORY_TOOL_SPECS } from './memoryTools.js'
-import { EXPERIENCE_TOOL_SPECS } from './experienceTools.js'
+import { MEMORY_TOOL_SPECS } from './memoryToolSpecs.js'
+import { EXPERIENCE_TOOL_SPECS } from './experienceToolSpecs.js'
 import { GOAL_TOOL_SPECS } from './goalToolSpecs.js'
 import { SKILL_RESOURCE_TOOL_SPECS } from './skillResourceToolSpecs.js'
 import { BUILTIN_ARTIFACT_TOOL_SPECS } from '../services/builtinArtifactToolSpecs.js'
-import { IMAGE_TOOL_SPECS } from '../adapters/imageTools.js'
-import { MEDIA_TOOL_SPECS } from '../adapters/mediaTools.js'
-import { PDF_TOOL_SPECS } from '../adapters/pdfTools.js'
-import { BATCH_FILE_TOOL_SPECS } from '../adapters/batchFileTools.js'
-import { FS_SHELL_TOOL_SPECS } from '../adapters/fsShellTools.js'
-import { GIT_TOOL_SPECS } from '../adapters/gitWorkbench.js'
-import { GIT_HISTORY_TOOL_SPECS } from '../adapters/gitHistoryTools.js'
-import { CODING_AGENT_TOOL_SPECS } from '../adapters/codingAgentTools.js'
-import { CODE_SEARCH_TOOL_SPECS } from './codeSearch.js'
-import { LSP_TOOL_SPECS } from './lspTool.js'
-import { APPLY_PATCH_TOOL_SPECS } from './applyPatch.js'
-import { AGENTIC_TOOL_SPECS } from './agenticTools.js'
-import { PREVIEW_TOOL_SPECS } from '../services/previewTools.js'
-import { RUN_CODE_TOOL_SPECS } from '../services/runCodeRuntime.js'
-import { CODEX_APP_SERVER_TOOL_SPECS, CODEX_MODELS_TOOL_NAME } from '../services/codexAppServerTool.js'
+import { IMAGE_TOOL_SPECS } from './imageToolSpecs.js'
+import { MEDIA_TOOL_SPECS } from './mediaToolSpecs.js'
+import { PDF_TOOL_SPECS } from './pdfToolSpecs.js'
+import { BATCH_FILE_TOOL_SPECS } from './batchFileToolSpecs.js'
+import { FS_SHELL_TOOL_SPECS } from './fsShellToolSpecs.js'
+import { GIT_TOOL_SPECS } from './gitWorkbenchToolSpecs.js'
+import { GIT_HISTORY_TOOL_SPECS } from './gitHistoryToolSpecs.js'
+import { CODING_AGENT_TOOL_SPECS } from './codingAgentToolSpecs.js'
+import { CODE_SEARCH_TOOL_SPECS } from './codeSearchToolSpecs.js'
+import { LSP_TOOL_SPECS } from './lspToolSpecs.js'
+import { APPLY_PATCH_TOOL_SPECS } from './applyPatchToolSpecs.js'
+import { AGENTIC_TOOL_SPECS } from './agenticToolSpecs.js'
+import { PREVIEW_TOOL_SPECS } from '../services/previewToolSpecs.js'
+import { RUN_CODE_TOOL_SPECS } from '../services/runCodeToolSpecs.js'
+import { CODEX_APP_SERVER_TOOL_SPECS, CODEX_MODELS_TOOL_NAME } from '../services/codexAppServerToolSpecs.js'
 import { SUBAGENT_MAX_PER_BATCH } from '../services/subagentBatchConfig.js'
 import { createToolSchemaMetadataCatalog } from './toolSchemaMetadata.js'
-import { createToolSchemaResolution } from './toolSchemaResolution.js'
 import { CORE_TOOL_SPECS } from './toolSchemaCatalogCore.js'
 function specsByName(specs) {
   return Object.fromEntries((Array.isArray(specs) ? specs : [])
@@ -425,26 +424,19 @@ const {
   codexModelsToolName: CODEX_MODELS_TOOL_NAME,
 })
 
-const {
-  handleToolSpecsRequest,
-  listAllSpecs,
-  listBuiltinNames,
-  listBuiltinSpecs,
-  resolveSpecsForMode,
-} = createToolSchemaResolution({
-  builtinCatalog: BUILTIN_TOOL_SCHEMA_CATALOG,
-  codexModelsToolName: CODEX_MODELS_TOOL_NAME,
-  getToolMetadata,
-})
+function listBuiltinNames() {
+  return Object.keys(BUILTIN_TOOL_SCHEMA_CATALOG)
+}
+
+function listBuiltinSpecs() {
+  return Object.values(BUILTIN_TOOL_SCHEMA_CATALOG)
+}
 
 export {
   getBuiltinSpec,
   getToolMetadata,
-  handleToolSpecsRequest,
-  listAllSpecs,
   listBuiltinNames,
   listBuiltinSpecs,
-  resolveSpecsForMode,
 }
 
 export {

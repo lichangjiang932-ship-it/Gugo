@@ -1,3 +1,6 @@
+import { extractMutationTargets, extractPatchDeletionTargets } from './loop/heuristics/deletionTargets.js'
+import { targetsMatch } from './loop/heuristics/mutationClassification.js'
+import { PROJECT_SCOPE_TARGET } from './loop/heuristics/constants.js'
 import { BUILTIN_ARTIFACT_TOOL_SPECS } from './builtinArtifactToolSpecs.js'
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../utils/toolSchemaMetadata.js'
 import { checkFamily, isFailingText, latestCheckEvidence, SHELL_TOOL_NAMES } from './checkEvidence.js'
@@ -12,7 +15,8 @@ const ERROR_CODE_RE = /\b(?:ERR_[A-Z0-9_]{2,}|E_[A-Z0-9_]{2,}|HTTP\s+[45]\d\d|[A
 const PRESERVE_RE = /(?:\b(?:preserve|keep|retain|do\s+not\s+(?:break|modify|change|remove)|don't\s+(?:break|modify)|backward\s+compatib|unchanged)\b|保留|不要(?:破坏|修改|删除)|保持兼容|不得改动)/iu
 const FILE_TARGET_RE = /(?:^|[\s`"'([:（：《])([\p{L}\p{N}_./\\-]+\.(?:md|txt|json|yaml|yml|toml|js|mjs|cjs|ts|tsx|jsx|py|html|htm|pdf|docx|pptx|xlsx|csv|sql|css|sh))(?=$|[\s`"'`),.;:!?，。；：！？》])/giu
 const EVIDENCE_PASS_RE = /(?:\b(?:pass(?:ed|es|ing)?|succeeded|exit(?:Code)?\s*[=:]\s*0|0\s+failed|fail(?:ed)?\s*[:=]\s*0|all\s+\d+\s+tests?\s+pass|ok\s*:\s*true)\b|全部通过|测试通过|验证通过|构建成功|已通过)/iu
-const VALID_REVIEW_STATUSES = new Set(['satisfied', 'missing', 'contradicted', 'unverifiable'])
+// A positive verdict must never hide a conflicting one for the same requirement.
+const REVIEW_PRIORITY = new Map([['satisfied', 0], ['missing', 1], ['contradicted', 2], ['unverifiable', 3]])
 
 function clean(value, max = MAX_REQUIREMENT_TEXT) {
   return String(value || '').replace(/\s+/gu, ' ').trim().slice(0, max)
@@ -47,6 +51,22 @@ function classifyRequirementKind(text, fileTargets, errorCodes) {
   return 'behavior'
 }
 
+const CHECK_START_RE = new RegExp(`^(?:类型)?${TEST_CHECK_RE.source}`, 'iu')
+
+// Only split a conjunction when it introduces another explicit check.
+function splitCheckInstructions(text) {
+  const parts = []
+  let start = 0
+  for (const match of text.matchAll(/(?:\.\s+|[,，]\s*|\band\s+)(?:then\s+)?/giu)) {
+    const next = match.index + match[0].length
+    if (!CHECK_START_RE.test(text.slice(next, next + MAX_REQUIREMENT_TEXT))) continue
+    parts.push(text.slice(start, match.index))
+    start = next
+  }
+  parts.push(text.slice(start))
+  return parts
+}
+
 function splitObjectiveClauses(objective = '') {
   const raw = String(objective || '').trim()
   if (!raw) return []
@@ -57,7 +77,7 @@ function splitObjectiveClauses(objective = '') {
   const clauses = []
   for (const line of lines) {
     const parts = line.split(/[;；。]+|(?:[,，]\s*(?=(?:并且|而且|同时|且|并|不要|不得|保留|确保|保证)))/u)
-    for (const part of parts) {
+    for (const part of parts.flatMap(splitCheckInstructions)) {
       const cleaned = clean(part)
       const minLen = /[\u3400-\u9fff]/u.test(cleaned) ? 4 : 6
       if (cleaned.length >= minLen) clauses.push(cleaned)
@@ -101,7 +121,7 @@ export function extractObjectiveRequirements(objective = '', acceptanceCriteria 
     const fileTargets = extractFileTargets(clause)
     const errorCodes = extractErrorCodes(clause)
     const alreadyCoveredByCriteria = requirements.length > 0
-      && (!TEST_CHECK_RE.test(clause) || requirements.some((r) => r.kind === 'test_check'))
+      && (!TEST_CHECK_RE.test(clause) || requirements.some((r) => r.kind === 'test_check' && checkFamily(r.text) === checkFamily(clause)))
       && (!PRESERVE_RE.test(clause) || requirements.some((r) => r.kind === 'preserve'))
       && errorCodes.every((code) => requirements.some((r) => r.errorCodes.includes(code)))
       && fileTargets.every((target) => requirements.some((r) => r.fileTargets.includes(target)))
@@ -151,31 +171,41 @@ function parseEvidenceJson(raw) {
   try { return JSON.parse(String(raw || '')) } catch { return null }
 }
 
-function extractStructuredPathsFromToolEntry(entry) {
-  const out = []
-  const add = (value) => {
-    const str = String(value || '').trim().replaceAll('\\', '/').replace(/^\.\//u, '')
-    if (str) out.push(str)
-  }
-  const args = parseEvidenceJson(entry?.arguments)
-  const res = parseEvidenceJson(entry?.result)
-  if (args) {
-    add(args.path)
-    add(args.output_path)
-  }
-  if (res) {
-    add(res.path)
-    add(res.output_path)
-    add(res.localPath)
-    for (const item of Array.isArray(res.changedPaths) ? res.changedPaths : []) add(item)
-    for (const change of Array.isArray(res.changes) ? res.changes : []) add(change?.movedTo || change?.path)
-  }
-  if (out.length === 0) {
-    for (const target of extractFileTargets(`${String(entry?.arguments || '')} ${String(entry?.result || '')}`)) {
-      add(target)
+function collectFileEvidence(entries, verifiedFiles) {
+  const touched = new Set(verifiedFiles)
+  const outputs = new Set(verifiedFiles)
+  for (const entry of entries) {
+    if (entry?.succeeded !== true) continue
+    const name = entry.tool
+    const artifact = typeof name === 'string' && name.startsWith('create_')
+      && Object.hasOwn(BUILTIN_ARTIFACT_TOOL_SPECS, name)
+    if (!artifact && !BUILTIN_FILE_EDIT_TOOL_NAMES.includes(name)) continue
+
+    const args = parseEvidenceJson(entry.arguments)
+    const result = parseEvidenceJson(entry.result)
+    if (args?.dry_run || result?.dry_run || result?.ok === false || result?.executed === false) continue
+    const call = { name, args }
+    const removed = extractPatchDeletionTargets(call, result)
+    for (const path of removed) {
+      touched.add(path)
+      for (const output of outputs) {
+        if (targetsMatch(path, output)) outputs.delete(output)
+      }
+    }
+    const paths = extractMutationTargets(call, result)
+    paths.delete(PROJECT_SCOPE_TARGET)
+    if (result?.localPath) paths.add(result.localPath)
+    if (!paths.size && artifact && result?.filename) paths.add(result.filename)
+    if (!paths.size && artifact && args?.output_path && !Array.isArray(result?.changedPaths)) {
+      paths.add(args.output_path)
+    }
+    for (const path of paths) {
+      if (removed.has(path) && !Array.isArray(result?.changes)) continue
+      outputs.add(path)
+      if (result?.changed !== false) touched.add(path)
     }
   }
-  return out
+  return { outputs, touched }
 }
 
 function gitOutputPaths(text) {
@@ -221,14 +251,13 @@ function extractGitDiffChangedPaths(toolEvidence = []) {
 
 function targetMatchedInPaths(target, paths) {
   const norm = String(target || '').replaceAll('\\', '/').replace(/^\.\//u, '').toLowerCase()
-  const base = norm.split('/').pop() || norm
   const hasDirectory = norm.includes('/')
   return paths.some((candidate) => {
     const lower = String(candidate || '').replaceAll('\\', '/').replace(/^\.\//u, '').toLowerCase()
     if (!lower) return false
-    if (lower === norm || lower.endsWith(`/${norm}`)) return true
-    if (!hasDirectory && (lower === base || lower.endsWith(`/${base}`))) return true
-    return false
+    if (lower === norm) return true
+    const absolute = /^(?:[a-z]:\/|\/)/u.test(lower)
+    return (!hasDirectory || absolute) && lower.endsWith(`/${norm}`)
   })
 }
 
@@ -383,34 +412,27 @@ export function verifyRequirementEvidenceCoverage(requirements = [], context = {
   const list = Array.isArray(requirements) ? requirements : []
   const expectedScope = context.expectedScope || null
   let rejectedForeignOrStale = 0
-  const trustedEvidenceTexts = []
-
-  for (const item of Array.isArray(context.evidence) ? context.evidence : []) {
-    if (isForeignOrStaleRecord(item, expectedScope)) { rejectedForeignOrStale += 1; continue }
-    const text = evidenceRecordText(item)
-    if (text) trustedEvidenceTexts.push(text)
+  function inScope(items) {
+    if (!Array.isArray(items)) return []
+    return items.filter((item) => {
+      if (!isForeignOrStaleRecord(item, expectedScope)) return true
+      rejectedForeignOrStale += 1
+      return false
+    })
   }
 
-  const trustedChecks = []
-  for (const check of Array.isArray(context.taskVerification?.checks) ? context.taskVerification.checks : []) {
-    if (isForeignOrStaleRecord(check, expectedScope)) { rejectedForeignOrStale += 1; continue }
-    if (check && typeof check === 'object') trustedChecks.push(check)
-  }
-
-  const toolEvidence = Array.isArray(context.toolEvidence) ? context.toolEvidence : []
-  const artifactIds = (Array.isArray(context.artifactIds) ? context.artifactIds : []).map((id) => clean(id, 200)).filter(Boolean)
-  const verifiedFiles = (Array.isArray(context.verifiedLocalFiles) ? context.verifiedLocalFiles : [])
+  const trustedEvidenceTexts = inScope(context.evidence).map(evidenceRecordText).filter(Boolean)
+  const trustedChecks = inScope(context.taskVerification?.checks).filter(check => check && typeof check === 'object')
+  const toolEvidence = inScope(context.toolEvidence)
+  const artifactIds = inScope(context.artifactIds).map((id) => clean(id, 200)).filter(Boolean)
+  const verifiedFiles = inScope(context.verifiedLocalFiles)
     .map((file) => clean(typeof file === 'string' ? file : (file?.path || file?.filename || ''), 300)).filter(Boolean)
-  const mutationPaths = toolEvidence
-    .filter((entry) => entry?.succeeded === true && (BUILTIN_FILE_EDIT_TOOL_NAMES.includes(entry.tool)
-      || (typeof entry.tool === 'string' && entry.tool.startsWith('create_')
-        && Object.hasOwn(BUILTIN_ARTIFACT_TOOL_SPECS, entry.tool))))
-    .flatMap(extractStructuredPathsFromToolEntry)
+  const { outputs, touched } = collectFileEvidence(toolEvidence, verifiedFiles)
   const gitDiffInfo = extractGitDiffChangedPaths(toolEvidence)
   const isPassStatus = (s) => ['pass', 'passed', 'success', 'succeeded', 'complete', 'completed', 'ok'].includes(String(s || '').toLowerCase())
   const signals = {
-    deliverablePool: [...artifactIds, ...verifiedFiles, ...mutationPaths],
-    mutatedPaths: [...verifiedFiles, ...mutationPaths, ...gitDiffInfo.paths],
+    deliverablePool: [...artifactIds, ...outputs],
+    mutatedPaths: [...touched, ...gitDiffInfo.paths],
     gitDiffObserved: gitDiffInfo.observed,
     toolEvidence,
     latestChecks: latestCheckEvidence(toolEvidence),
@@ -437,22 +459,23 @@ export function verifyRequirementEvidenceCoverage(requirements = [], context = {
 
 export function normalizeRequirementVerdicts(raw) {
   if (!Array.isArray(raw)) return []
-  const out = []
-  const seen = new Set()
-  for (const item of raw.slice(0, MAX_EXPLICIT_REQUIREMENTS + MAX_OBJECTIVE_CLAUSES)) {
+  const byId = new Map()
+  for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue
     const id = clean(item.id, 32).toUpperCase()
     const status = clean(item.status, 32).toLowerCase()
-    if (!id || !VALID_REVIEW_STATUSES.has(status) || seen.has(id)) continue
-    seen.add(id)
-    out.push(Object.freeze({
+    if (!id || !REVIEW_PRIORITY.has(status)) continue
+    const previous = byId.get(id)
+    if (previous && REVIEW_PRIORITY.get(previous.status) >= REVIEW_PRIORITY.get(status)) continue
+    if (!previous && byId.size >= MAX_EXPLICIT_REQUIREMENTS + MAX_OBJECTIVE_CLAUSES) continue
+    byId.set(id, Object.freeze({
       id,
       status,
       ...(clean(item.evidence, 300) ? { evidence: clean(item.evidence, 300) } : {}),
       ...(clean(item.reason, 300) ? { reason: clean(item.reason, 300) } : {}),
     }))
   }
-  return Object.freeze(out)
+  return Object.freeze([...byId.values()])
 }
 
 /**
@@ -472,6 +495,9 @@ export function reconcileSemanticReviewVerdict(acceptance, {
   const coverageEntries = Array.isArray(coverageResult?.coverage) ? coverageResult.coverage : []
   const coverageById = new Map(coverageEntries.map((entry) => [entry.id, entry]))
 
+  const requiredIds = new Set(reqList.map(req => req.id))
+  const lacksCheckReceipt = req => requireExplicitVerdicts && req.kind === 'test_check'
+    && coverageById.get(req.id)?.status === 'unverified'
   const vetoIssues = []
   let blockedVeto = false
 
@@ -487,6 +513,9 @@ export function reconcileSemanticReviewVerdict(acceptance, {
   // 2. When reviewer supplies per-requirement verdicts, enforce complete and consistent satisfaction.
   if (verdicts.length > 0 && acceptance.verdict === 'pass') {
     for (const verdict of verdicts) {
+      if (requireExplicitVerdicts && !requiredIds.has(verdict.id)) {
+        vetoIssues.push(`unknown_requirement_verdict_${verdict.id}: reviewer returned an unknown requirement ID`)
+      }
       if (verdict.status === 'missing' || verdict.status === 'contradicted') {
         vetoIssues.push(`requirement_${verdict.status}_${verdict.id}: ${verdict.reason || 'unmet requirement'}`)
       } else if (verdict.status === 'unverifiable') {
@@ -495,15 +524,21 @@ export function reconcileSemanticReviewVerdict(acceptance, {
       }
     }
     for (const req of reqList) {
-      if (req.source === 'acceptance_criteria' && !verdictById.has(req.id)) {
-        vetoIssues.push(`missing_requirement_verdict_${req.id}: reviewer omitted explicit acceptance criterion "${req.text}"`)
+      if ((requireExplicitVerdicts || req.source === 'acceptance_criteria') && !verdictById.has(req.id)) {
+        vetoIssues.push(`missing_requirement_verdict_${req.id}: reviewer omitted requirement "${req.text}"`)
+      } else if (lacksCheckReceipt(req) && verdictById.get(req.id)?.status === 'satisfied') {
+        vetoIssues.push(`missing_check_evidence_${req.id}: no passing receipt for "${req.text}"`)
       }
     }
   } else if (requireExplicitVerdicts && reqList.length > 0 && acceptance.verdict === 'pass') {
     vetoIssues.push('missing_requirement_verdicts: reviewer returned pass without per-requirement verdicts')
   }
 
-  const missingIds = verdicts.filter((v) => v.status === 'missing' || v.status === 'unverifiable').map((v) => v.id)
+  const missingIds = reqList.filter(req => {
+    const verdict = verdictById.get(req.id)
+    if (!verdict) return requireExplicitVerdicts || (verdicts.length > 0 && req.source === 'acceptance_criteria')
+    return verdict.status === 'missing' || verdict.status === 'unverifiable' || lacksCheckReceipt(req)
+  }).map(req => req.id)
   const contradictedIds = [...new Set([
     ...verdicts.filter((v) => v.status === 'contradicted').map((v) => v.id),
     ...coverageEntries.filter((c) => c.status === 'contradicted').map((c) => c.id),
@@ -512,7 +547,8 @@ export function reconcileSemanticReviewVerdict(acceptance, {
 
   const semanticAcceptance = Object.freeze({
     requirementsCount: reqList.length,
-    satisfiedCount: verdicts.filter((v) => v.status === 'satisfied' && coverageById.get(v.id)?.status !== 'contradicted').length,
+    satisfiedCount: reqList.filter(req => verdictById.get(req.id)?.status === 'satisfied'
+      && coverageById.get(req.id)?.status !== 'contradicted' && !lacksCheckReceipt(req)).length,
     missingIds: Object.freeze(missingIds),
     contradictedIds: Object.freeze(contradictedIds),
     overridden,

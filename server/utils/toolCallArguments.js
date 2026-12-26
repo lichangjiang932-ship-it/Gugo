@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 
 import { isPlainObject, safeStringify, toolError } from './toolCallPrimitives.js'
-import { cloneProviderReplay, geminiReplayParts } from '../adapters/providerReplayState.js'
+import { cloneProviderReplay, geminiReplayParts } from './providerReplayState.js'
 import { measureToolJson, TOOL_ARGUMENT_LIMITS } from './toolSchemaBudget.js'
 import { validateToolSchemaArguments, validateToolSchemaDefinition } from './toolJsonSchema.js'
 

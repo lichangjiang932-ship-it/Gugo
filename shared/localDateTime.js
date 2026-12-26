@@ -15,6 +15,8 @@
 export const LOCAL_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?$/u
 
 /**
+ * @param {unknown} value
+ * @param {{allowEpochMs?: boolean}} [options]
  * @returns {{ok: true, ms: number} | {ok: false}}
  */
 export function parseLocalDateTime(value, { allowEpochMs = false } = {}) {
@@ -39,10 +41,15 @@ export function parseLocalDateTime(value, { allowEpochMs = false } = {}) {
   return rolledForward ? { ok: false } : { ok: true, ms: parsed.getTime() }
 }
 
-/** Echo a filter back in the shape a caller typed it in, in local time. */
+/**
+ * Echo a filter back in the shape a caller typed it in, in local time.
+ * @param {unknown} epochMs
+ * @returns {string}
+ */
 export function formatLocalDateTime(epochMs) {
   const date = new Date(Number(epochMs))
   if (Number.isNaN(date.getTime())) return String(epochMs)
+  /** @param {number} value */
   const pad = (value) => String(value).padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} `
     + `${pad(date.getHours())}:${pad(date.getMinutes())}`

@@ -10,7 +10,7 @@ process.env.APPROVAL_MODE = 'off'
 
 const { closeDb, createUser } = await import('../server/db.js')
 const { TurnEngine } = await import('../server/services/TurnEngine.js')
-const { runToolLoop } = await import('../server/services/loop/index.js')
+const { runToolLoop } = await import('../server/services/toolLoopRuntime.js')
 const { SERVER_TOOL_SPECS } = await import('../server/services/toolLoopRuntime.js')
 const { createTurnExecutionLeaseCoordinator } = await import(
   '../server/services/turnExecutionLeaseRuntime.js'

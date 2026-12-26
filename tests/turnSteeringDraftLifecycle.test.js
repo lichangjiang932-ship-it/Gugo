@@ -130,10 +130,10 @@ async function setup(overrides = {}) {
     root.render(createElement(Harness, { controls, snapshot }))
   })
   await render()
-  const begin = async (respond) => {
+  const begin = async (respond, options) => {
     nextRequests.push(respond)
     let pending
-    await act(async () => { pending = controls.actions.handleSend() })
+    await act(async () => { pending = controls.actions.handleSend(options) })
     return { pending }
   }
   const settle = async ({ pending }, complete = noop) => {
@@ -150,6 +150,21 @@ async function setup(overrides = {}) {
     },
   }
 }
+
+test('a steering receipt acknowledges the comments together with the original composer text', async () => {
+  const h = await setup()
+  let accepted = 0
+  try {
+    const options = { commentText: '1. Move the title', onCommentsAccepted: () => { accepted++ } }
+    const wire = deferred()
+    const pending = await h.begin(() => wire.promise, options)
+    assert.equal(accepted, 0)
+    assert.equal(h.requests[0].content, TEXT + '\n\n1. Move the title')
+    await h.settle(pending, () => wire.resolve(receipt(h.requests[0])))
+    assert.equal(accepted, 1)
+    assert.equal(h.controls.inputRef.current, '')
+  } finally { await h.cleanup() }
+})
 
 test('two sessions can steer concurrently and settle in reverse order', async () => {
   const h = await setup()

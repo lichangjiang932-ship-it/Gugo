@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runToolLoop } from '../server/services/loop/index.js'
+import { runToolLoop } from '../server/services/toolLoopRuntime.js'
 
 // The finished trace reads "checking the sources, then building the deck" before
 // each tool call, but while the turn ran none of that reached the screen: a

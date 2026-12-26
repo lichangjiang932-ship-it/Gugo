@@ -14,10 +14,11 @@ const workspace = fs.mkdtempSync(path.join(process.env.APP_DATA_DIR, 'office-sig
 process.env.WORKSPACE_ROOT = workspace
 process.env.WORKSPACE_FS_ENABLED = '1'
 process.env.WORKSPACE_SHARED_TRUSTED = '1'
-const { executeServerTool } = await import('../server/services/loop/heuristics/toolExecutor.js')
+const { getDefaultToolDispatch } = await import('../server/services/toolDispatchCapabilities.js')
+const { executeServerTool } = await import('../server/services/toolLoopHeuristics.js')
 const { verifyLightModePendingMutations } = await import('../server/services/loop/lightMutationDiskVerifier.js')
 const { publishLocalArtifacts } = await import('../server/services/loop/localArtifactPublication.js')
-const { publishGeneratedArtifact } = await import('../server/services/loop/heuristics/artifactPublishing.js')
+const { publishGeneratedArtifact } = await import('../server/services/artifactPublishing.js')
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEElEQVQImWOQz38NQQxwFgBTqAjXImzcIAAAAABJRU5ErkJggg==',
@@ -84,7 +85,7 @@ const verify = signal => verifyLightModePendingMutations({
   loopPolicyMode: 'light', pendingMutationTargets: new Set([nested]), convo: [], signal,
 })
 const publish = signal => publishLocalArtifacts({
-  job: {}, step: {}, localArtifactPublicationAllowed: true, signal,
+  job: {}, step: {}, localArtifactPublicationAllowed: true, signal, toolDispatch: getDefaultToolDispatch(),
 }, { result: { ok: true, path: nested } }, { name: 'write_file' }, true)
 
 for (const [label, run] of [

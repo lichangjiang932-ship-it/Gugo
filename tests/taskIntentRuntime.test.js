@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import test from 'node:test'
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import { prepareToolsLoopRuntime, runToolsLoopCore, usePreparedToolsLoopRuntime as inspectRuntime } from '../server/services/loop/runtime.js'
 import { createOutcomeRecorder } from '../server/services/loop/runtime-createOutcomeRecorder.js'
 import { processModelResult } from '../server/services/loop/runtime-processModelResult.js'
@@ -9,7 +9,7 @@ import { missingRequestedCheckRequirement } from '../server/services/loop/reques
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopHeuristics.js'
 
 async function prepare(prompt, mode, checkpoint = null) {
-  const runtime = await prepareToolsLoopRuntime(createLoopContext({
+  const runtime = await prepareToolsLoopRuntime(createHostLoopContext({
     job: { id: 'deterministic-intent-review', origin: 'chat', userId: null, prompt, userPrompt: prompt },
     step: { id: 'intent-review-step', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],
@@ -55,7 +55,7 @@ test('the execution broker rejects a protected write before asking or dispatchin
   const approvals = []
   const executed = []
   let requests = 0
-  await runToolsLoopCore(createLoopContext({
+  await runToolsLoopCore(createHostLoopContext({
     job: { id: 'intent-reject-before-dispatch', origin: 'chat', userId: null, prompt, userPrompt: prompt },
     step: { id: 'intent-reject-step', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],

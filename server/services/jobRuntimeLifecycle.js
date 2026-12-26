@@ -1,6 +1,7 @@
 import { dispatchHooks } from './hooksService.js'
 import { createNotification } from './notificationsStore.js'
 import { getDb } from '../db.js'
+import { logError } from '../utils/logger.js'
 import { appendJobEvent, getJobWithChildren } from './jobStore.js'
 import {
   buildFinalOutput,
@@ -101,7 +102,7 @@ export function markJobAwaitingApproval(job, step = null, approval = null) {
       return true
     }).immediate()
   } catch (error) {
-    console.error('[jobs] 标记 awaiting_approval 失败:', error?.stack || error)
+    logError('jobs.awaiting_approval', error, { jobId: job?.id || null, approvalId: approval?.id || null })
   }
 }
 
@@ -134,7 +135,7 @@ export function markJobRunningAgain(job, step = null, decision = null) {
       return true
     }).immediate()
   } catch (error) {
-    console.error('[jobs] 恢复 running 状态失败:', error?.stack || error)
+    logError('jobs.running_again', error, { jobId: job?.id || null, stepId: step?.id || null })
   }
 }
 
@@ -259,7 +260,7 @@ export function notifyJobTerminal(job, { status, body, payload = null }) {
       },
     })
   } catch (error) {
-    console.error('[jobs] notification failed:', error?.stack || error)
+    logError('jobs.notification', error, { jobId: job?.id || null, status })
   }
 }
 

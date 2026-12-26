@@ -1,4 +1,3 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { isToolPermittedForUser } from '../db.js'
 import {
@@ -7,23 +6,18 @@ import {
   isLocalCodeExecutionEnabled,
   resolveAuthorizedLocalPath,
 } from '../services/localFileAccessService.js'
-import { assertWorkspaceCapability } from '../services/workspaceTrustService.js'
+import { assertWorkspaceShellAccess, resolveForFileTool } from '../services/fileToolPathPolicy.js'
 import { extractAbsoluteShellPaths } from '../utils/bashGuard.js'
+import { SHELL_DEFAULT_TIMEOUT_MS, SHELL_MAX_ENV_KEYS, SHELL_MAX_TIMEOUT_MS } from '../utils/shellSpecConstants.js'
+
+export { SHELL_DEFAULT_TIMEOUT_MS, SHELL_MAX_ENV_KEYS, SHELL_MAX_TIMEOUT_MS }
+import { getWorkspaceRoot, resolveInWorkspace } from '../utils/workspaceRelativePath.js'
+
+export { getWorkspaceRoot, resolveInWorkspace }
 
 export const MAX_FILE_BYTES = 5 * 1024 * 1024
-export const SHELL_DEFAULT_TIMEOUT_MS = 10 * 60 * 1000
-export const SHELL_MAX_TIMEOUT_MS = 6 * 60 * 60 * 1000
 export const SHELL_MAX_OUTPUT = 1 * 1024 * 1024
 export const SHELL_MAX_EXPECTED_OUTPUTS = 64
-export const SHELL_MAX_ENV_KEYS = 32
-
-export function getWorkspaceRoot() {
-  const raw = process.env.WORKSPACE_ROOT?.trim()
-  return path.resolve(raw || process.cwd())
-}
-
-function isFsEnabled() { return process.env.WORKSPACE_FS_ENABLED === '1' }
-function isShellEnabled() { return process.env.WORKSPACE_SHELL_ENABLED === '1' }
 
 export function badReq(message, statusCode = 400) {
   const error = new Error(message)
@@ -60,20 +54,7 @@ export function effectivePermissionToolName(permissionToolName, fallback) {
     : fallback
 }
 
-export function resolveForFileTool(rawPath, { userId = null, write = false, allowMissing = false } = {}) {
-  const resolved = resolveAuthorizedLocalPath({ userId, rawPath, write, allowMissing })
-  if (resolved.source === 'workspace') {
-    if (!isFsEnabled()) {
-      throw badReq('WORKSPACE_FS_ENABLED=1 未启用,无法访问工作区文件', 403)
-    }
-    assertWorkspaceCapability({
-      userId,
-      rootPath: resolved.rootPath || getWorkspaceRoot(),
-      capability: write ? 'fileSystemWrite' : 'fileSystem',
-    })
-  }
-  return resolved
-}
+export { resolveForFileTool }
 
 export function resolveForShellCwd(rawPath, { userId = null } = {}) {
   const requestedPath = rawPath == null || rawPath === ''
@@ -88,12 +69,7 @@ export function resolveForShellCwd(rawPath, { userId = null } = {}) {
   })
   const rootPath = resolved.rootPath || getWorkspaceRoot()
   if (resolved.source === 'workspace') {
-    if (!isShellEnabled()) {
-      const error = badReq('共享工作区 Shell 未启用；请设置 WORKSPACE_SHELL_ENABLED=1', 403)
-      error.code = 'WORKSPACE_SHELL_DISABLED'
-      throw error
-    }
-    assertWorkspaceCapability({ userId, rootPath, capability: 'shell' })
+    assertWorkspaceShellAccess({ userId, rootPath })
   } else if (resolved.source === 'grant' || resolved.source === 'bypass') {
     if (!isLocalCodeExecutionEnabled()) {
       const error = badReq('本地代码执行已被 LOCAL_CODE_EXECUTION_ENABLED=0 关闭', 403)
@@ -134,37 +110,4 @@ export function resolveShellCwdForCommand(rawCwd, { command, userId }) {
     }
   }
   return resolveForShellCwd(rawCwd, { userId })
-}
-
-function isSameOrInsidePath(root, candidate) {
-  const normRoot = process.platform === 'win32' ? root.toLowerCase() : root
-  const normCandidate = process.platform === 'win32' ? candidate.toLowerCase() : candidate
-  return normCandidate === normRoot || normCandidate.startsWith(normRoot + path.sep)
-}
-
-export function resolveInWorkspace(rawPath, { allowMissing = false } = {}) {
-  if (typeof rawPath !== 'string' || !rawPath.trim()) throw badReq('path 必填')
-  const root = getWorkspaceRoot()
-  const full = path.resolve(root, rawPath)
-  let real
-  try {
-    real = fs.realpathSync(full)
-  } catch {
-    if (!allowMissing) throw badReq(`路径不存在或无法访问: ${rawPath}`, 404)
-    let probe = full
-    while (probe !== path.dirname(probe)) {
-      if (fs.existsSync(probe)) break
-      probe = path.dirname(probe)
-    }
-    let anchor
-    try { anchor = fs.realpathSync(probe) } catch { throw badReq('无可锚定的祖先目录', 404) }
-    if (!isSameOrInsidePath(root, anchor)) {
-      throw badReq('路径越出 workspace', 403)
-    }
-    return full
-  }
-  if (!isSameOrInsidePath(root, real)) {
-    throw badReq('路径越出 workspace', 403)
-  }
-  return real
 }

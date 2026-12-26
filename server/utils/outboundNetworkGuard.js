@@ -2,8 +2,10 @@ import dns from 'node:dns/promises'
 import net from 'node:net'
 import { Agent } from 'undici'
 
+import { isPureLocalModeEnabled } from './pureLocalMode.js'
 import { fetchWithEnvProxy, shouldUseEnvProxy } from '../adapters/proxyFetch.js'
 
+export { isPureLocalModeEnabled }
 export { maskOutboundUrl } from './urlDisplay.js'
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
@@ -12,18 +14,11 @@ export function isUnsentOutboundRequestError(error) { return unsentRequests.has(
 const METADATA_IPV4 = new Set(['100.100.100.200', '169.254.169.254'])
 const METADATA_IPV6 = new Set(['fd00:ec2::254'])
 const METADATA_HOST_RE = /^(?:metadata|metadata\.google\.internal)$/i
-const PURE_LOCAL_MODE_ENV_KEY = 'GUGO_PURE_LOCAL_MODE'
-const TRUE_VALUES = new Set(['1', 'true', 'yes', 'on'])
-
 function outboundError(message, code) {
   const error = new Error(message)
   error.code = code
   error.retryable = false
   return error
-}
-
-export function isPureLocalModeEnabled(env = process.env) {
-  return TRUE_VALUES.has(String(env?.[PURE_LOCAL_MODE_ENV_KEY] || '').trim().toLowerCase())
 }
 
 function pureLocalDenied() {

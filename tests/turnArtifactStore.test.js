@@ -27,7 +27,7 @@ const {
 const {
   localArtifactPublicationKey,
   persistLocalToolArtifactsAsync,
-} = await import('../server/services/loop/heuristics/toolSelection.js')
+} = await import('../server/services/toolLoopHeuristics.js')
 const {
   clearArtifactValidatedMutationTargets,
   powerShellVerificationTargets,

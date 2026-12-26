@@ -1,3 +1,4 @@
+// @ts-check
 import {
   DEFAULT_PROBE_TIMEOUT_MS,
   DEFAULT_TRANSFORM_TIMEOUT_MS,
@@ -8,7 +9,7 @@ import {
   MAX_TIMEOUT_MS,
   MEDIA_OPERATIONS,
   MIN_PLAYBACK_SPEED,
-} from './mediaToolRuntime.js'
+} from './mediaSpecConstants.js'
 
 export const MEDIA_TOOL_SPECS = Object.freeze([
   {

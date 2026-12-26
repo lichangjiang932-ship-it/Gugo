@@ -80,10 +80,11 @@ export function useChatSendActions({
     return triggerSendFlow(content)
   }
 
-  const sendPausedGuidance = (response, fallback = null) => {
+  const sendPausedGuidance = (response, fallback, onCommentsAccepted) => {
     const draftSessionId = state.activeSessionId
     const scope = chatSendScope(state)
     handleContinueSameTask({ response, onAccepted: () => {
+      onCommentsAccepted?.()
       const current = stateRef.current
       if (!draftSessionId || chatSendScope(current) !== scope || inputRef.current !== input) return
       if (fallback) {
@@ -97,7 +98,7 @@ export function useChatSendActions({
   }
 
   const send = async (fallback = null, options = {}) => {
-    const { onReceipt, isDraftEdited } = options
+    const { onReceipt, isDraftEdited, commentText, onCommentsAccepted } = options
     const originalDraftIsCurrent = () => !fallback || (
       !isDraftEdited?.() && chatSendScope(stateRef.current) === fallback.scope
       && input === fallback.input && inputRef.current === fallback.input
@@ -110,14 +111,14 @@ export function useChatSendActions({
       }
       return
     }
-    const typedContent = input.trim()
+    const typedContent = [input.trim(), commentText].filter(Boolean).join('\n\n')
     if (!typedContent && attachments.length === 0) return
     if (!isLoggedInLocally()) {
       showAuthenticationRequired()
       return
     }
     if (showPendingDirectoryGuidance(typedContent)) return
-    const parsedSlash = parseSlashCommandInput(typedContent)
+    const parsedSlash = parseSlashCommandInput(input.trim())
     const slashEntry = parsedSlash ? slashRegistry?.getCommand?.(parsedSlash.name) : null
     const slashCopy = getSlashActionCopy(lang)
     const looksLikeFilePath = /^\/[a-z0-9_.-]+\//i.test(typedContent)
@@ -144,14 +145,18 @@ export function useChatSendActions({
     if (!fallback && typedContent && (!slashEntry || slashEntry.kind === 'skill')) {
       // While idle, this only reconciles a previous uncertain send using its
       // original steering id. It does not make a new steering request.
-      const result = steerActiveTurn?.(typedContent, { retryOnly: !isGenerating, isDraftEdited })
+      const result = steerActiveTurn?.(typedContent, {
+        retryOnly: !isGenerating, isDraftEdited,
+        ...(commentText && { draftText: input }),
+      })
       const steered = result?.then ? await result : result
       if (steered?.kind === 'steering-not-accepted') {
         return latestSendRef.current?.({ ...steered, input, attachments }, options)
       }
+      if (steered === true && commentText) onCommentsAccepted?.()
       if (isGenerating || steered !== null && steered !== undefined) return
     }
-    if (slashEntry?.kind === 'skill' && !String(parsedSlash.args || '').trim() && attachments.length === 0) {
+    if (!commentText && slashEntry?.kind === 'skill' && !String(parsedSlash.args || '').trim() && attachments.length === 0) {
       setWorkbenchMessage(slashCopy.notices.skillPromptRequired.replace('{name}', slashEntry.name))
       setInput(`/${slashEntry.name} `)
       return
@@ -187,7 +192,7 @@ export function useChatSendActions({
     }
     if ((!fallback || fallbackRoute === 'resume') && continueSameTaskAvailable
       && typeof handleContinueSameTask === 'function' && typedContent && attachments.length === 0 && !slashEntry) {
-      sendPausedGuidance(typedContent, fallback)
+      sendPausedGuidance(typedContent, fallback, onCommentsAccepted)
       return
     }
     // A pause must never turn into new work when its resume UI is not ready.
@@ -232,6 +237,7 @@ export function useChatSendActions({
             sentAttachments: currentAttachments,
           })
         }
+        onCommentsAccepted?.(receipt)
         onReceipt?.(receipt)
       },
     )

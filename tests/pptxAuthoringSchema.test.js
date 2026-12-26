@@ -13,7 +13,7 @@ import {
 import { buildPptxArtifactBuffer } from '../server/services/pptxArtifactFormat.js'
 import { assertPptxSchema } from '../server/services/pptxArtifactValidation.js'
 import { SIDE_EFFECT_OUTCOME_UNKNOWN } from '../server/services/sideEffectExecutionLedger.js'
-import { createLoopContext } from '../server/services/loop/context.js'
+import { createHostLoopContext } from '../server/services/toolLoopRuntime.js'
 import { runToolsLoopCore } from '../server/services/loop/runtime.js'
 import { pptxExecutionInputError } from '../server/services/loop/runtimeToolStop.js'
 import { SERVER_TOOL_SPECS } from '../server/services/toolLoopHeuristics.js'
@@ -208,7 +208,7 @@ function checkpointFixture(status, { ledger, completedResult, args: sourceArgs }
   const requests = []
   const completions = []
   let executions = 0
-  const context = createLoopContext({
+  const context = createHostLoopContext({
     job: { id: `pptx-schema-recovery-${checkpointIndex}`, userId: 'pptx-schema-fixture-user', origin: 'chat', prompt, userPrompt: prompt },
     step: { id: 'pptx-schema-step', kind: 'chat' },
     messages: [{ role: 'user', content: prompt }],

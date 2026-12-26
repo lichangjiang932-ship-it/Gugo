@@ -5,7 +5,7 @@ import { resolveClientId } from './utils/loginGuard.js'
 import { createRateLimiter } from './utils/rateLimiter.js'
 import { toPublicRuntimeConfigHttpError } from './utils/runtimeConfigErrors.js'
 import { z } from 'zod'
-import { isPureLocalModeEnabled } from './utils/outboundNetworkGuard.js'
+import { isPureLocalModeEnabled } from './utils/pureLocalMode.js'
 
 /* ── CORS ── */
 

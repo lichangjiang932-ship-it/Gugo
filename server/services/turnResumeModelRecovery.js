@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto'
 import { isPlainObject } from '../utils/toolCallPrimitives.js'
 import { isSubstantiveToolCall } from '../utils/toolLoopGuard.js'
+import { compactionToolOutcome } from './contextMicroCompaction.js'
 import { recoveryCandidateVersion } from './turnEnginePolicy.js'
 
 export const DEFAULT_MODEL_INTERRUPTION_MAX_ATTEMPTS = 12
@@ -25,11 +26,11 @@ function recoveryEvidenceValue(value) {
 
 function completedRecoveryWork(payload) {
   const result = payload?.result
-  if (payload?.error || !isPlainObject(result) || result.ok !== true || result.error) return false
-  if (['isError', 'denied', 'cancelled', 'interrupted', 'paused', 'incomplete', 'dryRun', 'dry_run',
-    'timeout', 'timedOut', 'timed_out', 'expired', 'requiresUserVerification']
-    .some((key) => result[key] === true)) return false
-  if (Object.hasOwn(result, 'exitCode') && result.exitCode !== 0) return false
+  if (payload?.error || !isPlainObject(result)) return false
+  const { executed, exitCode } = compactionToolOutcome(result, payload.name)
+  if (!executed || (exitCode !== null && exitCode !== 0)) return false
+  // An explicit null exit is an unknown process outcome, even with ok: true.
+  if (result.exitCode === null || result.exit_code === null) return false
   if (result.status != null && !['completed', 'complete', 'succeeded', 'success', 'ok']
     .includes(String(result.status).trim().toLowerCase())) return false
   return typeof payload.toolCallId === 'string' && payload.toolCallId.trim().length > 0

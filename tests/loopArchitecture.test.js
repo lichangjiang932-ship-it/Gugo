@@ -7,7 +7,9 @@ import { parse } from 'acorn'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const LOOP_ROOT = path.join(REPO_ROOT, 'server', 'services', 'loop')
-const PUBLIC_LOOP_ENTRY = path.join(LOOP_ROOT, 'index.js')
+// Host consumers use the host-facing runtime facade, which injects the default
+// tool dispatch table without making the loop entry import host adapters.
+const PUBLIC_LOOP_ENTRY = path.join(REPO_ROOT, 'server', 'services', 'toolLoopRuntime.js')
 const MAX_KERNEL_LINES = 600
 
 const PUBLIC_ENTRY_CONSUMERS = [

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import JSZip from 'jszip'
 
-import { pptxSlidesFromArtifactArgs } from '../server/services/loop/heuristics/artifactPublishing.js'
+import { pptxSlidesFromArtifactArgs } from '../server/services/artifactPublishing.js'
 import { PPTX_SLIDE_SCHEMA } from '../server/services/pptxArtifactContract.js'
 import { assertPptxSchema } from '../server/services/pptxArtifactValidation.js'
 import { buildPptxArtifactBuffer } from '../server/services/pptxArtifactFormat.js'

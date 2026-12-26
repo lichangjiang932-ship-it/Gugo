@@ -42,7 +42,7 @@ const { closeDb, setUserToolPermission } = await import('../server/db.js')
 const { grantLocalPath } = await import('../server/services/localFileAccessService.js')
 const { setWorkspaceTrust } = await import('../server/services/workspaceTrustService.js')
 const { readPreviewConfig, writePreviewAutoVerify } = await import('../server/services/previewConfig.js')
-const { readPreviewServerState, stopPreviewServer } = await import('../server/services/previewServerStore.js')
+const { readPreviewServerState, stopPreviewServer, waitForPreviewServer } = await import('../server/services/previewServerStore.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
 
 const { token, userId } = issueTestSession({ email: 'preview-routes@example.com' })
@@ -300,5 +300,27 @@ test('the two real switches turn starting a command off', async () => {
   } finally {
     if (savedLocalCode === undefined) delete process.env.LOCAL_CODE_EXECUTION_ENABLED
     else process.env.LOCAL_CODE_EXECUTION_ENABLED = savedLocalCode
+  }
+})
+
+test('a child that reports a bind failure cannot become ready or be reused on retry', async () => {
+  const scope = { userId, workspaceRoot: workspace }
+  const port = await reservePort()
+  fs.writeFileSync(path.join(workspace, 'failed-bind.cjs'), "console.error('listen EADDRINUSE'); process.exitCode = 1")
+  try {
+    writeLaunch([{ name: 'retry', program: 'node', args: ['failed-bind.cjs'], port }])
+    const failed = await call('/api/preview/start', { body: { workspaceRoot: workspace } })
+    assert.equal(failed.status, 200)
+    const result = await waitForPreviewServer({ ...scope, timeoutMs: 10_000 })
+    assert.equal(result.ok, false)
+    assert.equal(result.code, 'PREVIEW_EXITED')
+    assert.equal(readPreviewServerState(scope).readyAt, 0)
+    writeLaunch([{ name: 'retry', program: 'node', args: ['preview-server.cjs'], port, readyPattern: 'ready on' }])
+    const retry = await call('/api/preview/start', { body: { workspaceRoot: workspace } })
+    assert.equal(retry.status, 200)
+    assert.equal(retry.body.reused, false)
+    await waitUntilReady()
+  } finally {
+    await stopPreviewServer(scope)
   }
 })

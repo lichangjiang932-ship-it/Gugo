@@ -52,14 +52,29 @@ function extractToolCallName(call) {
   return String(call?.function?.name || call?.name || '').trim()
 }
 
-function isResultSuccess(parsed, allowClipped = false) {
-  if (!parsed || parsed.ok !== true || parsed.executed === false || parsed.contextCompacted
-    || parsed.dryRun || parsed.dry_run || parsed.denied || parsed.cancelled || parsed.interrupted
-    || parsed.requiresUserVerification || parsed.timedOut
-    || (!allowClipped && (parsed.truncated || parsed._truncated))) return false
-  const exitCode = parsed.exitCode ?? parsed.exit_code
-  if (Number.isInteger(exitCode) && exitCode !== 0) return false
-  return true
+const INCOMPLETE_STATUSES = new Set([
+  'cancelled', 'canceled', 'aborted', 'denied', 'interrupted', 'paused', 'incomplete',
+  'running', 'pending', 'timeout', 'timed_out', 'expired', 'unknown',
+])
+
+// Rolling compaction, checkpoint summaries and retry accounting must agree on execution.
+export function compactionToolOutcome(result, toolName) {
+  const exitCode = result?.exitCode ?? result?.exit_code
+    ?? (COMMAND_TOOLS.has(toolName) ? result?.statusCode : null) ?? null
+  const status = String(result?.status ?? '').trim().toLowerCase()
+  const failed = result?.ok === false || result?.isError === true || Boolean(result?.error)
+    || status === 'failed' || status === 'error' || (Number.isInteger(exitCode) && exitCode !== 0)
+  const executed = !failed && result?.ok === true && result.executed !== false
+    && !result.dryRun && !result.dry_run && !result.denied && !result.deniedByUser && !result.policyDenied
+    && !result.cancelled && !result.interrupted && !result.aborted && !result.timedOut
+    && result.timeout !== true && !result.timed_out && !result.expired && !result.incomplete && !result.paused
+    && !result.requiresUserVerification && !INCOMPLETE_STATUSES.has(status)
+  return { exitCode, failed, executed }
+}
+
+function isResultSuccess(parsed, allowClipped = false, toolName) {
+  if (parsed?.contextCompacted || (!allowClipped && (parsed?.truncated || parsed?._truncated))) return false
+  return compactionToolOutcome(parsed, toolName).executed
 }
 
 function extractMutationPaths(name, args, parsedResult, legacyPaths) {
@@ -290,7 +305,7 @@ export function collapseSupersededToolResults(messages = [], {
     const { index, message, name, args, parsed } = entry
     const alreadyCompacted = Boolean(parsed && typeof parsed === 'object' && parsed.contextCompacted === true)
     const isProtected = protectedIds.has(message.tool_call_id)
-    const succeeded = isResultSuccess(parsed) && !args?.dryRun && !args?.dry_run
+    const succeeded = isResultSuccess(parsed, false, name) && !args?.dryRun && !args?.dry_run
 
     if (FILE_MUTATION_TOOLS.has(name) && succeeded && parsed.changed !== false) {
       if (!legacyPaths && parsed.error) continue
@@ -366,7 +381,7 @@ export function collapseSupersededToolResults(messages = [], {
     const compactedContent = compactContent(message.content, {
       supersededBy: reason,
       note: `Earlier tool output was superseded (${reason}). Use the newer result or re-read if needed.`,
-    })
+    }, message.name)
     const compactedTokens = 6 + textTokens(compactedContent)
     if (compactedTokens >= originalTokens) continue
     output[index] = { ...message, content: compactedContent }

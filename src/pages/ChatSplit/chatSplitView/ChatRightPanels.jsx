@@ -4,6 +4,7 @@ import { canViewDirectFileSource } from '../../../lib/directFileSource.js'
 import { ZOOMABLE_KINDS } from '../preview/previewZoomState.js'
 import { useT } from '../../../i18n/I18nProvider.jsx'
 import { createPreviewTabState } from '../preview/previewTabs.js'
+import { useReviewComments } from '../preview/reviewComments.js'
 import RightPaneGrid from '../rightPanes/RightPaneGrid.jsx'
 import RightPreviewPane from '../RightPreviewPane.jsx'
 import RightWorkbench from '../RightWorkbench.jsx'
@@ -48,6 +49,14 @@ export default function ChatRightPanels({
   const { t } = useT()
   const [expanded, setExpanded] = useState(false)
   const legacy = !workbenchScopeKey
+  const review = useReviewComments()
+  // The scoped workspace reader is intentionally passive. A generated file
+  // can still be reviewed through the session-scoped comment composer, but
+  // an arbitrary workspace-file link does not become a job artifact.
+  const canReviewFile = tab => Boolean(review && tab?.artifact?.directFile
+    && !tab.artifact.directFile.workspaceFile)
+  const fileActionsFor = tab => legacy || canReviewFile(tab) ? null : headerFileFor(tab)
+  const canRevise = tab => legacy || !tab.artifact.directFile || canReviewFile(tab)
   const tabs = previewTabs?.length ? previewTabs : legacy ? createPreviewTabState(previewArtifact).tabs : []
   const active = tabs.find(tab => tab.id === previewActiveId) || tabs.at(-1)
   const visible = workbenchOpen || (legacy && Boolean(previewArtifact))
@@ -63,7 +72,7 @@ export default function ChatRightPanels({
             sessionId={sessionId} ownerScope={ownerScope}
             todos={todos} messages={messages} attachments={attachments}
             activeTab={activeTab} resourceTabs={tabs} activeResource={active}
-            headerFile={legacy ? null : headerFileFor(active)}
+            headerFile={fileActionsFor(active)}
             onActivateResource={onActivatePreviewTab} onCloseResource={onClosePreviewTab}
             onConsumeNavigation={onConsumeWorkbenchNavigation}
             onExpandRegion={() => setExpanded(value => !value)} regionExpanded={expanded}
@@ -76,9 +85,9 @@ export default function ChatRightPanels({
                 <div data-workspace-resource-active={active?.id === tab.id ? 'true' : 'false'} className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <RightPreviewPane embedded unified artifact={tab.artifact}
                     onClose={() => onClosePreviewTab?.(tab.id)} onMessage={onPreviewMessage}
-                    fileActionsInHeader={!legacy && Boolean(headerFileFor(tab))}
-                    onSendRevision={legacy || !tab.artifact.directFile ? onWorkbenchSend : null}
-                    onInsertRevision={legacy || !tab.artifact.directFile ? onInsertText : null}
+                    fileActionsInHeader={Boolean(fileActionsFor(tab))}
+                    onSendRevision={canRevise(tab) ? onWorkbenchSend : null}
+                    onInsertRevision={canRevise(tab) ? onInsertText : null}
                     isGenerating={isGenerating}
                   />
                 </div>

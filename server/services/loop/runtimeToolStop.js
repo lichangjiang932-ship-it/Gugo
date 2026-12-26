@@ -1,12 +1,13 @@
-import { SIDE_EFFECT_OUTCOME_UNKNOWN, sideEffectRecoveryBlock } from '../sideEffectExecutionLedger.js'
-import { resolvePptxRepairToolCall } from '../pptxRepairArguments.js'
+import { SIDE_EFFECT_OUTCOME_UNKNOWN, sideEffectRecoveryBlock } from '../sideEffectRecoveryError.js'
 import { PPTX_FULL_AUTHORING_PARAMETERS } from '../builtinArtifactToolSpecs.js'
 import { PPTX_ELEMENT_SCHEMA } from '../pptxArtifactContract.js'
 import { validateToolCall } from '../../utils/toolCallArguments.js'
 import { normalizeToolError } from '../../utils/toolCallHarness.js'
-import { sanitizeSideEffectFailure, sanitizeSideEffectFailureText } from '../sideEffectExecutionSerialization.js'
+import { sanitizeSideEffectFailure } from '../sideEffectExecutionSerialization.js'
+import { knownFailedSideEffectOutcome } from '../sideEffectFailureMarker.js'
 
 export { activateSearchedTools, toolSearchScore } from './toolDiscovery.js'
+export { markSideEffectOutcomeKnownFailed, knownFailedSideEffectOutcome } from '../sideEffectFailureMarker.js'
 /** Current-user tool prohibitions do not erase already confirmed or unknown effects. */
 export function toolFreeResponseError(state, context) {
   if (!state.explicitToolFree) return null
@@ -131,7 +132,7 @@ export async function finishToolStop(state) {
 
 export function preparePptxRepairToolInput(s, call) {
   try {
-    const resolved = resolvePptxRepairToolCall(call, {
+    const resolved = s.context.runtime.services.resolvePptxRepairToolCall(call, {
       userId: s.job?.userId,
       sessionId: s.job?.origin === 'chat' ? s.job.sessionId || s.approvalSessionId : null,
       turnId: s.job?.id,
@@ -188,29 +189,6 @@ function refinePptxAuthoringIssue(issue, args, locale) {
   }
 }
 
-const knownFailedSideEffectOutcomes = new WeakMap()
-
-/** Attach an in-process proof that a built-in executor rejected before mutation or rolled back cleanly. */
-export function markSideEffectOutcomeKnownFailed(error, { code, retryable = false, message, hint, causeCode, metadata } = {}) {
-  if (!error || (typeof error !== 'object' && typeof error !== 'function')) return error
-  const safeCode = sanitizeSideEffectFailure({ code }).code
-  const safeHint = sanitizeSideEffectFailureText(hint)
-  const safeCauseCode = causeCode ? sanitizeSideEffectFailure({ code: causeCode }).code : null
-  knownFailedSideEffectOutcomes.set(error, {
-    ...(metadata ? structuredClone(metadata) : {}),
-    ok: false, code: safeCode,
-    error: sanitizeSideEffectFailureText(message, 'The tool failed without leaving an unverified side effect.'),
-    retryable: retryable === true,
-    ...(safeHint ? { hint: safeHint } : {}),
-    ...(safeCauseCode ? { cause: { code: safeCauseCode } } : {}),
-  })
-  return error
-}
-
-export function knownFailedSideEffectOutcome(error) {
-  return knownFailedSideEffectOutcomes.get(error) || null
-}
-
 function recoverDurableSideEffect(context, checkpointArgs, { allowIdempotentResume = false } = {}) {
   const { call, ledger, inputFor, toolName, recoveryBlock, conflictCode, unknownCode, state } = context
   if (call.checkpointStatus !== 'executing' || !ledger) return { resumedPrepared: false, result: null }
@@ -262,7 +240,7 @@ function prepareDurableSideEffect(context, args, { resumeExecuting = false } = {
 function rethrowSideEffectExecutionError(context, { error, input, started, returned, result, checkpointFlushErrorCode }) {
   const { ledger, toolName, recoveryBlock, unknownCode } = context
   if (input && started && !returned) {
-    const knownFailedOutcome = knownFailedSideEffectOutcomes.get(error)
+    const knownFailedOutcome = knownFailedSideEffectOutcome(error)
     if (knownFailedOutcome) {
       let persistedKnownFailure = false
       try { persistedKnownFailure = ledger.finish(input, { status: 'failed', outcome: knownFailedOutcome })?.status === 'failed' } catch { /* fail closed as unknown below */ }

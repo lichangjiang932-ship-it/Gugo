@@ -248,7 +248,7 @@ test('DOCX format leaf depends only on approved pure leaves and JSZip', () => {
     entry,
     fileURLToPath(new URL('../server/services/officeImageLayout.js', import.meta.url)),
     fileURLToPath(new URL('../server/services/officePreparedImageValidation.js', import.meta.url)),
-    fileURLToPath(new URL('../src/lib/pptCore.js', import.meta.url)),
+    fileURLToPath(new URL('../shared/pptCore.js', import.meta.url)),
   ].map((file) => path.resolve(file)))
   assert.deepEqual(graph.unresolvedLoads, [], 'computed module loads must be statically reviewable')
   assert.deepEqual(graph.unresolvedLocalModules, [], 'all relative dependencies must resolve')

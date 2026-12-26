@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { compactionDirectionSection, hasVerbatimDirections } from './contextCompactionDirections.js'
 import { withCompactionArchivePort } from './compactionArchiveRuntime.js'
 import { extractCompactionState, structuredMechanicalSummary } from './compactionStateSummary.js'
 export { buildCompactionSummaryBatches, DEFAULT_SUMMARY_INPUT_TOKEN_BUDGET } from './compactionSummaryBatches.js'
@@ -246,14 +247,18 @@ export function buildCompaction({
 export function isValidSemanticCompactionSummary(content, archivedMessages = [], { compactUserDirections = false } = {}) {
   const text = String(content || '').trim()
   if (!text) return false
-  const sections = [...text.matchAll(/^##\s+([1-8])\./gm)].map((match) => Number(match[1]))
+  const block = compactionDirectionSection(text)
+  if (!block && hasVerbatimDirections(text)) return false
+  const structure = block?.structure ?? text
+  const sections = [...structure.matchAll(/^##\s+([1-8])\./gm)].map((match) => Number(match[1]))
   if (sections.length !== 8 || !sections.every((section, index) => section === index + 1)) return false
   if (compactUserDirections) return true
+  const preserved = block?.directions.length ? new Set(block.directions) : null
   return archivedMessages
     .filter((message) => message?.role === 'user')
     .map((message) => textOf(message))
     .filter(Boolean)
-    .every((userText) => text.includes(userText))
+    .every((userText) => preserved ? preserved.has(userText) : text.includes(userText))
 }
 
 export function replaceCompactionSummary(result, summaryText) {
@@ -296,6 +301,7 @@ export function buildCompactionEvidenceMessages({ serializedMessages = [] } = {}
 
 function sectionOneFromFallback(fallbackSummary) {
   const text = String(fallbackSummary || '')
+  if (hasVerbatimDirections(text)) return compactionDirectionSection(text)?.section.trim() ?? ''
   const start = text.search(/^##\s+1\./m)
   const end = text.search(/^##\s+2\./m)
   if (start < 0 || end <= start) return ''

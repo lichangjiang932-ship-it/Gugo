@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { normalizeEditExistingPaths } from '../../../shared/existingFileEditScope.js'
 import { currentExistingFileEditBinding } from '../../core/existingFileEditPolicy.js'
-import { toolNameFromSpec } from '../toolLoopHeuristics.js'
+import { toolNameFromSpec } from './heuristics/htmlArtifactInput.js'
 import { inspectBoundedRepairReadback } from './lightMutationDiskVerifier.js'
 import { targetsMatch } from './heuristics/mutationClassification.js'
 import { parseToolResultMessage } from './heuristics/capabilityChecks.js'
@@ -122,6 +122,7 @@ async function scopedReadbackNames(s) {
     const ledger = s.mutationContentBinding.expectedDigest(absolute) ?? s.mutationContentBinding.expectedDigest(name)
     if (s.signal?.aborted || ledger !== sha256 || binding.lookup(name)?.full !== absolute) return null
     const matches = await inspectBoundedRepairReadback(absolute, {
+      resolveForFileTool: s.context?.runtime?.services?.resolveForFileTool, toolDispatch: s.toolDispatch,
       userId: s.job.userId, projectDirectory: binding.root,
       contentBinding: { expectedDigest: target => target === absolute ? sha256 : null },
     })
@@ -156,7 +157,10 @@ export async function refreshRepairReadbackCue(s, modelTools) {
   const projectDirectory = s.verificationProjectDirectory
   if (!target || other || [...s.pendingMutationTargets].some(value => !targetsMatch(value, target, { projectDirectory }))
     || !observedReadBeforeFirstWrite(s.convo, target, projectDirectory)) return
-  if (!await inspectBoundedRepairReadback(target, { userId: s.job.userId, projectDirectory, contentBinding: s.mutationContentBinding })
+  if (!await inspectBoundedRepairReadback(target, {
+    resolveForFileTool: s.context?.runtime?.services?.resolveForFileTool, toolDispatch: s.toolDispatch,
+    userId: s.job.userId, projectDirectory, contentBinding: s.mutationContentBinding,
+  })
     || s.signal?.aborted) return
   const handoff = mayUseHostEditHandoff(s)
   const common = `${HOST_PATCH_READBACK_MARKER} The host read back the requested file and matched the committed file digest. This does not verify project tests.`
