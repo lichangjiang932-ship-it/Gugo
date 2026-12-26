@@ -33,7 +33,11 @@ class LocalFontFactory {
 export function openWorkspacePdfDocument(bytes) {
   // Never fall back to parsing a potentially expensive document on the app's
   // main thread. Only the pinned, locally bundled PDF.js worker is started.
-  const port = new Worker(workerUrl, { type: 'module' })
+  // A prior production release served the same hashed .mjs bytes with an
+  // incorrect MIME type. A new URL avoids reusing that cached response.
+  const workerAsset = new URL(workerUrl, window.location.href)
+  workerAsset.searchParams.set('gugo-worker-mime', '1')
+  const port = new Worker(workerAsset, { type: 'module' })
   let worker
   let task
   try {

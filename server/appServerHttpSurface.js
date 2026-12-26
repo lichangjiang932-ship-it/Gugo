@@ -25,6 +25,7 @@ const rootDir = path.resolve(currentDir, '..')
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
@@ -34,7 +35,11 @@ const MIME_TYPES = {
   '.webp': 'image/webp',
   '.gif': 'image/gif',
   '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
   '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.wasm': 'application/wasm',
 }
 
 function send(res, statusCode, body, headers = {}) {
@@ -64,9 +69,10 @@ export function serveStatic(req, res, staticDir) {
   }
 
   const isFile = fs.existsSync(filePath) && fs.statSync(filePath).isFile()
-  // A missing font is an asset failure, not an SPA navigation. Returning the
-  // index here conceals broken font URLs behind a successful HTML response.
-  if (!isFile && path.extname(filePath) === '.woff2') {
+  // Missing build assets must not return index.html with a successful status.
+  // In particular, stale lazy chunks and module workers cannot execute HTML.
+  const assetRequest = relative === 'assets' || relative.startsWith('assets' + path.sep)
+  if (!isFile && (assetRequest || path.extname(filePath) === '.woff2')) {
     send(res, 404, 'Not Found', { 'Content-Type': 'text/plain; charset=utf-8' })
     return
   }

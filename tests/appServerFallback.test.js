@@ -12,6 +12,8 @@ function createStaticFixture() {
     path.join(staticDir, 'index.html'),
     '<!doctype html><html><body>gugo-spa-shell</body></html>',
   )
+  fs.mkdirSync(path.join(staticDir, 'assets'))
+  fs.writeFileSync(path.join(staticDir, 'assets', 'pdf.worker.mjs'), 'export const ready = true')
   return staticDir
 }
 
@@ -47,6 +49,15 @@ test('unknown API paths return JSON 404 without disabling the SPA fallback', asy
     })
     assert.doesNotMatch(rawBody, /gugo-spa-shell/)
   }
+
+  const moduleResponse = await fetch(`${origin}/assets/pdf.worker.mjs?gugo-worker-mime=1`)
+  assert.equal(moduleResponse.status, 200)
+  assert.equal(moduleResponse.headers.get('content-type'), 'text/javascript; charset=utf-8')
+  assert.equal(moduleResponse.headers.get('x-content-type-options'), 'nosniff')
+  assert.equal(await moduleResponse.text(), 'export const ready = true')
+  const staleChunk = await fetch(`${origin}/assets/old-chunk.js`)
+  assert.equal(staleChunk.status, 404)
+  assert.equal(await staleChunk.text(), 'Not Found')
 
   const spaResponse = await fetch(`${origin}/settings/models?tab=providers`)
   const spaHtml = await spaResponse.text()

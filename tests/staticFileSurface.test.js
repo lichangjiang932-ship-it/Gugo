@@ -16,6 +16,7 @@ fs.writeFileSync(path.join(staticDir, 'app.js'), 'export const ready = true', 'u
 const fontBytes = fs.readFileSync(new URL('../node_modules/@fontsource-variable/noto-sans-sc/files/noto-sans-sc-latin-wght-normal.woff2', import.meta.url))
 fs.mkdirSync(path.join(staticDir, 'assets'))
 fs.writeFileSync(path.join(staticDir, 'assets', 'ui-font.woff2'), fontBytes)
+fs.writeFileSync(path.join(staticDir, 'assets', 'pdf.worker.mjs'), 'export const workerReady = true', 'utf8')
 fs.writeFileSync(path.join(siblingDir, 'secret.html'), '<!doctype html><title>sibling secret</title>', 'utf8')
 fs.writeFileSync(path.join(tempDir, 'outside.txt'), 'outside the root', 'utf8')
 
@@ -65,6 +66,19 @@ test('a missing WOFF2 asset is a 404, never the SPA index document', () => {
   assert.equal(response.headers['Content-Type'], 'text/plain; charset=utf-8')
   assert.equal(response.body, 'Not Found')
   assert.doesNotMatch(response.body, /<!doctype|<script/iu)
+})
+
+test('module workers use JavaScript MIME and missing build assets never fall back to HTML', () => {
+  const worker = request('/assets/pdf.worker.mjs?gugo-worker-mime=1')
+  assert.equal(worker.statusCode, 200)
+  assert.equal(worker.headers['Content-Type'], 'text/javascript; charset=utf-8')
+  assert.equal(worker.body, 'export const workerReady = true')
+  for (const url of ['/assets/old-chunk.js', '/assets/missing-worker.mjs', '/assets/missing-font.ttf']) {
+    const response = request(url)
+    assert.equal(response.statusCode, 404, url)
+    assert.equal(response.headers['Content-Type'], 'text/plain; charset=utf-8')
+    assert.equal(response.body, 'Not Found')
+  }
 })
 
 test('a sibling directory sharing the root prefix is not reachable', () => {
