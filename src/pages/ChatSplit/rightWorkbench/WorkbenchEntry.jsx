@@ -160,13 +160,13 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOp
   return (
     <section className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-6 sm:px-6" data-testid="workbench-entry">
       <div className="mx-auto w-full max-w-[560px]">
-        <form onSubmit={submit} className="flex h-11 w-full min-w-0 items-center gap-2 rounded-xl border border-ink/10 bg-surface px-3 shadow-sm focus-within:border-focus">
+        <form onSubmit={submit} className="flex h-11 w-full min-w-0 items-center gap-2 rounded-xl border border-ink/10 bg-surface px-3 shadow-sm focus-within:border-ink/35">
           {['url', 'domain'].includes(target.kind) ? <Globe className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" /> : <Search className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" />}
           <input type="search" data-testid="workbench-search-input" aria-label={t('workbench.searchFilesOrUrl')}
             placeholder={t('workbench.searchFilesOrUrl')} spellCheck={false} autoComplete="off"
             value={query} onChange={event => changeQuery(event.target.value)} onKeyDown={handleKeys}
             aria-activedescendant={matches[selected] ? 'workbench-match-' + selected : undefined}
-            className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-fade" />
+            className="workbench-search-input min-w-0 flex-1 bg-transparent text-sm text-ink placeholder:text-ink-fade" />
           <button type="submit" data-testid="workbench-search-open" disabled={opening || (!target.url && !(workspacePath && target.kind === 'file'))}
             aria-label={submitLabel} title={submitLabel}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:bg-ink/5 disabled:text-ink-fade">

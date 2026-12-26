@@ -2798,7 +2798,9 @@ summary:focus-visible {
 }
 
 input.session-search-input:focus,
-input.session-search-input:focus-visible {
+input.session-search-input:focus-visible,
+input.workbench-search-input:focus,
+input.workbench-search-input:focus-visible {
   outline: none;
   outline-offset: 0;
 }
