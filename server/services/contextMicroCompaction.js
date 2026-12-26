@@ -52,15 +52,23 @@ function extractToolCallName(call) {
   return String(call?.function?.name || call?.name || '').trim()
 }
 
-// Keep the same three outcomes across rolling and full compaction.
+const INCOMPLETE_STATUSES = new Set([
+  'cancelled', 'canceled', 'aborted', 'denied', 'interrupted', 'paused', 'incomplete',
+  'running', 'pending', 'timeout', 'timed_out', 'expired', 'unknown',
+])
+
+// Rolling compaction, checkpoint summaries and retry accounting must agree on execution.
 export function compactionToolOutcome(result, toolName) {
   const exitCode = result?.exitCode ?? result?.exit_code
     ?? (COMMAND_TOOLS.has(toolName) ? result?.statusCode : null) ?? null
-  const failed = result?.ok === false || (Number.isInteger(exitCode) && exitCode !== 0)
+  const status = String(result?.status ?? '').trim().toLowerCase()
+  const failed = result?.ok === false || result?.isError === true || Boolean(result?.error)
+    || status === 'failed' || status === 'error' || (Number.isInteger(exitCode) && exitCode !== 0)
   const executed = !failed && result?.ok === true && result.executed !== false
-    && !result.dryRun && !result.dry_run && !result.denied && !result.deniedByUser
+    && !result.dryRun && !result.dry_run && !result.denied && !result.deniedByUser && !result.policyDenied
     && !result.cancelled && !result.interrupted && !result.aborted && !result.timedOut
-    && !result.requiresUserVerification
+    && result.timeout !== true && !result.timed_out && !result.expired && !result.incomplete && !result.paused
+    && !result.requiresUserVerification && !INCOMPLETE_STATUSES.has(status)
   return { exitCode, failed, executed }
 }
 

@@ -152,6 +152,9 @@ test('repeated compaction cannot turn a proposal or an unknown result into a con
     { dry_run: true }, { dryRun: true }, { executed: false }, { deniedByUser: true },
     { cancelled: true }, { interrupted: true }, { aborted: true }, { timedOut: true },
     { requiresUserVerification: true }, { changed: false }, { changedAbsolutePaths: [] },
+    { timed_out: true }, { timeout: true }, { policyDenied: true }, { expired: true },
+    { paused: true }, { incomplete: true }, { status: 'failed' }, { status: 'cancelled' },
+    { isError: true }, { error: 'interrupted' },
   ]) {
     const receipt = { ok: true, path: 'file.js', ...flags }
     const compact = JSON.parse(compactToolResultContent(compactToolResultContent(receipt)))

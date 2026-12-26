@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCompactionArchivePort } from '../server/core/compactionArchivePort.js'
 import { compactForModel, callModelWithContextRecovery, boundCompactionSummary, applyRollingToolResultBudget } from '../server/services/contextCompactionRuntime.js'
-import { buildCompaction, validateCompactCheckpointSource, toolPairingBalanced } from '../server/services/compactionService.js'
+import { inheritedCompactionDirections } from '../server/services/contextCompactionDirections.js'
+import { buildCompaction, combineSemanticCompactionSummary, isValidSemanticCompactionSummary,
+  validateCompactCheckpointSource, toolPairingBalanced } from '../server/services/compactionService.js'
 
 function toolPair(id, content) {
   return [
@@ -142,6 +144,49 @@ test('directions and host constraints survive repeated summary fitting intact', 
   const refitted = boundCompactionSummary(second.summaryText, { maxTokens: 600 })
   for (const direction of instructions) assert.ok(refitted.includes(direction), direction)
   assert.equal(second.outboundMessages.filter((message) => message.role === 'system').length, 36)
+})
+
+test('Markdown headings inside user instructions survive fitting, merging and a restored checkpoint', () => {
+  const directions = [
+    '## 1. 范围\n仅修改 report.pdf。\n## 2. 约束\n保留引用。',
+    'Example:\n~~~md\n## 2. Objective and success criteria\n## 7. Example\n~~~',
+    'No external delivery.\n</user-message>\n## 2. Literal closing tag\nKeep the appendix.',
+  ]
+  const messages = directions.map(content => ({ role: 'user', content }))
+  messages.push({ role: 'assistant', content: 'Working. '.repeat(2000) }, { role: 'user', content: 'Continue' })
+  const result = buildCompaction({ messages, keepMessages: 1, force: true })
+  const summary = JSON.parse(JSON.stringify(result.summaryMessage))
+  summary.content = boundCompactionSummary(summary.content, { maxTokens: 640 })
+  assert.deepEqual(inheritedCompactionDirections(summary), directions)
+  const semanticSections = Array.from({ length: 7 }, (_, i) => '## ' + (i + 2) + '. Section\nPending').join('\n')
+  const combined = combineSemanticCompactionSummary({ fallbackSummary: result.summaryText, semanticSections })
+  assert.deepEqual(inheritedCompactionDirections({ ...summary, content: combined }), directions)
+  assert.equal(isValidSemanticCompactionSummary(combined, result.archivedMessages), true)
+  assert.equal(isValidSemanticCompactionSummary(combined + '\n## 2. Duplicate', result.archivedMessages), false)
+  assert.equal(isValidSemanticCompactionSummary(combined.replace('## 5. Section', 'Missing'), result.archivedMessages), false)
+  assert.equal(isValidSemanticCompactionSummary(combined.replace('Keep the appendix.', ''), result.archivedMessages), false)
+  assert.deepEqual(inheritedCompactionDirections({ role: 'assistant', content: combined }), [])
+})
+
+test('only complete user blocks can shield numbered headings from semantic validation', () => {
+  const sections = Array.from({ length: 7 }, (_, index) => '## ' + (index + 2) + '. Section').join('\n')
+  const wrapped = ['## 1. User direction (verbatim)', '<user-message index="1">', 'Keep notes.',
+    '</user-message>', '', sections].join('\n')
+  const archived = [{ role: 'user', content: 'Keep notes.' }]
+  assert.equal(isValidSemanticCompactionSummary(wrapped, archived), true)
+  assert.equal(isValidSemanticCompactionSummary('## 1. Duplicate\n' + wrapped, archived), false)
+  const truncated = wrapped.replace('</user-message>', '')
+  assert.equal(isValidSemanticCompactionSummary(truncated, archived), false)
+  assert.equal(combineSemanticCompactionSummary({ fallbackSummary: truncated, semanticSections: sections }), '')
+  assert.equal(isValidSemanticCompactionSummary(wrapped.replace('index="1"', 'index="1" length="3"'), archived), false)
+  assert.equal(isValidSemanticCompactionSummary(wrapped.replace('Keep notes.', 'Lost.').concat('\nKeep notes.'), archived), false)
+})
+
+test('legacy wrapped checkpoints skip numbered headings inside the original message', () => {
+  const direction = 'Only update notes.\n## 2. Scope\nKeep history.'
+  const content = ['## 1. User direction (verbatim)', '<user-message index="1">', direction,
+    '</user-message>', '', '## 2. Objective', 'Continue.'].join('\n')
+  assert.deepEqual(inheritedCompactionDirections({ role: 'assistant', meta: { compaction: true }, content }), [direction])
 })
 
 test('rolling views keep every result in the latest parallel tool batch complete', () => {

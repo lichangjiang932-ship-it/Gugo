@@ -278,7 +278,9 @@ export function extractCompactionState(messages = [], activeState = null) {
 function verbatimUserBlock(messages) {
   if (!messages.length) return '- No user text was present in the compacted range.'
   return messages.map((content, index) => [
-    `<user-message index="${index + 1}">`,
+    content.includes('</user-message>')
+      ? `<user-message index="${index + 1}" length="${content.length}">`
+      : `<user-message index="${index + 1}">`,
     content,
     '</user-message>',
   ].join('\n')).join('\n\n')

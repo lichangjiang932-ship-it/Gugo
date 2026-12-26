@@ -58,6 +58,26 @@ async function assertUnknown(messages, saved) {
   })
 }
 
+test('serialized overflow checkpoints preserve numbered constraints and never replay an unknown request', async () => {
+  const instruction = '## 2. Scope\nChange report.pdf only.\n## 3. Rules\nKeep all footnotes.'
+  const messages = [
+    { role: 'user', content: instruction },
+    { role: 'assistant', content: 'Inspecting report. '.repeat(500) },
+    ...read('report', 'report.pdf'), user,
+  ]
+  const saved = await prepare(messages, { overflow: true })
+  assert.equal(saved.recovery.compacted, true)
+  const checkpoint = JSON.parse(JSON.stringify(saved.checkpoint))
+  await assertUnknown(messages, { checkpoint, invocation: saved.invocation })
+  const invocation = { ...saved.invocation, status: 'completed', usageApplied: true, response: { content: 'saved', toolCalls: [] } }
+  const restored = await prepare(messages, { checkpoint, invocation })
+  assert.equal(restored.response.kind, 'replay')
+  assert.deepEqual(restored.recovery.messages, saved.recovery.messages)
+  assert.ok(restored.recovery.messages.find(message => message.meta?.compaction).content.includes(instruction))
+  const changed = [{ role: 'user', content: instruction + ' A new condition.' }, ...messages.slice(1)]
+  await assert.rejects(prepare(changed, { checkpoint, invocation }), { code: 'MODEL_REQUEST_CONTEXT_DRIFT' })
+})
+
 test('repeated reads below the waterline collapse on first send and reconcile with the same fingerprint', async () => {
   const messages = [user, ...read('old', 'a.js'), ...read('new', 'a.js')]
   const original = structuredClone(messages)

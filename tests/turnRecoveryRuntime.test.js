@@ -50,6 +50,26 @@ for (const [label, activity] of [
   })
 }
 
+test('100 interrupted steps cannot renew retries with unexecuted work or failed command receipts', () => {
+  const outcomes = [
+    { executed: false }, { aborted: true }, { policyDenied: true }, { deniedByUser: true },
+    { exit_code: 1 }, { statusCode: 2 }, { timed_out: true }, { incomplete: true },
+    { expired: true }, { cancelled: true },
+  ]
+  const entries = Array.from({ length: 100 }, (_, step) => [
+    interrupted,
+    completedRead('step-' + step, { ok: true, ...outcomes[step % outcomes.length] }, {
+      name: 'bash_exec', args: { command: 'npm test -- case-' + step },
+    }),
+  ]).flat()
+  const restored = JSON.parse(JSON.stringify(interruptionEvents(entries))).reverse()
+  const state = modelInterruptionRecoveryState(restored, 3)
+  assert.equal(state.attempts, 100)
+  assert.equal(state.exhausted, true)
+  const fresh = completedRead('new', { ok: true, statusCode: 200, content: 'fresh' }, { name: 'web_fetch' })
+  assert.equal(modelInterruptionRecoveryState(interruptionEvents([...entries, fresh]), 3).attempts, 0)
+})
+
 test('new successful completed work resets the interruption budget without granting task completion', () => {
   for (const result of [{ ok: true, content: 'new content' }, { ok: true, exitCode: 0, stdout: 'passed' }]) {
     const events = interruptionEvents([interrupted, interrupted, completedRead('new', result)])
