@@ -19,6 +19,9 @@ export async function buildSubagentMessages(runtime) {
     return { effectiveTools, messages: runtime.state.checkpointState.messages }
   }
   const initial = runtime.trace.find((event) => event.type === 'start')
+  // Keep machine-projected handoff data separate from the user's objective.
+  // In particular, a proposal to check a file is not a requested mutation.
+  const deliveryContext = runtime.trace.find(event => event.type === 'delivery_context' && event.version === 1)?.text
   const agentId = runtime.storedRun && Object.hasOwn(initial || {}, 'agentId') ? initial.agentId : input.agentId
   const env = Object.freeze({ ...(runtime.modelBinding.env || buildUserModelEnv({ userId: input.userId })) })
   const promptContext = await prepareOptionalPromptContextAsync({
@@ -46,6 +49,8 @@ export async function buildSubagentMessages(runtime) {
       ...(input.team ? [{ role: 'system',
         content: `# Team Context\nTeam: ${input.team.name} (${input.team.id})\nMode: ${input.team.mode}\nYour role: ${input.team.role || input.description || input.type}\nWork only on your assigned scope. Your transcript is isolated from other members; return a concise result for the leader to merge.`,
       }] : []),
+      ...(typeof deliveryContext === 'string' && deliveryContext.length <= 4600
+        ? [{ role: 'system', content: deliveryContext }] : []),
       { role: 'user', content: input.normalizedPrompt },
     ],
   }

@@ -71,17 +71,24 @@ function firstResult(results, kind) {
 }
 
 async function runScreenshot({ workspaceRoot, userId, signal, requestFacts }) {
-  const facts = await collectPageFacts({ workspaceRoot, userId, ops: [{ kind: 'screenshot' }], signal, requestFacts })
+  const facts = await collectPageFacts({ workspaceRoot, userId, ops: [{ kind: 'dom' }, { kind: 'screenshot' }, { kind: 'dom' }], signal, requestFacts })
   if (!facts.ok) return verdict({ success: false, code: facts.code, error: facts.error })
   const shot = firstResult(facts.results, 'screenshot')
   if (!shot?.ok || typeof shot.dataUrl !== 'string') {
     return verdict({ success: false, code: 'PREVIEW_SCREENSHOT_FAILED', error: shot?.message || '预览面板没有返回截图' })
   }
   const base64 = shot.dataUrl.split(',')[1] || ''
+  const dom = facts.results.filter(entry => entry.kind === 'dom' && entry.ok).map(entry => parseScriptResult(entry.result))
+  // A capture is still useful to the model without a URL, but typed host
+  // acceptance only sees a stable page identity before and after capture.
+  const samePage = dom.length === 2 && dom[0]?.url && dom[0].url === dom[1]?.url
+    && dom.every(entry => entry.hasVisibleContent === true && entry.emptyRoot !== true)
   return verdict({
     success: true,
     output: `screenshot ${shot.width}x${shot.height}`,
     image: { data: base64, mimeType: 'image/png' },
+    ...(samePage ? { verificationView: { url: dom[0].url, hasVisibleContent: true,
+      emptyRoot: false, width: shot.width, height: shot.height } } : {}),
   })
 }
 

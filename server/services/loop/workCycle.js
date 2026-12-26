@@ -1,7 +1,7 @@
 import { resolveArtifactDeliveryTargets } from '../../../shared/artifactIntent.js'
 import { nextHtmlDraft } from '../htmlDraftPolicy.js'
 import { confirmsPart } from './textDraft.js'
-import { directiveProse, unquotedDirectiveText } from './requestedMutationContract.js'
+import { directiveProse, requestedFileMutations, unquotedDirectiveText } from './requestedMutationContract.js'
 import { isTaskContinuation } from './runtimeState.js'
 import { isDeepStrictEqual } from 'node:util'
 import { parseToolArguments, validateToolCall } from '../../utils/toolCallHarness.js'
@@ -27,8 +27,25 @@ function requestedFocus(last, names, defaultFocus) {
   return null
 }
 
-// Only the shared delivery contract can require a separate planning request.
+// Explicitly bounded delivery and dependent execution may need a planning request.
 const PLAN_OPT_OUT = /(?:不要列计划|不要计划|无需计划|不用计划|跳过计划|不必计划|不要规划|无需规划)|\b(?:skip planning|skip the plan|no plan|no checklist|do not plan|do not create a plan)\b/iu
+
+// Keep ordinary fixes and single-file create/readback on the direct path.
+// A forced plan is justified by independent dependency and verification
+// signals, not prompt length, the presence of a list, or a filename alone.
+export function complexExecutionIntent(text) {
+  if (typeof text !== 'string') return false
+  const directive = unquotedDirectiveText(directiveProse(text))
+  const inspect = /\b(?:audit|inspect|investigate|diagnose|review|analy[sz]e|check)\b|(?:检查|排查|诊断|审查|分析|定位)/iu.test(directive)
+  const change = /\b(?:modify|edit|update|fix|repair|migrate|refactor|implement|change|correct|write|create)\b|(?:修复|修改|重构|迁移|实现|调整|更新)/iu.test(directive)
+  const verify = /\b(?:verify|validate|test|tests|test suite|regression|build)\b|(?:验证|测试|回归|核对|构建|验收)/iu.test(directive)
+  if (!inspect || !change || !verify) return false
+  const broad = /\b(?:cross[- ](?:file|module|component|service)|(?:all|multiple|several)\s+(?:affected\s+)?(?:callers|files|modules|components|services|packages|data sources|datasets))\b|(?:跨(?:文件|模块|组件|服务)|(?:多个|两个|两处|多处|全部|所有)(?:受影响的?)?(?:文件|模块|组件|服务|调用方|数据源))/iu.test(directive)
+  if (broad) return true
+  // Parsing is only a pacing decision. The actual mutation contract remains
+  // the authority even if the input is malformed or too large to classify.
+  try { return requestedFileMutations(text).length >= 2 } catch { return false }
+}
 
 export function needsPlan(text, { standalonePage = false } = {}) {
   if (typeof text !== 'string') return false
@@ -36,6 +53,7 @@ export function needsPlan(text, { standalonePage = false } = {}) {
   // Image generation alone is a single provider action. New managed formats
   // inherit the composed delivery workflow from the shared contract.
   return standalonePage || resolveArtifactDeliveryTargets(text).managedArtifactTypes.some(type => type !== 'image')
+    || complexExecutionIntent(text)
 }
 
 function room(s) {
@@ -90,7 +108,8 @@ export function workCycle(s, tools, matchesPendingScope) {
     if (s.iter !== 0) return null
     if (!needsPlan(s.executionIntentText, { standalonePage })
       && !(continuing && s.requiresPersistedArtifact && needsPlan(s.previousUserPrompt))) return null
-    const plan = { mode: 'plan', freshPage, choices: [...names].filter(name => FOCUS.has(name)) }
+    const plan = { mode: 'plan', freshPage, choices: [...names].filter(name => FOCUS.has(name)),
+      ...(complexExecutionIntent(s.executionIntentText) ? { complexExecution: true } : {}) }
     if (!s.executionShortStepContinuation && !room(s) && !matchesPendingScope?.(cycleTools(tools, plan))) return null
     return plan
   }

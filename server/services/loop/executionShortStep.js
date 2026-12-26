@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { cycleInstruction, workCycle } from './workCycle.js'
+import { complexExecutionIntent, cycleInstruction, workCycle } from './workCycle.js'
 import { normalizeEditExistingPaths, validEditExistingPaths } from '../../../shared/existingFileEditScope.js'
 import { currentExistingFileEditBinding } from '../../core/existingFileEditPolicy.js'
 import { directFileMaintenanceTarget } from '../../utils/executionIntent.js'
@@ -242,7 +242,10 @@ function selectBoundedAction(state, tools, env) {
     }
   }
   if (!tool && wantsBoundedFirstAction(state, offered)) {
-    return { tool: 'checkpoint_progress', chars, firstAction: true }
+    const recoverableFirstAction = complexExecutionIntent(state.executionIntentText)
+      && (Boolean(currentExecutionShortStepReservation(state)) || hasFirstActionRecoveryRoom(state))
+    return { tool: 'checkpoint_progress', chars, firstAction: true,
+      ...(recoverableFirstAction ? { recoverableFirstAction: true } : {}) }
   }
   const envCharsRaw = String((env || process.env).MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS ?? '').trim()
   // Multi-file work and the final handoff are not single-file writes.
@@ -258,13 +261,30 @@ function selectBoundedAction(state, tools, env) {
   return tool ? { tool, chars: toolChars } : null
 }
 
-// Ask for one observable first step on an execution turn that otherwise has
-// no specialized plan. This is a prompt cue only: it cannot force a tool,
-// shorten the configured hard cap, or authorize another physical request.
+// Simple tasks keep the cue-only behavior. For a dependent execution task,
+// a certified pre-output short-step stop may reserve one continuation. This
+// requires durable checkpointing and sufficient budget, not a larger hard cap.
+export function hasFirstActionRecoveryRoom(state, { afterStop = false } = {}) {
+  const budget = state.budget?.snapshot?.() || {}
+  const remainingCalls = afterStop ? 2 : 3
+  const context = state.modelContextUsage || {}
+  const observedInput = Math.max(context.inputTokens || 0, context.retainedEstimatedTokens || 0, context.inputEstimatedTokens || 0)
+  // After cancellation the already-consumed request may have used budget.
+  // Re-reserve observed input plus completion headroom before any new send.
+  return typeof state.saveCheckpoint === 'function' && state.maxIters - state.iter >= remainingCalls
+    && !(budget.maxModelCalls > 0 && budget.maxModelCalls - (budget.modelCalls || 0) < remainingCalls)
+    && !(budget.maxModelTokens > 0 && budget.maxModelTokens - (budget.modelTokens || 0) < observedInput + 8192)
+    && !(budget.maxTotalCalls > 0 && budget.used >= budget.maxTotalCalls)
+    && !(budget.maxWallMs > 0 && budget.elapsed >= budget.maxWallMs)
+}
+
 function wantsBoundedFirstAction(state, offered) {
+  const reservation = currentExecutionShortStepReservation(state)
+  const continuingComplex = reservation?.tool === 'checkpoint_progress' && state.iter === 0
+    && complexExecutionIntent(state.executionIntentText)
   return state.iter === 0 && (state.directExecutionRequested || state.intentMode === 'execute')
     && !state.generatedWorkflowStep && !state.goalPlanBinding?.planId && !state.goalPlanBinding?.unknown
-    && !state.appliedSteeringIds?.size && !currentExecutionShortStepReservation(state)
+    && !state.appliedSteeringIds?.size && (!reservation || continuingComplex)
     && [...offered].some(name => FIRST_ACTION_TOOLS.has(name))
 }
 
@@ -315,7 +335,7 @@ export function setExecutionShortStepInstruction(conversation, plan, { continuin
     ].join(' ') })
   } else if (plan) {
     messages.push({ role: 'system', content: [
-      plan.firstAction ? `${FIRST_EXECUTION_ACTION_MARKER} Start the first concrete step.`
+      plan.firstAction && !plan.recoverableFirstAction ? `${FIRST_EXECUTION_ACTION_MARKER} Start the first concrete step.`
         : continuing ? RETRY_MARKER : `${EXECUTION_SHORT_STEP_MARKER} Make one concrete, verifiable step now.`,
       ...(continuing ? ['The last request stopped before any output or tool call. Do not repeat work already confirmed by tool results.'] : []),
       ...(repetition ? ['The last request stopped for repetitive reasoning. Do not restart the same analysis. Use one observable fact to decide the next action.'] : []),
@@ -411,15 +431,19 @@ export function turnReasoningWindow(state, plan, reservation) {
   })
 }
 
-// Planning controls which tools and instructions are offered. A progressing
-// stream has no character deadline unless the operator explicitly opts in.
+// A progressing stream has no new deadline except the operator's opt-in or
+// the strictly scoped, recoverable first request of a dependent execution.
 export function configuredStepLimit(state, plan, reservation, env = process.env) {
-  if (!plan || plan.firstAction) return undefined
+  if (!plan || (plan.firstAction && !plan.recoverableFirstAction)) return undefined
   const configured = String(env.MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS ?? '').trim()
   if (configured) {
     const chars = Number(configured)
     return Number.isSafeInteger(chars) && chars > 0 && chars <= 96000 ? chars : undefined
   }
-  if (env.MODEL_EXECUTION_ADAPTIVE_STEP_LIMITS === '1') return turnReasoningWindow(state, plan, reservation)
+  const complexFirst = plan.recoverableFirstAction || (plan.cycle?.mode === 'plan' && plan.cycle?.complexExecution)
+  if (env.MODEL_EXECUTION_ADAPTIVE_STEP_LIMITS === '1'
+    || (complexFirst && env.MODEL_EXECUTION_ADAPTIVE_STEP_LIMITS !== '0' && (reservation || hasFirstActionRecoveryRoom(state)))) {
+    return turnReasoningWindow(state, plan, reservation)
+  }
   return undefined
 }

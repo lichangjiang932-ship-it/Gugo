@@ -130,7 +130,9 @@ for (const [name, output, missing, visible] of [
     { content: 'partial', interrupted: true }, { content: '<main>Title</main>' }],
 ]) {
   test(name + ' requires a usable readback for subjective review', () => {
-    const { s, gate } = task('修改页面。验收标准：布局清晰。')
+    // This isolates the original generic readback path; typed visual criteria
+    // have stricter capture requirements in acceptanceOutcomeEvidence.test.js.
+    const { s, gate } = task('修改页面。验收标准：命名清晰。')
     s.requestedMutationContract = null
     const read = (id, payload) => gate.observe({ name, id }, {
       toolExecutionAttempted: true, result: { ok: true, ...output, ...payload },

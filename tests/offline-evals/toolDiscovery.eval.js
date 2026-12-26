@@ -84,7 +84,7 @@ export default defineOfflineEvalSuite({
     defineOfflineEvalCase({
       id: 'SEARCH-03',
       category: 'disclosure-boundary',
-      title: 'shortlisting a tool is bounded and idempotent across repeated searches',
+      title: 'shortlisting a tool reveals only one new matching schema per fuzzy lookup',
       run(ctx) {
         const searchSpec = BUILTIN_TOOL_SCHEMA_CATALOG.search_tools
         const read = BUILTIN_TOOL_SCHEMA_CATALOG.read_file
@@ -95,22 +95,24 @@ export default defineOfflineEvalSuite({
           iteration: { deferredPostBatchMessages: [] },
         }
         const call = { name: 'search_tools', args: { query: 'read file contents', limit: 2 } }
-        for (const expectedActivations of [['read_file'], []]) {
+        for (const expectedActivations of [['read_file'], ['write_file'], []]) {
           const outcome = { result: { ok: true } }
           activateSearchedTools(state, outcome, call)
           assert.deepEqual(outcome.result.matches.map(({ name, activated }) => [name, activated]), [
-            ['read_file', true], ['write_file', false],
+            ['read_file', true], ['write_file', state.activeToolSpecs.includes(write)],
           ])
           assert.deepEqual(outcome.result.activatedToolNames, expectedActivations)
-          assert.match(outcome.result.hint, /select:/u)
+          if (state.activeToolSpecs.includes(write)) {
+            if (!expectedActivations.length) assert.match(outcome.result.hint, /already offered/u)
+          } else assert.match(outcome.result.hint, /select:/u)
         }
-        assert.deepEqual(state.activeToolSpecs, [searchSpec, read])
-        assert.equal(state.iteration.deferredPostBatchMessages.length, 1)
+        assert.deepEqual(state.activeToolSpecs, [searchSpec, read, write])
+        assert.equal(state.iteration.deferredPostBatchMessages.length, 2)
         const selected = { result: { ok: true } }
         activateSearchedTools(state, selected, { name: 'search_tools', args: { query: 'select:write_file' } })
-        assert.deepEqual(selected.result.activatedToolNames, ['write_file'])
+        assert.deepEqual(selected.result.activatedToolNames, [])
         assert.deepEqual(state.activeToolSpecs, [searchSpec, read, write])
-        ctx.metric('unique_schemas_disclosed', 1)
+        ctx.metric('unique_schemas_disclosed', 2)
         ctx.metric('exact_schemas_disclosed', selected.result.activatedToolNames.length)
       },
     }),

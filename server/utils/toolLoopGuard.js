@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { normalizeToolResult } from './toolCallErrors.js'
 import { isPlainObject, safeStringify, toolError } from './toolCallPrimitives.js'
+import { createScopedFailureLedger } from './toolFailureEpisodes.js'
 
 const NON_SUBSTANTIVE_TOOL_NAMES = new Set([
   'load_skill',
@@ -289,10 +290,12 @@ function recordToolObservation(state, call, normalized) {
   }
 }
 
-function afterToolCall(state, call, result) {
+function afterToolCall(state, call, result, { executed = true } = {}) {
   const name = String(call?.name || '').trim()
   if (!name) return { ok: true }
   const normalized = normalizeToolResult(result)
+  const scoped = executed && isSubstantiveToolCall(call) && !isModelAuthoringError(normalized)
+    ? state.scopedFailures.observe(call, normalized, callSignature(call)) : null
   if (normalized.ok !== false) {
     const observationFailure = recordToolObservation(state, call, normalized)
     if (observationFailure) return observationFailure
@@ -317,6 +320,13 @@ function afterToolCall(state, call, result) {
       }),
     }
   }
+  if (scoped?.hard) {
+    const reason = `Tool ${name} encountered the same failure in one exact operation ${scoped.operationCount} times despite other successful operations.`
+    return { ok: false, reason, result: toolError('tool_scoped_no_progress_hard_limit', reason, {
+      retryable: false,
+      hint: 'Stop repeating variants of this failed operation. Change the concrete hypothesis or report the unresolved prerequisite with verified partial results.',
+    }) }
+  }
   let threshold = 0
   let level = 0
   for (let index = 0; index < state.advisoryThresholds.length; index += 1) {
@@ -334,7 +344,7 @@ function afterToolCall(state, call, result) {
 }
 
 function pendingToolAdvisories(state) {
-  return [...state.pendingToolAdvisoryThresholds.entries()].map(([tool, threshold]) => {
+  const existing = [...state.pendingToolAdvisoryThresholds.entries()].map(([tool, threshold]) => {
     const configuredIndex = state.advisoryThresholds.indexOf(threshold)
     const level = configuredIndex >= 0
       ? configuredIndex + 1
@@ -345,6 +355,17 @@ function pendingToolAdvisories(state) {
       count: state.failedToolCounts.get(tool) || threshold,
     })
   })
+  const strongest = new Map(existing.map(item => [item.tool, item]))
+  for (const advisory of state.scopedFailures.pending()) {
+    const previous = strongest.get(advisory.tool)
+    if (previous && (previous.level > advisory.level
+      || (previous.level === advisory.level && previous.count >= advisory.count))) continue
+    strongest.set(advisory.tool, {
+      ...sameToolFailureAdvisory(advisory),
+      content: `Tool ${advisory.tool} hit the same scoped failure ${advisory.count} times. Unrelated successful operations have not resolved it. Verify a materially different hypothesis or retry the actual failed operation only after a relevant correction.`,
+    })
+  }
+  return [...strongest.values()]
 }
 
 function commitPendingToolAdvisories(state) {
@@ -355,6 +376,7 @@ function commitPendingToolAdvisories(state) {
     )
   }
   state.pendingToolAdvisoryThresholds.clear()
+  state.scopedFailures.commitPending()
 }
 
 function markToolLoopProgress(state, call = null) {
@@ -390,6 +412,7 @@ function snapshotToolLoopGuard(state) {
     failedTools: Object.fromEntries(state.failedToolCounts),
     firedToolAdvisoryThresholds: Object.fromEntries(state.firedToolAdvisoryThresholds),
     pendingToolAdvisoryThresholds: Object.fromEntries(state.pendingToolAdvisoryThresholds),
+    scopedFailureEpisodes: state.scopedFailures.snapshot(),
   }
 }
 
@@ -439,6 +462,8 @@ export function createToolLoopGuard({
     maxAuthoringErrors,
     sameToolFailureHardLimit,
     advisoryThresholds,
+    scopedFailures: createScopedFailureLedger({ initial: restored.scopedFailureEpisodes,
+      hardLimit: sameToolFailureHardLimit, thresholds: advisoryThresholds }),
     safeWindowSize,
     safeWindowRepeatLimit: Math.max(
       Math.floor(Number(maxRepeatedCalls) || 3) + 1,
@@ -479,7 +504,8 @@ export function createToolLoopGuard({
   return {
     before: (call) => beforeToolCall(state, call),
     after: (result, call = null) => afterToolResult(state, result, call),
-    afterCall: (call, result) => afterToolCall(state, call, result),
+    afterCall: (call, result, observation) => afterToolCall(state, call, result, observation),
+    hasScopedFailure: call => state.scopedFailures.hasOperation(callSignature(call)),
     pendingAdvisories: () => pendingToolAdvisories(state),
     commitPendingAdvisories: () => commitPendingToolAdvisories(state),
     markProgress: (call = null) => markToolLoopProgress(state, call),

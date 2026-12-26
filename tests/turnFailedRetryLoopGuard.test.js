@@ -61,9 +61,11 @@ test('same observation and authoring budgets also reset, without authorizing det
   const original = checkpoint(guard)
   assert.equal(original.loopGuard.consecutiveAuthoringErrors, 19)
   assert.equal(original.loopGuard.pendingToolAdvisoryThresholds[NEXT_VERIFICATION], 4)
+  assert.ok(original.loopGuard.scopedFailureEpisodes.length > 0)
   const restored = failedRetryCheckpointState(original, { manualRetry: true }, {})
   const fresh = createToolLoopGuard({ initialState: restored.loopGuard })
   assert.deepEqual(fresh.pendingAdvisories(), [])
+  assert.deepEqual(fresh.snapshot().scopedFailureEpisodes, [])
   assert.equal(fresh.afterCall(READ, READ_RESULT).ok, true)
   assert.equal(fresh.after({ ok: false, code: 'invalid_tool_arguments' }).ok, true)
   assert.equal(failureSupportsFailedRetry({ error: {

@@ -23,6 +23,7 @@ import { boundedRecoveryId } from './subagentRunState.js'
 import { subagentTaskType } from '../utils/subagentTaskPolicy.js'
 import { worktreeDisposition } from '../utils/toolCallResults.js'
 import { bindRoleModels } from './subagentRoleModels.js'
+import { appendDeliveryObservation, buildDeliveryHandoff, withDeliveryHandoff } from './subagentDeliveryHandoff.js'
 import { bindDependencies, splitSubagentWork, withFindings } from './subagentCoordination.js'
 import { normalizeSubagentIsolation, normalizeSubagentMaxTurns } from './subagentWorktreeIsolation.js'
 
@@ -74,6 +75,10 @@ function normalizeSubagentTasks(request = {}) {
         : null,
       maxTurns,
       isolation,
+      ...(request.workflow === 'delivery_cycle' ? {
+        deliveryStage: task.deliveryStage, deliveryGoal: task.deliveryGoal, deliveryRequirements: task.deliveryRequirements,
+        deliveryContext: task.deliveryContext,
+      } : {}),
     }
   })
   return bindDependencies(rawTasks, tasks)
@@ -224,8 +229,11 @@ function deliveryAcceptanceFor(execution) {
   return { version: 1, status: 'pending_review', reason: 'verified_receipt_missing' }
 }
 
-async function executeBatchMember({ task, index, total, team, shared, onProgress, skipped, blockedBy }) {
+async function executeBatchMember({ task, index, total, team, shared, onProgress, skipped, blockedBy, captureHandoff }) {
   const steps = []
+  const observations = []
+  let observationsTruncated = false
+  const onMemberProgress = createMemberProgressHandler({ index, task, total, onProgress, steps })
   const linkInfo = {
     ...(task.assignedModel ? { assignedModel: task.assignedModel } : {}),
     ...(task.dependsOn.length ? { dependsOn: task.dependsOn } : {}),
@@ -243,7 +251,13 @@ async function executeBatchMember({ task, index, total, team, shared, onProgress
         ...shared,
         ...task,
         team: { ...team, role: task.role, memberIndex: index },
-        onProgress: createMemberProgressHandler({ index, task, total, onProgress, steps }),
+        captureDeliveryHandoff: Boolean(task.deliveryStage),
+        onProgress: event => {
+          onMemberProgress(event)
+          if (task.deliveryStage && event?.type === 'tool_result') {
+            if (appendDeliveryObservation(observations, event.deliveryObservation)) observationsTruncated = true
+          }
+        },
       })
       const status = memberOutcome(value)
       outcome = status === SUBAGENT_NEEDS_VERIFICATION
@@ -262,7 +276,9 @@ async function executeBatchMember({ task, index, total, team, shared, onProgress
   emitSubagentProgress(onProgress, {
     kind: 'member_done', index, total, status: outcome.status, ok, durationMs, stepCount: steps.length, at: Date.now(), ...linkInfo,
   })
-  return { ...outcome, ...linkInfo, ok, type: task.type, description: task.description, steps, durationMs }
+  const run = { ...outcome, ...linkInfo, ok, type: task.type, description: task.description, steps, durationMs }
+  if (ok && task.deliveryStage) captureHandoff?.(buildDeliveryHandoff(task, run, observations, observationsTruncated))
+  return run
 }
 
 export async function runSubagentBatch({
@@ -332,15 +348,19 @@ export async function runSubagentBatch({
   // workspace are serialized to prevent concurrent file write corruption.
   let sharedWriterQueue = Promise.resolve()
   const scheduled = []
+  const deliveryHandoffs = new Map()
   const runMember = (task, index) => {
     const start = async () => {
       const inputs = task.dependsOn.length ? await Promise.all(task.dependsOn.map(n => scheduled[n - 1])) : []
       const blockedBy = task.dependsOn.filter((_, i) => !inputs[i].ok
         || (task.mergeFindings && (typeof inputs[i].result !== 'string' || !inputs[i].result.trim())))
       const skipped = blockedBy.length > 0 || verificationBlocked || deniedByUser || signal?.aborted === true
+      const readyTask = skipped ? task : withFindings(task, inputs)
+      const projectedTask = skipped || !task.deliveryStage ? readyTask
+        : withDeliveryHandoff(readyTask, [...deliveryHandoffs.values()])
       const run = await executeBatchMember({
-        task: skipped ? task : withFindings(task, inputs), index, total: tasks.length, team, shared, onProgress: reportProgress,
-        skipped, blockedBy,
+        task: projectedTask, index, total: tasks.length, team, shared, onProgress: reportProgress,
+        skipped, blockedBy, captureHandoff: handoff => { if (handoff) deliveryHandoffs.set(index, handoff) },
       })
       if (run.requiresUserVerification) verificationBlocked = true
       if (run.deniedByUser) deniedByUser = true

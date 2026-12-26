@@ -35,3 +35,39 @@ export function resolveSubagentModelBinding(input) {
   if (typeof binding?.resolver !== 'function') throw resolverUnavailableError()
   return binding.resolver(input)
 }
+
+/** Resolve the run-owned model once; a resumed run must match its original provider revision. */
+export function resolveRuntimeSubagentBinding(input, storedRun) {
+  const requestedModelName = String(
+    storedRun ? (storedRun.modelName || '') : (input.modelName || ''),
+  ).trim() || null
+  const requestedProviderId = String(
+    storedRun ? (storedRun.modelProviderId || '') : (input.modelProviderId || ''),
+  ).trim() || null
+  const requestedRevision = Number(
+    storedRun ? storedRun.modelConfigRevision : input.modelConfigRevision,
+  )
+  const normalizedConfigRevision = Number.isInteger(requestedRevision) && requestedRevision > 0
+    ? requestedRevision
+    : null
+  const resolvedBinding = input.resolveModelBinding({
+    userId: input.userId,
+    providerId: requestedProviderId || '',
+    modelName: requestedModelName || '',
+    configRevision: normalizedConfigRevision,
+    requirePersistedBinding: Boolean(storedRun),
+  })
+  const modelBinding = { ...resolvedBinding,
+    env: resolvedBinding.env ? Object.freeze({ ...resolvedBinding.env }) : null }
+  if (storedRun) {
+    const callerProviderId = String(input.modelProviderId || '').trim()
+    const callerModelName = String(input.modelName || '').trim()
+    if ((callerProviderId && callerProviderId !== requestedProviderId)
+      || (callerModelName && callerModelName !== requestedModelName)
+      || (input.modelConfigRevision != null
+        && Number(input.modelConfigRevision) !== normalizedConfigRevision)) {
+      throw new Error('subagent run model binding does not match the persisted snapshot')
+    }
+  }
+  return modelBinding
+}

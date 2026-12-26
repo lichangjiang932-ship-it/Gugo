@@ -22,8 +22,13 @@ const state = () => ({job:{origin:'chat', id:'turn-a'},executionIntentText:promp
   activeToolSpecs:specs,iter:0,maxIters:10,convo:[{role:'user',content:prompts[0]}]})
 const todos = ['核对来源','整理目标','验证结果'].map((content,i)=>({content,activeForm:content,status:i?'pending':'in_progress'}))
 
-test('only explicit composed artifacts require a planning round, subject to scope and budget', () => {
-  assert.deepEqual(prompts.map(text => needsPlan(text)), [false, false, true, false])
+test('composed artifacts and explicitly dependent execution require planning, subject to scope and budget', () => {
+  assert.deepEqual(prompts.map(text => needsPlan(text)), [true, true, true, false])
+  for (const prompt of prompts.slice(0, 2)) {
+    assert.equal(workCycle({ ...state(), executionIntentText: prompt }, specs)?.mode, 'plan')
+    assert.ok(selectChatToolSpecs({ specs: SERVER_TOOL_SPECS, userPrompt: prompt, intentMode: 'execute' }).some(t => t.function.name === 'manage_todos'))
+  }
+  assert.equal(needsPlan('No plan. Inspect multiple modules, fix them and run tests.'), false)
   for (const prompt of ['生成一个 PDF 报告。', 'Create an Excel workbook.', '制作一份 PPTX 演示文稿。']) {
     assert.equal(needsPlan(prompt), true, prompt)
   }
@@ -239,14 +244,13 @@ test('model supplies the plan, first action and revision; a plan has no file aut
     },
     executeTool:async({name,args})=>{calls.push(name);return {ok:true,...args,content:'sample'}}
   })
-  assert.ok(requests[0].names.includes('manage_todos'))
-  assert.ok(requests[0].names.includes('read_file'))
-  assert.match(requests[0].last, /Choose your own approach/)
+  assert.deepEqual(requests[0].names, ['manage_todos'])
+  assert.match(requests[0].last, /brief working plan/)
   assert.deepEqual(calls.slice(0,3),['manage_todos','read_file','manage_todos'])
   assert.deepEqual(requests[1].names,['read_file'])
   assert.ok(requests[2].names.includes('manage_todos'))
   assert.match(requests[3].last,/改用 UTC/)
-  assert.equal(result.workCyclePlanning, 'skipped')
+  assert.equal(result.workCyclePlanning, 'succeeded')
 })
 
 test('recovery consumes the saved plan and penultimate action with their original tool scopes', async () => {
@@ -280,9 +284,8 @@ test('recovery consumes the saved plan and penultimate action with their origina
     },
     executeTool: async ({ args }) => ({ ok: true, ...args, content: 'sample' }),
   })
-  assert.ok(requests[0].tools.some(tool => tool.function.name === 'manage_todos'))
-  assert.ok(requests[0].tools.some(tool => tool.function.name === 'read_file'))
-  assert.notEqual(requests[0].toolChoice?.function?.name, 'manage_todos')
+  assert.deepEqual(requests[0].tools.map(tool => tool.function.name), ['manage_todos'])
+  assert.equal(requests[0].toolChoice?.function?.name, 'manage_todos')
   assert.ok(requests[2].tools.length)
   assert.deepEqual(requests[3].tools, [])
   for (const index of [0, 2]) {
@@ -303,7 +306,7 @@ test('recovery consumes the saved plan and penultimate action with their origina
       },
     }
     const resumed = await runToolLoop(resume)
-    assert.equal(resumed.workCyclePlanning, 'skipped')
+    assert.equal(resumed.workCyclePlanning, 'succeeded')
     assert.equal(actions[0], index === 0 ? 'manage_todos' : 'read_file')
     assert.equal(sent.length, 3 - index)
     assert.ok(sent.every(req => req.modelRequestId !== checkpoint.modelInvocation.id))

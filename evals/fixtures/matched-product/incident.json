@@ -1,0 +1,10 @@
+{
+  "id": "INC-741",
+  "service": "checkout",
+  "duration": "19 minutes",
+  "affected": "4.2%",
+  "rootCause": "database pool exhaustion",
+  "action": "Migrate by 2027-01-16",
+  "owner": "Ops East",
+  "draftDuration": "25 minutes"
+}

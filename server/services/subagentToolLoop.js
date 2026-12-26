@@ -1,3 +1,4 @@
+import { projectDeliveryObservation } from './subagentDeliveryHandoff.js'
 import { randomUUID } from 'node:crypto'
 import { normalizeTurnLocale } from '../../shared/turnLocale.js'
 import {
@@ -22,7 +23,7 @@ import {
   subagentCallApprovalContext,
   withSubagentExecutionPolicyCheckpoint,
 } from './subagentExecutionPolicy.js'
-import { getToolMetadata } from '../utils/toolSchemaCatalog.js'
+import { getBuiltinSpec, getDynamicTool, getToolMetadata } from '../utils/toolSchemaCatalog.js'
 import { resolveEnvLoopPolicyMode } from '../utils/endpointProfile.js'
 import { SUBAGENT_DEFERRED_TOOL_NAMES, SUBAGENT_SEARCH_TOOL_SPEC } from './subagentRuntimePolicy.js'
 import {
@@ -196,7 +197,30 @@ async function prepareSubagentLoopPolicy({ loadCheckpoint, approvalContext, user
   return { loadedCheckpoint, effectiveApprovalContext, effectiveToolSpecs, fallbackToolSpecs, authorizedToolSpecs }
 }
 
-export async function runSubagentToolLoop({ messages, tools, signal, maxIters = SUBAGENT_MAX_ITERS, userId = null, modelName = undefined, modelProviderId = null, modelConfigRevision = null, modelRuntimeEnv = null, skillIds = [], skillDefinitions = [], sessionId = null, runId = null, depth = 0, locale = 'zh', callModel = callBackgroundModelWithTools, executeTool = undefined, budget = null, approvalContext = null, slotLease = null, approveTool = requestApproval, runToolLoop = undefined, sideEffectLedger = null, onTranscriptEvent = null, loadCheckpoint = null, saveCheckpoint = null }) {
+function createSubagentToolCompletionHandler({ fallbackToolSpecs, userId, captureDeliveryHandoff, partialResultFallback, emitTranscript }) {
+  // Only canonical builtin contracts admitted in this run may contribute
+  // typed evidence. A dynamic tool with the same name is never provenance.
+  const canonicalDeliveryTools = new Set(fallbackToolSpecs.filter(spec => {
+    const name = spec?.function?.name
+    return spec === getBuiltinSpec(name) && !getDynamicTool(name, { userId })
+  }).map(spec => spec.function.name))
+  return (outcome) => {
+    partialResultFallback.record(outcome.call, outcome.result)
+    const name = outcome.call?.name
+    const deliveryObservation = captureDeliveryHandoff && canonicalDeliveryTools.has(name)
+      && !getDynamicTool(name, { userId }) ? projectDeliveryObservation(outcome) : null
+    emitTranscript({
+      type: 'tool_result',
+      toolCallId: outcome.call.id,
+      name: outcome.call.name,
+      ok: outcome.result?.ok !== false,
+      result: boundedTranscriptValue(outcome.result),
+      ...(deliveryObservation ? { deliveryObservation } : {}),
+    })
+  }
+}
+
+export async function runSubagentToolLoop({ messages, tools, signal, maxIters = SUBAGENT_MAX_ITERS, userId = null, modelName = undefined, modelProviderId = null, modelConfigRevision = null, modelRuntimeEnv = null, skillIds = [], skillDefinitions = [], sessionId = null, runId = null, depth = 0, locale = 'zh', callModel = callBackgroundModelWithTools, executeTool = undefined, budget = null, approvalContext = null, slotLease = null, approveTool = requestApproval, runToolLoop = undefined, sideEffectLedger = null, onTranscriptEvent = null, captureDeliveryHandoff = false, loadCheckpoint = null, saveCheckpoint = null }) {
   const { loadedCheckpoint, effectiveApprovalContext, effectiveToolSpecs, fallbackToolSpecs, authorizedToolSpecs } = await prepareSubagentLoopPolicy({
     loadCheckpoint, approvalContext, userId, tools,
   })
@@ -329,16 +353,9 @@ export async function runSubagentToolLoop({ messages, tools, signal, maxIters = 
       name: call.name,
       args: boundedTranscriptValue(call.args),
     }),
-    onToolCompleted: (outcome) => {
-      partialResultFallback.record(outcome.call, outcome.result)
-      emitTranscript({
-        type: 'tool_result',
-        toolCallId: outcome.call.id,
-        name: outcome.call.name,
-        ok: outcome.result?.ok !== false,
-        result: boundedTranscriptValue(outcome.result),
-      })
-    },
+    onToolCompleted: createSubagentToolCompletionHandler({
+      fallbackToolSpecs, userId, captureDeliveryHandoff, partialResultFallback, emitTranscript,
+    }),
   })
 
   const paused = presentPausedSubagentResult(result, normalizedLocale, terminalCopy)

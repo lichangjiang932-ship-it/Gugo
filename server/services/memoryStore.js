@@ -17,6 +17,7 @@ import { findIndexedMemory, findMemoryWithPredicate } from './memoryExactMatch.j
 import { assertCompleteMemorySearchIndex, indexMemoryRow } from './memorySearchIndex.js'
 import { memorySimilarityById, searchMemoryEmbeddings } from './memoryEmbeddingStore.js'
 import { row2memory } from './memoryRowMapper.js'
+import { memoryProjectPredicate } from './memoryProjectScope.js'
 import { fitMemorySystemBlock } from './memoryPromptRendering.js'
 export { classifyMemoryFreshness, buildMemorySystemBlock } from './memoryPromptRendering.js'
 export { scoreMemoryRelevance } from './memoryRelevance.js'
@@ -191,7 +192,7 @@ export function touchMemoryUsage(userId, ids) {
 export function selectActiveMemoriesForInjection({
   userId, tokenCap = 800, agentId = null, query = null, queryVector = null, querySpace = null,
   signal = null, semanticLimits = {}, lexicalLimits = {}, indexLimits = {}, lexicalCursor = null,
-  now = Date.now(), deferFitting = false,
+  now = Date.now(), deferFitting = false, projectDirectory,
 }) {
   if (!userId) return { memories: [], totalChars: 0 }
   if (signal?.aborted) return { memories: [], totalChars: 0, diagnostics: { cancelled: true } }
@@ -206,9 +207,10 @@ export function selectActiveMemoriesForInjection({
     ? 'AND (agent_id IS NULL OR agent_id = ?)'
     : 'AND agent_id IS NULL'
   const scopeParams = agentId ? [String(agentId)] : []
+  const projectClause = memoryProjectPredicate(db, 'm', projectDirectory, scopeParams)
   const orderBy = 'ORDER BY pinned DESC, COALESCE(last_used_at, updated_at) DESC, id ASC'
   const readPool = (limit) => db.prepare(
-    `SELECT * FROM memories WHERE user_id = ? ${scopeClause} ${orderBy} LIMIT ?`,
+    `SELECT m.* FROM memories m WHERE user_id = ? ${scopeClause} ${projectClause} ${orderBy} LIMIT ?`,
   ).all(String(userId), ...scopeParams, limit)
   const byId = new Map()
   const collect = (rows) => {
@@ -222,20 +224,20 @@ export function selectActiveMemoriesForInjection({
   let lexical = null
   if (hasQuery) {
     lexical = searchLexicalMemories(db, {
-      userId, agentId, includeGlobal: true, query, signal,
+      userId, agentId, includeGlobal: true, query, signal, projectDirectory,
       limits: lexicalLimits, indexLimits, cursor: lexicalCursor,
     })
     for (const memory of lexical.memories) byId.set(memory.id, memory)
-    collect(db.prepare(`SELECT * FROM memories WHERE user_id = ? ${scopeClause} AND pinned = 1 ${orderBy} LIMIT ?`)
+    collect(db.prepare(`SELECT m.* FROM memories m WHERE user_id = ? ${scopeClause} ${projectClause} AND pinned = 1 ${orderBy} LIMIT ?`)
       .all(String(userId), ...scopeParams, RECENT_CANDIDATE_LIMIT))
   }
   if (!hasQuery && !semanticActive) collect(readPool(RECENT_CANDIDATE_LIMIT))
   if (!hasQuery && semanticActive) collect(db.prepare(
-    `SELECT * FROM memories WHERE user_id = ? ${scopeClause} AND pinned = 1 ${orderBy} LIMIT ?`,
+    `SELECT m.* FROM memories m WHERE user_id = ? ${scopeClause} ${projectClause} AND pinned = 1 ${orderBy} LIMIT ?`,
   ).all(String(userId), ...scopeParams, RECENT_CANDIDATE_LIMIT))
   const lexicalCount = byId.size
   const semantic = semanticActive ? searchMemoryEmbeddings({
-    userId, agentId, queryVector, querySpace, signal,
+    userId, agentId, queryVector, querySpace, signal, projectDirectory,
     limits: semanticLimits,
   }) : null
   let similarityById = null
@@ -318,11 +320,11 @@ function agentVisibility(alias, agentId, params) {
   return `${alias}.agent_id IS NULL`
 }
 
-function loadMemoryLinkSeeds({ db, userId, seedIds, seedSlugs, agentId, limit }) {
+function loadMemoryLinkSeeds({ db, userId, seedIds, seedSlugs, agentId, limit, projectDirectory }) {
   const seeds = []
   if (seedIds.length) {
     const params = [userId]
-    const visibility = agentVisibility('memories', agentId, params)
+    const visibility = agentVisibility('memories', agentId, params) + memoryProjectPredicate(db, 'memories', projectDirectory, params)
     const placeholders = seedIds.map(() => '?').join(',')
     params.push(...seedIds, limit)
     seeds.push(...db.prepare(
@@ -332,7 +334,7 @@ function loadMemoryLinkSeeds({ db, userId, seedIds, seedSlugs, agentId, limit })
   }
   if (seedSlugs.length && seeds.length < limit) {
     const params = [userId]
-    const visibility = agentVisibility('memories', agentId, params)
+    const visibility = agentVisibility('memories', agentId, params) + memoryProjectPredicate(db, 'memories', projectDirectory, params)
     const placeholders = seedSlugs.map(() => '?').join(',')
     params.push(...seedSlugs, limit - seeds.length)
     seeds.push(...db.prepare(
@@ -343,10 +345,11 @@ function loadMemoryLinkSeeds({ db, userId, seedIds, seedSlugs, agentId, limit })
   return [...new Map(seeds.map((memory) => [memory.id, memory])).values()].slice(0, limit)
 }
 
-function queryOutgoingMemoryLinks({ db, userId, frontierIds, agentId, limit }) {
+function queryOutgoingMemoryLinks({ db, userId, frontierIds, agentId, limit, projectDirectory }) {
   if (!frontierIds.length) return []
   const params = [userId]
-  const visibility = agentVisibility('target', agentId, params)
+  const visibility = agentVisibility('source', agentId, params) + ' AND ' + agentVisibility('target', agentId, params)
+    + memoryProjectPredicate(db, 'source', projectDirectory, params) + memoryProjectPredicate(db, 'target', projectDirectory, params)
   const placeholders = frontierIds.map(() => '?').join(',')
   params.push(...frontierIds, limit)
   return db.prepare(
@@ -362,10 +365,11 @@ function queryOutgoingMemoryLinks({ db, userId, frontierIds, agentId, limit }) {
   }))
 }
 
-function queryIncomingMemoryLinks({ db, userId, frontierIds, agentId, limit }) {
+function queryIncomingMemoryLinks({ db, userId, frontierIds, agentId, limit, projectDirectory }) {
   if (!frontierIds.length) return []
   const params = [userId]
-  const visibility = agentVisibility('source', agentId, params)
+  const visibility = agentVisibility('source', agentId, params) + ' AND ' + agentVisibility('target', agentId, params)
+    + memoryProjectPredicate(db, 'source', projectDirectory, params) + memoryProjectPredicate(db, 'target', projectDirectory, params)
   const placeholders = frontierIds.map(() => '?').join(',')
   params.push(...frontierIds, limit)
   return db.prepare(
@@ -389,6 +393,7 @@ export function traverseMemoryLinks({
   maxDepth = 2,
   maxNodes = 50,
   direction = 'both',
+  projectDirectory,
 } = {}) {
   const empty = { memories: [], links: [], depthById: {}, truncated: false }
   if (!userId) return empty
@@ -400,7 +405,7 @@ export function traverseMemoryLinks({
   if (!ids.length && !slugs.length) return empty
 
   const db = getDb()
-  const seeds = loadMemoryLinkSeeds({ db, userId, seedIds: ids, seedSlugs: slugs, agentId, limit: safeNodes })
+  const seeds = loadMemoryLinkSeeds({ db, userId, seedIds: ids, seedSlugs: slugs, agentId, limit: safeNodes, projectDirectory })
   if (!seeds.length) return empty
   const memoriesById = new Map(seeds.map((memory) => [memory.id, memory]))
   const depthById = new Map(seeds.map((memory) => [memory.id, 0]))
@@ -417,10 +422,10 @@ export function traverseMemoryLinks({
     const edgeLimit = Math.min(Math.max(remaining * 8, 32), 1000)
     const candidates = []
     if (safeDirection !== 'incoming') {
-      candidates.push(...queryOutgoingMemoryLinks({ db, userId, frontierIds: frontier, agentId, limit: edgeLimit }))
+      candidates.push(...queryOutgoingMemoryLinks({ db, userId, frontierIds: frontier, agentId, limit: edgeLimit, projectDirectory }))
     }
     if (safeDirection !== 'outgoing') {
-      candidates.push(...queryIncomingMemoryLinks({ db, userId, frontierIds: frontier, agentId, limit: edgeLimit }))
+      candidates.push(...queryIncomingMemoryLinks({ db, userId, frontierIds: frontier, agentId, limit: edgeLimit, projectDirectory }))
     }
     const next = []
     for (const candidate of candidates) {

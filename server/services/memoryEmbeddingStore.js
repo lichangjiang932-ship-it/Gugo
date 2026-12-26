@@ -9,6 +9,7 @@ import { getDb } from '../db.js'
 import { performance } from 'node:perf_hooks'
 import { createHash } from 'node:crypto'
 import { row2memory } from './memoryRowMapper.js'
+import { memoryProjectPredicate, memoryProjectScopeKey } from './memoryProjectScope.js'
 import {
   cosineSimilarity,
   deserializeMemoryVector,
@@ -239,12 +240,13 @@ function retainSemanticCandidate(best, candidate, topK) {
   if (best.length > topK) best.pop()
 }
 
-function semanticPageReader({ userId, agentId, querySpace, dimensions, maxMemoryChars }) {
+function semanticPageReader({ userId, agentId, querySpace, dimensions, maxMemoryChars, projectDirectory }) {
+  const db = getDb()
   const params = [String(userId), String(querySpace), dimensions]
-  const scope = scopePredicate(agentId, params)
+  const scope = scopePredicate(agentId, params) + memoryProjectPredicate(db, 'm', projectDirectory, params)
   // idx_memory_embeddings_space includes rowid as its implicit tie-breaker:
   // keyset pages do not repeatedly sort the complete vector collection.
-  const statement = getDb().prepare(`
+  const statement = db.prepare(`
     SELECT m.*, e.rowid AS vector_rowid, e.vector, e.content_fingerprint
     FROM memory_embeddings e JOIN memories m ON m.id = e.memory_id AND m.user_id = e.user_id
     WHERE e.user_id = ? AND e.embedding_space = ? AND e.dimensions = ? ${scope}
@@ -262,9 +264,11 @@ function semanticStopCode(state, limits, signal, now, deadline, dimensions) {
   return null
 }
 
-function semanticCursorIdentity(userId, agentId, querySpace, queryVector) {
+function semanticCursorIdentity(userId, agentId, querySpace, queryVector, projectDirectory) {
+  const projectKey = memoryProjectScopeKey(projectDirectory)
   return createHash('sha256').update(JSON.stringify([
     String(userId || ''), agentId || null, querySpace || null, queryVector || null,
+    ...(projectKey === undefined ? [] : [projectKey]),
   ])).digest('hex')
 }
 
@@ -275,7 +279,7 @@ function semanticCursorIdentity(userId, agentId, querySpace, queryVector) {
  * complete recall. Querying uses no network or additional native dependency.
  */
 export function searchMemoryEmbeddings({
-  userId, agentId = null, queryVector, querySpace, signal = null, limits: requestedLimits = {}, cursor = null,
+  userId, agentId = null, queryVector, querySpace, signal = null, limits: requestedLimits = {}, cursor = null, projectDirectory,
 } = {}, dependencies = {}) {
   const limits = semanticLimits(requestedLimits)
   const now = dependencies.now || (() => performance.now())
@@ -285,7 +289,7 @@ export function searchMemoryEmbeddings({
   const state = { scanned: 0, compared: 0, stale: 0, invalid: 0, textChars: 0 }
   let afterRowId = Number.isSafeInteger(cursor?.rowId) && cursor.rowId > 0 ? cursor.rowId : 0
   const startedAfterRowId = afterRowId
-  const cursorIdentity = semanticCursorIdentity(userId, agentId, querySpace, queryVector)
+  const cursorIdentity = semanticCursorIdentity(userId, agentId, querySpace, queryVector, projectDirectory)
   let complete = false
   let code = null
   const dimensions = Array.isArray(queryVector) ? queryVector.length : 0
@@ -296,7 +300,7 @@ export function searchMemoryEmbeddings({
   if (cursor && cursor.identity !== cursorIdentity) code = 'MEMORY_SEMANTIC_CURSOR_MISMATCH'
   try {
     const readPage = code || signal?.aborted ? null : semanticPageReader({
-      userId, agentId, querySpace, dimensions, maxMemoryChars: limits.maxMemoryChars,
+      userId, agentId, querySpace, dimensions, maxMemoryChars: limits.maxMemoryChars, projectDirectory,
     })
     while (!code && !complete) {
       code = semanticStopCode(state, limits, signal, now, deadline, dimensions)

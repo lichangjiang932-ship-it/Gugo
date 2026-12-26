@@ -171,6 +171,10 @@ async function requestTreeApproval({ context, approveTool = requestApproval, ...
 /**
  * 只读工具规格 — 用于 explore/plan 类型（不能修改文件）。
  */
+// Native browser tools are intentionally excluded: executeBrowserTool currently
+// addresses a user-scoped browser, including potentially authenticated connected
+// apps, not a distinct run-scoped, read-only QA lease. Until such a lease and
+// egress policy exist, review may use authorized visual-artifact inspection only.
 const READONLY_TOOL_SPECS = [
   // Keep the policy's existing allowlist, but publish the exact contracts
   // consumed by the shared validator and filesystem/web dispatchers.

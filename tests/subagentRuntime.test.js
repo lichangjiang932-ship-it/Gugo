@@ -646,8 +646,17 @@ test('delivery cycle validates real per-user SQLite model bindings before delega
       assert.equal(name, 'read_file')
       return { ok: true, path: target, content: fs.readFileSync(target, 'utf8'), truncated: false }
     },
-    callModel: async ({ modelName }) => {
+    callModel: async ({ modelName, messages }) => {
       if (called.at(-1) !== modelName) called.push(modelName)
+      if (modelName === models[2]) {
+        const prompt = messages.find(message => message.role === 'system' && message.content?.includes('Host-projected delivery handoff'))?.content || ''
+        assert.doesNotMatch(messages.find(message => message.role === 'user')?.content || '', /Host-projected delivery handoff/u)
+        assert.match(prompt, /Host-projected delivery handoff/u)
+        assert.match(prompt, /"tool":"write_file","kind":"mutation","status":"succeeded"/u)
+        assert.match(prompt, /"tool":"read_file","kind":"inspection","status":"succeeded"/u)
+        assert.ok(!prompt.includes(target), 'authorized absolute grant path is not sent between roles')
+        assert.doesNotMatch(prompt, /Fixture status inspected\./u, 'peer free-form report does not cross roles')
+      }
       if ((modelName === models[1] && operations.length < 2) || (modelName === models[2] && operations.length === 2)) {
         const name = operations.length === 0 ? 'write_file' : 'read_file'
         const args = name === 'write_file' ? { path: target, content: 'ready' } : { path: target }

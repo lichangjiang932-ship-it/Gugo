@@ -15,7 +15,7 @@ import { deleteHook, dispatchHooks, upsertHook } from '../server/services/hooksS
 import { callStreamingModelWithTools } from '../server/adapters/modelProxy.js'
 import { grantLocalPath, withTurnProjectDirectory } from '../server/services/localFileAccessService.js'
 import { modelRequestOutcomeUnknown } from '../server/adapters/modelRequestOutcome.js'
-import { EXECUTION_SHORT_STEP_MARKER, projectScopedEditInstruction, requestReasoningWindow, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shortStepReasoningChars, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from '../server/services/loop/executionShortStep.js'
+import { EXECUTION_SHORT_STEP_MARKER, configuredStepLimit, hasFirstActionRecoveryRoom, projectScopedEditInstruction, requestReasoningWindow, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shortStepReasoningChars, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from '../server/services/loop/executionShortStep.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
 import { runLoopWithStreamTimeoutRecovery } from '../server/services/turnStreamTimeoutRecovery.js'
 import { installTerminalCompletion } from '../server/services/loop/runtime-initializeTerminalCompletion.js'
@@ -1106,4 +1106,81 @@ test('restore does not confuse an already in-flight continuation with definitive
   }), true)
   assert.equal(stoppedExecutionShortStepOnRestore({ ...base, restoredModelInvocation: null }), true)
   assert.equal(stoppedExecutionShortStepOnRestore({ ...base, iter: 4, restoredModelInvocation: null }), false)
+})
+
+
+test('dependent first actions are bounded only with durable recovery room, ordinary first actions remain cue-only', () => {
+  const prompt = 'Inspect the current data model, migrate multiple affected callers, then run tests and verify results.'
+  const offered = SERVER_TOOL_SPECS.filter(spec => ['list_directory', 'read_file'].includes(spec.function.name))
+  const base = { job: { origin: 'chat' }, directExecutionRequested: true, intentMode: 'execute',
+    executionIntentText: prompt, iter: 0, maxIters: 6, saveCheckpoint: async () => true,
+    budget: { snapshot: () => ({ maxModelCalls: 6, modelCalls: 0 }) } }
+  const plan = selectExecutionShortStep(base, offered, {}, null)
+  assert.equal(plan.firstAction, true)
+  assert.equal(plan.recoverableFirstAction, true)
+  assert.equal(configuredStepLimit(base, plan, null, {}), shortStepReasoningChars({}))
+  assert.equal(configuredStepLimit(base, plan, null, { MODEL_EXECUTION_ADAPTIVE_STEP_LIMITS: '0' }), undefined)
+  assert.equal(configuredStepLimit(base, plan, null, { MODEL_EXECUTION_SHORT_STEP_REASONING_CHARS: '0' }), undefined)
+  assert.equal(hasFirstActionRecoveryRoom({ ...base, modelContextUsage: { inputTokens: 9000 },
+    budget: { snapshot: () => ({ maxModelCalls: 6, modelCalls: 4, maxModelTokens: 20000, modelTokens: 6000 }) } }, { afterStop: true }), false)
+  assert.equal(hasFirstActionRecoveryRoom({ ...base,
+    budget: { snapshot: () => ({ maxModelCalls: 6, modelCalls: 5 }) } }, { afterStop: true }), false)
+  for (const patch of [{ maxIters: 2 }, { saveCheckpoint: null },
+    { budget: { snapshot: () => ({ maxModelCalls: 2, modelCalls: 0 }) } },
+    { executionIntentText: 'Fix app.js and run npm test.' }]) {
+    const state = { ...base, ...patch }
+    const simple = selectExecutionShortStep(state, offered, {}, null)
+    assert.equal(simple.firstAction, true)
+    assert.equal(simple.recoverableFirstAction, undefined)
+    assert.equal(configuredStepLimit(state, simple, null, {}), undefined)
+  }
+})
+
+function dependentFirstActionFixture(name, first) {
+  const h = fixture(name)
+  const prompt = 'Inspect the current data model, migrate multiple affected callers, then run tests and verify results.'
+  Object.assign(h.options.job, { prompt, userPrompt: prompt })
+  h.options.messages = [{ role: 'user', content: prompt }]
+  h.options.maxIters = 4
+  // Deliberately do not offer manage_todos in this fixture. The host still
+  // provides a bounded first-action recovery rather than forcing a tool that
+  // is absent or unapproved.
+  h.options.runModel = async request => {
+    h.modelRequests.push({ id: request.modelRequestId, messages: structuredClone(request.messages),
+      cap: request.reasoningStepMaxChars, single: request.singlePhysicalAttempt === true })
+    if (h.modelRequests.length === 1) return first(request)
+    if (h.modelRequests.length === 2) {
+      return makeCall('first-authorized-read', 'list_directory', { path: h.options.job.projectDirectory })
+    }
+    return { content: 'Only inspection was completed. No changes or tests were performed.', toolCalls: [] }
+  }
+  return h
+}
+
+test('a certified pre-output stop on a dependent first action gets one new request and no replayed operation', async () => {
+  const h = dependentFirstActionFixture('dependent-first-action-continue', stopBeforeTool)
+  await runToolsLoop(h.options)
+  const [stopped, continued] = h.modelRequests
+  assert.ok(continued)
+  assert.equal(stopped.cap, shortStepReasoningChars())
+  assert.equal(continued.single, true)
+  assert.notEqual(continued.id, stopped.id)
+  assert.match(continued.messages.find(message => message.content?.startsWith?.(EXECUTION_SHORT_STEP_MARKER))?.content,
+    /Continue from the committed tool results/)
+  assert.deepEqual(h.toolCalls, ['list_directory'])
+  assert.equal(h.phases.filter(phase => phase === 'retrying').length, 1)
+  const reserved = h.checkpoints.find(state => state.completionGuards?.executionShortStepContinuation)
+  assert.equal(reserved?.modelInvocation?.status, 'failed')
+  assert.equal(reserved?.completionGuards?.reasoningRunawayRetries, 1)
+})
+
+test('a dependent first action with unknown provider outcome never reserves another request', async () => {
+  const h = dependentFirstActionFixture('dependent-first-action-unknown', ({ modelRequestId }) => {
+    throw modelRequestOutcomeUnknown(Object.assign(new Error('socket disconnected'), { code: 'UND_ERR_SOCKET' }),
+      { modelRequestId, requestStarted: true, responseReceived: true })
+  })
+  await assert.rejects(runToolsLoop(h.options), { code: 'MODEL_REQUEST_OUTCOME_UNKNOWN' })
+  assert.equal(h.modelRequests.length, 1)
+  assert.deepEqual(h.toolCalls, [])
+  assert.ok(h.checkpoints.every(state => !state.completionGuards?.executionShortStepContinuation))
 })

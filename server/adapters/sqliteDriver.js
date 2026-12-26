@@ -39,6 +39,12 @@ export function createNodeSqliteDatabase(DatabaseSync) {
       return this.database.exec(sql)
     }
 
+    function(name, options, callback) {
+      if (typeof options === 'function') this.database.function(name, options)
+      else this.database.function(name, options, callback)
+      return this
+    }
+
     pragma(source, options = {}) {
       const rows = this.database.prepare(`PRAGMA ${source}`).all().map(toPlainRow)
       if (options.simple) return rows[0] ? Object.values(rows[0])[0] : undefined

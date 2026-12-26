@@ -2,6 +2,7 @@
 import { createHash } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import { row2memory } from './memoryRowMapper.js'
+import { memoryProjectPredicate } from './memoryProjectScope.js'
 import { normalizedSearchText } from './memoryRelevance.js'
 
 export const MEMORY_SEARCH_INDEX_LIMITS = Object.freeze({ maxRows: 256, maxTextChars: 4_000_000, maxDurationMs: 50 })
@@ -98,6 +99,7 @@ export function prepareMemorySearchIndex(db, options = {}, dependencies = {}) {
   const params = []
   let scope = memorySearchScope('p', { ...options, type: null }, params)
   if (options.type) { scope += ' AND m.type = ?'; params.push(options.type) }
+  scope += memoryProjectPredicate(db, 'm', options.projectDirectory, params)
   const next = db.prepare(`SELECT p.memory_id,p.user_id,p.memory_order,
     length(m.title)+length(m.body)+COALESCE(length(m.frontmatter_json),0) AS text_chars FROM memory_search_pending p
     JOIN memories m ON m.id=p.memory_id AND m.user_id=p.user_id

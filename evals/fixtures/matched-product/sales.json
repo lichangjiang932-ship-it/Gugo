@@ -1,0 +1,17 @@
+[
+  {
+    "region": "NA",
+    "revenue": 510,
+    "cost": 270
+  },
+  {
+    "region": "APAC",
+    "revenue": 280,
+    "cost": 100
+  },
+  {
+    "region": "EMEA",
+    "revenue": 365,
+    "cost": 205
+  }
+]

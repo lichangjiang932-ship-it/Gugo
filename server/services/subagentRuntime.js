@@ -30,7 +30,7 @@ import {
   runSubagentBatch,
 } from './subagentBatchRuntime.js'
 import { SUBAGENT_MAX_PER_BATCH } from './subagentBatchConfig.js'
-import { resolveSubagentModelBinding } from './subagentModelBindingRuntime.js'
+import { resolveRuntimeSubagentBinding, resolveSubagentModelBinding } from './subagentModelBindingRuntime.js'
 import { constrainedSubagentProviderResolution, invokeRuntimeSubagentProvider } from './subagentProvider.js'
 import {
   MAX_CONCURRENT_PER_USER,
@@ -75,6 +75,7 @@ import {
 } from './subagentRunState.js'
 import { dispatchSubagentExecutionTool } from './subagentExecutionTools.js'
 import { runSubagentToolLoop } from './subagentToolLoop.js'
+import { deliveryContextText } from './subagentDeliveryHandoff.js'
 import { normalizeSubagentIsolation, normalizeSubagentMaxTurns, withSubagentWorktree } from './subagentWorktreeIsolation.js'
 import { searchWeb } from './webSearchService.js'
 export {
@@ -234,6 +235,8 @@ function normalizeSubagentInput(options = {}) {
     resolveModelBinding: options.resolveModelBinding || resolveSubagentModelBinding,
     invokeSubagentProvider: options.invokeSubagentProvider || invokeRuntimeSubagentProvider,
     onProgress: typeof options.onProgress === 'function' ? options.onProgress : null,
+    captureDeliveryHandoff: options.captureDeliveryHandoff === true,
+    deliveryContextText: deliveryContextText(options.deliveryContext),
     resumeBlocked: options.resumeBlocked === true,
     maxTurns: normalizeSubagentMaxTurns(options.maxTurns ?? options.max_turns),
     isolation: normalizeSubagentIsolation(options.isolation ?? 'inherit'),
@@ -253,6 +256,10 @@ async function prepareSubagentRuntime(input) {
   const runPersistence = resolveRunPersistencePort(input.persistencePort)
   const storedRun = await runPersistence.getRun({ id: input.id, userId: input.userId })
   const storedTrace = storedRun ? parseTrace(storedRun.trace) : []
+  const storedDeliveryContext = storedTrace.find(event => event?.type === 'delivery_context' && event.version === 1)?.text
+  if (storedRun && input.deliveryContextText && input.deliveryContextText !== storedDeliveryContext) {
+    throw new Error('subagent run delivery context does not match its persisted scope')
+  }
   const normalizedLocale = normalizeTurnLocale(
     storedTrace.find((event) => event?.type === 'start')?.locale || input.locale,
   )
@@ -268,37 +275,7 @@ async function prepareSubagentRuntime(input) {
     }
   }
   const effectiveApprovalContext = inheritedSubagentContext(input, storedTrace)
-  const requestedModelName = String(
-    storedRun ? (storedRun.modelName || '') : (input.modelName || ''),
-  ).trim() || null
-  const requestedProviderId = String(
-    storedRun ? (storedRun.modelProviderId || '') : (input.modelProviderId || ''),
-  ).trim() || null
-  const requestedRevision = Number(
-    storedRun ? storedRun.modelConfigRevision : input.modelConfigRevision,
-  )
-  const normalizedConfigRevision = Number.isInteger(requestedRevision) && requestedRevision > 0
-    ? requestedRevision
-    : null
-  const resolvedBinding = input.resolveModelBinding({
-    userId: input.userId,
-    providerId: requestedProviderId || '',
-    modelName: requestedModelName || '',
-    configRevision: normalizedConfigRevision,
-    requirePersistedBinding: Boolean(storedRun),
-  })
-  const modelBinding = { ...resolvedBinding,
-    env: resolvedBinding.env ? Object.freeze({ ...resolvedBinding.env }) : null }
-  if (storedRun) {
-    const callerProviderId = String(input.modelProviderId || '').trim()
-    const callerModelName = String(input.modelName || '').trim()
-    if ((callerProviderId && callerProviderId !== requestedProviderId)
-      || (callerModelName && callerModelName !== requestedModelName)
-      || (input.modelConfigRevision != null
-        && Number(input.modelConfigRevision) !== normalizedConfigRevision)) {
-      throw new Error('subagent run model binding does not match the persisted snapshot')
-    }
-  }
+  const modelBinding = resolveRuntimeSubagentBinding(input, storedRun)
   const slotLease = createSlotLease(input.userId)
   await slotLease.acquire(input.signal)
   const trace = storedRun
@@ -306,6 +283,7 @@ async function prepareSubagentRuntime(input) {
     : [
         { type: 'start', description: input.description, locale: normalizedLocale, agentId: input.agentId, at: now() },
         ...(input.team ? [{ type: 'team', team: input.team, at: now() }] : []),
+        ...(input.deliveryContextText ? [{ type: 'delivery_context', version: 1, text: input.deliveryContextText, at: now() }] : []),
       ]
   if (storedRun) trace.push({ type: 'resume', fromStatus: storedRun.status, at: now() })
   retainSubagentPolicyTrace(trace, effectiveApprovalContext, input.userId)
@@ -386,6 +364,8 @@ async function invokeSubagentProviderPhase(runtime) {
       : input.team
     const policy = getSubagentExecutionPolicy(runtime.effectiveApprovalContext, { userId: input.userId })
     const constrained = policy?.readOnly || policy?.goalPlanBinding?.planId || policy?.goalPlanBinding?.unknown
+    // Provider delegation has no typed delivery-context contract. Never merge
+    // peer data into its ordinary prompt; builtin roles receive the host context.
     resolution = constrained ? constrainedSubagentProviderResolution(input.invokeSubagentProvider)
       : await input.invokeSubagentProvider({
       runId: input.id,
@@ -480,6 +460,7 @@ async function executeBuiltinSubagent(runtime) {
         runToolLoop: input.runToolLoop,
         sideEffectLedger: input.sideEffectLedger,
         onTranscriptEvent: runtime.onTranscriptEvent,
+        captureDeliveryHandoff: input.captureDeliveryHandoff,
         loadCheckpoint: () => state.checkpointState ? { state: state.checkpointState } : null,
         saveCheckpoint: async (checkpoint) => {
           const saved = await saveRunCheckpoint(runPersistence, {

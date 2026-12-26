@@ -478,7 +478,7 @@ function recordNoProgressAndSignals(s, outcome, executedCall) {
   const progress = convergenceBlocked ? { ok: true } : s.loopGuard.after(outcome.result, outcome.call)
   const toolProgress = convergenceBlocked
     ? { ok: true }
-    : s.loopGuard.afterCall?.(executedCall, outcome.result) || { ok: true }
+    : s.loopGuard.afterCall?.(executedCall, outcome.result, { executed: outcome.toolExecutionAttempted === true }) || { ok: true }
   if (!i.noProgressReason) {
     const decision = outcome.noProgressReason
       ? { reason: outcome.noProgressReason, result: outcome.result }

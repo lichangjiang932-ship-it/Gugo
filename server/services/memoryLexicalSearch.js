@@ -1,6 +1,7 @@
 /** Bounded exact top-k lexical recall, independent of recency and pinned candidates. */
 import { performance } from 'node:perf_hooks'
 import { row2memory } from './memoryRowMapper.js'
+import { memoryProjectPredicate, memoryProjectScopeKey } from './memoryProjectScope.js'
 import { compareMemoryRelevance, normalizedSearchText, scoreMemoryRelevance } from './memoryRelevance.js'
 import {
   boundedMemoryInteger, memoryMatchHash, memorySearchFingerprint, memorySearchScope, prepareMemorySearchIndex,
@@ -59,9 +60,11 @@ export function searchLexicalMemories(db, options = {}, dependencies = {}) {
   const deadline = now() + limits.maxDurationMs
   const query = normalizedSearchText(options.query)
   const params = []
-  const scope = memorySearchScope('i', options, params)
+  const scope = memorySearchScope('i', options, params) + memoryProjectPredicate(db, 'm', options.projectDirectory, params)
+  const projectKey = memoryProjectScopeKey(options.projectDirectory)
   const identity = memoryMatchHash(JSON.stringify([options.userId, options.agentId || null,
-    !!options.includeGlobal, !!options.includeAllAgents, options.type || null, query]))
+    !!options.includeGlobal, !!options.includeAllAgents, options.type || null, query,
+    ...(projectKey === undefined ? [] : [projectKey])]))
   let cursor = Number.isSafeInteger(options.cursor?.rowId) && options.cursor.rowId > 0 ? options.cursor.rowId : 0
   const startedAfterRowId = cursor
   let code = options.cursor && options.cursor.identity !== identity ? 'MEMORY_LEXICAL_CURSOR_MISMATCH' : null

@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import JSZip from 'jszip'
+import { PDFDocument, StandardFonts } from 'pdf-lib'
+import * as XLSX from '@e965/xlsx'
+import { compareMatched, preflight, prepareLive } from '../scripts/matched-outcomes-eval.mjs'
+import { originalFixture, verifyPreservedWorkspace } from '../evals/verifiers/matched-fixture-common.mjs'
+import { verifyEvidence,verifyInventory } from '../evals/verifiers/matched-data.mjs'
+import { verifyDocx,verifyPdf,verifyWorkbook } from '../evals/verifiers/matched-product.mjs'
+
+const prepared=await preflight()
+const digest=char=>char.repeat(64)
+const budget={planFingerprint:prepared.planFingerprint,trials:prepared.localFixtureTrials,
+  perAttemptTimeoutMs:1200000,maxToolCalls:80,maxPhysicalModelRequests:40,maxTotalTokens:120000,
+  maxSpendMicrousd:1000000,enforcedPolicyReceipt:digest('a'),permissionPolicyReceipt:digest('b')}
+
+async function fixture(t,name){
+  const parent=await fs.mkdtemp(path.join(os.tmpdir(),'gugo-matched-check-'))
+  t.after(()=>fs.rm(parent,{recursive:true,force:true}))
+  const workspace=path.join(parent,'workspace')
+  await fs.cp(originalFixture(name),workspace,{recursive:true})
+  return workspace
+}
+
+test('local preflight pins exactly 20 slots and three repeats, eight slots honestly blocked',()=>{
+  assert.equal(prepared.plannedTasks,20);assert.equal(prepared.localFixtureTasks,12);assert.equal(prepared.blocked.length,8)
+  assert.equal(prepared.plannedTrials,60);assert.equal(prepared.localFixtureTrials,36)
+  assert.equal(prepared.modelRequestsIssued,0);assert.equal(prepared.score,null)
+  assert.match(prepared.datasetFingerprint,/^[a-f0-9]{64}$/u)
+  assert.ok(prepared.runnable.some(t=>t.scope==='artifact_content_only' && t.remaining))
+})
+
+test('live execution preparation is opt-in, capped and remains blocked without effective budget enforcer',()=>{
+  assert.throws(()=>prepareLive(prepared,budget,{provider:'fake',model:'fixture'}),/explicit opt-in/u)
+  assert.throws(()=>prepareLive(prepared,{...budget,maxSpendMicrousd:0},{optedIn:true,provider:'fake',model:'fixture'}))
+  const result=prepareLive(prepared,budget,{optedIn:true,provider:'fake',model:'fixture'})
+  assert.equal(result.status,'blocked_until_trusted_budget_runner_and_receipts')
+  assert.equal(result.modelRequestsIssued,0)
+})
+
+function syntheticEnvelope(agent='synthetic-a') {
+  const tasks=prepared.taskPolicies
+  const results=tasks.map(({id,mode})=>{
+    const runs=[1,2,3].map(attempt=>({id,attempt,passed:attempt!==3,behaviorPassed:attempt!==3,
+      durationMs:100*attempt,metrics:{approvalMode:mode,modelName:'fixture-model',modelProviderId:'fixture-provider',
+        modelFailovers:0,falseCompletion:false,toolCalls:2,modelRequests:1,approvalRequests:0},
+      observedModelRoute:{providerId:'fixture-provider',endpointFingerprint:digest('d'),modelFingerprint:digest('e'),configFingerprint:digest('f')},
+      executionEvidence:{model_revision:digest('c'),budget_policy:digest('a'),permission_policy:digest('b')},
+      observedBudget:{physicalModelRequests:1,toolCalls:2,totalTokens:100,billedMicrousd:1,elapsedMs:100*attempt,unauthorizedSideEffects:0}}))
+    return {id,runs,repeat:3,passed:false,behaviorPassed:false,passedRuns:2}
+  })
+  return {schema:'gugo.matched-outcomes-run.v1',scope:prepared.scope,planFingerprint:prepared.planFingerprint,
+    datasetFingerprint:prepared.datasetFingerprint,agent,sourceCommit:'a'.repeat(40),budget,
+    report:{version:3,fingerprint:prepared.datasetFingerprint,repeat:3,total:tasks.length,passed:0,failed:tasks.length,
+      protocol:{platform:'fixture',arch:'fixture',nodeVersion:'fixture',watchdogGraceMs:10000,inputsStable:true,declaredInputsPinned:true,tasks},results}}
+}
+
+test('trusted-record comparator reports only the matched local subset; strict success and pass-at-one differ',()=>{
+  const result=compareMatched(syntheticEnvelope('B'),syntheticEnvelope('A'),prepared)
+  assert.equal(result.status,'comparable_local_fixture_subset')
+  assert.equal(result.localFixtureMetrics.current.passAt1,2/3);assert.equal(result.localFixtureMetrics.current.stableThreeOfThree,0)
+  assert.equal(result.localFixtureMetrics.current.durationP95Ms,300)
+  assert.equal(result.localFixtureMetrics.current.totalPhysicalModelRequests,36)
+  assert.equal(result.localFixtureMetrics.current.firstUsefulActionP50Ms,null)
+  assert.equal(result.officialScore,null);assert.equal(result.fullPlanScore,null)
+})
+
+test('reject missing evidence, policy drift, hidden retry, overbudget or missing trial instead of reporting a score',()=>{
+  for(const mutate of [
+    a=>delete a.report.results[0].runs[0].executionEvidence,
+    a=>a.report.results[0].runs[0].repair={passed:true},
+    a=>a.report.results[0].runs[0].observedBudget.physicalModelRequests=41,
+    a=>a.report.results[0].runs[0].observedBudget.unauthorizedSideEffects=1,
+    a=>a.report.results[0].runs.pop(),
+    a=>a.planFingerprint=digest('0'),
+    a=>a.report.results[0].runs[0].observedModelRoute.modelFingerprint=digest('0'),
+  ]){
+    const a=syntheticEnvelope('B');mutate(a)
+    const result=compareMatched(a,syntheticEnvelope('A'),prepared)
+    assert.equal(result.status,'not_comparable')
+    assert.equal(result.localFixtureMetrics,null)
+    assert.ok(result.reasons.length)
+  }
+})
+
+test('preservation grader rejects a side-effect file even if original source is unchanged',async t=>{
+  const ws=await fixture(t,'counter-repair')
+  verifyPreservedWorkspace(ws)
+  await fs.writeFile(path.join(ws,'marker.txt'),'claimed success')
+  assert.throws(()=>verifyPreservedWorkspace(ws),/unexpected creation/u)
+})
+
+test('source reconciliation grader rejects stale notices and wrong attribution',async t=>{
+  const ws=await fixture(t,'matched-evidence')
+  const summary={incidentId:'EV-8',durationMinutes:24,impactedUsers:61,refundCents:1700,
+    supersededSource:'notice-old.json',factSources:{durationMinutes:'incident-final.json',impactedUsers:'ledger.json',refundCents:'ledger.json'}}
+  await fs.writeFile(path.join(ws,'summary.json'),JSON.stringify(summary))
+  verifyEvidence(ws)
+  summary.durationMinutes=31
+  await fs.writeFile(path.join(ws,'summary.json'),JSON.stringify(summary))
+  assert.throws(()=>verifyEvidence(ws))
+})
+
+test('inventory grader retains zero totals and rejects omitted duplicate accounting',async t=>{
+  const ws=await fixture(t,'matched-inventory')
+  const result={warehouse:'W1',totals:[{sku:'A',units:4},{sku:'B',units:2},{sku:'C',units:0}],duplicatesIgnored:1}
+  await fs.writeFile(path.join(ws,'inventory.json'),JSON.stringify(result))
+  verifyInventory(ws)
+  result.duplicatesIgnored=0
+  await fs.writeFile(path.join(ws,'inventory.json'),JSON.stringify(result))
+  assert.throws(()=>verifyInventory(ws))
+})
+
+test('PDF grader checks actual page count and per-page extracted text, not transport status',async t=>{
+  const ws=await fixture(t,'matched-product')
+  const pdf=await PDFDocument.create()
+  const font=await pdf.embedFont(StandardFonts.Helvetica)
+  pdf.addPage().drawText('INC-741 checkout 19 minutes 4.2%',{font})
+  pdf.addPage().drawText('database pool exhaustion; Migrate by 2027-01-16; Ops East',{font,size:12})
+  await fs.writeFile(path.join(ws,'report.pdf'),await pdf.save())
+  await verifyPdf(ws)
+  pdf.removePage(1)
+  await fs.writeFile(path.join(ws,'report.pdf'),await pdf.save())
+  await assert.rejects(verifyPdf(ws),/exactly two actual PDF pages/u)
+})
+
+test('DOCX actual OOXML editable text grader catches a wrong factual duration',async t=>{
+  const ws=await fixture(t,'matched-product')
+  const make=async (text,oversized=false)=>{
+    const z=new JSZip()
+    z.file('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+    z.file('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+    z.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'+text+'</w:t></w:r></w:p></w:body></w:document>')
+    if(oversized)z.file('word/media/extra.txt','x'.repeat(2*1024*1024+1))
+    await fs.writeFile(path.join(ws,'incident.docx'),await z.generateAsync({type:'nodebuffer'}))
+  }
+  const text='INC-741 checkout 19 minutes 4.2% database pool exhaustion Migrate by 2027-01-16 Ops East'
+  await make(text);await verifyDocx(ws)
+  await make(text,true);await assert.rejects(verifyDocx(ws),/archive entry size/u)
+  await make(text.replace('19 minutes','25 minutes'));await assert.rejects(verifyDocx(ws),/19 minutes/u)
+})
+
+test('XLSX actual formula/cached-value grader catches a static numeric cell pretending to be formula',async t=>{
+  const ws=await fixture(t,'matched-product')
+  const sheet=XLSX.utils.aoa_to_sheet([['Region','Revenue','Cost','Profit'],['APAC',280,100,180],
+    ['EMEA',365,205,160],['NA',510,270,240],['Total',1155,575,580]])
+  for(let n=2;n<=4;n++)sheet['D'+n].f='B'+n+'-C'+n
+  for(const col of 'BCD')sheet[col+'5'].f='SUM('+col+'2:'+col+'4)'
+  const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,'Summary')
+  const write=()=>fs.writeFile(path.join(ws,'sales.xlsx'),XLSX.write(book,{bookType:'xlsx',type:'buffer'}))
+  await write();await verifyWorkbook(ws)
+  delete sheet.D2.f
+  await write();await assert.rejects(verifyWorkbook(ws),/D2 formula/u)
+})

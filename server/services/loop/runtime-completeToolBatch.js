@@ -179,13 +179,24 @@ function collectBatchAdvisories(s, i) {
 
 // Failure streaks can be reset by a later successful read in the same segment.
 // Defer only those verdicts so the recorder can still flag a repeated observation.
-async function recordParallelOutcomes(i, outcomes) {
+export async function recordParallelOutcomes(s, i, outcomes) {
   const failures = new Map()
+  const scopedFailures = []
   for (const outcome of outcomes) {
     await i.recordOutcome(outcome, { persist: false })
     if (outcome.result?.ok === true && isSubstantiveToolCall(outcome.call)) {
       failures.delete(null)
       failures.delete(outcome.call.name)
+    }
+    if (i.noProgressCode === 'tool_scoped_no_progress_hard_limit') {
+      const executedCall = outcome.executionArgs === outcome.call?.args
+        ? outcome.call : { ...outcome.call, args: outcome.executionArgs }
+      scopedFailures.push({ call: executedCall, noProgressReason: i.noProgressReason,
+        noProgressCode: i.noProgressCode, noProgressFailure: i.noProgressFailure })
+      i.noProgressReason = null
+      i.noProgressCode = null
+      i.noProgressFailure = null
+      continue
     }
     if (i.noProgressCode !== 'tool_error_streak' && i.noProgressCode !== 'tool_no_progress_hard_limit') continue
     const key = i.noProgressCode === 'tool_error_streak' ? null : outcome.call.name
@@ -199,6 +210,15 @@ async function recordParallelOutcomes(i, outcomes) {
     i.noProgressReason = null
     i.noProgressCode = null
     i.noProgressFailure = null
+  }
+  // A successful sibling (even of the same tool) is not a resolution. Only
+  // an exact executed success, with no subsequent failure of that operation,
+  // clears the scoped hard stop before this batch commits.
+  const scoped = scopedFailures.find(({ call }) => s.loopGuard.hasScopedFailure?.(call) !== false)
+  if (!i.noProgressReason && scoped) {
+    i.noProgressReason = scoped.noProgressReason
+    i.noProgressCode = scoped.noProgressCode
+    i.noProgressFailure = scoped.noProgressFailure
   }
   if (!i.noProgressReason && failures.size) Object.assign(i, failures.values().next().value)
 }
@@ -249,7 +269,7 @@ export async function completeToolBatch(s) {
           ).catch((error) => { batchFailed = true; batchError = error })
           const outcomes = completed.filter((outcome) => outcome !== undefined)
           const hardNoProgressOutcome = outcomes.find((outcome) => outcome.noProgressReason) || null
-          await recordParallelOutcomes(i, outcomes)
+          await recordParallelOutcomes(s, i, outcomes)
           if (outcomes.length > 0) await s.persistTurn()
           if (batchFailed) throw batchError
           // Pre-dispatch stops take precedence over decisions made from receipts.

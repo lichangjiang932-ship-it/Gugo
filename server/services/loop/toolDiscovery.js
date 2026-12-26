@@ -184,18 +184,26 @@ export function activateSearchedTools(s, outcome, executedCall) {
   const query = String(executedCall.args?.query || '').trim()
   const preparedQuery = prepareToolSearchQuery(query)
   const limit = Math.max(1, Math.min(20, Math.floor(Number(executedCall.args?.limit) || 8)))
-  const matches = s.eligibleFallbackToolSpecs
+  const ranked = s.eligibleFallbackToolSpecs
     .map((spec) => ({ spec, name: toolNameFromSpec(spec), score: scorePreparedToolSearch(spec, preparedQuery) }))
     .filter(({ spec, name, score }) => name !== 'search_tools' && score > 0 && canMountDeferredTool(s, spec))
     .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name, 'en'))
-    .slice(0, limit)
-  // A fuzzy list is a shortlist, not a bulk schema mount. Preserve best-hit
-  // convenience, and use the existing exact selector for deliberate batches.
-  const toMount = preparedQuery?.selectedNames ? matches : matches.slice(0, 1)
+  let matches = ranked.slice(0, limit)
+  // A fuzzy lookup reveals at most one new eligible schema. Do not get stuck
+  // selecting the same best hit if it is already active; a literal tool name
+  // and select: remain deliberate selections, never implicit alternatives.
+  const offered = new Set(s.activeToolSpecs.map(toolNameFromSpec))
+  const literal = ranked.find(({ name }) => name.toLowerCase() === query.toLowerCase())
+  const next = literal || ranked.find(({ name }) => !offered.has(name))
+  const toMount = preparedQuery?.selectedNames ? matches : next ? [next] : []
+  if (!preparedQuery?.selectedNames && next && !matches.includes(next)) {
+    // Keep the actually activated tool visible even at limit=1.
+    matches = [...matches.slice(0, limit - 1), next]
+  }
   const { activeNames, activated } = mountTools(s, toMount.map(({ spec }) => spec))
-  const hasUnactivatedMatches = matches.some(({ name }) => !activeNames.has(name))
+  const hasUnactivatedMatches = ranked.some(({ name }) => !activeNames.has(name))
   const hint = hasUnactivatedMatches
-    ? 'Use search_tools with query "select:<exact_tool_name>" to load an unmounted candidate. Loading does not authorize execution.'
+    ? 'Repeat fuzzy lookup for the next match, or use "select:<exact_tool_name>". Loading does not authorize execution.'
     : !activated.length && matches.length
       ? 'No new capability was mounted. These matching tools are already offered: '
         + matches.map(({ name }) => name).join(', ')

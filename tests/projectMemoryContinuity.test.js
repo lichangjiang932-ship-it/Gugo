@@ -7,7 +7,9 @@ import { withTurnProjectDirectory } from '../server/services/localFileAccessServ
 import { extractAndStoreAutoMemories } from '../server/services/autoMemoryService.js'
 import { prepareMemoryInjectionContext } from '../server/services/memoryContextService.js'
 import { consolidateMemoryPass } from '../server/services/memoryConsolidation.js'
-import { getMemory, upsertMemory } from '../server/services/memoryStore.js'
+import { getMemory, selectActiveMemoriesForInjection, traverseMemoryLinks, upsertMemory } from '../server/services/memoryStore.js'
+import { setMemoryEmbedding } from '../server/services/memoryEmbeddingStore.js'
+import { memoryContentFingerprint } from '../server/services/memoryEmbeddingService.js'
 import { dispatchMemoryTool } from '../server/utils/memoryTools.js'
 import { createAgent } from '../server/services/agentStore.js'
 
@@ -103,4 +105,74 @@ test('consolidation never merges or reports contradictions across projects or ag
   assert.ok(preserved.every(item => getMemory(userId, item.id)))
   save('/a/', 'A')
   assert.equal(consolidateMemoryPass({ userId }).merged.length, 1)
+})
+
+
+test('workspace scope precedes recent, lexical and semantic candidate caps; other owner and agent stay fenced', () => {
+  const userId = owner('bounded-recall')
+  const otherOwner = owner('bounded-foreign-owner')
+  const otherAgent = createAgent({ userId, name: 'Other', soulMd: 'Other', identityMd: 'Fixture' }).id
+  const save = (workspace, title, { pinned = false, agentId = null, ownerId = userId } = {}) => upsertMemory({
+    userId: ownerId, type: 'project', title, body: 'Runbook release deployment.', pinned, agentId,
+    frontmatter: { workspace },
+  })
+  const local = save('C:/Code/Alpha/./', 'Release runbook')
+  const generic = save('', 'Generic build policy', { pinned: true })
+  // 66 foreign pinned entries used to consume the entire recent cap (60).
+  // They're inserted before query runs and also score above the local lexical note.
+  const foreign = Array.from({ length: 66 }, () => save('C:/Code/Beta', 'Release runbook', { pinned: true }))
+  const nested = save('C:/Code/Alpha/nested', 'Release runbook', { pinned: true })
+  const foreignAgent = save('C:/Code/Alpha', 'Release runbook', { pinned: true, agentId: otherAgent })
+  const foreignOwner = save('C:/Code/Alpha', 'Release runbook', { pinned: true, ownerId: otherOwner })
+  const invalid = save('../Alpha', 'Release runbook', { pinned: true })
+  const expected = new Set([local.id, generic.id])
+  const assertOnlyAllowed = (ids) => {
+    assert.ok(ids.includes(local.id), ids.join(', '))
+    assert.ok(ids.every(id => expected.has(id)))
+    assert.ok(![nested.id, foreignAgent.id, foreignOwner.id, invalid.id, ...foreign.map(m => m.id)].some(id => ids.includes(id)))
+  }
+  const projectDirectory = 'c:\\CODE\\ALPHA\\'
+  const recent = prepareMemoryInjectionContext({ userId, projectDirectory, linkDepth: 0, touch: false })
+  assertOnlyAllowed(recent.memoryIds)
+  const lexical = selectActiveMemoriesForInjection({ userId, projectDirectory, query: 'Release runbook',
+    lexicalLimits: { topK: 1, maxDurationMs: 1000 }, deferFitting: true })
+  assertOnlyAllowed(lexical.memories.map(m => m.id))
+  assert.equal(lexical.diagnostics.lexical.scanned, 2)
+  for (const memory of [local, ...foreign.slice(0, 3), nested, invalid, foreignAgent, foreignOwner]) {
+    assert.equal(setMemoryEmbedding({ userId: memory.userId, memoryId: memory.id, model: 'offline',
+      embeddingSpace: 'fixture-space', vector: memory === local ? [0.8, 0.6] : [1, 0],
+      contentFingerprint: memoryContentFingerprint(memory) }), true)
+  }
+  const semantic = selectActiveMemoriesForInjection({ userId, projectDirectory, queryVector: [1, 0], querySpace: 'fixture-space',
+    semanticLimits: { topK: 1, maxDurationMs: 1000 }, deferFitting: true })
+  assertOnlyAllowed(semantic.memories.map(m => m.id))
+  assert.equal(semantic.diagnostics.semantic.scanned, 1)
+  const unbound = prepareMemoryInjectionContext({ userId, projectDirectory: '', linkDepth: 0, touch: false })
+  assert.deepEqual(unbound.memoryIds, [generic.id])
+})
+
+
+test('project graph expands only eligible endpoints before the edge and node caps', () => {
+  const userId = owner('graph-scoped')
+  const otherUser = owner('graph-other')
+  const otherAgent = createAgent({ userId, name: 'Other graph agent', soulMd: 'Other', identityMd: 'Fixture' }).id
+  const save = (workspace, title, body, { pinned = false, agentId = null, ownerId = userId } = {}) => upsertMemory({
+    userId: ownerId, type: 'project', title, body, pinned, agentId, frontmatter: { workspace },
+  })
+  const local = save('C:/Code/Alpha', 'Useful linked resource', 'Useful project-specific check.')
+  const foreign = Array.from({ length: 34 }, (_, i) => save('C:/Other', 'Other linked resource ' + i, 'Foreign.', { pinned: true }))
+  const agentNode = save('C:/Code/Alpha', 'Agent-only linked node', 'Wrong agent.', { pinned: true, agentId: otherAgent })
+  const seed = save('C:/Code/Alpha', 'Graph seed', 'seedanchortoken ' +
+    [...foreign, agentNode, local].map(node => '[[' + node.slug + ']]').join(' '))
+  save('C:/Other', 'Foreign incoming source', '[[' + seed.slug + ']]', { pinned: true })
+  save('C:/Code/Alpha', 'Foreign owner incoming source', '[[' + seed.slug + ']]', { pinned: true, ownerId: otherUser })
+  const projectDirectory = 'c:\\CODE\\ALPHA\\'
+  const graph = traverseMemoryLinks({ userId, seedIds: [seed.id], projectDirectory, maxNodes: 2, maxDepth: 1 })
+  assert.deepEqual(graph.memories.map(memory => memory.id), [seed.id, local.id])
+  assert.ok(graph.links.some(link => link.fromId === seed.id && link.toId === local.id))
+  const context = prepareMemoryInjectionContext({ userId, projectDirectory, query: 'seedanchortoken',
+    maxLinkedNodes: 2, linkDepth: 1, touch: false, tokenCap: 1600 })
+  assert.ok(context.memoryIds.includes(local.id))
+  assert.ok(context.memoryIds.includes(seed.id))
+  assert.ok(context.memoryIds.every(id => id === seed.id || id === local.id))
 })

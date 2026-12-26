@@ -1,19 +1,24 @@
+import { createDeliveryContext, deliveryRequirements, planProposalInstruction } from './subagentDeliveryHandoff.js'
+
 // This mapping belongs to the host, never to a model-supplied Agent argument.
-// All roles stay on one user-owned provider revision. No peer report is copied
-// into another model's context; the parent receives three separate reports.
+// All roles stay on one user-owned provider revision. Only host-projected typed
+// observations and bounded check proposals cross roles; peer prose does not.
 export function deliveryCycle(request) {
   const goal = String(request.prompt || '').trim()
   if (!goal || request.subagent_type !== 'general' || request.tasks != null
     || (request.isolation && request.isolation !== 'inherit')) {
     throw new TypeError('delivery_cycle requires a general task in the current workspace without nested tasks')
   }
-  const stage = (type, description, instructions, dependsOn) => ({
+  const requirements = deliveryRequirements(goal)
+  const stage = (type, description, instructions, dependsOn, deliveryStage) => ({
     subagent_type: type, description, prompt: goal + '\n' + instructions, dependsOn,
+    deliveryStage, deliveryGoal: goal, deliveryRequirements: requirements,
+    ...(deliveryStage === 'plan' ? { deliveryContext: createDeliveryContext(planProposalInstruction(requirements)) } : {}),
   })
   return [
-    stage('plan', 'Plan', 'Read only. Identify scope, prerequisites, constraints and acceptance checks. Flag unclear requirements.', []),
-    stage('general', 'Implement', 'Work only within the requested scope and existing permissions. Independently inspect current files. Make the minimal change and run relevant checks. Record unresolved issues.', [1]),
-    stage('explore', 'Review', 'Read only. Independently inspect the resulting files and tests against the original goal. Distinguish observed evidence from checks still needed. Never assume tests passed.', [2]),
+    stage('plan', 'Plan', 'Read only. Identify scope, prerequisites, constraints and acceptance checks. Flag unclear requirements.', [], 'plan'),
+    stage('general', 'Implement', 'Work only within the requested scope and existing permissions. Independently inspect current files. Make the minimal change and run relevant checks. Record unresolved issues.', [1], 'implement'),
+    stage('explore', 'Review', 'Read only. Independently inspect the resulting files and tests against the original goal. Distinguish observed evidence from checks still needed. Never assume tests passed.', [2], 'review'),
   ]
 }
 

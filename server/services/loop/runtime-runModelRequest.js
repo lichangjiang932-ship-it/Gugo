@@ -15,7 +15,7 @@ import { matchesPendingToolScope } from './compactionCheckpoint.js'
 import { isExecutionShortStepStop } from '../../utils/modelShortStepStop.js'
 import { grossEvaluation } from './step.js'
 import { allowProgressContinuation, hasNewMilestone } from './workMilestones.js'
-import { EXECUTION_SHORT_STEP_MARKER, configuredStepLimit, currentExecutionShortStepReservation, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from './executionShortStep.js'
+import { EXECUTION_SHORT_STEP_MARKER, configuredStepLimit, currentExecutionShortStepReservation, hasFirstActionRecoveryRoom, SCOPED_VISIBLE_EDIT_CUE, selectExecutionShortStep, setExecutionShortStepInstruction, shouldRefreshExecutionShortStep, stoppedExecutionShortStepOnRestore } from './executionShortStep.js'
 
 export { HOST_EDIT_HANDOFF_MARKER, HOST_PATCH_READBACK_MARKER } from './hostPatchReadback.js'
 
@@ -507,7 +507,11 @@ async function handleModelRequestFailure(s, error, context) {
 }
 
 async function reserveShortStepContinuation(s, context, error) {
-  if (!context.executionShortStep || context.executionShortStep.firstAction || !isExecutionShortStepStop(error) || error.unsafeToReplay === true
+  if (!context.executionShortStep || (context.executionShortStep.firstAction && !context.executionShortStep.recoverableFirstAction)
+    || !isExecutionShortStepStop(error) || error.unsafeToReplay === true
+    || ((context.executionShortStep.recoverableFirstAction
+      || context.executionShortStep.cycle?.mode === 'plan' && context.executionShortStep.cycle?.complexExecution)
+      && !hasFirstActionRecoveryRoom(s, { afterStop: true }))
     || s.modelInvocation?.budgetRetry?.attempt >= 2
     || s.signal?.aborted || s.iteration.steeringLeaseId
     || (s.reasoningRunawayRetries !== 0 && !allowProgressContinuation(s,context.executionShortStep,error))

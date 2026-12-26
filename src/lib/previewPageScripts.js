@@ -35,6 +35,7 @@ export const DOM_SUMMARY_SCRIPT = `(() => {
     url: location.href,
     bodyTextLength: (root && root.textContent || '').length,
     bodyText: (root && root.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 600),
+    visibleBodyText: String(root && root.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 600),
     headings: collect('h1, h2, h3', 12),
     buttons: collect('button, [role="button"], input[type="submit"]', 20),
     inputs: collect('input, textarea, select', 20),
@@ -85,15 +86,17 @@ function selectorScript(selector, body) {
 
 export function clickPreviewScript(selector) {
   return selectorScript(selector, `
+  const actionUrl = location.href
   node.scrollIntoView({ block: 'center', inline: 'center' })
   if (typeof node.focus === 'function') node.focus()
   node.click()
-  return { ok: true, selector, tag: node.tagName.toLowerCase(), text: String(node.textContent || '').trim().slice(0, 120) }`)
+  return { ok: true, selector, url: actionUrl, tag: node.tagName.toLowerCase(), text: String(node.textContent || '').trim().slice(0, 120) }`)
 }
 
 export function typePreviewScript(selector, value) {
   return selectorScript(selector, `
   const value = ${JSON.stringify(value)}
+  const actionUrl = location.href
   node.scrollIntoView({ block: 'center' })
   if (typeof node.focus === 'function') node.focus()
   // A framework reads the value it is told about, not the one set on the element,
@@ -104,7 +107,7 @@ export function typePreviewScript(selector, value) {
   else node.value = value
   node.dispatchEvent(new Event('input', { bubbles: true }))
   node.dispatchEvent(new Event('change', { bubbles: true }))
-  return { ok: true, selector, value: String(node.value || '').slice(0, 200) }`)
+  return { ok: true, selector, url: actionUrl, value: String(node.value || '').slice(0, 200) }`)
 }
 
 /**

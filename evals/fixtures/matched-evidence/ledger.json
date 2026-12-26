@@ -1,0 +1,10 @@
+{
+  "incidentId": "EV-8",
+  "impactedUsers": 61,
+  "refundsCents": [
+    1200,
+    750,
+    -250
+  ],
+  "source": "authoritative ledger"
+}

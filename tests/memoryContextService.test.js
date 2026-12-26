@@ -258,3 +258,27 @@ test('cancelled memory preparation performs no selection, graph traversal or usa
   assert.deepEqual(result.memories, [])
   assert.equal(result.text, '')
 })
+
+
+test('current filesystem evidence does not erase unrelated failures or cross-project capability history', () => {
+  const unrelated = { id: 'unrelated', type: 'project', title: 'Release regression', body: 'read_file worked. Deployment test failed. Compiler cannot link the target.' }
+  const direct = { ...filesystemConstraint, id: 'direct', frontmatter: { workspace: 'C:/code/Repo' } }
+  const mixed = { ...direct, id: 'mixed', body: direct.body + ' Independent deployment test failed.' }
+  const verify = (query) => prepareMemoryInjectionContext({ userId: 'user-1', projectDirectory: 'c:\\CODE\\Repo\\',
+    query, tokenCap: 500, linkDepth: 0, touch: false }, {
+    selectActiveMemoriesForInjection: options => {
+      assert.equal(options.projectDirectory, 'c:\\CODE\\Repo\\')
+      return { memories: [direct, unrelated, mixed] }
+    },
+    buildMemorySystemBlock: memories => memories.map(memory => memory.body).join('\n'),
+  })
+  const local = verify('[VERIFIED LOCAL FILESYSTEM ACCESS]\nPath: C:/code/repo/src/main.js\nTool: read_file\nAccess succeeded: yes')
+  assert.deepEqual(new Set(local.memoryIds), new Set(['unrelated', 'mixed']))
+  assert.match(local.text, /Independent deployment test failed/)
+  assert.deepEqual(local.diagnostics.suppressedMemoryIds, ['direct'])
+  const foreign = verify('[VERIFIED LOCAL FILESYSTEM ACCESS]\nPath: C:/code/repo-other/src/main.js\nTool: read_file\nAccess succeeded: yes')
+  assert.ok(foreign.memoryIds.includes('direct'))
+  assert.ok(foreign.memoryIds.includes('unrelated'))
+  const unrelatedMarker = verify('[VERIFIED LOCAL FILESYSTEM ACCESS]\n[LOCAL FILESYSTEM ACCESS PROBE]\nPath: C:/code/repo/src/main.js\nTool: read_file\nAccess succeeded: yes')
+  assert.ok(unrelatedMarker.memoryIds.includes('direct'), 'do not treat a later unrelated block as a verified receipt')
+})

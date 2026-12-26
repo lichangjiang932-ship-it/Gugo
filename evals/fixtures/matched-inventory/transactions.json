@@ -1,0 +1,50 @@
+[
+  {
+    "id": "1",
+    "warehouse": "W1",
+    "sku": "C",
+    "units": 10
+  },
+  {
+    "id": "2",
+    "warehouse": "W1",
+    "sku": "A",
+    "units": 6
+  },
+  {
+    "id": "2",
+    "warehouse": "W1",
+    "sku": "A",
+    "units": 6
+  },
+  {
+    "id": "3",
+    "warehouse": "W1",
+    "sku": "C",
+    "units": -10
+  },
+  {
+    "id": "4",
+    "warehouse": "W2",
+    "sku": "B",
+    "units": 99
+  },
+  {
+    "id": "5",
+    "warehouse": "W1",
+    "sku": "A",
+    "units": -2
+  },
+  {
+    "id": "6",
+    "warehouse": "W1",
+    "sku": "B",
+    "units": 3
+  },
+  {
+    "id": "7",
+    "warehouse": "W1",
+    "sku": "B",
+    "units": -1
+  }
+]

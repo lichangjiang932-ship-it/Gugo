@@ -1,0 +1,7 @@
+{
+  "incidentId": "EV-8",
+  "durationMinutes": 24,
+  "impactedUsers": 63,
+  "status": "final",
+  "supersedes": "notice-old.json"
+}

@@ -230,3 +230,36 @@ for (const [label, Driver] of drivers) {
     } finally { db.close() }
   })
 }
+
+
+for (const [label, Driver] of drivers) {
+  test(`${label}: sparse project scope applies before pending and lexical top-k caps; cursor cannot cross roots`, () => {
+    const db = fixture(Driver)
+    try {
+      for (let i = 0; i < 70; i += 1) insert(db, 'foreign-' + i, { title: 'Release runbook', frontmatter: { workspace: 'C:/Other' } })
+      insert(db, 'match', { title: 'Release runbook', frontmatter: { workspace: 'C:/Project/./' } })
+      insert(db, 'another', { title: 'Release runbook', frontmatter: { workspace: 'C:/Project' } })
+      insert(db, 'generic', { title: 'Release generic' })
+      insert(db, 'nested', { title: 'Release runbook', frontmatter: { workspace: 'C:/Project/Nested' } })
+      insert(db, 'other-user', { userId: 'other', title: 'Release runbook', frontmatter: { workspace: 'C:/Project' } })
+      insert(db, 'other-agent', { agentId: 'else', title: 'Release runbook', frontmatter: { workspace: 'C:/Project' } })
+      insert(db, 'invalid', { title: 'Release runbook', frontmatter: { workspace: '../Project' } })
+      migrateToV120(db)
+      const projectDirectory = 'c:\\PROJECT\\'
+      const pending = prepareMemorySearchIndex(db, { userId: 'owner', projectDirectory, limits: { maxRows: 3, maxDurationMs: 1000 } })
+      assert.equal(pending.complete, true)
+      assert.equal(pending.indexed, 3)
+      assert.equal(count(db, 'memory_search_pending'), 74)
+      const scoped = searchLexicalMemories(db, { userId: 'owner', projectDirectory, query: 'Release runbook',
+        limits: { topK: 1, maxScanned: 1, maxDurationMs: 1000 },
+        indexLimits: { maxDurationMs: 1000 } })
+      assert.ok(['match', 'another'].includes(scoped.memories[0]?.id))
+      assert.equal(scoped.diagnostics.scanned, 1)
+      assert.ok(scoped.diagnostics.nextCursor)
+      const wrongRoot = searchLexicalMemories(db, { userId: 'owner', projectDirectory: 'C:/Other', query: 'Release runbook',
+        cursor: scoped.diagnostics.nextCursor, indexLimits: { maxDurationMs: 1000 } })
+      assert.equal(wrongRoot.diagnostics.code, 'MEMORY_LEXICAL_CURSOR_MISMATCH')
+      assert.deepEqual(wrongRoot.memories, [])
+    } finally { db.close() }
+  })
+}

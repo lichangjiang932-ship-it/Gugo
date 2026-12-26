@@ -7,7 +7,7 @@ function spec(name) {
   return { type: 'function', function: { name } }
 }
 
-function runDiscovery(query, activeToolSpecs, eligibleFallbackToolSpecs) {
+function runDiscovery(query, activeToolSpecs, eligibleFallbackToolSpecs, limit) {
   const state = {
     activeToolSpecs: [...activeToolSpecs],
     eligibleFallbackToolSpecs,
@@ -17,7 +17,7 @@ function runDiscovery(query, activeToolSpecs, eligibleFallbackToolSpecs) {
     iteration: { deferredPostBatchMessages: [] },
   }
   const outcome = { result: { ok: true } }
-  activateSearchedTools(state, outcome, { name: 'search_tools', args: { query } })
+  activateSearchedTools(state, outcome, { name: 'search_tools', args: { query, limit } })
   return { state, result: outcome.result }
 }
 
@@ -53,4 +53,33 @@ test('an unmatched exact search does not fabricate an offered capability or clai
   assert.deepEqual(result.activatedToolNames, [])
   assert.equal(result.hint, undefined)
   assert.deepEqual(state.activeToolSpecs, [offered])
+})
+
+test('repeated fuzzy lookup reveals next eligible schema one at a time even at limit one', () => {
+  const first = { type: 'function', function: { name: 'fixture_inventory_alpha', description: 'inventory lookup' } }
+  const second = { type: 'function', function: { name: 'fixture_inventory_beta', description: 'inventory lookup' } }
+  const other = { type: 'function', function: { name: 'fixture_inventory_gamma', description: 'inventory lookup' } }
+  const unrequested = { type: 'function', function: { name: 'create_pptx', description: 'inventory lookup' } }
+  const candidates = [first, second, other, unrequested]
+  let active = []
+  for (const candidate of [first, second, other]) {
+    const { state, result } = runDiscovery('inventory lookup', active, candidates, 1)
+    assert.deepEqual(result.activatedToolNames, [candidate.function.name])
+    assert.deepEqual(result.matches.map(({ name, activated }) => [name, activated]), [[candidate.function.name, true]])
+    active = state.activeToolSpecs
+  }
+  const exhausted = runDiscovery('inventory lookup', active, candidates, 1)
+  assert.deepEqual(exhausted.result.activatedToolNames, [])
+  assert.match(exhausted.result.hint, /already offered/)
+  assert.equal(active.length, 3)
+})
+
+test('literal and exact selector never mount an alternative for an already active name', () => {
+  const offered = { type: 'function', function: { name: 'fixture_inventory_alpha' } }
+  const other = { type: 'function', function: { name: 'fixture_inventory_alpha_alternative' } }
+  for (const query of ['fixture_inventory_alpha', 'select:fixture_inventory_alpha']) {
+    const { state, result } = runDiscovery(query, [offered], [offered, other], 1)
+    assert.deepEqual(state.activeToolSpecs, [offered])
+    assert.deepEqual(result.activatedToolNames, [])
+  }
 })

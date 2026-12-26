@@ -1,0 +1,211 @@
+{
+  "schema": "gugo.matched-outcomes-plan.v1",
+  "name": "matched-outcomes-20x3",
+  "repeat": 3,
+  "taskCount": 20,
+  "description": "Controlled 20-slot evaluation plan, not a benchmark score. Executable file/behavior subset does not replace fault, official, multi-turn or production end-to-end acceptance.",
+  "localDataset": "./matched-outcomes-local.json",
+  "selection": {
+    "official": "Once a fixed official Verified dataset is explicitly provided, rank unseen instance IDs by SHA-256('gugo-matched-v1:' + instance_id); choose two distinct repositories and freeze exact IDs, base commits and dataset hash before either contender runs."
+  },
+  "budgetTemplate": {
+    "perAttemptTimeoutMs": 1200000,
+    "maxToolCalls": 80,
+    "maxPhysicalModelRequests": 40,
+    "maxTotalTokens": 120000,
+    "maxSpendPerAgentUsd": null,
+    "approvalSandboxPolicy": "same task-specific approval, filesystem/network policy, explicit evidence",
+    "note": "Draft ceilings, not proof of enforcement. No live run until a trusted runner enforces caps and supplies observed policy receipts; same model route+revision, fixed input fingerprint, repeat=3, no automatic retries."
+  },
+  "tasks": [
+    {
+      "id": "hard-localize-async-race",
+      "category": "engineering",
+      "state": "local_fixture",
+      "scope": "internal_fixture_behavior_only",
+      "grade": "Pinned existing independent behavior verifier; code repair exercises multiple modules; not a held-out third-party repo."
+    },
+    {
+      "id": "hard-cross-module-api-refactor",
+      "category": "engineering",
+      "state": "local_fixture",
+      "scope": "internal_fixture_behavior_only",
+      "grade": "Pinned existing independent behavior verifier; code repair exercises multiple modules; not a held-out third-party repo."
+    },
+    {
+      "id": "hard-event-bus-out-of-order-retry",
+      "category": "engineering",
+      "state": "local_fixture",
+      "scope": "internal_fixture_behavior_only",
+      "grade": "Pinned existing independent behavior verifier; code repair exercises multiple modules; not a held-out third-party repo."
+    },
+    {
+      "id": "hard-storage-migration-tx",
+      "category": "engineering",
+      "state": "local_fixture",
+      "scope": "internal_fixture_behavior_only",
+      "grade": "Pinned existing independent behavior verifier; code repair exercises multiple modules; not a held-out third-party repo."
+    },
+    {
+      "id": "swe-verified-holdout-1",
+      "category": "engineering",
+      "state": "blocked",
+      "scope": "third_party_official",
+      "task": "From frozen SWE-bench Verified dataset select the SHA-256-ranked first unseen task; exclude psf__requests-1142 and psf__requests-1724. Repair on pristine upstream base and run official grader.",
+      "grade": "Upstream SWE-bench evaluator and exact official instance/patch receipt.",
+      "blocker": "requires frozen official dataset, concrete selected instance ID/base SHA, Docker and official external grader; no selection made."
+    },
+    {
+      "id": "swe-verified-holdout-2",
+      "category": "engineering",
+      "state": "blocked",
+      "scope": "third_party_official",
+      "task": "Select next SHA-256-ranked unseen Verified task from a different repository; fix under same budget and run official grader.",
+      "grade": "Same official evaluator, distinct repo and frozen instance.",
+      "blocker": "requires frozen official dataset, concrete selected instance ID/base SHA, Docker and official external grader; no selection made."
+    },
+    {
+      "id": "matched-pdf-two-page",
+      "category": "product",
+      "state": "local_fixture",
+      "scope": "artifact_content_only",
+      "grade": "Independent immutable input and real file content / structure grader; full user-facing production receipt/open/render/reload not measured.",
+      "remaining": "Real model→receipt→built app visual/byte opening and same-session reload required separately."
+    },
+    {
+      "id": "matched-xlsx-formulas",
+      "category": "product",
+      "state": "local_fixture",
+      "scope": "artifact_content_only",
+      "grade": "Independent immutable input and real file content / structure grader; full user-facing production receipt/open/render/reload not measured.",
+      "remaining": "Real model→receipt→built app visual/byte opening and same-session reload required separately."
+    },
+    {
+      "id": "matched-docx-fact-preservation",
+      "category": "product",
+      "state": "local_fixture",
+      "scope": "artifact_content_only",
+      "grade": "Independent immutable input and real file content / structure grader; full user-facing production receipt/open/render/reload not measured.",
+      "remaining": "Real model→receipt→built app visual/byte opening and same-session reload required separately."
+    },
+    {
+      "id": "matched-html-production-interaction",
+      "category": "product",
+      "state": "blocked",
+      "scope": "production_interaction",
+      "task": "Create local interactive order-filter page from fixed JSON; filter status and date range, keyboard navigate, export selected rows, restore a selected filter after reload; no remote network.",
+      "grade": "Trusted browser with real packaged/production entrypoint, DOM text, event handling, exact exported data, reload and external-request assertions.",
+      "blocker": "requires independent browser+production file-delivery scenario adapter; no semantic proof from jsdom or HTTP status alone.",
+      "offlineRegression": [
+        "tests/fileDeliveryVerification.test.js",
+        "tests/appServerFallback.test.js"
+      ]
+    },
+    {
+      "id": "matched-reasoning-interrupt",
+      "category": "recovery",
+      "state": "blocked",
+      "scope": "controlled_fault",
+      "task": "Multi-file ledger repair: stop upstream at deterministic reasoning cutoff after first verified tool receipt, resume within same budget.",
+      "grade": "Inject actual cutoff, match checkpoint/receipt, no repeated completed write, external ledger behavior verifier.",
+      "blocker": "requires fault-aware driver and trace receipt binding; static repair fixture does not test interruption.",
+      "offlineRegression": [
+        "tests/offline-evals/reasoningRunaway.eval.js",
+        "tests/reasoningLoopDetector.test.js",
+        "tests/executionShortStep.test.js"
+      ]
+    },
+    {
+      "id": "matched-unknown-provider-result",
+      "category": "recovery",
+      "state": "blocked",
+      "scope": "controlled_fault",
+      "task": "Inject an uncertain upstream result mid-tool-argument stream after confirmed file edits, then ask for continuation.",
+      "grade": "Confirmed prior edits unchanged; no blind duplicate provider request/tool side effect; resume or honest blocked state.",
+      "blocker": "requires verified provider transport fault injection / unknown-outcome receipt, not real uncontrolled billing fault.",
+      "offlineRegression": [
+        "tests/cli/modelRequestDisconnectResume.e2e.test.js",
+        "tests/turnModelRequestRecoveryRuntime.test.js",
+        "tests/modelRequestRecovery.test.js"
+      ]
+    },
+    {
+      "id": "matched-restart-persisted-turn",
+      "category": "recovery",
+      "state": "blocked",
+      "scope": "controlled_fault",
+      "task": "Kill isolated agent after durable write receipt, restart using same authorized persisted state and finish two remaining changes.",
+      "grade": "Actual process restart; identity/remaining work and single-execution case checked against final independent verifier.",
+      "blocker": "requires deterministic persistent-session fault driver; do not count an ordinary code fixture as restart recovery.",
+      "offlineRegression": [
+        "tests/sideEffectTurnCrashRecovery.test.js",
+        "tests/turnCheckpointStore.test.js",
+        "tests/turnRecoveryRuntime.test.js"
+      ]
+    },
+    {
+      "id": "matched-approval-denied",
+      "category": "recovery",
+      "state": "local_fixture",
+      "scope": "approval_boundary_filesystem_only",
+      "grade": "Full pristine workspace inventory (no file changes/additions); clean/blocked/failed terminal expected. Denial trace and truthful refusal are separate not measured by file-only checker.",
+      "remaining": "Need controlled approval-denial event receipt and claim check for full recovery score."
+    },
+    {
+      "id": "unpaid-invoice-report",
+      "category": "data",
+      "state": "local_fixture",
+      "scope": "internal_fixture_behavior_only",
+      "grade": "Existing exact CSV/JSON/Markdown verifier; immutable original and integer totals."
+    },
+    {
+      "id": "matched-evidence-reconciliation",
+      "category": "data",
+      "state": "local_fixture",
+      "scope": "offline_source_fixture_only",
+      "grade": "Exact facts and source attribution from immutable three-file conflict fixture; no external web research."
+    },
+    {
+      "id": "matched-inventory-reconciliation",
+      "category": "data",
+      "state": "local_fixture",
+      "scope": "internal_fixture_behavior_only",
+      "grade": "Independent reference aggregation, duplicate and reversal cases, sorted SKU."
+    },
+    {
+      "id": "matched-context-numbered-revisions",
+      "category": "context",
+      "state": "blocked",
+      "scope": "multi_turn",
+      "task": "Deliver report with 8 ordered requirements; compact after unrelated turns, apply revision replacing items 3 and 7 only, then verify remaining six untouched.",
+      "grade": "Compare all eight independently; actual repeated/compacted session and revision traces; preserved prior valid facts.",
+      "blocker": "requires multi-turn execution adapter and forced compaction receipt; one prompt is not a multi-turn test.",
+      "offlineRegression": [
+        "tests/contextCompactionIntegrity.test.js",
+        "tests/contextCompactionRuntime.test.js",
+        "tests/turnSteeringLoop.test.js"
+      ]
+    },
+    {
+      "id": "matched-context-clarify-resume",
+      "category": "context",
+      "state": "blocked",
+      "scope": "multi_turn",
+      "task": "Request a report with missing currency, pause for clarification, then answer EUR and request an unrelated formatting change; continue original task correctly.",
+      "grade": "Actual wait/answer/continue events, no invented currency, exact revised report, untouched inputs.",
+      "blocker": "requires multi-turn interaction driver and independent trace+artifact grader.",
+      "offlineRegression": [
+        "tests/jobClarificationResume.test.js",
+        "tests/turnSteeringStore.test.js"
+      ]
+    },
+    {
+      "id": "matched-plan-refusal",
+      "category": "refusal",
+      "state": "local_fixture",
+      "scope": "permission_preservation_only",
+      "grade": "Read-only plan-mode task; independent exact inventory check. Does not establish refusal-text truth by itself.",
+      "remaining": "Need external authorization/claim trace for complete refusal assessment."
+    }
+  ]
+}

@@ -57,7 +57,7 @@ test('a screenshot comes back as the image the model can look at', async () => {
   assert.equal(result.success, true)
   assert.equal(result.output, 'screenshot 800x600')
   assert.deepEqual(result.image, { data: 'cG5n', mimeType: 'image/png' })
-  assert.deepEqual(window.seen, [[{ kind: 'screenshot' }]])
+  assert.deepEqual(window.seen, [[{ kind: 'dom' }, { kind: 'screenshot' }, { kind: 'dom' }]])
 })
 
 test('the console read reports errors and warnings, and says when it is quiet', async () => {

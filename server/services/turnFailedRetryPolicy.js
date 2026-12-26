@@ -156,6 +156,7 @@ export function resetManualRetryVerificationBudget(state) {
       failedTools: {},
       firedToolAdvisoryThresholds: {},
       pendingToolAdvisoryThresholds: {},
+      scopedFailureEpisodes: [],
     } } : {}),
     completionGuards: {
       ...state.completionGuards,
