@@ -4,6 +4,7 @@ import { confirmsPart } from './textDraft.js'
 import { directiveProse, requestedFileMutations, unquotedDirectiveText } from './requestedMutationContract.js'
 import { isTaskContinuation } from './runtimeState.js'
 import { isDeepStrictEqual } from 'node:util'
+import { inspectToolLoopModelResponse } from '../../core/toolLoopModelResponse.js'
 import { parseToolArguments, validateToolCall } from '../../utils/toolCallHarness.js'
 
 // A plan is a control step. It never changes
@@ -94,7 +95,8 @@ export function planningRates(results) {
 }
 
 export function workCycle(s, tools, matchesPendingScope) {
-  if (!planningEligible(s)) return null
+  // A shadowed dynamic tool is not the host checklist controller.
+  if (s.iteration?.dynamicToolRegistrations?.[CONTROL] || !planningEligible(s)) return null
   const names = new Set(tools.map(t => t.function?.name))
   if (!names.has(CONTROL) || names.size < 2) return null
   const items = s.taskWork?.todos?.()
@@ -192,15 +194,26 @@ export function cycleTools(tools, cycle) {
   return tools
 }
 
-// Only an empty, settled planning turn can be corrected. Keep the original
-// scope check authoritative for every non-empty batch, including mixed calls.
-export function canCorrectEmptyPlan(s, cycle, result) {
+// A bounded corrective request is possible only after a definitively completed
+// planning request with no scheduled calls. An unknown, partial or resumed
+// invocation must keep its original request fence; never replay it blindly.
+export function canCorrectPlanResponse(s, cycle, result, offered) {
   if (cycle?.mode !== 'plan' || s.iter !== 0 || !room(s) || s.signal?.aborted
-    || s.iteration.steeringLeaseId || s.executionShortStepContinuation
+    || s.iteration.steeringLeaseId || s.executionShortStepContinuation || s.checkpointCalls?.length
     || s.modelInvocation?.status !== 'completed' || s.modelInvocation.budgetRetry) return false
-  if (!result || result.providerReplay || result.refusal || result.modelOutputTruncated || result.truncated) return false
-  if (result.toolCalls != null && (!Array.isArray(result.toolCalls) || result.toolCalls.length)) return false
-  return result.finishReason == null || result.finishReason === 'stop'
+  if (!result || result.providerReplay || result.refusal || result.compatibilityToolCallIncomplete
+    || inspectToolLoopModelResponse(result).truncated) return false
+  if (result.toolCalls == null || Array.isArray(result.toolCalls) && !result.toolCalls.length) {
+    return planningFinishReason(result) == null || planningFinishReason(result) === 'stop'
+  }
+  // Multiple complete, well-formed checklist proposals are side-effect-free
+  // until dispatched. Never choose between conflicting plans or rescue a
+  // mixed batch containing an unoffered action.
+  if (planningFinishReason(result) != null && !['stop', 'tool_calls'].includes(planningFinishReason(result))) return false
+  const proposals = planningProposals(result, cycle, offered)
+  return Boolean(proposals?.length >= 2 && proposals.every(({ args }) =>
+    !args.reviews?.length && args.todos.filter(todo => todo.status === 'in_progress').length === 1
+      && args.todos.every(todo => todo.status !== 'completed')))
 }
 
 export function matchesCycleScope(cycle, calls) {
@@ -258,29 +271,60 @@ export function cycleInstruction(cycle, continuing) {
   ].filter(Boolean).join(' ')
 }
 
-// A gateway can emit multiple IDs for the same checklist even for a named
-// single-tool request. Only the public note may differ. Project BEFORE
-// scheduling, leaving the raw model-response checkpoint intact for replay.
-export function coalescePlanningProposals(result, cycle, offered) {
+// The planner's next_tool field is only an advisory hint, not authority to
+// mount or force another tool. Some gateways return an otherwise valid plan
+// mentioning a general tool (e.g. search_tools) outside the projected enum.
+// Project ONLY this harmless hint to auto; keep every todo, update and call ID.
+// Never rewrite provider-signed/native history, malformed or mixed batches.
+function planningFinishReason(result) {
+  return result?.finishReason ?? result?.finish_reason ?? result?.stopReason ?? result?.stop_reason
+}
+
+function planningProposals(result, cycle, offered) {
   const calls = result?.toolCalls
   if (cycle?.mode !== 'plan' || result?.providerReplay || result?.nativeContent
-    || !Array.isArray(calls) || calls.length < 2 || calls.length > 8
-    || offered?.length !== 1 || offered[0]?.function?.name !== 'manage_todos') return result
+    || result?.refusal || result?.compatibilityToolCallIncomplete || inspectToolLoopModelResponse(result).truncated
+    || planningFinishReason(result) != null && !['stop', 'tool_calls'].includes(planningFinishReason(result))
+    || !Array.isArray(calls) || calls.length < 1 || calls.length > 8
+    || offered?.length !== 1 || offered[0]?.function?.name !== CONTROL) return null
 
-  let proposal
+  const entries = []
   const ids = new Set()
+  const nextChoices = offered[0].function.parameters?.properties?.next_tool?.enum
   for (const call of calls) {
-    if (!call?.function || call.function.name !== 'manage_todos'
+    if (!call?.function || call.function.name !== CONTROL
       || (call.type && call.type !== 'function') || typeof call.id !== 'string'
-      || !call.id.trim() || ids.has(call.id.trim())) return result
+      || !call.id.trim() || ids.has(call.id.trim())) return null
     ids.add(call.id.trim())
     const parsed = parseToolArguments(call.function.arguments)
-    if (!parsed.ok || parsed.repair || !parsed.args.todos?.length
-      || validateToolCall({ name:call.function.name, args:parsed.args }, offered)) return result
-    const comparable = { ...parsed.args }
-    delete comparable.update
-    if (proposal && !isDeepStrictEqual(proposal,comparable)) return result
-    proposal = comparable
+    if (!parsed.ok || parsed.repair || !Array.isArray(parsed.args.todos) || !parsed.args.todos.length) return null
+    let args = parsed.args
+    let projected = call
+    if (Array.isArray(nextChoices) && !nextChoices.includes(args.next_tool)
+      && typeof args.next_tool === 'string' && /^[A-Za-z0-9_]{1,64}$/u.test(args.next_tool)) {
+      args = { ...args, next_tool: 'auto' }
+      projected = { ...call, function: { ...call.function, arguments: JSON.stringify(args) } }
+    }
+    if (validateToolCall({ name: CONTROL, args }, offered)) return null
+    entries.push({ call: projected, args })
   }
-  return { ...result, toolCalls:[calls.at(-1)] }
+  return entries
+}
+
+// A gateway can emit multiple IDs for the same checklist even for a named
+// single-tool request. Coalesce equivalent proposals before scheduling,
+// leaving the raw completed model-response checkpoint intact for replay.
+export function coalescePlanningProposals(result, cycle, offered) {
+  const proposals = planningProposals(result, cycle, offered)
+  if (!proposals) return result
+  let comparable
+  for (const { args } of proposals) {
+    const current = { ...args }
+    delete current.update
+    if (comparable && !isDeepStrictEqual(comparable, current)) return result
+    comparable = current
+  }
+  const chosen = proposals.at(-1).call
+  return proposals.length === 1 && chosen === result.toolCalls[0]
+    ? result : { ...result, toolCalls: [chosen] }
 }

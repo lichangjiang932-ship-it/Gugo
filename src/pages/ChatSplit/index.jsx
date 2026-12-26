@@ -13,7 +13,6 @@ import { recordChatFeedback } from '../../lib/evolutionClient.js'
 import { readContextUsageVisible, readDesktopPetVisible, readWorkbenchOpen } from '../../lib/chatUiPreferences.js'
 import { useToast } from '../../components/Toast.jsx'
 import { useT } from '../../i18n/I18nProvider.jsx'
-import usePlanCardState from './usePlanCardState.js'
 import useChatOverlays from './useChatOverlays.js'
 import ReviewCommentsProvider from './preview/ReviewCommentsProvider.jsx'
 import ChatSplitView from './ChatSplitView.jsx'
@@ -222,10 +221,6 @@ export default function ChatSplit() {
   const { forkingMessageId, handleForkMessage, handleOpenSessionBranch } = useChatSessionBranches(
     { activeSessionId, dispatch, isGenerating, navigate, stateRef, t, toast },
   )
-  const {
-    onOpenPlan, onClosePlan, planCardVisible,
-  } = usePlanCardState({ activeSession, todos: sessionTodos })
-
   const { openPreview } = useChatOverlays({
     dispatch, isGenerating, messages, sessionId: activeSessionId || '',
     setWorkbenchOpen, setWorkbenchTab: workbench.openTool, onOpenArtifact: workbench.openArtifact,
@@ -241,8 +236,7 @@ export default function ChatSplit() {
       contextWindowKnown={selectedContextWindowKnown} contextWindowSource={selectedContextWindowSource}
       selectedConfigRevision={selectedConfigRevision}
       directoryApproval={directory.directoryApproval} input={input} isGenerating={isGenerating} messages={messages} messageRouteHash={location.hash}
-      planVisible={planCardVisible} onOpenPlan={onOpenPlan}
-      sessionTodos={sessionTodos} onClosePlan={onClosePlan}
+      sessionTodos={sessionTodos}
       modelOptions={modelOptions} modelReadiness={modelReadiness} onPause={handlePause} onApprovalModeChange={approvals.changeApprovalMode}
       onClearWorkspace={handleWorkspaceClear} onSelectWorkspace={handleWorkspaceSelect}
       onAuthorizeDirectoryRequest={handleAuthorizeDirectoryRequest} onRejectDirectoryRequest={handleRejectDirectoryRequest}

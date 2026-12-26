@@ -229,6 +229,7 @@ export default function AssistantAnswer({
       )}
       {canPresentDeliverables && (showArtifactPreview || resolveDeliveryArtifacts(msg.meta).length > 0 || verifiedLocalFileReferences.length > 0 || retainedLocalFileReferences.length > 0) && (
         <ArtifactReferenceLinks
+          collapseByDefault
           deliveryArtifacts={deliveryArtifacts}
           msg={msg}
           preview={artifactPreview}

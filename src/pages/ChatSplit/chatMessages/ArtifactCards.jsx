@@ -7,6 +7,7 @@ import { withDownloadToken } from '../../../lib/jobClient.js'
 
 export function ArtifactReferenceLinks({
   deliveryArtifacts,
+  collapseByDefault = false,
   msg,
   preview,
   onOpen,
@@ -55,9 +56,9 @@ export function ArtifactReferenceLinks({
       : null
   }
 
-  return (
+  const renderLinks = (items) => (
     <div className="mt-3 flex flex-wrap gap-2" data-testid="artifact-reference-links" data-artifact-surface="delivery-links">
-      {references.map((reference) => {
+      {items.map((reference) => {
         const changeStats = trustedChangeStats(reference)
         return (
           <a
@@ -82,6 +83,27 @@ export function ArtifactReferenceLinks({
         )
       })}
     </div>
+  )
+  if (!collapseByDefault) return renderLinks(references)
+  // A selected managed deliverable, or the only reachable file, should
+  // still be obvious even when the answer omitted the link. Other files
+  // may be intermediate renders and helper scripts; preserve access without
+  // automatically adding their chip strip below every response.
+  const singleOutput = references.length === 1 && allReferences.filter(reference => reference.url).length === 1
+  const primary = references.filter(reference => singleOutput || serverReferences.includes(reference))
+  const additional = references.filter(reference => !primary.includes(reference))
+  return (
+    <>
+      {primary.length > 0 && renderLinks(primary)}
+      {additional.length > 0 && (
+        <details className="mt-2 text-ink-fade" data-testid="artifact-reference-disclosure">
+          <summary className="w-fit max-w-full cursor-pointer rounded-control text-xs hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25">
+            {t('workbench.outputFiles')} ({additional.length})
+          </summary>
+          {renderLinks(additional)}
+        </details>
+      )}
+    </>
   )
 }
 

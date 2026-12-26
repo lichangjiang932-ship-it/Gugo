@@ -27,12 +27,13 @@ test('workspace navigation and contextual file actions occupy separate rows, wit
   ]
   let tabs = allTabs
   let activeId = 'pdf'
+  let inlineToolbar = false
   let headerFile = file
   let toolbar = <nav data-testid="fixture-context-action" />
   const selected = []
   const closed = []
   const render = () => root.render(<WorkspaceTabStrip tabs={tabs} activeId={activeId}
-    headerFile={headerFile} toolbar={toolbar} t={t}
+    headerFile={headerFile} toolbar={toolbar} inlineToolbar={inlineToolbar} t={t}
     onActivate={id => { selected.push(id); activeId = id; render() }}
     onCloseTab={id => {
       closed.push(id)
@@ -46,6 +47,9 @@ test('workspace navigation and contextual file actions occupy separate rows, wit
   await act(async () => render())
 
   assert.ok(find('workspace-tab-row').contains(find('workspace-tab-new')))
+  assert.equal(find('workspace-tab-new').previousElementSibling.getAttribute('role'), 'tablist',
+    'new tab stays beside the file tabs, outside their scrollable list')
+  assert.ok(find('workspace-tab-new').nextElementSibling.contains(find('workspace-expand')))
   assert.ok(find('workspace-tab-row').contains(find('workspace-expand')))
   assert.ok(!find('workspace-tab-row').contains(find('preview-open-menu')))
   assert.ok(find('workspace-context-toolbar').contains(find('preview-open-menu')))
@@ -71,6 +75,11 @@ test('workspace navigation and contextual file actions occupy separate rows, wit
   assert.equal(document.activeElement, find('workspace-tab-new'))
 
   headerFile = null
+  inlineToolbar = true
+  await act(async () => render())
+  assert.ok(find('workspace-tab-row').contains(find('fixture-context-action')),
+    'a generic workspace menu lives next to the right-side panel controls')
+  assert.equal(find('workspace-context-toolbar'), null, 'no second row for a single generic menu')
   toolbar = null
   await act(async () => render())
   assert.equal(find('workspace-context-toolbar'), null, 'no unused second row on a bare launcher')

@@ -6,6 +6,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { checkContinuousPdf, checkLongPdf, createProductionPdfFixtures } from './production-receipts-pdf.mjs'
 const script = fileURLToPath(import.meta.url)
 const checkout = path.resolve(path.dirname(script),'..')
 assert.ok(path.isAbsolute(checkout),'production source root must be absolute')
@@ -14,25 +15,25 @@ const projectImport = rel => import(pathToFileURL(path.join(checkout,rel)).href)
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms))
 const sessionId='prod-preview-fixture-session'
 const turnId='prod-preview-fixture-turn'
-const files=[['receipt-pdf','verified-sample.pdf'],['receipt-docx','verified-sample.docx'],['receipt-xlsx','verified-sample.xlsx']]
-const pdfMarker1='PRODUCTION_PDF_PAGE_ONE'
-const pdfMarker2='PRODUCTION_PDF_PAGE_TWO'
+const checklistTurnId='prod-checklist-fixture-turn'
+const files=[['receipt-pdf','verified-sample.pdf'],['receipt-docx','verified-sample.docx'],['receipt-xlsx','verified-sample.xlsx'],['receipt-long-pdf','verified-long.pdf']]
+const helperFile=['retained-helper','verification-worknote.txt']
 const docxMarker='PRODUCTION_DOCX_RECEIPT_MARKER'
 const xlsxMarker='PRODUCTION_XLSX_RECEIPT_MARKER'
+const todos=[
+  {id:'fixture-read',content:'PRODUCTION_CHECKLIST_READ_MARKER',status:'completed'},
+  {id:'fixture-verify',content:'PRODUCTION_CHECKLIST_VERIFY_MARKER',activeForm:'PRODUCTION_CHECKLIST_VERIFY_MARKER',status:'in_progress'},
+]
+const todoCallId='prod-synthetic-todo-receipt'
+const toolTrace=[
+  {role:'assistant',content:'',tool_calls:[{id:todoCallId,type:'function',function:{name:'manage_todos',arguments:JSON.stringify({todos})}}]},
+  {role:'tool',tool_call_id:todoCallId,name:'manage_todos',content:JSON.stringify({ok:true,todos})},
+]
 
 async function createFixtures(root) {
   const dir=path.join(root,'verified-fixture')
   await fs.mkdir(dir,{recursive:true})
-  const {PDFDocument,StandardFonts,rgb}=require('pdf-lib')
-  const pdf=await PDFDocument.create()
-  const font=await pdf.embedFont(StandardFonts.Helvetica)
-  const one=pdf.addPage([360,240])
-  one.drawText(pdfMarker1,{x:20,y:178,size:15,font})
-  one.drawRectangle({x:32,y:35,width:105,height:45,color:rgb(.78,.1,.16)})
-  const two=pdf.addPage([360,240])
-  two.drawText(pdfMarker2,{x:20,y:175,size:15,font})
-  two.drawRectangle({x:185,y:34,width:110,height:45,color:rgb(.08,.25,.82)})
-  await fs.writeFile(path.join(dir,files[0][1]),await pdf.save())
+  await createProductionPdfFixtures({directory:dir,shortName:files[0][1],longName:files[3][1],pdfLib:require('pdf-lib')})
   const JSZip=require('jszip')
   const zip=new JSZip()
   zip.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
@@ -46,6 +47,7 @@ async function createFixtures(root) {
   sheet['!ref']='A1:D2'
   XLSX.utils.book_append_sheet(wb,sheet,'Sheet1')
   await fs.writeFile(path.join(dir,files[2][1]),XLSX.write(wb,{bookType:'xlsx',type:'buffer'}))
+  await fs.writeFile(path.join(dir,helperFile[1]),'SYNTHETIC_INTERMEDIATE_WORKNOTE')
   return dir
 }
 async function runWorker() {
@@ -78,13 +80,18 @@ async function runWorker() {
       const fullPath=await fs.realpath(path.join(dir,filename))
       return {id,filename,path:fullPath,size:(await fs.stat(fullPath)).size,verifiedAt:Date.now()}
     }))
+    const helperPath=await fs.realpath(path.join(dir,helperFile[1]))
+    const retainedLocalFiles=[{id:helperFile[0],filename:helperFile[1],path:helperPath,size:(await fs.stat(helperPath)).size,retainedAt:Date.now()}]
     const {importLegacySessions}=await projectImport('server/services/legacySessionImportService.js')
     const now=Date.now()
     importLegacySessions({userId:owner,sessions:[{id:sessionId,title:'Production synthetic verified receipts',workspacePath:dir,
       createdAt:now,messages:[
-        {id:turnId+':user',role:'user',content:'Synthetic fixture. No model call or external file.',createdAt:now},
-        {id:turnId+':assistant',role:'assistant',content:'PRODUCTION_RECEIPTS_READY',createdAt:now+1,
-          modelContext:{version:1,turnId,turnCompletedAt:now+1,verifiedLocalFiles}},
+        {id:checklistTurnId+':user',role:'user',content:'Synthetic checklist fixture. No model call.',createdAt:now},
+        {id:checklistTurnId+':assistant',role:'assistant',content:'PRODUCTION_CHECKLIST_READY',createdAt:now+1,
+          modelContext:{version:1,turnId:checklistTurnId,turnCompletedAt:now+1,toolTrace}},
+        {id:turnId+':user',role:'user',content:'Synthetic receipt fixture. No model call or external file.',createdAt:now+2},
+        {id:turnId+':assistant',role:'assistant',content:'PRODUCTION_RECEIPTS_READY',createdAt:now+3,
+          modelContext:{version:1,turnId,turnCompletedAt:now+3,verifiedLocalFiles,retainedLocalFiles}},
       ]}]})
     process.send?.({ready:true})
     await new Promise(resolve=>{process.once('message',resolve);process.once('disconnect',resolve)})
@@ -137,49 +144,196 @@ async function waitFor(fn,label,timeout=18000){
 }
 const loc=id=>page.getByTestId(id)
 const pane=()=>loc('direct-file-pane').filter({visible:true})
+async function settleClickTarget(target,label){
+  // Closing an earlier execution fold changes transcript height/scroll
+  // anchoring. Wait for the actual target's hit geometry to settle across
+  // several paints, not a guessed fixed delay or a forced DOM click.
+  await target.scrollIntoViewIfNeeded()
+  const sample=await target.evaluate(async el=>{
+    let previous=null,stable=0,changes=0,first=null,last=null
+    const geometry=()=>{
+      const r=el.getBoundingClientRect()
+      const hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+      const scroll=el.closest('.chat-scroll-region')
+      return {x:r.x,y:r.y,width:r.width,height:r.height,scrollTop:scroll?.scrollTop||0,
+        hit:hit===el||el.contains(hit)}
+    }
+    for(let frame=0;frame<45;frame++){
+      await new Promise(resolve=>requestAnimationFrame(resolve))
+      last=geometry();first||=last
+      const same=previous&&['x','y','width','height','scrollTop'].every(key=>Math.abs(last[key]-previous[key])<.5)
+      if(same&&last.hit&&last.width>0&&last.height>0)stable++
+      else {if(previous&&!same)changes++;stable=0}
+      if(stable>=6)return {stableFrames:stable,changes,first,last}
+      previous=last
+    }
+    return {stableFrames:stable,changes,first,last}
+  })
+  assert.ok(sample.stableFrames>=6&&sample.last.hit,'interactive target did not settle: '+label+' '+JSON.stringify(sample))
+  return sample
+}
+async function startClickTrace(target){
+  await target.evaluate(el=>{
+    const controller=new AbortController()
+    const events=[]
+    const observe=event=>{
+      const hit=event.target
+      queueMicrotask(()=>events.push({type:event.type,tag:hit?.tagName,
+        inside:el===hit||el.contains(hit),trusted:event.isTrusted,prevented:event.defaultPrevented,
+        connected:el.isConnected,x:event.clientX,y:event.clientY}))
+    }
+    for(const type of ['pointerdown','pointerup','click'])document.addEventListener(type,observe,{capture:true,signal:controller.signal})
+    globalThis.__productionCardClickTrace={events,controller,el}
+  })
+}
+async function finishClickTrace(){
+  return page.evaluate(()=>{
+    const trace=globalThis.__productionCardClickTrace
+    trace?.controller.abort()
+    delete globalThis.__productionCardClickTrace
+    return {connected:trace?.el?.isConnected,events:trace?.events}
+  }).catch(()=>null)
+}
 async function openReceipt(index){
   const [id,name]=files[index]
   const card=page.locator('[data-testid="artifact-open-card"][title="'+name+'"]')
+  const disclosure=card.locator('xpath=ancestor::details[@data-testid="artifact-reference-disclosure"]')
+  if(await disclosure.count()===1 && await disclosure.getAttribute('open')===null)await disclosure.locator('summary').click()
   await card.waitFor({state:'visible',timeout:20000})
   const receiptPath='/api/local-files/verified/'+id
   const href=await card.getAttribute('href')
   assert.equal(new URL(href,origin).pathname,receiptPath,'must be actual verified receipt card')
+  // The first receipt click immediately follows the actual checklist
+  // collapse. Deliberately do not delay that regression with a settle wait.
+  const settled=index===0?await card.evaluate(el=>{
+    const r=el.getBoundingClientRect(),hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)
+    return {immediateAfterCollapse:true,x:r.x,y:r.y,width:r.width,height:r.height,hit:hit===el||el.contains(hit)}
+  }):await settleClickTarget(card,name)
+  await startClickTrace(card)
+  // Attach rejection handling at creation: a failed click/pane must not
+  // leave an unobserved response promise that aborts cleanup and reporting.
   const responsePromise=page.waitForResponse(r=>new URL(r.url()).pathname===receiptPath&&r.request().method()==='GET',{timeout:20000})
-  await card.click()
-  await waitFor(()=>pane().count().then(n=>n===1),'no visible direct-file reader '+name)
+    .then(response=>({response}),error=>({error}))
+  let response,click
+  try{
+    await card.click()
+    const outcome=await responsePromise
+    if(outcome.error)throw outcome.error
+    response=outcome.response
+    await waitFor(()=>pane().count().then(n=>n===1),'no visible direct-file reader '+name)
+  }catch(error){
+    click=await finishClickTrace()
+    throw new Error(error.message+' geometry='+JSON.stringify(settled)+' click='+JSON.stringify(click))
+  }finally{
+    if(!click)click=await finishClickTrace()
+  }
+  assert.ok(click?.events?.some(event=>event.type==='click'&&event.inside&&event.trusted),'no actual trusted click on receipt')
   const active=page.locator('[data-testid="workspace-tab"][aria-selected="true"][data-kind="artifact"]')
   assert.equal(await active.getAttribute('aria-label'),name)
   assert.equal((await active.locator('[data-file-name]').textContent()).trim(),name)
-  const response=await responsePromise
   assert.equal(response.status(),200,'receipt preview not 200')
+  const requestHeaders=await response.request().allHeaders()
+  const bearer=Boolean(requestHeaders.authorization?.startsWith('Bearer '))
+  const queryCredential=new URL(response.url()).searchParams.has('token')
+  assert.ok(bearer||queryCredential,'receipt preview did not use authenticated request')
+  // Preserve older Office renderer's authorized same-origin URL transport;
+  // PDF is stricter and must not put credentials in the query string.
+  if(name.endsWith('.pdf'))assert.ok(bearer&&!queryCredential,'PDF must use header auth without a query credential')
   assert.ok((await response.body()).equals(await fs.readFile(path.join(fixtureDir,name))),'received bytes differ from generated fixture')
-  return {path:receiptPath,status:response.status(),bytes:(await response.body()).length,mime:response.headers()['content-type']}
+  return {path:receiptPath,status:response.status(),bytes:(await response.body()).length,mime:response.headers()['content-type'],
+    authTransport:bearer?'header':'same-origin-query',clickGeometry:settled,click}
 }
-async function capturePdf(name,expectedColor,number){
-  const canvas=pane().locator('canvas[data-testid="workspace-pdf-page"][data-ready="true"][data-page="'+number+'"]')
-  await canvas.waitFor({state:'visible',timeout:35000})
-  const stats=await waitFor(async()=>{
-    const x=await canvas.evaluate(el=>{
-      const rect=el.getBoundingClientRect(),p=el.closest('[data-testid="direct-file-pane"]').getBoundingClientRect()
-      const data=el.getContext('2d').getImageData(0,0,el.width,el.height).data
-      let red=0,blue=0,light=0,dark=0
-      for(let i=0;i<data.length;i+=4){
-        const [r,g,b,a]=[data[i],data[i+1],data[i+2],data[i+3]]
-        if(a<200)continue
-        if(r>150&&g<80&&b<100)red++
-        if(r<80&&g<120&&b>150)blue++
-        if(r>245&&g>245&&b>245)light++
-        if(r<90&&g<90&&b<90)dark++
-      }
-      const total=el.width*el.height
-      return {width:rect.width,height:rect.height,backingWidth:el.width,backingHeight:el.height,
-        contained:rect.left>=p.left-2&&rect.right<=p.right+2,red:100*red/total,blue:100*blue/total,light:100*light/total,dark:100*dark/total}
+async function checkReceiptAuthorization() {
+  const receiptPath='/api/local-files/verified/'+files[0][0]
+  const noAuth=await fetch(origin+receiptPath+'?turnId='+turnId+'&preview=1')
+  assert.equal(noAuth.status,401)
+  const invalid=await fetch(origin+receiptPath+'?turnId='+turnId+'&preview=1',{headers:{Authorization:'Bearer invalid-synthetic-fixture'}})
+  assert.equal(invalid.status,401)
+  const bound=await page.evaluate(async ({receiptPath,turnId})=>{
+    const token=sessionStorage.getItem('your-model-atelier:auth-token')||localStorage.getItem('your-model-atelier:auth-token')
+    if(!token)return {missingToken:true}
+    const headers={Authorization:'Bearer '+token}
+    const correct=await fetch(receiptPath+'?turnId='+turnId+'&preview=1',{method:'HEAD',headers,cache:'no-store'})
+    const wrongTurn=await fetch(receiptPath+'?turnId=synthetic-unknown-turn&preview=1',{headers,cache:'no-store'})
+    const missing=await fetch('/api/local-files/verified/synthetic-missing-receipt?turnId='+turnId+'&preview=1',{headers,cache:'no-store'})
+    return {correct:correct.status,mime:correct.headers.get('content-type'),wrongTurn:wrongTurn.status,missing:missing.status}
+  },{receiptPath,turnId})
+  assert.equal(bound.correct,200)
+  assert.match(bound.mime,/application\/pdf/)
+  assert.equal(bound.wrongTurn,404)
+  assert.equal(bound.missing,404)
+  return {anonymous:noAuth.status,invalidCredential:invalid.status,...bound}
+}
+async function checkFoldedIntermediates() {
+  const disclosure=page.getByTestId('artifact-reference-disclosure')
+  await disclosure.waitFor({state:'visible',timeout:15000})
+  assert.equal(await disclosure.count(),1)
+  assert.equal(await disclosure.getAttribute('open'),null,'additional unlinked receipt strip expanded by default')
+  const helper=disclosure.locator('[data-testid="artifact-open-card"][title="'+helperFile[1]+'"]')
+  assert.equal(await helper.count(),1,'intermediate receipt was lost instead of folded')
+  assert.equal(await helper.isVisible(),false,'intermediate chip visible by default')
+  assert.equal(new URL(await helper.getAttribute('href'),origin).pathname,'/api/local-files/retained/'+helperFile[0])
+  await page.screenshot({path:path.join(runRoot,'folded-intermediate-receipts.png'),animations:'disabled'})
+  // A real native summary click, not assigning details.open. Keep narrow
+  // fixture-only event evidence if a moving transcript misses the click.
+  const summary=disclosure.locator('summary')
+  await summary.scrollIntoViewIfNeeded()
+  await disclosure.evaluate(el=>{
+    const controller=new AbortController()
+    const events=[]
+    const observe=event=>{
+      const target=event.target
+      queueMicrotask(()=>events.push({type:event.type,tag:target?.tagName,
+        inside:el.contains(target),trusted:event.isTrusted,prevented:event.defaultPrevented,
+        open:el.open,connected:el.isConnected}))
+    }
+    for(const type of ['pointerdown','pointerup','click','toggle'])
+      document.addEventListener(type,observe,{capture:true,signal:controller.signal})
+    globalThis.__productionDisclosureTrace={controller,events,el}
+  })
+  try{
+    await summary.click()
+    await waitFor(()=>disclosure.evaluate(el=>el.open===true),'native file disclosure did not open',10000)
+    await helper.waitFor({state:'visible',timeout:10000})
+  }catch(error){
+    const trace=await disclosure.evaluate(el=>{
+      const saved=globalThis.__productionDisclosureTrace
+      return {events:saved?.events,sameNode:saved?.el===el,open:el.open}
     })
-    return x.width>100&&x.height>60&&x.contained&&x.light>50&&x[expectedColor]>1&&x.dark>.02?x:false
-  },'visible PDF page with actual text and '+expectedColor+' diagram')
-  await page.screenshot({path:path.join(runRoot,name+'.png'),animations:'disabled'})
-  await canvas.screenshot({path:path.join(runRoot,name+'-canvas.png')})
-  return stats
+    throw new Error(error.message+' '+JSON.stringify(trace))
+  }finally{
+    await page.evaluate(()=>{
+      globalThis.__productionDisclosureTrace?.controller?.abort()
+      delete globalThis.__productionDisclosureTrace
+    })
+  }
+  assert.equal(await disclosure.getByTestId('artifact-open-card').count(),files.length+1)
+  return {closedByDefault:true,retainedIntermediateReachable:true,receiptCount:files.length+1}
+}
+async function checkSingleChecklist() {
+  const toggle=page.getByTestId('execution-toggle')
+  await toggle.waitFor({state:'visible',timeout:15000})
+  if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click()
+  const note=page.getByTestId('work-note')
+  await note.waitFor({state:'visible',timeout:15000})
+  assert.equal(await note.count(),1,'fixture checklist duplicated in transcript')
+  const fold=note.locator('.work-fold')
+  if(await fold.getAttribute('aria-expanded')!=='true')await fold.click()
+  const items=note.locator('.work-plan-detail ol li')
+  await items.last().waitFor({state:'visible',timeout:10000})
+  assert.equal(await items.count(),todos.length)
+  const actual=await items.evaluateAll(nodes=>nodes.map(el=>({status:el.dataset.status,text:el.textContent})))
+  assert.deepEqual(actual.map(x=>x.status),todos.map(x=>x.status))
+  for(let i=0;i<todos.length;i++)assert.ok(actual[i].text.includes(todos[i].content),'missing exact synthetic task marker')
+  for(const id of ['header-plan-toggle','header-plan-progress','header-plan-ring','plan-card','conversation-todos']){
+    assert.equal(await loc(id).count(),0,'duplicate checklist interface: '+id)
+  }
+  await page.screenshot({path:path.join(runRoot,'single-checklist.png'),animations:'disabled'})
+  await toggle.click()
+  await waitFor(()=>toggle.getAttribute('aria-expanded').then(v=>v==='false'),'execution checklist did not collapse')
+  // Follow this genuine collapse immediately with the first file click in
+  // the production PDF test. The focus transfer must not move its anchor.
+  return {inlineLists:1,items:actual.map(x=>x.status),headerDuplicate:false,collapsed:true}
 }
 try{
   assert.ok(await fs.stat(path.join(checkout,'dist','index.html')).then(s=>s.isFile()))
@@ -234,23 +388,15 @@ try{
   const session=page.locator('[data-session-row="'+sessionId+'"] [data-session-open]')
   await session.click({timeout:30000})
   await waitFor(()=>session.getAttribute('aria-current').then(v=>v==='page'),'fixture session not selected')
-  await check('verified PDF receipt loads production worker and two painted pages at normal and narrow sizes',async()=>{
-    const receipt=await openReceipt(0)
-    assert.match(receipt.mime,/application\/pdf/)
-    const normal=await capturePdf('verified-pdf-one','red',1)
-    await page.setViewportSize({width:900,height:760})
-    const narrow=await capturePdf('verified-pdf-one-narrow','red',1)
-    await loc('workspace-pdf-next').click()
-    const two=await capturePdf('verified-pdf-two-narrow','blue',2)
-    assert.ok(normal.red>1&&two.red<.5&&two.blue>1&&normal.blue<.5,'wrong page pixels')
-    assert.equal(await loc('workspace-pdf-page-number').inputValue(),'2')
-    assert.ok(await loc('workspace-pdf-next').isDisabled())
-    const worker=report.assets.find(a=>a.path==='/assets/'+workers[0])
-    assert.ok(worker,'browser did not request the production worker')
-    assert.match(worker.mime||'',/^(?:text|application)\/javascript(?:;|$)/i)
-    return {receipt,normal,narrow,two,worker}
-  })
+  await check('verified receipt denies anonymous, invalid and wrong-turn access',checkReceiptAuthorization)
+  // Separate initial disclosure behavior from subsequent checklist-driven
+  // transcript size changes. Both checks use genuine production interactions.
+  await check('unlinked intermediate receipt chips are folded but reachable',checkFoldedIntermediates)
+  await check('synthetic assistant checklist stays inline without a duplicate header checklist',checkSingleChecklist)
+  const pdfDriver={page,pane,loc,openReceipt,report,workers,waitFor,runRoot}
+  await check('verified PDF paints distinct pages reached by default wheel scroll, active page tracking, jump and fit zoom',()=>checkContinuousPdf(pdfDriver))
   await page.setViewportSize({width:1440,height:900})
+  await check('60-page PDF far jumps and bounded virtualized slots and canvas backing stores',()=>checkLongPdf(pdfDriver))
   await check('verified DOCX card opens actual original package and visible layout marker',async()=>{
     const receipt=await openReceipt(1)
     assert.match(receipt.mime,/wordprocessingml/)
@@ -307,5 +453,5 @@ try{
   if(report.fatal||report.checks.some(c=>!c.pass))report.bootlog=bootlog
   await fs.writeFile(path.join(runRoot,'report.json'),JSON.stringify(report,null,2))
   console.log('REPORT '+path.join(runRoot,'report.json'))
-  if(report.fatal||report.checks.length!==5||report.checks.some(c=>!c.pass)||report.workerExit!==0)process.exitCode=1
+  if(report.fatal||report.checks.length!==9||report.checks.some(c=>!c.pass)||report.workerExit!==0)process.exitCode=1
 }

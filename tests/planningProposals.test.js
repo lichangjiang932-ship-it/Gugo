@@ -105,6 +105,98 @@ test('conflicting, mixed or incomplete proposals never dispatch a subset or a hi
 const noPlan = { content: 'I will prepare a checklist.', toolCalls: [], finishReason: 'stop' }
 const validPlan = { content: '', toolCalls: [plans()[0]], finishReason: 'tool_calls' }
 
+test('settled conflicting checklist proposals correct once, including an unoffered advisory hint', async () => {
+  const batch = [
+    proposal('first', 'First approach', { next_tool: 'search_tools', todos: todos.slice(0, 3) }),
+    proposal('second', 'Another approach', { next_tool: 'search_tools', todos: todos.slice(0, 1) }),
+  ]
+  const reply = { content: '', toolCalls: batch, finishReason: 'tool_calls' }
+  const { requests, calls, saved, result } = await simulate([], { replies: [reply, validPlan] })
+  assert.deepEqual(requests.slice(0, 3).map(r => r.names), [['manage_todos'], ['manage_todos'], ['list_directory']])
+  assert.notEqual(requests[0].id, requests[1].id)
+  assert.equal(requests[1].single, true)
+  assert.equal(requests[1].choice, undefined)
+  assert.match(requests[1].history.at(-1).content, /conflicting checklists/)
+  assert.equal(result.workCyclePlanning, 'succeeded')
+  assert.deepEqual(calls.map(c => c.toolCallId), ['p1', 'list'])
+  const original = saved.find(s => s.modelInvocation?.id === requests[0].id && s.modelInvocation.status === 'completed')
+  assert.deepEqual(original.modelInvocation.response.toolCalls, batch)
+  assert.equal(original.toolCalls.length, 0)
+  const corrected = saved.find(s => s.modelInvocation?.id === requests[1].id && s.modelInvocation.status === 'completed')
+  assert.ok(corrected)
+  const resumed = await simulate([], { checkpoint: corrected })
+  assert.deepEqual(resumed.requests[0].names, ['list_directory'])
+  assert.deepEqual(resumed.calls.map(c => c.toolCallId), ['p1', 'list'])
+  const pending = saved.find(s => s.modelInvocation?.id === requests[1].id && s.modelInvocation.status === 'in_flight')
+  assert.ok(pending)
+  await assert.rejects(simulate([], { checkpoint: pending }), { code: 'MODEL_REQUEST_OUTCOME_UNKNOWN' })
+})
+
+test('conflicting repeated, malformed, mixed and underbudget planning responses remain bounded', async () => {
+  const batch = [proposal('first', 'First', { todos: todos.slice(0, 3) }), proposal('second', 'Second', { todos: todos.slice(0, 1) })]
+  const reply = { content: '', toolCalls: batch, finishReason: 'tool_calls' }
+  const repeated = await simulate([], { replies: [reply, reply] })
+  assert.equal(repeated.requests.length, 2)
+  assert.equal(repeated.calls.length, 0)
+  assert.equal(repeated.result.code, 'PLAN_RESPONSE_INVALID')
+  for (const options of [
+    { replies: [{ ...reply, finishReason: 'length' }] },
+    { replies: [{ ...reply, truncated: true }] },
+    { replies: [{ ...reply, status: 'incomplete' }] },
+    { replies: [{ ...reply, finishReason: undefined, stop_reason: 'content_filter' }] },
+    { replies: [reply], runtimeBudget: createJobBudget({ maxModelCalls: 4 }) },
+    { replies: [{ ...reply, toolCalls: [batch[0], proposal('invalid', 'Invalid', { todos: 'content' })] }] },
+    { replies: [{ ...reply, toolCalls: [batch[0], { id: 'mixed', function: { name: 'write_file', arguments: '{"path":"x","content":"x"}' } }] }] },
+  ]) {
+    const { requests, calls, result } = await simulate([], options)
+    assert.equal(requests.length, 1)
+    assert.equal(calls.length, 0)
+    assert.equal(result.code, 'PLAN_RESPONSE_INVALID')
+  }
+})
+
+test('valid single or equivalent plans project only an unsupported advisory hint to auto', async () => {
+  for (const batch of [
+    [proposal('one', 'Proceed', { next_tool: 'search_tools' })],
+    [proposal('one', 'Proceed', { next_tool: 'search_tools' }), proposal('two', 'Proceed again', { next_tool: 'search_tools' })],
+  ]) {
+    const { calls, requests, saved } = await simulate(batch)
+    assert.equal(calls[0].name, 'manage_todos')
+    assert.equal(calls[0].args.next_tool, 'auto')
+    assert.deepEqual(calls[0].args.todos, todos)
+    assert.equal(calls[0].toolCallId, batch.at(-1).id)
+    assert.notDeepEqual(requests[1].names, ['manage_todos'])
+    const checkpoint = saved.find(s => s.modelInvocation?.response?.toolCalls?.[0]?.id === 'one' && s.modelInvocation.status === 'completed')
+    assert.equal(JSON.parse(checkpoint.modelInvocation.response.toolCalls[0].function.arguments).next_tool, 'search_tools')
+    const resumed = await simulate(batch, { checkpoint })
+    assert.equal(resumed.calls[0].args.next_tool, 'auto')
+  }
+})
+
+test('compatibility text-tool normalization is followed by planning projection', async () => {
+  const batch = plans()
+  const content = batch.map(call => '<tool_call>' + JSON.stringify(call.function) + '</tool_call>').join('')
+  const reply = { content, toolCalls: [], finishReason: 'stop' }
+  const { requests, calls } = await simulate([], { replies: [reply] })
+  assert.deepEqual(calls.map(c => c.name), ['manage_todos', 'list_directory'])
+  assert.match(calls[0].toolCallId, /^text-tool-duplicate-plan-i1-c1$/u)
+  assert.equal(calls[0].args.update, JSON.parse(batch[1].function.arguments).update)
+  assert.deepEqual(requests[1].names, ['list_directory'])
+})
+
+test('incomplete compatibility batches never execute their parseable subset', async () => {
+  const complete = '<tool_call>' + JSON.stringify(plans()[0].function) + '</tool_call>'
+  for (const content of [
+    complete + '<tool_call>{"name":"write_file","arguments":}</tool_call>',
+    complete + '<tool_call>' + JSON.stringify(plans()[1].function),
+  ]) {
+    const { calls, requests, result } = await simulate([], { replies: [{ content, toolCalls: [], finishReason: 'stop' }] })
+    assert.equal(calls.length, 0)
+    assert.equal(requests.length, 1)
+    assert.equal(result.code, 'PLAN_RESPONSE_INVALID')
+  }
+})
+
 const input = JSON.parse(validPlan.toolCalls[0].function.arguments)
 for (const [kind, data, corrected] of [
   ['openai', { choices: [{ finish_reason: 'stop', message: { content: noPlan.content } }] },

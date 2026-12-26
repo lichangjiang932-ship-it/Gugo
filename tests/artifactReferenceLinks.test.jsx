@@ -62,6 +62,68 @@ async function renderReportReference(t, { observation, report = '已完成', met
   return { element, opened, click, toggle, ensureExpanded }
 }
 
+test('normal assistant answers keep automatically generated file links collapsed, while authored links remain available', async (t) => {
+  const dom = setupDom()
+  const element = document.getElementById('root')
+  const root = createRoot(element)
+  const opened = []
+  t.after(async () => { await act(async () => root.unmount()); dom.window.close() })
+  const receipts = [
+    { id: 'script', path: 'D:/workspace/build_report.py', filename: 'build_report.py' },
+    { id: 'render', path: 'D:/workspace/page-1.png', filename: 'page-1.png' },
+  ]
+  const render = async (content, verifiedLocalFiles) => act(async () => root.render(
+    <MessageRow
+      msg={{
+        id: 'answer-files', role: 'assistant', content,
+        meta: {
+          serverTurnId: 'answer-files-test',
+          serverArtifacts: [FINAL_ROUND_ARTIFACT],
+          serverDeliveryArtifactIds: [FINAL_ROUND_ARTIFACT.id],
+          verifiedLocalFiles,
+        },
+      }}
+      rowKey="answer-files" generatingMessageId="" lang="en"
+      onOpenArtifact={artifact => opened.push(artifact)} t={key => key}
+    />
+  ))
+  await render('The requested report is ready: ' + FINAL_ROUND_LINK, receipts)
+  const disclosure = element.querySelector('details[data-testid="artifact-reference-disclosure"]')
+  assert.ok(disclosure)
+  assert.equal(disclosure.open, false)
+  assert.equal(element.querySelector('.chat-assistant-message > [data-testid="artifact-reference-links"]'), null)
+  const inlineLink = element.querySelector('[data-testid="inline-artifact-link"]')
+  assert.ok(inlineLink, 'authored final link remains outside the disclosure')
+  assert.equal(inlineLink.closest('details'), null)
+  assert.equal(disclosure.querySelectorAll('[data-testid="artifact-open-card"]').length, 2)
+  const click = async node => act(async () => node.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })))
+  await click(inlineLink)
+  assert.equal(opened.at(-1).directFile.url, FINAL_ROUND_ARTIFACT.url)
+  await click(disclosure.querySelector('summary'))
+  assert.equal(disclosure.open, true)
+  const [scriptLink] = disclosure.querySelectorAll('[data-testid="artifact-open-card"]')
+  assert.match(scriptLink.textContent, /build_report\.py/)
+  await click(scriptLink)
+  assert.equal(opened.at(-1).directFile.id, 'script')
+  await click(disclosure.querySelector('summary'))
+  assert.equal(disclosure.open, false)
+  await render('The report is ready: ' + FINAL_ROUND_LINK, [])
+  assert.equal(element.querySelector('[data-testid="artifact-reference-disclosure"]'), null, 'no empty disclosure')
+  await render('The report is ready.', [])
+  assert.equal(element.querySelector('[data-testid="artifact-reference-disclosure"]'), null)
+  const finalFallback = element.querySelector('[data-testid="artifact-open-card"]')
+  assert.ok(finalFallback, 'a real but unmentioned final file remains directly visible')
+  assert.equal(finalFallback.closest('details'), null)
+  await click(finalFallback)
+  assert.equal(opened.at(-1).directFile.url, FINAL_ROUND_ARTIFACT.url)
+  await render('The report is ready.', receipts)
+  assert.equal(element.querySelectorAll('.chat-assistant-message > [data-testid="artifact-reference-links"] [data-testid="artifact-open-card"]').length, 1, 'final selection stays visible while extra files are folded')
+  assert.equal(element.querySelector('details[data-testid="artifact-reference-disclosure"]').open, false)
+  await render('The report is ready: ' + FINAL_ROUND_LINK, receipts.slice(0, 1))
+  assert.equal(element.querySelector('details[data-testid="artifact-reference-disclosure"]').open, false, 'even a lone helper stays folded if the answer already links the report')
+  assert.equal(element.querySelector('.chat-assistant-message > [data-testid="artifact-reference-links"]'), null)
+})
+
 test('a selected file mentioned only in an Observation keeps a visible clickable fallback even when folded', async (t) => {
   const { element, opened, click, toggle } = await renderReportReference(t, {
     observation: `已生成 ${FINAL_ROUND_LINK}`,
@@ -71,6 +133,7 @@ test('a selected file mentioned only in an Observation keeps a visible clickable
   assert.equal(element.querySelector('[data-testid="agent-rounds"]'), null)
   const fallback = element.querySelector('[data-testid="artifact-reference-links"] [data-testid="artifact-open-card"]')
   assert.ok(fallback, 'a link hidden in the steps cannot replace the top-level delivery link')
+  assert.equal(fallback.closest('details'), null, 'selected delivery remains visible')
   await click(fallback)
   assert.equal(opened.length, 1)
   assert.equal(opened[0].messageId, 'round-reference-message')

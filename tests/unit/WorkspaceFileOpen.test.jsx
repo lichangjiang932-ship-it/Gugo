@@ -31,7 +31,7 @@ function setup(context) {
 }
 
 test('workspace picker searches the authorized project and opens the selected file through the shared artifact callback', async context=>{
-  const {element,root}=setup(context)
+  const {dom,element,root}=setup(context)
   const opened=[]
   const requests=[]
   context.mock.method(globalThis,'fetch',async (url,options)=>{
@@ -43,7 +43,21 @@ test('workspace picker searches the authorized project and opens the selected fi
     return Response.json({ok:true,file:fixture})
   })
   await act(async()=>root.render(<WorkbenchFiles artifacts={[]} workspacePath={workspacePath} onOpenArtifact={value=>opened.push(value)} t={t}/>))
-  await act(async()=>element.querySelector('[data-testid="workbench-files-toggle"]').click())
+  const browse=element.querySelector('[data-testid="workbench-files-toggle"]')
+  browse.focus()
+  await act(async()=>browse.click())
+  assert.equal(element.querySelector('[data-testid="workbench-tree-root"]').textContent, 'project')
+  assert.match(element.querySelector('[data-testid="diff-file-list"]').className, /\bw-full\b/)
+  const pane=element.querySelector('[data-testid="workbench-files"]')
+  assert.equal(pane.hasAttribute('inert'),false,'the uncovered tree and other panes remain interactive')
+  assert.ok(browse.closest('[inert][aria-hidden="true"]'),'covered controls leave the tab and accessibility trees')
+  assert.equal(pane.querySelectorAll(':scope > [inert]').length,2,'both toolbar and file results are covered')
+  const search=element.querySelector('[data-testid="diff-file-list"] input')
+  assert.equal(document.activeElement,search)
+  await act(async()=>search.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true})))
+  assert.equal(pane.querySelector('[inert]'),null)
+  assert.equal(document.activeElement,browse,'Escape restores focus after the opener is no longer inert')
+  await act(async()=>browse.click())
   const input=element.querySelector('[data-testid="diff-file-list"] input')
   await act(async()=>{
     const propsKey=Object.keys(input).find(key=>key.startsWith('__reactProps$'))

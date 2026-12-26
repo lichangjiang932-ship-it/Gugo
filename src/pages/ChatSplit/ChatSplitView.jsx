@@ -9,9 +9,7 @@ import ChatComposer from './ChatComposer'
 import { chatSendScope } from './chatSendScope.js'
 import ChatPrimaryView from './chatSplitView/ChatPrimaryView.jsx'
 import ChatDesktopPetHost from './chatSplitView/ChatDesktopPetHost.jsx'
-import PlanCard from './chatSplitView/PlanCard.jsx'
 import ChatRightPanels from './chatSplitView/ChatRightPanels.jsx'
-import { revealTurnInConversation } from '../../lib/chatMessageSignals.js'
 import ChatSessionHeaderBar from './chatSplitView/ChatSessionHeaderBar.jsx'
 import SlashInlinePanelHost from './SlashInlinePanelHost.jsx'
 import ChatNoticeDocks, { AgentBudgetNotice } from './chatSplitView/ChatNoticeDocks.jsx'
@@ -112,9 +110,6 @@ export default function ChatSplitView({
   toolApproval, approvalNotice = null, onDismissApprovalNotice,
   workbenchMessage,
   workbenchOpen,
-  planArtifacts = [],
-  planVisible,
-  onClosePlan, onOpenPlan,
   previewOpen = false,
   onOpenPreview,
   workbenchTab,
@@ -148,10 +143,9 @@ export default function ChatSplitView({
           transcript={{ messages, sessionId: activeSessionId, ownerScope: recoveryOwnerScope,
             onOpenArtifact, onReveal: index => revealMessage.current?.(index) }}
           activeSession={activeSession} hasMessages={messages.length > 0} hasWorkspace={hasWorkspace} workspacePath={selectedWorkspacePath || activeSession?.workspacePath || ''}
-          onClosePlan={onClosePlan} onOpenPlan={onOpenPlan}
           onOpenPreview={onOpenPreview} onWorkbenchToggle={onWorkbenchToggle}
-          planVisible={planVisible} previewOpen={previewOpen}
-          t={t} todos={todos}
+          previewOpen={previewOpen}
+          t={t}
           viewTab={viewTab} onViewTabChange={setViewTab}
           workbenchOpen={workbenchOpen}
         />
@@ -248,22 +242,6 @@ export default function ChatSplitView({
           />
         </Activity>
 
-        {/* The task list floats at the top-right of the conversation, inside this
-            column rather than over the whole window: the region opens and closes
-            beside it constantly, and a card pinned to the window would slide out
-            from under the reader's eye every time the panel arrived or left. Here
-            it stays against the text it belongs to and moves with it. */}
-        {planVisible && (
-          <PlanCard
-            artifacts={planArtifacts}
-            onClose={onClosePlan}
-            onOpenArtifact={onOpenArtifact}
-            onRevealTurn={revealTurnInConversation}
-            sessionId={activeSessionId}
-            t={t}
-            todos={todos}
-          />
-        )}
       </div>
 
       <ChatRightPanels

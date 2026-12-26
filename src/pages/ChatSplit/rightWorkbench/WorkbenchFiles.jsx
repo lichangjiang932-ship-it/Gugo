@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Download, Eye, Files, Menu, Search } from 'lucide-react'
+import { ArrowLeft, Download, Eye, Files, FolderOpen, Search } from 'lucide-react'
 import { classifyDirectFile, withArtifactPreviewMode } from '../../../lib/directFilePreview.js'
 import { withDownloadToken } from '../../../lib/jobClient.js'
 import { getAuthToken } from '../../../lib/accountClient.js'
@@ -92,6 +92,11 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
   const visible = subsets[filter].filter(file => !needle || [file.filename, file.path, file.type].some(
     value => String(value || '').replaceAll('\\', '/').toLowerCase().includes(needle)))
   const [listOpen, setListOpen] = useState(false)
+  const browseRef = useRef(null)
+  // Unlike the narrow legacy drawer, the workspace browser covers this pane.
+  // Remove only this covered content from the tab order/accessibility tree.
+  const workspaceSearch = typeof onOpenArtifact === 'function'
+  const covered = listOpen && workspaceSearch ? { inert: true, 'aria-hidden': true } : {}
   const [openPath, setOpenPath] = useState('')
   const [selectedPath, setSelectedPath] = useState('')
   const [openState, setOpenState] = useState(null)
@@ -125,18 +130,7 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
   ]
   return (
     <section data-testid="workbench-files" data-artifact-surface="workbench-files" className="relative flex min-h-0 flex-1 flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-ink/10 px-2">
-        <button
-          type="button"
-          data-testid="workbench-files-toggle"
-          aria-pressed={listOpen}
-          aria-label={t(listOpen ? 'diffReview.hideFiles' : 'diffReview.showFiles')}
-          title={t(listOpen ? 'diffReview.hideFiles' : 'diffReview.showFiles')}
-          onClick={() => setListOpen((open) => !open)}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-fade transition-colors hover:bg-ink/[0.06] hover:text-ink"
-        >
-          <Menu className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-        </button>
+      <div {...covered} className="flex h-10 shrink-0 items-center gap-2 border-b border-ink/10 px-2">
         {openPath && <button type="button" data-testid="workbench-back-to-results" onClick={() => setOpenPath('')}
           className="rounded-control p-1.5 text-ink-soft hover:bg-ink/5" title={t('workbench.outcome.back')} aria-label={t('workbench.outcome.back')}>
           <ArrowLeft size={16} aria-hidden="true" />
@@ -144,15 +138,27 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
         {openPath
           ? <FileIdentity preview={{ path: openPath }} t={t} />
           : <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{t('workbench.workspaceFiles')}</span>}
+        <button
+          type="button"
+          data-testid="workbench-files-toggle" ref={browseRef}
+          aria-pressed={listOpen}
+          aria-label={t(listOpen ? 'diffReview.hideFiles' : 'diffReview.showFiles')}
+          title={t(listOpen ? 'diffReview.hideFiles' : 'diffReview.showFiles')}
+          onClick={() => setListOpen((open) => !open)}
+          className="workbench-files-browse flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-ink-soft hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
+        >
+          <FolderOpen className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+          <span className="truncate">{t(listOpen ? 'diffReview.hideFiles' : 'diffReview.showFiles')}</span>
+        </button>
       </div>
-      {openState?.loading && <p role="status" className="px-3 py-2 text-xs text-ink-fade">{t('chatPreview.loadingFile')}</p>}
-      {openState?.error && <div role="alert" className="px-3 py-2 text-xs text-danger break-words">{openState.error} <button type="button" className="underline" onClick={() => pickWorkspaceFile(openState.path)}>{t('chatPreview.retryPreview')}</button></div>}
+      {openState?.loading && <p {...covered} role="status" className="px-3 py-2 text-xs text-ink-fade">{t('chatPreview.loadingFile')}</p>}
+      {openState?.error && <div {...covered} role="alert" className="px-3 py-2 text-xs text-danger break-words">{openState.error} <button type="button" className="underline" onClick={() => pickWorkspaceFile(openState.path)}>{t('chatPreview.retryPreview')}</button></div>}
       {openPath ? (
-        <div className="min-h-0 flex-1 overflow-auto p-3" data-testid="workbench-file-content">
+        <div {...covered} className="min-h-0 flex-1 overflow-auto p-3" data-testid="workbench-file-content">
           <CurrentFileChange file={{ path: openPath }} t={t} />
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+        <div {...covered} className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
       {artifacts.length > 0 && (
         <div className="mb-3 space-y-2">
           <label className="flex items-center gap-2 rounded-control border border-ink/10 px-2.5 text-ink-soft focus-within:border-accent/60">
@@ -200,7 +206,8 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
           onClose={() => setListOpen(false)}
           onPick={pickWorkspaceFile}
           rootPath={workspacePath}
-          workspaceSearch={typeof onOpenArtifact === 'function'}
+          workspaceSearch={workspaceSearch}
+          returnFocusRef={workspaceSearch ? browseRef : undefined}
           selectedPath={selectedPath}
           t={t}
         />

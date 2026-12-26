@@ -110,6 +110,7 @@ test('recent rows show distinct safe locations and keep each file identity', asy
   const first = { id: 'one', filename: 'report.md', path: 'd:\\PROJECT\\first\\report.md' }
   const second = { id: 'two', filename: 'report.md', path: 'D:/project/second/report.md', relativePath: 'second/report.md' }
   const outside = { id: 'outside', filename: 'note.md', path: 'D:/project-other/note.md' }
+  const deep = { id: 'deep', filename: 'note.md', path: 'D:/project/folder-with-long-name/nested/last/note.md' }
   const rootFile = { id: 'root', filename: 'README.md', path: 'D:/project/README.md' }
   const remote = { id: 'remote', filename: 'remote.md', path: 'https://example.invalid/file?token=hidden' }
   const tab = file => ({ id: 'tab-' + file.id, kind: 'artifact',
@@ -129,4 +130,10 @@ test('recent rows show distinct safe locations and keep each file identity', asy
   assert.ok(!recommended[2].outerHTML.includes('token=hidden'))
   await act(async () => { recent[0].click(); recent[1].click(); recommended[0].click() })
   assert.deepEqual(opened, ['tab-two', 'tab-one', 'outside'])
+
+  await act(async () => root.render(<WorkbenchEntry workspacePath="D:/project" t={t} artifacts={[deep]} />))
+  const deepRow = document.querySelector('[data-testid="workbench-recommended-file"]')
+  assert.equal(location(deepRow), 'folder-with-long-name/nested/last')
+  assert.equal(deepRow.querySelector('.workbench-location-tail').textContent, 'last')
+  assert.equal(deepRow.querySelector('[data-testid="workbench-recent-location"]').title, 'folder-with-long-name/nested/last')
 })

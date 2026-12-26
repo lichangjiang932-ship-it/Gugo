@@ -1,6 +1,16 @@
-/* Layout follows the workbench pane, not the desktop window. */
-.workbench-launcher {
+/* Pane-relative layout, not the desktop window. The search field stays in the
+   same place when recents are replaced by results. Scope the surface styles
+   above Studio's entry defaults without changing other app chrome. */
+html [data-testid="workbench-entry"].workbench-launcher {
   container: workbench-launcher / inline-size;
+  justify-content: flex-start;
+  background: var(--color-paper);
+  padding: clamp(24px, 11vh, 100px) clamp(12px, 4%, 24px) 24px;
+  gap: 0;
+}
+
+.workbench-launcher-search {
+  background: var(--color-paper);
 }
 
 .workbench-launcher-tools {
@@ -9,15 +19,28 @@
   gap: 0.375rem;
 }
 
-.workbench-launcher-tool {
-  min-height: 2.75rem;
+html [data-testid="workbench-entry"] button.workbench-launcher-tool[data-tool] {
+  min-height: 2.5rem;
   gap: 0.625rem;
-  padding: 0.625rem 0.75rem;
+  padding: 0.5rem 0.75rem;
   text-align: left;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(var(--color-ink-rgb) / .045);
+}
+
+html [data-testid="workbench-entry"] button.workbench-launcher-tool[data-tool]:hover {
+  background: rgb(var(--color-ink-rgb) / .085);
 }
 
 .workbench-launcher-tool-label {
   flex: 1;
+}
+
+.workbench-launcher-tool kbd {
+  font-size: .6875rem;
+  line-height: 1.25;
+  font-family: inherit;
 }
 
 @container workbench-launcher (min-width: 344px) {
@@ -26,12 +49,12 @@
     gap: 0.5rem;
   }
 
-  .workbench-launcher-tool {
-    min-height: 5.75rem;
+  html [data-testid="workbench-entry"] button.workbench-launcher-tool[data-tool] {
+    min-height: 4.75rem;
     flex-direction: column;
     justify-content: center;
-    gap: 0.375rem;
-    padding-inline: 0.5rem;
+    gap: 0.3rem;
+    padding-inline: 0.375rem;
     text-align: center;
   }
 
@@ -41,13 +64,62 @@
   }
 }
 
-/* A rendered-null contextual toolbar must not consume document space. */
-.workbench-context-row:empty {
+.workbench-recent-glyph {
+  background: rgb(var(--color-ink-rgb) / .035);
+}
+
+.workbench-recent-row .workbench-location {
+  display: flex;
+  min-width: 0;
+  gap: 0;
+  line-height: 1.3;
+}
+
+/* Preserve the immediate parent folder if a deep prefix must be shortened. */
+.workbench-location-tail {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 72%;
+}
+
+.workbench-tab-list {
+  flex: 0 1 auto;
+}
+
+.workbench-tab-row {
+  background: var(--color-paper);
+}
+
+.workbench-resource-tab[data-active="true"] {
+  background: var(--color-paper-2);
+  box-shadow: inset 0 0 0 1px rgb(var(--color-ink-rgb) / .045);
+}
+
+/* A rendered-null contextual toolbar (or menu) must not consume space. */
+.workbench-context-row:empty,
+.workbench-inline-toolbar:empty {
   display: none;
 }
 
-.workbench-context-row > nav {
+.workbench-context-row > nav,
+.workbench-inline-toolbar > nav {
   margin-inline-start: 0;
+  height: 2rem;
+}
+
+/* The inline menu stays inside the whole pane even at mobile widths. */
+.workbench-inline-toolbar details {
+  position: static;
+}
+
+.workbench-inline-toolbar details [role="menu"] {
+  top: 100%;
+  right: 6px;
+  max-width: calc(100% - 12px);
+}
+
+.workbench-inline-toolbar details summary {
+  position: relative;
 }
 
 /* Keep the close affordance's space stable; reveal it on interaction.
@@ -61,4 +133,40 @@
   .workbench-resource-tab:focus-within .workbench-tab-close {
     opacity: 1;
   }
+}
+
+/* The workspace browser and the output list use a compact common row rhythm. */
+html [data-testid="workbench-files"] > div:first-child {
+  padding-inline: 12px;
+  border-bottom-color: transparent;
+}
+
+html [data-testid="workbench-files"] [data-testid="workbench-file-row"] {
+  border-radius: 8px;
+  margin-block: 1px;
+}
+
+html [data-testid="workbench-files"] [data-testid="workbench-file-open"] {
+  min-height: 40px;
+  padding: 5px 8px;
+  gap: 8px;
+}
+
+html [data-testid="workbench-files"] [data-testid="workbench-file-open"] > span:first-child {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+html [data-testid="workbench-files"] h3 {
+  margin: 10px 4px 4px;
+}
+
+html [data-testid="workbench-files"] [data-testid="diff-file-list"] > div:first-child {
+  border-bottom-color: transparent;
+}
+
+html [data-testid="workbench-files"] [data-testid="diff-file-list-row"],
+html [data-testid="workbench-files"] [data-testid="diff-file-list"] button[aria-expanded] {
+  min-height: 30px;
 }

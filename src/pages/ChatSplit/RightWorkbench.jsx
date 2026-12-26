@@ -187,6 +187,8 @@ export default function RightWorkbench({
           tabStrip={resourceTabs && {
             tabs: resourceTabs, activeId: activeResource?.id || '', contributions: contributedTabs,
             onActivate: onActivateResource, onCloseTab: onCloseResource, headerFile,
+            // A generic workspace menu does not need its own document-height row.
+            inlineToolbar: activeTab !== 'browser' && !headerFile,
             onNew: () => onTabChange?.('entry'), onHide: onClose, onExpand: toggleExpand, expanded: regionExpanded,
           }}
           toolbar={(!resourceTabs || !['entry', 'diff'].includes(activeTab)) && (

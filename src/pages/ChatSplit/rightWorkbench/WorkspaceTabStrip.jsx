@@ -23,7 +23,7 @@ function TabGlyph({ tab }) {
 
 const ACTION = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-fade hover:bg-ink/5 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40'
 
-export default function WorkspaceTabStrip({ tabs, activeId, contributions = [], onActivate, onCloseTab, onNew, onHide, onExpand, expanded, headerFile, toolbar, t }) {
+export default function WorkspaceTabStrip({ tabs, activeId, contributions = [], onActivate, onCloseTab, onNew, onHide, onExpand, expanded, headerFile, toolbar, inlineToolbar = false, t }) {
   const activeRef = useRef(null)
   const focusAfterClose = useRef(false)
   const newRef = useRef(null)
@@ -66,14 +66,14 @@ export default function WorkspaceTabStrip({ tabs, activeId, contributions = [], 
   }
   return (
     <div data-testid="workspace-tabbar" className="relative z-50 flex min-w-0 shrink-0 flex-col bg-paper">
-      <div data-testid="workspace-tab-row" className="flex h-10 min-w-0 items-center gap-1 border-b border-ink/10 px-1.5">
-        <div role="tablist" aria-label={t('chatPreview.openTabs')} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+      <div data-testid="workspace-tab-row" className="workbench-tab-row flex h-10 min-w-0 items-center gap-1 border-b border-ink/10 px-1.5">
+        <div role="tablist" aria-label={t('chatPreview.openTabs')} className="workbench-tab-list flex min-w-0 shrink items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
           {tabs.map((tab, index) => {
             const active = tab.id === activeId
             const label = tabLabel(tab, contributions, t)
             const title = tab.artifact?.directFile?.path || tab.artifact?.preview?.path || label
             return (
-              <div key={tab.id} data-active={String(active)} className={`workbench-resource-tab flex h-8 min-w-0 max-w-[min(185px,100%)] shrink-0 items-center rounded-md ${active ? 'bg-paper-2 text-ink' : 'text-ink-soft hover:bg-ink/5'}`}>
+              <div key={tab.id} data-active={String(active)} className={`workbench-resource-tab relative flex h-8 min-w-0 max-w-[min(185px,100%)] shrink-0 items-center rounded-md ${active ? 'text-ink' : 'text-ink-soft hover:bg-ink/5'}`}>
                 <button role="tab" type="button" aria-selected={active} aria-keyshortcuts="Delete" tabIndex={active ? 0 : -1} aria-label={label}
                   title={title} ref={active ? activeRef : null} data-testid="workspace-tab" data-kind={tab.kind || 'artifact'} data-tool={tab.tool}
                   onClick={() => onActivate?.(tab.id)}
@@ -93,12 +93,20 @@ export default function WorkspaceTabStrip({ tabs, activeId, contributions = [], 
           })}
         </div>
         <button type="button" ref={newRef} data-testid="workspace-tab-new" className={ACTION} onClick={onNew} aria-label={t('workbench.newTab')} title={t('workbench.newTab')}><Plus className="h-4 w-4" aria-hidden="true" /></button>
-        <button type="button" data-testid="workspace-expand" className={ACTION} onClick={onExpand} aria-pressed={expanded} aria-label={t(expanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')} title={t(expanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')}>{expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}</button>
-        <button type="button" data-testid="workspace-hide" className={ACTION} onClick={onHide} aria-label={t('workbench.hide')} title={t('workbench.hide')}><X className="h-4 w-4" aria-hidden="true" /></button>
+        <div className="workbench-tab-actions ms-auto flex shrink-0 items-center gap-0.5">
+          {inlineToolbar && <div className="workbench-inline-toolbar">{toolbar}</div>}
+          <button type="button" data-testid="workspace-expand" className={ACTION} onClick={onExpand} aria-pressed={expanded} aria-label={t(expanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')} title={t(expanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')}>{expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}</button>
+          <button type="button" data-testid="workspace-hide" className={ACTION} onClick={onHide} aria-label={t('workbench.hide')} title={t('workbench.hide')}><X className="h-4 w-4" aria-hidden="true" /></button>
+        </div>
       </div>
-      {(headerFile || toolbar) && <div data-testid="workspace-context-toolbar" className="workbench-context-row relative flex min-h-9 min-w-0 shrink-0 items-center justify-end gap-1 border-b border-ink/10 px-2">
-        {headerFile && <FileActions key={activeId} compact file={headerFile} t={t} />}
-        {toolbar}
+      {(headerFile || (!inlineToolbar && toolbar)) && <div data-testid="workspace-context-toolbar" className="workbench-context-row relative flex min-h-8 min-w-0 shrink-0 items-center justify-end gap-1 border-b border-ink/10 px-2">
+        {headerFile && <>
+          <div className="min-w-0 flex-1 text-xs text-ink-fade" title={headerFile.path || headerFile.filename}>
+            <FileNameLabel value={headerFile.filename} />
+          </div>
+          <FileActions key={activeId} compact file={headerFile} t={t} />
+        </>}
+        {!inlineToolbar && toolbar}
       </div>}
     </div>
   )

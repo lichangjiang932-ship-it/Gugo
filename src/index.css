@@ -504,8 +504,11 @@ html[data-animations="false"] *::after {
 }
 
 /* Keep the window and its searchable anchors in the DOM. Reuse measured
-   heights off screen instead of painting every answer at each zoom level. */
-.chat-conversation-column > [data-message-role]:not(:last-child):not(:focus-within) {
+   heights off screen instead of painting every answer at each zoom level.
+   Keep containment independent of focus: changing it on pointerdown can
+   shift a later receipt/link before pointerup and swallow the click.
+   content-visibility:auto already renders focused/relevant content. */
+.chat-conversation-column > [data-message-role]:not(:last-child) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 140px;
 }

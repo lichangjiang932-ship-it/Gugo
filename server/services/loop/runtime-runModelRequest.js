@@ -10,7 +10,7 @@ import { recordDisclosedDynamicTools } from './toolDiscovery.js'
 import { rethrowUnsettledSummaryFailure } from './steering.js'
 import { canResumeDraftBudget, hasSettledReasoningRunaway } from '../turnFailedRetryPolicy.js'
 import { refreshDeliveryCue, publicationHandoff, publicationTools } from './deliverySource.js'
-import { canCorrectEmptyPlan, coalescePlanningProposals, workCycle, cycleTools, matchesCycleScope, planningEligible } from './workCycle.js'
+import { canCorrectPlanResponse, coalescePlanningProposals, workCycle, cycleTools, matchesCycleScope, planningEligible } from './workCycle.js'
 import { matchesPendingToolScope } from './compactionCheckpoint.js'
 import { isExecutionShortStepStop } from '../../utils/modelShortStepStop.js'
 import { grossEvaluation } from './step.js'
@@ -24,6 +24,11 @@ export { HOST_EDIT_HANDOFF_MARKER, HOST_PATCH_READBACK_MARKER } from './hostPatc
 const PLAN_CORRECTION = EXECUTION_SHORT_STEP_MARKER + ' No checklist call was received.'
   + ' Call manage_todos once with todos, update and next_tool.'
   + ' Mark one step in_progress and the rest pending. Use the user’s language.'
+
+const PLAN_BATCH_CORRECTION = EXECUTION_SHORT_STEP_MARKER + ' The previous response proposed conflicting checklists.'
+  + ' Discard those proposals: call manage_todos exactly once with one concise list, update and next_tool.'
+  + ' Mark one item in_progress and the rest pending. Choose next_tool from the offered enum, or use auto.'
+  + ' Do not call any other tool. Use the user’s language.'
 
 async function rejectCycleResponse(s) {
   const result = await s.finishIncomplete({ reason: 'plan_response_invalid', code: 'PLAN_RESPONSE_INVALID',
@@ -87,7 +92,8 @@ function normalizeCompatibilityToolCalls(result, extractTextToolCalls, salvageBa
   if (Array.isArray(result?.toolCalls) && result.toolCalls.length > 0) return result
   const compatibilityCall = extractTextToolCalls(result?.content)
   if (compatibilityCall.detected) {
-    return { ...result, content: compatibilityCall.content, toolCalls: compatibilityCall.toolCalls }
+    return { ...result, content: compatibilityCall.content, toolCalls: compatibilityCall.toolCalls,
+      ...(compatibilityCall.incomplete ? { compatibilityToolCallIncomplete: true } : {}) }
   }
   const salvaged = salvageBareJsonToolCall(result?.content, { allowedToolNames })
   return salvaged.detected
@@ -219,6 +225,9 @@ async function executeModelRequestRound(s, context) {
     consumeBudget: (cost) => s.budget.consume(cost),
     onTextDelta: observeContextTextDeltas(s, async (text, metadata = {}) => {
       if (!text || hostAnswerOnly) return
+      // The checklist itself supplies the progress note. Do not stream an
+      // invalid planning proposal or release narration before scope validation.
+      if (context.cycle?.mode === 'plan') return
       // After a tool call has started, later text in the same response is
       // narration too. Source-handoff protection still screens it as a whole,
       // so a turn under that protection streams no further text live.
@@ -239,7 +248,7 @@ async function executeModelRequestRound(s, context) {
       heldNarration.push({ text, metadata })
     }),
     onToolCallStarted: async () => {
-      await releaseNarration()
+      if (context.cycle?.mode !== 'plan') await releaseNarration()
     },
     onReasoningDelta: async (text, metadata = {}) => {
       if (hostAnswerOnly || !text || typeof s.onReasoningDelta !== 'function') return
@@ -248,19 +257,20 @@ async function executeModelRequestRound(s, context) {
   })
   s.convo.splice(0, s.convo.length, ...request.messages)
   s.recovery = mergeCompactionRecovery(s.recovery, request.recovery)
-  i.modelResult = normalizeCompatibilityToolCalls(
-    coalescePlanningProposals(request.response, context.cycle, requestTools),
+  i.modelResult = coalescePlanningProposals(normalizeCompatibilityToolCalls(
+    request.response,
     extractTextToolCalls,
     salvageBareJsonToolCall,
     compatibilityToolNameAllowlist(s),
-  )
+  ), context.cycle, requestTools)
   const returnedToolCalls = Array.isArray(i.modelResult?.toolCalls) ? i.modelResult.toolCalls : []
   // A provider can ignore tool_choice. A planning-only request must never
   // dispatch a write, including one mixed into a batch of valid proposals.
+  if (context.cycle?.mode === 'plan' && i.modelResult?.compatibilityToolCallIncomplete) return rejectCycleResponse(s)
   if (!matchesCycleScope(context.cycle,returnedToolCalls)) {
     if (!restoring && !context.correctingPlan && !hostAnswerOnly && !context.pendingMedia?.length
-      && !narrationLive && !streamedText && canCorrectEmptyPlan(s, context.cycle, i.modelResult)) {
-      return { kind: 'correct-plan' }
+      && !narrationLive && !streamedText && canCorrectPlanResponse(s, context.cycle, i.modelResult, requestTools)) {
+      return { kind: 'correct-plan', multiple: returnedToolCalls.length > 1 }
     }
     return rejectCycleResponse(s)
   }
@@ -427,7 +437,8 @@ async function handleModelRequestFailure(s, error, context) {
     ? recoverableModelResult.toolCalls
     : []
   if (error?.code === 'MODEL_BUDGET_EXCEEDED' && recoverableToolCalls.length > 0) {
-    if (!matchesCycleScope(context.cycle, recoverableToolCalls)) return rejectCycleResponse(s)
+    if (context.cycle?.mode === 'plan' && recoverableModelResult?.compatibilityToolCallIncomplete
+      || !matchesCycleScope(context.cycle, recoverableToolCalls)) return rejectCycleResponse(s)
     i.modelResult = recoverableModelResult
     s.modelBudgetExceededAfterResponse = error?.message || 'model budget exceeded'
     if (typeof s.onModelPhase === 'function') {
@@ -551,14 +562,14 @@ export async function runModelRequest(s) {
     return finishReasoningRunaway(s, new Error('The previous short execution step ended without an actionable response.'))
   }
   context.correctingPlan = s.iter === 0 && s.restoredModelInvocation?.iteration === s.iter
-    && s.convo.some(m => m.role === 'system' && m.content === PLAN_CORRECTION)
+    && s.convo.some(m => m.role === 'system' && [PLAN_CORRECTION, PLAN_BATCH_CORRECTION].includes(m.content))
   if (context.correctingPlan && s.restoredModelInvocation?.status === 'failed') return rejectCycleResponse(s)
   try {
     const outcome = await executeModelRequestRound(s, context)
     if (outcome?.kind !== 'correct-plan') return outcome || { kind: 'next' }
     context.correctingPlan = true
     setExecutionShortStepInstruction(s.convo, null)
-    s.convo.push({ role: 'system', content: PLAN_CORRECTION })
+    s.convo.push({ role: 'system', content: outcome.multiple ? PLAN_BATCH_CORRECTION : PLAN_CORRECTION })
     await s.onModelPhase?.({ phase: 'retrying', iteration: s.iter })
   } catch (error) {
     if (context.correctingPlan || !await reserveShortStepContinuation(s, context, error)) {

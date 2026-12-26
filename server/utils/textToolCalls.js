@@ -71,6 +71,7 @@ export function extractTextToolCalls(value) {
   const kept = []
   let cursor = 0
   let detected = false
+  let incomplete = false
   TOOL_CALL_OPEN.lastIndex = 0
   TOOL_CALL_CLOSE.lastIndex = 0
 
@@ -83,6 +84,7 @@ export function extractTextToolCalls(value) {
     const bodyEnd = close ? close.index : text.length
     const body = text.slice(TOOL_CALL_OPEN.lastIndex, bodyEnd)
     const parsed = parseCallBody(body)
+    if (!close || !parsed) incomplete = true
     if (parsed) {
       calls.push({
         id: `text-tool-${calls.length + 1}`,
@@ -101,6 +103,7 @@ export function extractTextToolCalls(value) {
   kept.push(text.slice(cursor))
   return {
     detected,
+    ...(incomplete ? { incomplete: true } : {}),
     content: detected ? kept.join('').trim() : text,
     toolCalls: calls,
   }

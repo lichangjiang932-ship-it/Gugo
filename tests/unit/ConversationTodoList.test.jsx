@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import { act, useState } from 'react'
+import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import ChatPrimaryView from '../../src/pages/ChatSplit/chatSplitView/ChatPrimaryView.jsx'
 import ChatSessionHeaderBar from '../../src/pages/ChatSplit/chatSplitView/ChatSessionHeaderBar.jsx'
-import PlanCard from '../../src/pages/ChatSplit/chatSplitView/PlanCard.jsx'
 import { translateKey } from '../../src/i18n/translations.js'
 
 const t = (key, values = {}) => translateKey(key, 'en').replace(/\{(\w+)\}/g, (_, name) => values[name])
@@ -25,16 +24,25 @@ function setupDom() {
 
 const messages = [{ id: 'reply', role: 'assistant', content: 'Working on the request.', meta: { streaming: true } }]
 
-function ConversationWithPlan({ todos }) {
-  const [open, setOpen] = useState(false)
+function ConversationWithPlan({ todos, streaming = true }) {
+  const planMessages = [{
+    ...messages[0],
+    meta: { streaming, toolCalls: [{
+      id: 'manage-plan',
+      name: 'manage_todos',
+      status: 'success',
+      arguments: '{}',
+      result: JSON.stringify({ ok: true, todos }),
+      textOffset: 0,
+    }] },
+  }]
   return <>
-    <ChatSessionHeaderBar todos={todos} planVisible={open} onOpenPlan={() => setOpen(true)} onClosePlan={() => setOpen(false)} t={t} />
-    <ChatPrimaryView messages={messages} todos={todos} isGenerating viewTab="chat" t={t} />
-    {open && <PlanCard todos={todos} onClose={() => setOpen(false)} t={t} />}
+    <ChatSessionHeaderBar activeSession={{ title: 'Example', todos }} t={t} />
+    <ChatPrimaryView messages={planMessages} isGenerating={streaming} viewTab="chat" t={t} />
   </>
 }
 
-test('live todos update the header and its plan, without a second checklist below the reply', async (testContext) => {
+test('confirmed live todos remain in the conversation without the old duplicate header or floating checklist', async (testContext) => {
   const dom = setupDom()
   const mount = document.getElementById('root')
   const root = createRoot(mount)
@@ -43,25 +51,25 @@ test('live todos update the header and its plan, without a second checklist belo
     { id: 'read', content: 'Read the spec', status: 'completed' },
     { id: 'build', content: 'Build the page', activeForm: 'Building the page', status: 'in_progress' },
   ]
+  dom.window.localStorage.setItem('yma:chat:plan-visible', '1')
   await act(async () => root.render(<ConversationWithPlan todos={todos} />))
   const transcript = mount.querySelector('.chat-messages-shell')
   assert.match(transcript.textContent, /Working on the request/)
-  assert.doesNotMatch(transcript.textContent, /Read the spec|Building the page/)
-  assert.equal(transcript.querySelector('[data-testid="conversation-todos"]'), null)
-
-  const toggle = mount.querySelector('[data-testid="header-plan-toggle"]')
-  const progress = () => mount.querySelector('[data-testid="header-plan-progress"]').textContent
-  assert.equal(progress(), '1/2')
+  const assertSinglePlan = () => {
+    assert.equal(mount.querySelector('[data-testid="header-plan-toggle"], [data-testid="header-plan-progress"], [data-testid="header-plan-ring"], [data-testid="plan-card"]'), null)
+    assert.equal(transcript.querySelectorAll('[data-testid="work-note"]').length, 1)
+  }
+  assertSinglePlan()
+  const toggle = transcript.querySelector('[data-testid="work-note"] .work-fold')
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false')
   await act(async () => toggle.click())
-  const plan = mount.querySelector('[data-testid="plan-card"]')
-  assert.match(plan.textContent, /Read the spec/)
-  assert.match(plan.textContent, /Building the page/)
-
-  await act(async () => root.render(<ConversationWithPlan todos={todos.map(todo => ({ ...todo, status: 'completed' }))} />))
-  assert.equal(progress(), '2/2')
-  assert.equal(plan.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '2')
-  assert.deepEqual([...plan.querySelectorAll('[data-testid="workbench-plan-task"]')].map(row => row.dataset.status), ['completed', 'completed'])
-  assert.equal(transcript.querySelector('[data-testid="conversation-todos"]'), null)
+  const statuses = () => [...transcript.querySelectorAll('.work-plan-detail ol li')].map(row => row.dataset.status)
+  assert.match(transcript.querySelector('.work-plan-detail').textContent, /Read the spec/)
+  assert.match(transcript.querySelector('.work-plan-detail').textContent, /Build the page/)
+  assert.deepEqual(statuses(), ['completed', 'in_progress'])
+  await act(async () => root.render(<ConversationWithPlan todos={todos.map(todo => ({ ...todo, status: 'completed' }))} streaming={false} />))
+  assertSinglePlan()
+  assert.deepEqual(statuses(), ['completed', 'completed'])
 })
 
 test('switching tabs reuses the transcript DOM but switching owners starts a new transcript', async (testContext) => {

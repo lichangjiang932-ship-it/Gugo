@@ -89,19 +89,29 @@ function recentLocation(file, workspacePath) {
   return { title: path, location: folder && !/^[a-z]:$/iu.test(folder) ? '…/' + folder : '' }
 }
 
+function LocationLabel({ location, testId }) {
+  const slash = location.lastIndexOf('/')
+  return <span data-testid={testId} title={location} className="workbench-location text-meta text-ink-fade">
+    {slash < 0 ? <span className="truncate">{location}</span> : <>
+      <span className="min-w-0 truncate">{location.slice(0, slash + 1)}</span>
+      <span className="workbench-location-tail truncate">{location.slice(slash + 1)}</span>
+    </>}
+  </span>
+}
+
 function RecentFileRow({ file, workspacePath, filename, type, testId, onClick, t }) {
   const name = filename || file?.filename || t('workbench.untitledArtifact')
   const { title, location: rawLocation } = recentLocation(file, workspacePath)
   const location = rawLocation === '.' ? t('workbench.workspaceRoot') : rawLocation
   return <button type="button" data-testid={testId} title={title || name}
     aria-label={location ? name + ' · ' + location : name} onClick={onClick}
-    className="flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-control px-2.5 py-1.5 text-left hover:bg-ink/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/40">
-    <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+    className="workbench-recent-row flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-control px-2 py-1.5 text-left hover:bg-ink/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/40">
+    <span className="workbench-recent-glyph flex h-7 w-7 shrink-0 items-center justify-center rounded-md">
       <FileTypeGlyph name={name} type={type || file?.type} size={18} />
     </span>
     <span className="min-w-0 flex-1">
       <FileNameLabel value={name} className="text-xs font-medium text-ink" />
-      {location && <span data-testid="workbench-recent-location" className="block truncate text-meta text-ink-fade">{location}</span>}
+      {location && <LocationLabel location={location} testId="workbench-recent-location" />}
     </span>
   </button>
 }
@@ -111,8 +121,8 @@ function RecentFiles({ artifacts, openTabs, onActivate, onOpenArtifact, workspac
   const known = new Set(open.map(tab => tab.artifact?.directFile?.id).filter(Boolean))
   const recommended = artifacts.filter(file => !known.has(file.id)).slice(0, Math.max(0, 5 - open.length))
   if (!open.length && !recommended.length) return null
-  return <div className="mt-6">
-    <h3 className="mb-1.5 px-2.5 text-xs font-medium text-ink-fade">{t('workbench.recommended')}</h3>
+  return <div className="mt-5">
+    <h3 className="mb-1.5 flex items-center gap-2 px-2 text-xs font-semibold text-ink-soft">{t('workbench.recommended')}</h3>
     <div className="space-y-0.5">
       {open.map(tab => <RecentFileRow key={tab.id} testId="workbench-recent-file"
         file={tab.artifact?.directFile || tab.artifact?.preview} workspacePath={workspacePath}
@@ -125,7 +135,7 @@ function RecentFiles({ artifacts, openTabs, onActivate, onOpenArtifact, workspac
 }
 
 function LauncherGlyph({ icon: Icon }) {
-  return Icon ? <Icon className="h-5 w-5 shrink-0 text-ink-soft group-hover:text-ink" strokeWidth={1.7} aria-hidden="true" /> : null
+  return Icon ? <Icon className="h-[1.125rem] w-[1.125rem] shrink-0 text-ink-soft group-hover:text-ink" strokeWidth={1.7} aria-hidden="true" /> : null
 }
 
 export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOpenArtifact, onActivateResource,
@@ -207,8 +217,8 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOp
   }
   return (
     <section className="workbench-launcher flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-6" data-testid="workbench-entry">
-      <div className="m-auto w-full max-w-[560px] shrink-0">
-        <form onSubmit={submit} className="flex h-11 w-full min-w-0 items-center gap-2 rounded-xl border border-ink/10 bg-surface px-3 focus-within:border-ink/35 focus-within:ring-1 focus-within:ring-focus/20">
+      <div className="workbench-launcher-inner mx-auto w-full max-w-[560px] shrink-0">
+        <form onSubmit={submit} className="workbench-launcher-search flex h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-ink/10 bg-surface px-3 focus-within:border-ink/35 focus-within:ring-1 focus-within:ring-focus/20">
           {['url', 'domain'].includes(target.kind) ? <Globe className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" /> : <Search className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" />}
           <input type="search" data-testid="workbench-search-input" aria-label={t('workbench.searchFilesOrUrl')}
             placeholder={t('workbench.searchFilesOrUrl')} spellCheck={false} autoComplete="off"
@@ -234,17 +244,17 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOp
               : !result ? <p role="status" className="text-xs text-ink-fade">{t('workbench.searchingFiles')}</p>
                 : result.error !== undefined ? <p role="alert" className="break-words text-xs text-danger">{result.error || t('workbench.fileOpenFailed')}</p>
                   : !matches.length ? target.kind === 'file' && <p role="status" className="text-xs text-ink-fade">{t('workbench.noSearchFiles')}</p>
-                    : matches.map((file, index) => <button key={file.path} id={'workbench-match-' + index} aria-current={selected === index || undefined} type="button" data-testid="workbench-search-result" data-path={file.path}
+                    : matches.map((file, index) => <button key={file.path} id={'workbench-match-' + index} aria-current={selected === index || undefined} type="button" data-testid="workbench-search-result" data-path={file.path} title={file.relativePath || file.path}
                       onClick={() => void openFile(file.path)} disabled={opening}
                       className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-2 text-left text-xs text-ink-soft hover:bg-ink/5 aria-current:bg-ink/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40">
                       <FileTypeGlyph name={file.name} size={16} />
-                      <span className="min-w-0 flex-1 truncate" title={file.relativePath || file.path}>{file.relativePath || file.path}</span>
+                      <FileNameLabel value={file.relativePath || file.path} className="min-w-0 flex-1" />
                     </button>)}
             {result?.data?.truncated && <p className="mt-2 text-xs text-ink-fade">{t('workbench.searchLimited')}</p>}
           </div>
         ) : (
           <>
-            <div className="workbench-launcher-tools mt-3.5">
+            <div className="workbench-launcher-tools mt-3">
               {HOME_TOOLS.map(id => {
                 const tool = WORKBENCH_TOOLS.find(item => item.id === id)
                 const shortcut = shortcutLabelFor(tool)

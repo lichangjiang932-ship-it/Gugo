@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Search, X } from 'lucide-react'
+import { FolderOpen, Search, X } from 'lucide-react'
 import { isCompositionEvent } from '../../../../lib/compositionEvent.js'
 import { workspaceRelativePath } from '../../../../lib/sessionChanges.js'
 import ChangedFileRow from '../ChangedFileRow.jsx'
 import WorkspaceFileTree from '../WorkspaceFileTree.jsx'
 
 /** Supplied change entries are never a request to browse the workspace, even when empty. */
-export default function FileListOverlay({ entries = null, selectedPath = '', onClose, onPick, rootPath, t, workspaceSearch = false }) {
+export default function FileListOverlay({ entries = null, selectedPath = '', onClose, onPick, rootPath, t, workspaceSearch = false, returnFocusRef }) {
   const [term, setTerm] = useState('')
   const fieldRef = useRef(null)
   const supplied = Array.isArray(entries)
 
   useEffect(() => {
-    const previous = document.activeElement
+    // The full-width workspace tree makes its opener inert before this effect.
+    // Remember the explicit trigger rather than a browser-dependent blur target.
+    const previous = returnFocusRef?.current || document.activeElement
     fieldRef.current?.focus?.()
     return () => { if (previous?.isConnected) previous.focus?.() }
-  }, [])
+  }, [returnFocusRef])
 
   const searchLabel = t(supplied ? 'diffReview.searchChangedFiles' : workspaceSearch ? 'diffReview.workspaceSearch' : 'diffReview.filterListedFiles')
   const needle = term.trim().replace(/\\/gu, '/').toLowerCase()
@@ -26,7 +28,7 @@ export default function FileListOverlay({ entries = null, selectedPath = '', onC
   return (
     <div data-testid="diff-file-list" role="dialog" aria-label={t('diffReview.showFiles')} onKeyDown={event => {
       if (event.key === 'Escape' && !isCompositionEvent(event)) { event.preventDefault(); event.stopPropagation(); onClose?.() }
-    }} className="absolute inset-y-0 left-0 z-20 flex w-[min(280px,100%)] flex-col border-r border-ink/10 bg-surface shadow-xl">
+    }} className={`absolute inset-y-0 left-0 z-20 flex flex-col bg-surface ${workspaceSearch && !supplied ? 'w-full' : 'w-[min(280px,100%)] border-r border-ink/10 shadow-xl'}`}>
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-ink/10 px-2">
         <Search className="h-3.5 w-3.5 shrink-0 text-ink-fade" aria-hidden="true" />
         <input
@@ -48,6 +50,12 @@ export default function FileListOverlay({ entries = null, selectedPath = '', onC
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
+      {workspaceSearch && !supplied && rootPath && (
+        <div className="flex min-w-0 shrink-0 items-center gap-2 px-3 pb-1 pt-2 text-xs font-semibold text-ink-soft" title={rootPath}>
+          <FolderOpen className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" />
+          <span data-testid="workbench-tree-root" className="truncate">{rootPath.split(/[\\/]/u).filter(Boolean).at(-1) || rootPath}</span>
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {!supplied && (rootPath
           ? <WorkspaceFileTree key={rootPath} rootPath={rootPath} needle={needle} selectedPath={selectedPath} onPick={onPick} t={t} workspaceSearch={workspaceSearch} />

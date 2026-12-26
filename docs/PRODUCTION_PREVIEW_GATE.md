@@ -2,11 +2,48 @@
 
 This gate exercises the **built web application**, its real production Node server,
 and synthetic verified local file receipts. HTTP 200 and healthy startup are not
-enough: it validates the exact bytes and visible content of a two-page PDF,
-DOCX, and a formula-bearing XLSX. The browser must render distinct PDF colored
-markers and text pixels at normal/narrow pane widths. Missing compiled assets
-must be 404 and module workers must have executable JavaScript MIME (with
-nosniff). Unexpected external requests and runtime errors fail the run.
+enough: it validates the exact bytes and visible content of the files, and
+checks an actual synthetic tool receipt in the transcript.
+
+Nine independently reported checks include:
+
+- Compiled PDF worker has executable JavaScript MIME and nosniff; missing
+  assets return 404 rather than an HTML SPA fallback.
+- Anonymous and invalid credentials are denied; an authenticated receipt
+  rejects wrong-turn and missing-file IDs. Browser previews use authenticated
+  requests and exact fixture bytes. PDF requires header auth without a query
+  credential; the existing same-origin Office download transport is preserved.
+- A successful synthetic two-item checklist is readable in the conversation,
+  with no duplicate task button or floating checklist in the header.
+- The unlinked retained synthetic worknote file chip is folded by default,
+  preserved by its actual receipt, and becomes reachable on explicit expansion.
+- A portrait two-page PDF opens in fit-width with actual colored marker/text
+  pixels. Real mouse-wheel input on the vertical viewport must expose the
+  other page and update the page-number input; explicit page jump and next
+  controls still work. Narrow viewport containment and manual zoom/fit
+  restoration are verified. The new-tab plus is measured immediately after the
+  fitting final file tab, and the PDF has no separate duplicate context toolbar.
+  Capture verifies intersection with the scroll
+  viewport before taking a whole-window screenshot; screenshots do not scroll
+  the element into view for the test.
+- A separate 60-page PDF with varied page sizes jumps to distant pages.
+  At 200% zoom a very wide landscape page is scrolled horizontally, then
+  a much narrower portrait page must remain visible on navigation; farther
+  pages must recover the local horizontal scroll extent.
+  DOM mutation sampling checks at most eight retained page canvases and eleven
+  mounted placeholders, with no more than 24 Mi backing-store pixels in total.
+  Distant page markers are painted and visible, not just page-number metadata.
+  Switching to the earlier PDF tab and back must preserve page, zoom and
+  vertical reading position across the actual reader tab lifecycle.
+  At 50% zoom, at least three simultaneously visible page slots must all have
+  painted markers, rather than blank placeholders. This is observed DOM allocation,
+  not a system-wide browser memory measurement.
+- DOCX original package and visible section marker; workbook original bytes,
+  exact marker and computed cell value.
+- Zero external requests and page runtime errors.
+
+The resulting report and PNGs are from the built application, not Vite's
+development server or a mocked browser.
 
 ## Run
 

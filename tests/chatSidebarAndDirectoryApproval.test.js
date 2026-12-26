@@ -279,37 +279,20 @@ test('workbench preference defaults to closed and round-trips', () => {
   }
 })
 
-test('the tool panel and the plan card are controlled by two independent switches', () => {
-  const chat = readSourceTree('../src/pages/ChatSplit/')
+test('the old header plan preference is not used by the conversation or workbench', () => {
   const prefs = read('../src/lib/chatUiPreferences.js')
   const index = read('../src/pages/ChatSplit/index.jsx')
-
-  // Two separate persisted keys, and a writer for each. One switch cannot be
-  // reached through the other's storage.
+  const splitView = read('../src/pages/ChatSplit/ChatSplitView.jsx')
+  const headerBar = read('../src/pages/ChatSplit/chatSplitView/ChatSessionHeaderBar.jsx')
   assert.match(prefs, /WORKBENCH_OPEN_STORAGE_KEY = 'yma:chat:workbench-open'/)
   assert.match(prefs, /PLAN_VISIBLE_STORAGE_KEY = 'yma:chat:plan-visible'/)
-  assert.match(prefs, /export function readPlanVisible\(\)/)
-  assert.match(prefs, /export function writePlanVisible\(value\)/)
-
-  // Opening, closing or resizing the panel must not write the card's switch. The
-  // whole point of the two states is that neither decides for the other.
-  assert.doesNotMatch(chat, /setWorkbenchOpen\([\s\S]{0,80}setPlanVisible/)
-  assert.doesNotMatch(chat, /setPlanVisible\([\s\S]{0,80}setWorkbenchOpen/)
-  assert.doesNotMatch(index, /workbenchOpen[\s\S]{0,60}writePlanVisible/)
-  assert.doesNotMatch(index, /planVisible[\s\S]{0,60}writeWorkbenchOpen/)
-
-  // And the reverse: the card's own close only writes the card.
-  // Plan-close effects and independent switches are exercised through the production hook in unit/ChatHeaderContract.test.jsx.
-
-  // The card floats over the conversation, driven straight from `planVisible`,
-  // and is anchored inside the conversation column rather than over the window —
-  // the region opens and closes beside it constantly, and a card pinned to the
-  // window would slide out from under the reader every time the panel arrived.
-  const splitView = read('../src/pages/ChatSplit/ChatSplitView.jsx')
-  assert.ok(splitView.includes('<PlanCard'), 'the plan card floats over the conversation')
-  assert.match(splitView, /planVisible && \(/)
-  assert.doesNotMatch(read('../src/pages/ChatSplit/chatSplitView/ChatRightPanels.jsx'), /<PlanCard/, 'the card is not a pane of the region')
-  assert.doesNotMatch(read('../src/pages/ChatSplit/dock/dockStore.js'), /'plan'/, 'the dock no longer holds the plan')
+  assert.doesNotMatch(index, /usePlanCardState|planCardVisible|writePlanVisible/)
+  assert.doesNotMatch(splitView, /<PlanCard|planVisible|onOpenPlan|onClosePlan/)
+  assert.doesNotMatch(headerBar, /header-plan-/)
+  assert.doesNotMatch(read('../src/pages/ChatSplit/chatSplitView/ChatRightPanels.jsx'), /<PlanCard/)
+  assert.doesNotMatch(read('../src/pages/ChatSplit/dock/dockStore.js'), /'plan'/)
+  // Explicit /tasks and /status panels keep consuming the resolved session list.
+  assert.match(splitView, /<SlashInlinePanelHost[\s\S]*?todos=\{todos\}/)
 })
 
 test('the conversation menu renames in place, asks before deleting, and says what it did', () => {
