@@ -9,6 +9,9 @@ import { publishSessionChanges, resetSessionChangesForTests } from '../../src/li
 test('freshly opened current-changes panel keeps its requested session scope instead of showing the whole worktree', async context => {
   const d = new JSDOM('<div id="root"></div>', { url: 'http://localhost/#/chat' })
   Object.assign(globalThis, { window: d.window, document: d.window.document, HTMLElement: d.window.HTMLElement, SVGElement: d.window.SVGElement, localStorage: d.window.localStorage, CustomEvent: d.window.CustomEvent, IS_REACT_ACT_ENVIRONMENT: true })
+  // React's input fallback runs when React DOM loads before JSDOM.
+  d.window.HTMLElement.prototype.attachEvent = () => {}
+  d.window.HTMLElement.prototype.detachEvent = () => {}
   const requests = [], sent = []
   context.mock.method(globalThis, 'fetch', async url => { requests.push(String(url)); return Response.json({ files: [{ path: 'unrelated/whole-project.js' }] }) })
   resetDockForTests(); resetSessionChangesForTests()

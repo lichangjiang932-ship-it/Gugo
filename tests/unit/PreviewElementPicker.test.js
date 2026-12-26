@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { JSDOM } from 'jsdom'
 
 import {
   cancelPreviewElementPick,
@@ -20,6 +21,48 @@ function fakePage(result, { onEvaluate = null } = {}) {
 }
 
 const PICKED = { selector: '.card > button.primary', tag: 'button', text: '  Save now ', width: 120, height: 32 }
+
+test('the desktop script and the renderer agree on the hosted pick envelope', async () => {
+  const dom = new JSDOM('<body><button id="save">Save now</button></body>', { runScripts: 'outside-only' })
+  const page = dom.window
+  const evaluate = async script => ({ ok: true, result: JSON.stringify(await page.eval(script)) })
+  try {
+    const outcome = pickPreviewElement({ evaluate, timeoutMs: 1000 })
+    page.document.querySelector('#save').click()
+    const result = await outcome
+    assert.equal(result.ok, true)
+    assert.equal(result.picked.selector, '#save')
+    assert.equal(result.picked.text, 'Save now')
+    assert.equal(page.document.querySelector('[data-gugo-picker]'), null)
+  } finally {
+    page.close()
+  }
+})
+
+test('hosted drag reports a rectangle, then a pin can be selected without opening the page link', async () => {
+  const dom = new JSDOM('<body><a id="link" href="#elsewhere">Details</a></body>', { runScripts: 'outside-only' })
+  const page = dom.window
+  const evaluate = async script => ({ ok: true, result: JSON.stringify(await page.eval(script)) })
+  try {
+    const outcome = pickPreviewElement({ evaluate, timeoutMs: 1000 })
+    const link = page.document.querySelector('#link')
+    const mouse = (type, x, y) => link.dispatchEvent(new page.MouseEvent(type, {
+      clientX: x, clientY: y, bubbles: true, cancelable: true,
+    }))
+    mouse('mousedown', 140, 115)
+    mouse('mousemove', 30, 40)
+    mouse('mouseup', 30, 40)
+    assert.equal(mouse('click', 30, 40), false)
+    assert.deepEqual((await outcome).picked.region, { left: 30, top: 40, width: 110, height: 75 })
+    const theme = { markers: [{ x: 30, y: 40, number: 2 }] }
+    const next = pickPreviewElement({ evaluate, theme, timeoutMs: 1000 })
+    page.document.querySelector('[data-gugo-picker="pin"]').click()
+    assert.equal((await next).picked.marker, 2)
+    assert.equal(page.document.querySelector('[data-gugo-picker]'), null)
+  } finally {
+    page.close()
+  }
+})
 
 test('a picked element reads as one line a reader can paste', () => {
   assert.equal(

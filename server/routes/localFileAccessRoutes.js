@@ -35,6 +35,7 @@ import { isLoopbackRequest } from '../utils/loopbackRequest.js'
 import { grantTurnDirectory } from '../services/turnDirectoryInteractionService.js'
 import { resolveDesktopFileTarget } from '../services/desktopFileTargetService.js'
 import { listMentionCandidates } from '../services/mentionCandidatesService.js'
+import { handleWorkspaceFileRoute, isWorkspaceFileRoute, workspaceFileContentMatch } from './workspaceFileRoutes.js'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' }
 
@@ -119,8 +120,13 @@ function localPreviewRequestOrigin(req, env = process.env) {
   return httpOrigin(`${protocol}://${host}`, 'request origin')
 }
 
-function localHtmlPreviewSecurityHeaders(req, mimeType, ticket, { isEntryDocument = false } = {}) {
-  if (!/^text\/html/i.test(mimeType)) return {}
+function localHtmlPreviewSecurityHeaders(req, mimeType, ticket, { isEntryDocument = false, workspaceFile = false } = {}) {
+  if (!/^text\/html/i.test(mimeType)) return workspaceFile ? {
+    'Referrer-Policy': 'no-referrer',
+    ...(/^(?:image\/svg\+xml|application\/xml|text\/xml)/iu.test(mimeType)
+      ? { 'Content-Security-Policy': "sandbox; default-src 'none'; script-src 'none'; object-src 'none'; connect-src 'none'; style-src 'unsafe-inline'; img-src data:" }
+      : {}),
+  } : {}
   let resourceSource = "'none'"
   try {
     const origin = localPreviewRequestOrigin(req)
@@ -129,9 +135,10 @@ function localHtmlPreviewSecurityHeaders(req, mimeType, ticket, { isEntryDocumen
     // A browser request always has a valid Host header. Failing closed keeps a
     // malformed proxy request from widening this capability-scoped policy.
   }
-  const remoteImageSources = htmlPreviewRemoteImageOrigins().join(' ')
+  const remoteImageSources = workspaceFile ? '' : htmlPreviewRemoteImageOrigins().join(' ')
   return {
     ...(isEntryDocument ? { 'X-Frame-Options': 'SAMEORIGIN' } : {}),
+    ...(workspaceFile ? { 'Referrer-Policy': 'no-referrer' } : {}),
     'Content-Security-Policy': [
       'sandbox',
       ...(isEntryDocument ? ["frame-ancestors 'self'"] : []),
@@ -152,8 +159,9 @@ function localHtmlPreviewSecurityHeaders(req, mimeType, ticket, { isEntryDocumen
   }
 }
 
-function streamLocalFile(res, fullPath, range) {
-  const stream = fs.createReadStream(fullPath, range || undefined)
+function streamLocalFile(res, fullPath, range, fd) {
+  const stream = fs.createReadStream(fullPath, typeof fd === 'number' ? { ...range, fd, autoClose: true } : range || undefined)
+  if (typeof fd === 'number') res.once('close', () => stream.destroy())
   stream.once('error', (error) => {
     console.error('[localFileAccess] read stream error:', error?.message)
     if (!res.headersSent) return sendError(res, error)
@@ -169,6 +177,8 @@ function isLocalPreviewResource(req, url) {
 }
 
 function serveLocalHtmlPreview(req, res, url) {
+  let fd
+  let handedOff = false
   try {
     const prefix = '/api/local-files/previews/'
     const remainder = url.pathname.slice(prefix.length)
@@ -181,7 +191,9 @@ function serveLocalHtmlPreview(req, res, url) {
     }
     const ticket = decodeURIComponent(remainder.slice(0, separator))
     const resourcePath = remainder.slice(separator + 1)
-    const file = getLocalHtmlPreviewResource({ ticket, resourcePath })
+    const file = getLocalHtmlPreviewResource({ ticket, resourcePath, openWorkspaceResource: true })
+    fd = file.fd
+    if (file.workspaceFile && !isLoopbackRequest(req)) return sendJson(res, 403, { ok: false, error: { code: 'LOCAL_ONLY', message: 'Workspace preview is local-only' } })
     const securityHeaders = localHtmlPreviewSecurityHeaders(req, file.mimeType, ticket, file)
     if (file.isFrameTarget && !file.isEntryDocument) res.removeHeader('X-Frame-Options')
     if (req.headers['if-none-match'] === file.etag) {
@@ -219,10 +231,14 @@ function serveLocalHtmlPreview(req, res, url) {
       ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${file.size}` } : {}),
       ...securityHeaders,
     })
-    if (req.method === 'HEAD') return res.end()
-    return streamLocalFile(res, file.fullPath, range)
+    if (req.method === 'HEAD' || (typeof fd === 'number' && file.size === 0)) return res.end()
+    const stream = streamLocalFile(res, file.fullPath, typeof fd === 'number' ? (range || { start: 0, end: file.size - 1 }) : range, fd)
+    handedOff = true
+    return stream
   } catch (error) {
     return sendError(res, error)
+  } finally {
+    if (typeof fd === 'number' && !handedOff) fs.closeSync(fd)
   }
 }
 
@@ -293,6 +309,7 @@ async function handleMentionCandidatesRequest(req, res, { userId }) {
 }
 
 async function handleLocalFileManagement(req, res, { url, userId, cwd, env, nativeDirectoryPicker }) {
+  if (isWorkspaceFileRoute(url)) return handleWorkspaceFileRoute(req, res, { url, userId }, { parseRange, contentDisposition })
   if (req.method === 'POST' && url.pathname === '/api/local-files/desktop-target') {
     res.setHeader('Cache-Control', 'no-store')
     if (!isLoopbackRequest(req)) {
@@ -444,7 +461,7 @@ export async function handleLocalFileAccessRequest(req, res, {
 } = {}) {
   const url = new URL(req.url, 'http://localhost')
   if (isLocalPreviewResource(req, url)) return serveLocalHtmlPreview(req, res, url)
-  const downloadToken = receiptFileMatch(req, url) ? url.searchParams.get('token') : ''
+  const downloadToken = receiptFileMatch(req, url) || workspaceFileContentMatch(req, url) ? url.searchParams.get('token') : ''
   if (downloadToken && !req.headers.authorization) {
     req.headers.authorization = `Bearer ${downloadToken}`
   }

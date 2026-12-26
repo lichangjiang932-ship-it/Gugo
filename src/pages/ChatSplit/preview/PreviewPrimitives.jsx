@@ -39,10 +39,10 @@ export function PreviewFallbackActions({ onRetry, t, url }) {
 
 export function PreviewStatus({ icon, text, detail = '', action = null, errorCode = '' }) {
   return (
-    <div className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 p-6 text-center text-ink-fade" role="status" data-error-code={errorCode || undefined}>
+    <div className="flex h-full min-h-0 flex-col items-center [justify-content:safe_center] gap-3 overflow-auto p-4 text-center text-ink-fade" role="status" data-error-code={errorCode || undefined}>
       <span className="flex h-14 w-14 items-center justify-center rounded-card border border-ink/10 bg-paper shadow-sm">{icon}</span>
       <p className="max-w-sm text-sm font-medium text-ink-soft">{text}</p>
-      {detail && <p className="max-w-sm break-words text-xs leading-relaxed text-ink-fade">{detail}</p>}
+      {detail && <p className="w-full max-w-sm [overflow-wrap:anywhere] text-xs leading-relaxed text-ink-fade">{detail}</p>}
       {action}
     </div>
   )

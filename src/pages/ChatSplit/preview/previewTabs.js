@@ -100,14 +100,69 @@ export function previewArtifactTabId(artifact) {
   })}`
 }
 
-export function createPreviewTab(artifact) {
+function scopedTabId(id, scopeKey) {
+  return scopeKey ? JSON.stringify([scopeKey, id]) : id
+}
+
+/** The existing preview registry now owns every right-workspace resource.
+ * Never reuse a file or tool from a different backend, owner, session or root. */
+export function workspaceScopeKey({ ownerScope, sessionId, draftVersion, workspacePath }) {
+  return JSON.stringify([ownerScope || '', sessionId || ['draft', draftVersion || 0], workspacePath || ''])
+}
+
+export function readScopedWorkspaceTabs(state, scopeKey) {
+  const tabs = (state.previewTabs || []).filter(tab => tab.scopeKey === scopeKey)
+  const activeId = state.previewScopeActiveIds?.[scopeKey]
+  return { tabs, activeId: tabs.some(tab => tab.id === activeId) ? activeId : tabs.at(-1)?.id || '' }
+}
+
+export function mergeScopedWorkspaceTabs(state, scopeKey, tabState) {
+  const all = (state.previewTabs || []).filter(tab => tab.scopeKey !== scopeKey)
+  const active = tabState.tabs.find(tab => tab.id === tabState.activeId)
+  const activeIds = { ...state.previewScopeActiveIds }
+  if (active) activeIds[scopeKey] = active.id
+  else delete activeIds[scopeKey]
+  return {
+    ...state,
+    previewTabs: [...all, ...tabState.tabs],
+    previewScopeActiveIds: activeIds,
+    previewActiveId: active?.id || '',
+    previewArtifact: active?.artifact || null,
+  }
+}
+
+export function upsertWorkbenchTool(state, tool, scopeKey, options = {}) {
+  if (typeof tool !== 'string' || !tool) return state
+  const id = scopedTabId('tool:' + tool, scopeKey)
+  const existing = state.tabs.find(tab => tab.id === id)
+  const tab = { ...existing, id, scopeKey, kind: 'tool', tool,
+    ...(tool === 'diff' && options.mode && (!existing || !options.request) ? { mode: options.mode } : {}),
+    ...(tool === 'diff' && options.mode && options.request ? { navigation: { mode: options.mode, request: options.request } } : {}),
+    ...(tool === 'browser' && options.url ? { navigation: { url: options.url, request: options.request } } : {}),
+  }
+  return {
+    tabs: existing ? state.tabs.map(item => item.id === id ? tab : item) : [...state.tabs, tab],
+    activeId: id,
+  }
+}
+
+export function consumeWorkbenchNavigation(state, tabId, request, accepted = true) {
+  const tab = state.tabs.find(item => item.id === tabId)
+  if (!tab?.navigation || tab.navigation.request !== request) return state
+  const { navigation, ...rest } = tab
+  const next = tab.tool === 'diff' && accepted && navigation.mode ? { ...rest, mode: navigation.mode } : rest
+  return { ...state, tabs: state.tabs.map(item => item === tab ? next : item) }
+}
+
+export function createPreviewTab(artifact, scopeKey = '') {
   if (!artifact) return null
   const file = artifact.directFile
   if (file) {
     const filename = fallbackArtifactName(artifact)
     const type = normalizeDirectFileType(file, filename)
     return {
-      id: previewArtifactTabId(artifact),
+      id: scopedTabId(previewArtifactTabId(artifact), scopeKey),
+      ...(scopeKey ? { scopeKey, kind: 'artifact' } : {}),
       artifact,
       preview: {
         type,
@@ -120,7 +175,8 @@ export function createPreviewTab(artifact) {
 
   const preview = artifact.preview || {}
   return {
-    id: previewArtifactTabId(artifact),
+    id: scopedTabId(previewArtifactTabId(artifact), scopeKey),
+    ...(scopeKey ? { scopeKey, kind: 'artifact' } : {}),
     artifact,
     preview: {
       type: preview.type || 'file',
@@ -136,8 +192,8 @@ export function createPreviewTabState(artifact) {
   return tab ? { tabs: [tab], activeId: tab.id } : { tabs: [], activeId: '' }
 }
 
-export function upsertPreviewTab(state, artifact) {
-  const tab = createPreviewTab(artifact)
+export function upsertPreviewTab(state, artifact, scopeKey = '') {
+  const tab = createPreviewTab(artifact, scopeKey)
   if (!tab) return state
   const index = state.tabs.findIndex((item) => item.id === tab.id)
   if (index < 0) return { tabs: [...state.tabs, tab], activeId: tab.id }

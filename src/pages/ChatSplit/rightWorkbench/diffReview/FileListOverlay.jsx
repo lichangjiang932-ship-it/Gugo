@@ -6,7 +6,7 @@ import ChangedFileRow from '../ChangedFileRow.jsx'
 import WorkspaceFileTree from '../WorkspaceFileTree.jsx'
 
 /** Supplied change entries are never a request to browse the workspace, even when empty. */
-export default function FileListOverlay({ entries = null, selectedPath = '', onClose, onPick, rootPath, t }) {
+export default function FileListOverlay({ entries = null, selectedPath = '', onClose, onPick, rootPath, t, workspaceSearch = false }) {
   const [term, setTerm] = useState('')
   const fieldRef = useRef(null)
   const supplied = Array.isArray(entries)
@@ -17,7 +17,7 @@ export default function FileListOverlay({ entries = null, selectedPath = '', onC
     return () => { if (previous?.isConnected) previous.focus?.() }
   }, [])
 
-  const searchLabel = t(supplied ? 'diffReview.searchChangedFiles' : 'diffReview.filterListedFiles')
+  const searchLabel = t(supplied ? 'diffReview.searchChangedFiles' : workspaceSearch ? 'diffReview.workspaceSearch' : 'diffReview.filterListedFiles')
   const needle = term.trim().replace(/\\/gu, '/').toLowerCase()
   const visible = useMemo(() => (entries || []).filter(entry => typeof entry?.path === 'string' && entry.path)
     .map(entry => ({ ...entry, displayPath: entry.displayPath || workspaceRelativePath(entry.path, rootPath) }))
@@ -50,7 +50,7 @@ export default function FileListOverlay({ entries = null, selectedPath = '', onC
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {!supplied && (rootPath
-          ? <WorkspaceFileTree key={rootPath} rootPath={rootPath} needle={needle} selectedPath={selectedPath} onPick={onPick} t={t} />
+          ? <WorkspaceFileTree key={rootPath} rootPath={rootPath} needle={needle} selectedPath={selectedPath} onPick={onPick} t={t} workspaceSearch={workspaceSearch} />
           : <p className="p-3 text-xs leading-5 text-ink-fade">{t('diffReview.fileListNoFolder')}</p>)}
         {supplied && (visible.length === 0
           ? <p className="p-3 text-xs leading-5 text-ink-fade">{t('diffReview.fileListEmpty')}</p>

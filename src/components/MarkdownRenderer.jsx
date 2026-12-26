@@ -110,7 +110,11 @@ function MarkdownCell({ children, ...props }) {
   return <td className={`border-b border-ink/[0.08] px-3 py-2 align-top ${compact ? 'whitespace-nowrap' : ''}`} {...props}>{children}</td>
 }
 
-function MarkdownRenderer({ artifactReferences = [], children, className = '', onLinkClick, streaming = false }) {
+function WorkspaceImagePlaceholder({ alt }) {
+  return <span className="inline-block rounded-control border border-ink-fade/30 px-2 py-1 text-ink-fade" data-testid="workspace-markdown-image-blocked">{alt || '□'}</span>
+}
+
+function MarkdownRenderer({ artifactReferences = [], children, className = '', onLinkClick, streaming = false, allowImages = true }) {
   const [fullscreen, setFullscreen] = useState(null)
 
   return (
@@ -194,7 +198,7 @@ function MarkdownRenderer({ artifactReferences = [], children, className = '', o
           pre: MarkdownPre,
           code: MarkdownCode,
           // 图片：点击进入全屏查看器
-          img: MarkdownImageRenderer,
+          img: allowImages ? MarkdownImageRenderer : WorkspaceImagePlaceholder,
           // 引用块
           blockquote: ({ children, ...props }) => (
             <blockquote className="my-3 rounded-r-control border-l-2 border-ink/15 bg-paper-2/60 py-2 pl-3.5 pr-3 text-ink-soft" {...props}>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useT } from '../../i18n/I18nProvider.jsx'
 import { useToast } from '../../components/Toast.jsx'
 import { savePreviewScreenshot } from '../../lib/previewScreenshot.js'
+import { captureInAppPreview } from '../../lib/previewInAppFacts.js'
 import usePreviewElementPicker from './rightWorkbench/usePreviewElementPicker.js'
 import { runWorkbenchTerminal } from '../../lib/workbenchClient.js'
 import { stripAnsiSequences } from '../../lib/terminalText.js'
@@ -10,6 +11,7 @@ import { useUiContributions } from '../../plugins/uiContributionRegistry.js'
 import RightWorkbenchContent from './rightWorkbench/RightWorkbenchContent.jsx'
 import RightWorkbenchFrame from './rightWorkbench/RightWorkbenchFrame.jsx'
 import WorkbenchToolbar from './rightWorkbench/WorkbenchToolbar.jsx'
+import { previewDrawsInApp } from './preview/previewDrawsInApp.js'
 import { collectArtifacts } from './rightWorkbench/rightWorkbenchArtifacts.js'
 import {
   clampWidth,
@@ -34,6 +36,15 @@ export default function RightWorkbench({
   selectedWorkspacePath = '',
   isGenerating,
   statusMessage = '',
+  resourceTabs,
+  activeResource,
+  headerFile,
+  onActivateResource,
+  onCloseResource,
+  onConsumeNavigation,
+  onExpandRegion,
+  regionExpanded = false,
+  fileContents,
 }) {
   const { t } = useT()
   const toast = useToast()
@@ -54,6 +65,7 @@ export default function RightWorkbench({
   const restoreWidthRef = useRef(null)
   const [panelExpanded, setPanelExpanded] = useState(false)
   const toggleExpand = () => {
+    if (onExpandRegion) { onExpandRegion(); return }
     if (!panelExpanded) {
       restoreWidthRef.current = panelWidth
       setPanelWidth(clampWidth(Number.MAX_SAFE_INTEGER))
@@ -112,10 +124,11 @@ export default function RightWorkbench({
   // The capture is of the docked view, so it is the panel's own pixels; the toast
   // is where a failure explains itself, since a menu that closes on click has
   // nowhere left to say anything.
-  // Picking hands the selector to the composer so the next message names it.
-  const elementPicker = usePreviewElementPicker({ insertText: onInsertText, t, toast })
+  const elementPicker = usePreviewElementPicker({
+    activeTab, sessionId, ownerScope, workspacePath: selectedWorkspacePath, t, toast,
+  })
   const takeScreenshot = () => {
-    void savePreviewScreenshot().then((result) => {
+    void savePreviewScreenshot(activeTab === 'artifact' ? { capture: captureInAppPreview } : {}).then((result) => {
       if (result.ok) toast.success(t('workbench.previewScreenshotSaved', { width: result.width, height: result.height }))
       else toast.error(t('workbench.previewScreenshotFailed'))
     })
@@ -171,9 +184,18 @@ export default function RightWorkbench({
           resizeWithKeyboard={resizeWithKeyboard}
           statusMessage={statusMessage}
           t={t}
-          toolbar={(
+          tabStrip={resourceTabs && {
+            tabs: resourceTabs, activeId: activeResource?.id || '', contributions: contributedTabs,
+            onActivate: onActivateResource, onCloseTab: onCloseResource, headerFile,
+            onNew: () => onTabChange?.('entry'), onHide: onClose, onExpand: toggleExpand, expanded: regionExpanded,
+          }}
+          toolbar={(!resourceTabs || !['entry', 'diff'].includes(activeTab)) && (
             <WorkbenchToolbar
               activeTab={activeTab}
+              compact={Boolean(resourceTabs)}
+              filePreview={activeTab === 'artifact'}
+              inAppPreview={activeTab === 'artifact' && previewDrawsInApp(activeResource?.artifact?.directFile)}
+              showPanelControls={!resourceTabs}
               contributedTabs={contributedTabs}
               onClose={onClose}
               onPickElement={elementPicker.toggle}
@@ -182,17 +204,26 @@ export default function RightWorkbench({
               picking={elementPicker.picking}
               onTabChange={onTabChange}
               onToggleExpand={toggleExpand}
-              panelExpanded={panelExpanded}
+              panelExpanded={resourceTabs ? regionExpanded : panelExpanded}
               t={t}
               workspacePath={selectedWorkspacePath}
             />
           )}
         />
         <RightWorkbenchContent
+          annotation={elementPicker.annotation}
+          onInsertText={onInsertText}
           activeTab={activeTab}
+          resourceTabs={resourceTabs}
+          activeResource={activeResource}
+          onCloseResource={onCloseResource}
+          onActivateResource={onActivateResource}
+          onConsumeNavigation={onConsumeNavigation}
+          fileContents={fileContents}
           artifacts={artifacts}
           attachments={attachments}
           sessionId={sessionId}
+          ownerScope={ownerScope}
           todos={todos}
           command={command}
           contributedTabs={contributedTabs}
@@ -203,7 +234,7 @@ export default function RightWorkbench({
           onSendMessage={onSendMessage}
           onTabChange={onTabChange}
           onExpandToggle={toggleExpand}
-          panelExpanded={panelExpanded}
+          panelExpanded={resourceTabs ? regionExpanded : panelExpanded}
           runCommand={runCommand}
           setCommand={setCommand}
           setCwd={setCwd}

@@ -1,3 +1,4 @@
+import WorkspaceTabStrip from './WorkspaceTabStrip.jsx'
 import { clampWidth, MIN_WIDTH } from './rightWorkbenchLayout.js'
 
 /**
@@ -15,6 +16,7 @@ export default function RightWorkbenchFrame({
   statusMessage,
   t,
   toolbar,
+  tabStrip,
 }) {
   return (
     <>
@@ -37,7 +39,13 @@ export default function RightWorkbenchFrame({
         />
       )}
 
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink/10 px-3">
+      {tabStrip && <WorkspaceTabStrip {...tabStrip} toolbar={toolbar} t={t} />}
+      {tabStrip && (isGenerating || statusMessage) && (
+        <p role="status" className="shrink-0 truncate border-b border-ink/10 px-3 py-1 text-xs text-ink-fade" title={statusMessage || undefined}>
+          {statusMessage || t('workbench.active')}
+        </p>
+      )}
+      {!tabStrip && toolbar && <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink/10 px-3">
         <div className="workbench-header-title min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2 className="truncate text-xs font-semibold text-ink">{t('workbench.title')}</h2>
@@ -48,7 +56,7 @@ export default function RightWorkbenchFrame({
           </p>
         </div>
         {toolbar}
-      </header>
+      </header>}
     </>
   )
 }

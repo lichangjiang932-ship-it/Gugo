@@ -1,5 +1,5 @@
 import { getAuthToken } from './accountClient.js'
-import { classifyDirectFile, directFileExtension } from './directFilePreview.js'
+import { classifyDirectFile, decodePreviewText, directFileExtension } from './directFilePreview.js'
 
 const SOURCE_KINDS = new Set(['html', 'markdown', 'json', 'xml', 'code', 'text', 'csv'])
 const SOURCE_BYTE_LIMIT = 4 * 1024 * 1024
@@ -40,23 +40,29 @@ async function readBoundedSource(response) {
   if (!response.body?.getReader) {
     const buffer = await response.arrayBuffer()
     if (buffer.byteLength > SOURCE_BYTE_LIMIT) throw sourceTooLarge()
-    return new TextDecoder().decode(buffer)
+    return decodePreviewText(buffer)
   }
   const reader = response.body.getReader()
-  const decoder = new TextDecoder()
+  const chunks = []
   let size = 0
-  let text = ''
   try {
     while (true) {
       const { value, done } = await reader.read()
-      if (done) return text + decoder.decode()
+      if (done) break
       size += value.byteLength
       if (size > SOURCE_BYTE_LIMIT) {
         await reader.cancel()
         throw sourceTooLarge()
       }
-      text += decoder.decode(value, { stream: true })
+      chunks.push(value)
     }
+    const bytes = new Uint8Array(size)
+    let offset = 0
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset)
+      offset += chunk.length
+    }
+    return decodePreviewText(bytes.buffer)
   } finally {
     reader.releaseLock()
   }

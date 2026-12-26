@@ -79,3 +79,53 @@ test('the panel mounts and switching every comparison target keeps rendering', a
   // selected is looking anyway.
   assert.ok(dom.window.document.querySelector('[data-testid="diff-empty"]'), 'session mode shows its empty state')
 })
+
+test('a comparison request is handled once; draft lock/unlock never replays a stale or rejected command', async context => {
+  const dom = setupDom()
+  // React's input-event polyfill is selected before this test installs a DOM.
+  dom.window.HTMLElement.prototype.attachEvent = () => {}
+  dom.window.HTMLElement.prototype.detachEvent = () => {}
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (url) => ({
+    ok: true,
+    json: async () => String(url).endsWith('/diff')
+      ? { diff: '@@ -1 +1 @@\n-before\n+after\n' }
+      : { files: [{ path: 'src/a.js', status: 'M', additions: 1, deletions: 1 }] },
+  })
+  const doc = dom.window.document
+  const root = createRoot(doc.getElementById('root'))
+  context.after(async () => {
+    globalThis.fetch = originalFetch
+    await act(async () => root.unmount())
+    dom.window.close()
+  })
+  const handled = []
+  const render = async request => {
+    await act(async () => root.render(<DiffReviewPanel initialTargetMode="uncommitted" managedTargetRequests
+      targetRequest={request} onTargetRequestHandled={(id, accepted) => handled.push([id, accepted])}
+      panelExpanded t={t} workspacePath="/w" />))
+  }
+  const mode = () => doc.querySelector('[data-testid="diff-review-panel"]').getAttribute('data-target-mode')
+  await render({ mode: 'all', request: 'first' })
+  assert.equal(mode(), 'all')
+  assert.deepEqual(handled, [['first', true]])
+  await act(async () => { doc.querySelector('[data-testid="diff-more"]').click() })
+  await act(async () => {
+    const select = doc.querySelector('[data-testid="diff-target-select"]')
+    select.value = 'branch'
+    select.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+  })
+  assert.equal(mode(), 'branch')
+  assert.ok(doc.querySelector('[data-testid="diff-comment-add"]'), 'the comparison has a commentable change')
+  await act(async () => { doc.querySelector('[data-testid="diff-comment-add"]').click() })
+  assert.equal(mode(), 'branch')
+  await render({ mode: 'session', request: 'locked' })
+  assert.deepEqual(handled, [['first', true], ['locked', false]])
+  assert.equal(mode(), 'branch')
+  await act(async () => { doc.querySelector('[data-testid="diff-comment-cancel"]').click() })
+  assert.equal(mode(), 'branch')
+  assert.deepEqual(handled, [['first', true], ['locked', false]])
+  await render({ mode: 'session', request: 'new' })
+  assert.equal(mode(), 'session')
+  assert.deepEqual(handled, [['first', true], ['locked', false], ['new', true]])
+})

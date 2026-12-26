@@ -8,17 +8,21 @@ import {
   createPreviewTabState,
   removePreviewTab,
   upsertPreviewTab,
+  readScopedWorkspaceTabs,
+  mergeScopedWorkspaceTabs,
+  upsertWorkbenchTool,
+  consumeWorkbenchNavigation,
 } from '../../pages/ChatSplit/preview/previewTabs.js'
 
 function currentPreviewTabState(state) {
-  const tabs = Array.isArray(state.previewTabs) ? state.previewTabs : []
+  const tabs = Array.isArray(state.previewTabs) ? state.previewTabs.filter(tab => !tab.scopeKey) : []
   if (tabs.length > 0) {
     const activeId = tabs.some((tab) => tab.id === state.previewActiveId)
       ? state.previewActiveId
       : tabs[0].id
     return { tabs, activeId }
   }
-  return createPreviewTabState(state.previewArtifact)
+  return createPreviewTabState(state.previewTabs?.some(tab => tab.scopeKey && tab.id === state.previewActiveId) ? null : state.previewArtifact)
 }
 
 function mergePreviewTabState(state, tabState) {
@@ -26,7 +30,7 @@ function mergePreviewTabState(state, tabState) {
   return {
     ...state,
     previewArtifact: activeTab?.artifact || null,
-    previewTabs: tabState.tabs,
+    previewTabs: [...(state.previewTabs || []).filter(tab => tab.scopeKey), ...tabState.tabs],
     previewActiveId: activeTab?.id || '',
   }
 }
@@ -218,8 +222,25 @@ export function reduceTaskSettingsState(state, action) {
     // ★ \u63a8\u7406\u6a21\u578b\u7684\u601d\u8003\u8fc7\u7a0b。\u5355\u72ec\u5b58\u8fdb meta.reasoning,\u7edd\u4e0d\u6df7\u8fdb content ——
     // \u5b83\u4e0d\u662f\u56de\u7b54,\u4e0d\u8be5\u8fdb\u6b63\u6587,\u4e5f\u4e0d\u8be5\u88ab\u5f53\u6210\u4e0a\u4e0b\u6587\u53d1\u56de\u7ed9\u6a21\u578b。
 
+    case 'OPEN_WORKBENCH_TOOL': {
+      const scopeKey = action.scopeKey
+      if (!scopeKey) return state
+      return mergeScopedWorkspaceTabs(state, scopeKey,
+        upsertWorkbenchTool(readScopedWorkspaceTabs(state, scopeKey), action.payload?.tool, scopeKey, action.payload))
+    }
+    case 'CONSUME_WORKBENCH_NAVIGATION': {
+      if (!action.scopeKey) return state
+      const current = readScopedWorkspaceTabs(state, action.scopeKey)
+      const next = consumeWorkbenchNavigation(current, action.payload?.tabId, action.payload?.request, action.payload?.accepted !== false)
+      return current === next ? state : mergeScopedWorkspaceTabs(state, action.scopeKey, next)
+    }
     case 'OPEN_PREVIEW_ARTIFACT': {
-      // payload: { messageId, content, preview }
+      if (action.scopeKey) {
+        if (!action.payload) return state
+        const next = upsertPreviewTab(readScopedWorkspaceTabs(state, action.scopeKey), action.payload, action.scopeKey)
+        return mergeScopedWorkspaceTabs(state, action.scopeKey, next)
+      }
+      // Legacy callers (e.g. isolated preview hosts) retain their original contract.
       if (!action.payload) return mergePreviewTabState(state, { tabs: [], activeId: '' })
       return mergePreviewTabState(
         state,
@@ -228,6 +249,8 @@ export function reduceTaskSettingsState(state, action) {
     }
 
     case 'ACTIVATE_PREVIEW_TAB': {
+      if (action.scopeKey) return mergeScopedWorkspaceTabs(state, action.scopeKey,
+        activatePreviewTab(readScopedWorkspaceTabs(state, action.scopeKey), String(action.payload || '')))
       return mergePreviewTabState(
         state,
         activatePreviewTab(currentPreviewTabState(state), String(action.payload || '')),
@@ -235,6 +258,8 @@ export function reduceTaskSettingsState(state, action) {
     }
 
     case 'CLOSE_PREVIEW_TAB': {
+      if (action.scopeKey) return mergeScopedWorkspaceTabs(state, action.scopeKey,
+        removePreviewTab(readScopedWorkspaceTabs(state, action.scopeKey), String(action.payload || '')))
       return mergePreviewTabState(
         state,
         removePreviewTab(currentPreviewTabState(state), String(action.payload || '')),
@@ -242,6 +267,7 @@ export function reduceTaskSettingsState(state, action) {
     }
 
     case 'CLOSE_PREVIEW_ARTIFACT': {
+      if (action.scopeKey) return mergeScopedWorkspaceTabs(state, action.scopeKey, { tabs: [], activeId: '' })
       return mergePreviewTabState(state, { tabs: [], activeId: '' })
     }
 

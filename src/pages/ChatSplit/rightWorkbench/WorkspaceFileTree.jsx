@@ -1,8 +1,9 @@
-import { useId, useMemo } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react'
 import FileNameLabel from '../../../components/FileNameLabel.jsx'
 import FileTypeGlyph from '../../../components/FileTypeGlyph.jsx'
 import useWorkspaceDirectoryTree from './useWorkspaceDirectoryTree.js'
+import { searchWorkspaceFiles } from '../../../lib/workspaceFileClient.js'
 
 const rowClass = 'flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-control px-2 text-left text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus motion-safe:transition-colors'
 const idleClass = 'text-ink-soft hover:bg-[var(--color-row-hover)] hover:text-ink'
@@ -80,9 +81,36 @@ function DirectoryContents({ directoryPath, tree }) {
   )
 }
 
-export default function WorkspaceFileTree({ rootPath, needle, selectedPath, onPick, t }) {
+function WorkspaceSearchRows({ rootPath, needle, selectedPath, onPick, t }) {
+  const [state, setState] = useState(null)
+  const key = rootPath + '\0' + needle
+  useEffect(() => {
+    const controller = new AbortController()
+    searchWorkspaceFiles({ workspacePath: rootPath, query: needle, signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setState({ key, ...result }) })
+      .catch(error => { if (!controller.signal.aborted) setState({ key, error: error?.message || t('chatPreview.previewFailed') }) })
+    return () => controller.abort()
+  }, [key, needle, rootPath, t])
+  if (state?.key !== key) return <p role="status" className="px-2 py-1.5 text-xs text-ink-fade">{t('diffReview.folderLoading')}</p>
+  if (state.error) return <p role="alert" className="break-words px-2 py-1.5 text-xs text-danger">{state.error}</p>
+  return <>
+    {state.items.length === 0 && <p className="px-2 py-1.5 text-xs text-ink-fade">{t('diffReview.fileListEmpty')}</p>}
+    <ul>{state.items.map(item => <li key={item.path}>
+      <button type="button" data-testid="diff-file-list-row" title={item.relativePath} aria-label={item.relativePath}
+        aria-current={selectedPath === item.path || undefined}
+        className={`${rowClass} ${idleClass} ${selectedPath === item.path ? 'bg-[var(--color-selected)] text-ink' : ''}`} onClick={() => onPick?.(item.path)}>
+        <FileTypeGlyph name={item.name} size={14} />
+        <FileNameLabel value={item.relativePath} className="min-w-0 flex-1" />
+      </button>
+    </li>)}</ul>
+    {state.truncated && <p role="status" className="px-2 py-1.5 text-xs text-ink-fade">{t('diffReview.workspaceSearchLimited')}</p>}
+  </>
+}
+
+export default function WorkspaceFileTree({ rootPath, needle, selectedPath, onPick, t, workspaceSearch = false }) {
   const { directories, toggle } = useWorkspaceDirectoryTree(rootPath)
   const matches = useMemo(() => findVisibleEntries(directories, rootPath, needle), [directories, rootPath, needle])
   const tree = { directories, matches, toggle, selectedPath, onPick, t }
+  if (workspaceSearch && needle) return <WorkspaceSearchRows {...{ rootPath, needle, selectedPath, onPick, t }} />
   return <DirectoryContents directoryPath={rootPath} tree={tree} />
 }

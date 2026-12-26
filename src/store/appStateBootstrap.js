@@ -50,6 +50,7 @@ export function createInitialState() {
     previewArtifact: null,
     previewTabs: [],
     previewActiveId: '',
+    previewScopeActiveIds: {},
     toolsConfigSchemaVersion: TOOLS_CONFIG_SCHEMA_VERSION,
     toolsConfig: {
       fetch_url: true,

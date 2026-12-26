@@ -86,6 +86,7 @@ async function readClipboardText() {
 export default function PtyTerminalPanel({
   active = true,
   cwd = '',
+  scopeKey = '',
   loadRuntime = loadXtermRuntime,
   t,
 }) {
@@ -174,7 +175,7 @@ export default function PtyTerminalPanel({
     let disposed = false
     const bootCwd = restartCwdRef.current ?? cwd
     restartCwdRef.current = null
-    const key = terminalSessionKey(bootCwd)
+    const key = terminalSessionKey(bootCwd, scopeKey)
 
     const endSession = ({ exitCode }) => {
       const current = runtimeRef.current
@@ -269,7 +270,7 @@ export default function PtyTerminalPanel({
     return () => { disposed = true }
     // A running shell is never restarted by `cwd`: a changed project only decides
     // where the next shell starts, through New or Restart.
-  }, [active, attempt, cwd, loadRuntime])
+  }, [active, attempt, cwd, loadRuntime, scopeKey])
 
   // Leaving the panel detaches; it does not end the shell.
   useEffect(() => () => {
@@ -278,10 +279,10 @@ export default function PtyTerminalPanel({
 
   const restart = () => {
     const runtime = runtimeRef.current
-    const fallback = getTerminalSession(cwd)
+    const fallback = getTerminalSession(terminalSessionKey(cwd, scopeKey))
     const session = runtime ? getTerminalSession(runtime.key) : fallback
     const targetCwd = runtime?.sessionCwd || session?.cwd || cwd
-    const targetKey = terminalSessionKey(targetCwd)
+    const targetKey = terminalSessionKey(targetCwd, scopeKey)
     disposeTerminal()
     killTerminalSession(targetKey)
     stoppedRef.current = false
@@ -293,7 +294,7 @@ export default function PtyTerminalPanel({
   }
 
   const newShell = () => {
-    const targetKey = terminalSessionKey(cwd)
+    const targetKey = terminalSessionKey(cwd, scopeKey)
     disposeTerminal()
     // A new shell in another project must not silently end the old one. Only the
     // same project slot is replaced, because one panel cannot show two shells.
@@ -312,7 +313,7 @@ export default function PtyTerminalPanel({
       return
     }
     const runtime = runtimeRef.current
-    const key = runtime?.key || terminalSessionKey(cwd)
+    const key = runtime?.key || terminalSessionKey(cwd, scopeKey)
     disposeTerminal()
     killTerminalSession(key)
     stoppedRef.current = true

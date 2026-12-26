@@ -1,13 +1,14 @@
+import { Activity } from 'react'
 import {
   Play,
   Trash2,
 } from 'lucide-react'
 import { UiContributionRenderer } from '../../../plugins/uiContributionRegistry.js'
+import PreviewAnnotationBar from '../preview/PreviewAnnotationBar.jsx'
 import EmbeddedBrowser from '../../../components/EmbeddedBrowser.jsx'
 import { createTerminalTranscript } from '../../../lib/terminalTranscript.js'
 import { isDesktopTerminalAvailable } from '../../../lib/desktopTerminalClient.js'
 import PtyTerminalPanel from './PtyTerminalPanel.jsx'
-import PreviewServerBar from './PreviewServerBar.jsx'
 import WorkbenchEntry from './WorkbenchEntry.jsx'
 import WorkbenchFiles from './WorkbenchFiles.jsx'
 import DiffReviewPanel from './diffReview/DiffReviewPanel.jsx'
@@ -65,37 +66,64 @@ export default function RightWorkbenchContent(props) {
     panelExpanded = false,
     t,
     workspacePath,
+    resourceTabs,
+    onActivateResource,
+    onCloseResource,
+    onConsumeNavigation,
+    fileContents,
   } = props
+  const hasTool = tool => activeTab === tool || resourceTabs?.some(tab => tab.kind === 'tool' && tab.tool === tool)
+  const browserTab = resourceTabs?.find(tab => tab.kind === 'tool' && tab.tool === 'browser')
+  const diffTab = resourceTabs?.find(tab => tab.kind === 'tool' && tab.tool === 'diff')
 
   return (
     <>
-      {activeTab === 'entry' && <WorkbenchEntry contributedTabs={contributedTabs} onTabChange={onTabChange} t={t} />}
+      {activeTab === 'entry' && <WorkbenchEntry contributedTabs={contributedTabs} onTabChange={onTabChange}
+        onOpenArtifact={onOpenArtifact} onActivateResource={onActivateResource} workspacePath={workspacePath}
+        resourceTabs={resourceTabs} artifacts={artifacts} t={t} />}
 
-      {activeTab === 'diff' && (
+      {hasTool('diff') && <Activity mode={activeTab === 'diff' ? 'visible' : 'hidden'}>
         <DiffReviewPanel
           key={`${props.sessionId || ''}:${workspacePath || ''}`}
-          initialTargetMode="session"
-          onClose={() => onTabChange?.('entry')}
+          initialTargetMode={diffTab?.mode || 'session'}
+          managedTargetRequests={Boolean(resourceTabs)}
+          targetRequest={diffTab?.navigation}
+          onTargetRequestHandled={(request, accepted) => onConsumeNavigation?.(diffTab?.id, request, accepted)}
+          onClose={() => diffTab ? onCloseResource?.(diffTab.id) : onTabChange?.('entry')}
           onExpandToggle={onExpandToggle}
           onSendMessage={onSendMessage}
           panelExpanded={panelExpanded}
           t={t}
           workspacePath={props.workspacePath || ''}
         />
-      )}
-      {activeTab === 'files' && <WorkbenchFiles artifacts={artifacts} onOpenArtifact={onOpenArtifact} sessionId={props.sessionId} t={t} workspacePath={workspacePath} />}
-      {activeTab === 'browser' && (
+      </Activity>}
+      {hasTool('files') && <Activity mode={activeTab === 'files' ? 'visible' : 'hidden'}>
+        <WorkbenchFiles artifacts={artifacts} onOpenArtifact={onOpenArtifact} sessionId={props.sessionId} t={t} workspacePath={workspacePath} />
+      </Activity>}
+      {hasTool('browser') && <Activity mode={activeTab === 'browser' ? 'visible' : 'hidden'}>
         <section className="flex min-h-0 flex-1 flex-col">
-          <PreviewServerBar active t={t} workspacePath={workspacePath} />
-          <EmbeddedBrowser t={t} />
+          <EmbeddedBrowser active={activeTab === 'browser'} ownerScope={props.ownerScope} t={t}
+            navigationRequest={browserTab?.navigation}
+            onNavigationHandled={request => onConsumeNavigation?.(browserTab?.id, request)}
+            annotation={props.annotation && (
+            <PreviewAnnotationBar
+              {...props.annotation}
+              t={t}
+              onSendRevision={onSendMessage}
+              onInsertRevision={props.onInsertText}
+              isGenerating={isGenerating}
+            />
+          )} />
         </section>
-      )}
+      </Activity>}
+      {fileContents}
       {/* The desktop app gets a real shell; the web build keeps the command console.
           The shell panel is mounted as soon as the workbench exists but starts only
           when the tab is opened, and it stays mounted afterwards so switching tabs
           does not kill a running command. */}
       {isDesktopTerminalAvailable() ? (
-        <PtyTerminalPanel active={activeTab === 'terminal'} cwd={workspacePath} t={t} />
+        <PtyTerminalPanel active={activeTab === 'terminal'} cwd={workspacePath} t={t}
+          scopeKey={props.ownerScope ? JSON.stringify([props.ownerScope, props.sessionId || '', workspacePath || '']) : ''} />
       ) : (
         activeTab === 'terminal' && <TerminalPanel {...props} />
       )}

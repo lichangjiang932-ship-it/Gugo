@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import RightRegionFrame from './RightRegionFrame.jsx'
 import { setRegionOpen } from '../../../lib/chatLayoutBudget.js'
-import { GUTTER_PX, MIN_PANE_WIDTH, useRightRegionLayout } from './useRightRegionLayout.js'
+import { GUTTER_PX, MIN_PANE_WIDTH, useRightRegionLayout, viewportWidth } from './useRightRegionLayout.js'
 
 /**
  * The right region, as a stack of panes that can be up at the same time.
@@ -29,8 +29,10 @@ export default function RightPaneGrid({
   onClose,
   t,
   top = null,
+  expanded = false,
 }) {
-  const region = useRightRegionLayout()
+  const layout = useRightRegionLayout()
+  const region = expanded ? { ...layout, overlay: true, width: Math.max(1, viewportWidth() - 24) } : layout
   const panes = bottoms.filter(Boolean)
   const openBottom = panes.length > 0
   // The rail keeps room for the region only while the region is actually drawn.

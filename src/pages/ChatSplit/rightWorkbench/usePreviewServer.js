@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  createStarterPreviewConfig,
   readPreviewState,
   restartPreviewServer,
   setPreviewAutoVerify,
@@ -80,8 +79,7 @@ export default function usePreviewServer({ active = true, workspaceRoot = '' } =
   const start = useCallback((name = '') => run('start', () => startPreviewServer({ workspaceRoot, name })), [run, workspaceRoot])
   const stop = useCallback(() => run('stop', () => stopPreviewServer({ workspaceRoot })), [run, workspaceRoot])
   const restart = useCallback((name = '') => run('restart', () => restartPreviewServer({ workspaceRoot, name })), [run, workspaceRoot])
-  const setup = useCallback(() => run('setup', () => createStarterPreviewConfig({ workspaceRoot })), [run, workspaceRoot])
   const setAutoVerify = useCallback((autoVerify) => run('auto-verify', () => setPreviewAutoVerify({ workspaceRoot, autoVerify })), [run, workspaceRoot])
 
-  return { busy, error, refresh, restart, setAutoVerify, setup, start, state, stop }
+  return { busy, error, refresh, restart, setAutoVerify, start, state, stop }
 }

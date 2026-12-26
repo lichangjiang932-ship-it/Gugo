@@ -35,6 +35,7 @@ import { useChatSendActions } from './chatSendActions.js'
 import useChatTurnRecovery from './useChatTurnRecovery.js'
 import useChatWorkspaceState from './useChatWorkspaceState.js'
 import useProjectFilesWorkbench from './useProjectFilesWorkbench.js'
+import useWorkbenchResources from './useWorkbenchResources.js'
 import useChatSessionBranches from './useChatSessionBranches.js'
 export default function ChatSplit() {
   const location = useLocation()
@@ -50,9 +51,6 @@ export default function ChatSplit() {
   const [isGenerating, setIsGenerating] = useState(false)
   const [showContextUsage, setShowContextUsage] = useState(readContextUsageVisible)
   const [workbenchOpen, setWorkbenchOpen] = useState(readWorkbenchOpen)
-  // The panel opens on its entry page: the reader picks a tool from there, or
-  // a key does. The old default was the files tab, which is no longer in it.
-  const [workbenchTab, setWorkbenchTab] = useState('entry')
   const [desktopPetVisible, setDesktopPetVisible] = useState(readDesktopPetVisible)
   const [slashInlinePanel, setSlashInlinePanel] = useState(null)
   const [showContextPanel, setShowContextPanel] = useState(false)
@@ -88,6 +86,9 @@ export default function ChatSplit() {
     enabled: state.inputHistoryNavigationEnabled !== false,
   })
   const approvalOwnerScope = streamResumeOwnerScope(state)
+  const workbench = useWorkbenchResources({
+    state, dispatch, ownerScope: approvalOwnerScope, sessionId: activeSessionId, workspacePath: selectedWorkspacePath, setWorkbenchOpen,
+  })
   const approvals = useChatApprovals({
     setWorkbenchMessage,
     toast,
@@ -226,7 +227,8 @@ export default function ChatSplit() {
 
   const { openPreview } = useChatOverlays({
     dispatch, isGenerating, messages, sessionId: activeSessionId || '',
-    setWorkbenchOpen, setWorkbenchTab, workspacePath: selectedWorkspacePath || activeSession?.workspacePath || '',
+    setWorkbenchOpen, setWorkbenchTab: workbench.openTool, onOpenArtifact: workbench.openArtifact,
+    workspacePath: selectedWorkspacePath || activeSession?.workspacePath || '',
   })
   return <ChatSplitView
       agentBudget={agentBudget}
@@ -254,9 +256,10 @@ export default function ChatSplit() {
       } : null}
       onAuthorizeDirectory={directory.authorizeDirectory} onCloseDesktopPet={() => setDesktopPetVisible(false)}
       onCloseInlinePanel={() => setSlashInlinePanel(null)} onCloseModelPicker={() => setShowModelPicker(false)}
-      onActivatePreviewTab={(tabId) => dispatch({ type: 'ACTIVATE_PREVIEW_TAB', payload: tabId })}
-      onClosePreviewTab={(tabId) => dispatch({ type: 'CLOSE_PREVIEW_TAB', payload: tabId })}
-      onClosePreview={() => dispatch({ type: 'CLOSE_PREVIEW_ARTIFACT' })} onCloseWorkbench={() => setWorkbenchOpen(false)}
+      onActivatePreviewTab={workbench.activate}
+      onClosePreviewTab={workbench.close}
+      onClosePreview={() => workbench.activeId && workbench.close(workbench.activeId)} onCloseWorkbench={() => setWorkbenchOpen(false)}
+      onConsumeWorkbenchNavigation={workbench.consumeNavigation} workbenchScopeKey={workbench.scopeKey}
       onDirectoryReject={directory.cancelDirectoryApproval} onDismissResume={handleDismissResume}
       onExpandCompaction={handleExpandCompaction} onFileChange={handleFileChange}
       onGoalsChange={(todos) => persistSlashGoals(dispatch, stateRef.current.activeSessionId, todos, getSlashActionCopy(lang).goals[0])}
@@ -266,8 +269,8 @@ export default function ChatSplit() {
       onModelChange={setModelForActiveSession} onModelRetry={retryModels} onNavigatePermissions={() => navigate('/permissions')}
       onForkMessage={handleForkMessage} forkingMessageId={forkingMessageId}
       onRetryModelFailure={handleRetryModelFailure}
-      onOpenArtifact={(artifact) => { dispatch({ type: 'OPEN_PREVIEW_ARTIFACT', payload: artifact ? { ...artifact } : null }) }}
-      onOpenInPreview={(msg, preview) => { dispatch({ type: 'OPEN_PREVIEW_ARTIFACT', payload: { messageId: msg.id, content: msg.meta?.artifactSource || msg.content, preview } }) }}
+      onOpenArtifact={workbench.openArtifact}
+      onOpenInPreview={(msg, preview) => workbench.openArtifact({ messageId: msg.id, content: msg.meta?.artifactSource || msg.content, preview })}
       onOpenModelPicker={() => setShowModelPicker(true)} onOpenSessionBranch={handleOpenSessionBranch} onPermAllow={handlePermAllow}
       onPermDeny={handlePermDeny}
       onPreviewMessage={setWorkbenchMessage}
@@ -275,8 +278,8 @@ export default function ChatSplit() {
       onSend={handleSend} onSlashCommandSelect={executeSlashEntry}
       onSubmitFeedback={(value) => recordChatFeedback(value, stateRef.current.activeSessionId)}
       onToolApproval={onToolApproval} onVoiceClick={handleVoice} onWorkbenchSend={handleWorkbenchSend}
-      onWorkbenchTabChange={setWorkbenchTab} onWorkbenchToggle={() => setWorkbenchOpen((open) => !open)}
-      previewArtifact={state.previewArtifact} previewTabs={state.previewTabs} previewActiveId={state.previewActiveId}
+      onWorkbenchTabChange={workbench.openTool} onWorkbenchToggle={() => setWorkbenchOpen((open) => !open)}
+      previewArtifact={workbench.activeArtifact} previewTabs={workbench.tabs} previewActiveId={workbench.activeId}
       resumeAvailable={resumeAvailable} continueSameTaskAvailable={continueSameTaskAvailable}
       handleContinueSameTask={handleContinueSameTask} manualRetryAvailable={manualRetryAvailable}
       runtimeSkillIds={runtimeSkills.filter((skill) => skill.runnable !== false).map((skill) => skill.id)}
@@ -287,7 +290,7 @@ export default function ChatSplit() {
       showModelPicker={showModelPicker} slashCommands={slashCommands} slashInlinePanel={slashInlinePanel}
       workspaceBusy={workspaceBusy} workspaceError={workspaceError}
       state={state} t={t} tasks={state.tasks} toolApproval={approvals.toolApproval} approvalNotice={approvals.approvalNotice} onDismissApprovalNotice={approvals.dismissApprovalNotice} voiceState={voiceState}
-      workbenchMessage={workbenchMessage} workbenchOpen={workbenchOpen} workbenchTab={workbenchTab}
-      previewOpen={workbenchOpen && workbenchTab === 'browser'} onOpenPreview={openPreview}
+      workbenchMessage={workbenchMessage} workbenchOpen={workbenchOpen} workbenchTab={workbench.workbenchTab}
+      previewOpen={workbenchOpen && workbench.workbenchTab === 'browser'} onOpenPreview={openPreview}
     />
 }
