@@ -49,7 +49,7 @@ export function syncOpenPreviewArtifactRevisions(previous, next, action) {
   const owners = new Map((next.sessions || []).flatMap((session) => (session.messages || []).map((message) => [message.id, session.id])))
   const refresh = (artifact) => {
     const file = artifact?.directFile
-    if (!isPptxFile(file)) return artifact
+    if (file?.workspaceFile || !isPptxFile(file)) return artifact
     const owner = artifact.messageId ? owners.get(artifact.messageId) : next.activeSessionId
     const revision = changed.get(owner)?.get(fileIdentity(file))
     if (!revision || file.previewRevision === revision) return artifact

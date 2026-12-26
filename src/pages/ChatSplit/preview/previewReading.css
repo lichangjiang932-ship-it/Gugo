@@ -46,7 +46,22 @@
 }
 .workbench-markdown-reader blockquote p::before,
 .workbench-markdown-reader blockquote p::after { content: none; }
-.workbench-markdown-reader table { min-width: max(100%, 34rem); }
+.workbench-markdown-reader table { min-width: 100%; }
+.workbench-markdown-reader :is(td, th, a, p) { overflow-wrap: anywhere; }
+.workbench-table-reader :is(th, td) {
+  padding: .55rem .75rem;
+  border-right: 1px solid rgb(var(--color-ink-rgb) / .08);
+  border-bottom: 1px solid rgb(var(--color-ink-rgb) / .08);
+  max-width: 18rem;
+  vertical-align: top;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.workbench-table-reader :is(td, th:not(:first-child)) { min-width: 6.5rem; }
+.workbench-table-reader th { position: sticky; background: var(--color-paper-2); }
+.workbench-table-reader thead th { top: 0; }
+.workbench-table-reader th:first-child { padding-inline: .5rem; }
 .workbench-markdown-reader :is(th, td) {
   padding: .5rem .7rem;
   border-color: rgb(var(--color-ink-rgb) / .08);

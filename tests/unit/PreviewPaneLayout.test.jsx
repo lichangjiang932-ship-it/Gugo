@@ -64,6 +64,32 @@ function harness(initialWidth = 1000, preferred = 900) {
   }
 }
 
+test('a focused comment survives the workbench switching between split and overlay', async () => {
+  const h = harness(900)
+  const render = overlay => h.render(<>
+    <button data-testid="workbench-toggle">Workbench</button>
+    <RightRegionFrame overlay={overlay} onClose={() => {}} t={key => key} width={520}>
+      <RightPreviewPane embedded artifact={artifact} onClose={() => {}} onSendRevision={() => true} />
+    </RightRegionFrame>
+  </>)
+  try {
+    await render(false)
+    await h.click(h.rootEl.querySelector('[data-testid="preview-annotate-toggle"]'))
+    const field = h.rootEl.querySelector('[data-testid="preview-annotation-note"]')
+    assert.ok(document.activeElement === field)
+    await render(true)
+    assert.ok(document.activeElement === field, 'entering overlay keeps the comment focused')
+    await render(false)
+    await new Promise(resolve => h.dom.window.setTimeout(resolve, 0))
+    assert.ok(document.activeElement === field, 'returning to split keeps the comment focused')
+    await act(async () => field.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Escape', bubbles: true, cancelable: true,
+    })))
+    assert.equal(h.rootEl.querySelector('[data-testid="preview-annotation-bar"]'), null)
+    assert.ok(h.rootEl.querySelector('[data-testid="preview-pane"]'))
+  } finally { await h.cleanup() }
+})
+
 test('an embedded preview at a narrow width leaves the chat interactive and does not close on a composer Escape', async () => {
   const h = harness(600)
   try {

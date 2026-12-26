@@ -3,7 +3,7 @@ import { useCallback, useEffect } from 'react'
 import useSessionChangesReview from './useSessionChangesReview.js'
 import usePreviewAutoOpen from './usePreviewAutoOpen.js'
 import useWorkbenchShortcuts from './useWorkbenchShortcuts.js'
-import { openDock } from './dock/dockStore.js'
+import { WIRED_COMPARE_MODES } from '../../lib/diffReviewModel.js'
 
 /**
  * What a reader can bring up around the transcript: the change review, the
@@ -21,6 +21,7 @@ export default function useChatOverlays({
   sessionId = '',
   setWorkbenchOpen,
   setWorkbenchTab,
+  onOpenArtifact,
   workspacePath = '',
 } = {}) {
   const openPreview = useCallback(() => {
@@ -29,13 +30,10 @@ export default function useChatOverlays({
   }, [setWorkbenchOpen, setWorkbenchTab])
 
   const openDiffReview = useCallback((event) => {
-    // The review opens *beside* what is already up, not in place of it. It used
-    // to close the tool panel on the reasoning that two panels competed for the
-    // same edge; sitting the dock next to the tool panel is what the layout is
-    // for, so a reader comparing a change against the panel they were reading
-    // no longer loses the panel to see the change.
-    openDock(event?.detail?.mode)
-  }, [])
+    const mode = event?.detail?.mode
+    setWorkbenchTab?.('diff', { mode: WIRED_COMPARE_MODES.includes(mode) ? mode : 'session' })
+    setWorkbenchOpen?.(true)
+  }, [setWorkbenchOpen, setWorkbenchTab])
 
   // The chat's change chip asks for the docked review panel through this event,
   // so the header carries no workbench state of its own and the docked panel and
@@ -71,7 +69,8 @@ export default function useChatOverlays({
       // The file opens in its own pane; the tool panel is not switched on to
       // carry it, so the reader keeps whatever tool they were on and the region
       // is only as busy as the file they asked for.
-      dispatch?.({ type: 'OPEN_PREVIEW_ARTIFACT', payload: artifact })
+      if (onOpenArtifact) onOpenArtifact(artifact)
+      else dispatch?.({ type: 'OPEN_PREVIEW_ARTIFACT', payload: artifact })
     },
     workspacePath,
   })

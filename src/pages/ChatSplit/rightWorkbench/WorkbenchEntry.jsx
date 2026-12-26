@@ -1,72 +1,222 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowRight, Globe, Search } from 'lucide-react'
 import { WORKBENCH_TOOLS, shortcutLabelFor } from '../../../lib/workbenchShortcuts.js'
+import { isLocalWorkbenchPath, resolveBrowserInput } from '../../../lib/browserUrlPolicy.js'
+import { classifyDirectFile } from '../../../lib/directFilePreview.js'
+import { fileTypeFamily } from '../../../lib/fileTypeFamily.js'
+import { searchWorkspaceFiles, openWorkspaceFile } from '../../../lib/workspaceFileClient.js'
+import FileTypeGlyph from '../../../components/FileTypeGlyph.jsx'
 import ToolIconTile from './ToolIconTile.jsx'
 import { TOOL_GLYPHS } from './workbenchToolGlyphs.js'
 
-/**
- * The panel's front door: one row per tool, with the key that reaches it.
- *
- * What the reader sees when the panel opens before any tool was chosen. Each
- * row says both what the tool is and how to reach it again — the shortcut text
- * comes from the same definitions the rail tooltip and the key handler use, so
- * a chip never promises a key nobody bound.
- *
- * The panel can be squeezed by a narrow window, so the rows give way in a fixed
- * order: the tool name ellipsizes before the key chip is clipped, because the
- * name is recoverable from the icon and the tooltip while the key is not.
- *
- * The conversation diff is a panel tab. Repository-wide Git stays on its page.
- */
-const DETAILS = { files: 'entryFiles', browser: 'entryBrowser', terminal: 'entryTerminal', diff: 'entryDiff' }
+const HOME_TOOLS = ['browser', 'terminal', 'files']
+// Explicit addresses always navigate. File-like input stays in the authorized
+// workspace, even if the browser would accept the extension as a domain.
+function destination(query) {
+  const value = query.trim()
+  const resolved = resolveBrowserInput(value)
+  if (/^https?:\/\//i.test(value)) return resolved.kind === 'url' ? resolved : { kind: 'refused', url: '' }
+  if (isLocalWorkbenchPath(value) || value.includes('\\')) return { kind: 'file', url: '' }
+  if (resolved.kind === 'refused') return resolved
+  if (resolved.kind === 'url' && (/^localhost(?:[:/?#]|$)/i.test(value)
+    || /^\[::1\]/.test(value) || /^\d{1,3}(?:\.\d{1,3}){3}(?:[:/?#]|$)/.test(value)
+    || /^[^/]+\.[^/]+\//.test(value) || /^[^/]+:\d+(?:[/?#]|$)/.test(value))) return resolved
+  const local = value.startsWith('.') || value.includes('/')
+    || (value.includes('.') && fileTypeFamily(value))
+    || classifyDirectFile({ filename: value }) !== 'unsupported'
+    || /\.(?:zip|rar|7z|tar|gz|exe|bin|db|sqlite|bak|lock|pem|key)$/i.test(value)
+  if (local) return { kind: 'file', url: '' }
+  if (resolved.kind === 'url') return { ...resolved, kind: 'domain' }
+  return resolved
+}
 
-export default function WorkbenchEntry({ contributedTabs = [], onTabChange, t }) {
-  // Every tool is a tab of this panel. The browser and the terminal used to be
-  // handed to the dock instead, which meant the same two surfaces existed twice
-  // — once here and once there — and choosing one moved the reader out of the
-  // panel they had just opened.
+function fileQuery(value) {
+  if (!/^file:\/\//i.test(value)) return value
+  try {
+    const url = new URL(value)
+    if (url.hostname) return value
+    return decodeURIComponent(url.pathname).replace(/^\/(?=[a-z]:\/)/i, '')
+  } catch {
+    return value
+  }
+}
+
+function useFileSearch(query, workspacePath) {
+  const needle = query.trim()
+  const [result, setResult] = useState(null)
+  useEffect(() => {
+    if (!needle || !workspacePath) return undefined
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      void searchWorkspaceFiles({ workspacePath, query: needle, signal: controller.signal }).then(
+        data => { if (!controller.signal.aborted) setResult({ needle, workspacePath, data }) },
+        error => { if (!controller.signal.aborted) setResult({ needle, workspacePath, error: String(error?.message || '') }) },
+      )
+    }, 180)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [needle, workspacePath])
+  return result?.needle === needle && result.workspacePath === workspacePath ? result : null
+}
+
+function RecentFiles({ artifacts, openTabs, onActivate, onOpenArtifact, t }) {
+  const open = openTabs.filter(tab => tab.kind !== 'tool' && tab.artifact).slice(-5).reverse()
+  const known = new Set(open.map(tab => tab.artifact?.directFile?.id).filter(Boolean))
+  const recommended = artifacts.filter(file => !known.has(file.id)).slice(0, Math.max(0, 5 - open.length))
+  if (!open.length && !recommended.length) return null
+  return <div className="mt-5">
+    <h3 className="mb-1.5 text-xs font-semibold text-ink-fade">{t('workbench.recommended')}</h3>
+    {open.map(tab => <button key={tab.id} type="button" data-testid="workbench-recent-file"
+      title={tab.artifact?.directFile?.path || tab.preview?.filename} onClick={() => onActivate?.(tab.id)}
+      className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-2 text-left text-xs text-ink-soft hover:bg-ink/5">
+      <FileTypeGlyph name={tab.preview?.filename} type={tab.preview?.type} size={15} />
+      <span className="truncate">{tab.preview?.filename}</span>
+    </button>)}
+    {recommended.map(file => <button key={file.id || file.url} type="button" data-testid="workbench-recommended-file"
+      onClick={() => onOpenArtifact?.(file.previewArtifact || { messageId: file.messageId || '', content: '', preview: null, directFile: file })}
+      className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-2 text-left text-xs text-ink-soft hover:bg-ink/5">
+      <FileTypeGlyph name={file.filename} type={file.type} size={15} />
+      <span className="truncate">{file.filename}</span>
+    </button>)}
+  </div>
+}
+
+export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOpenArtifact, onActivateResource,
+  resourceTabs = [], artifacts = [], workspacePath = '', t }) {
+  const [query, setQuery] = useState('')
+  const [opening, setOpening] = useState(false)
+  const [error, setError] = useState('')
+  const openRequest = useRef(null)
+  const [selected, setSelected] = useState(-1)
+  const target = destination(query)
+  const searchFiles = ['search', 'file', 'domain'].includes(target.kind)
+  const needle = fileQuery(query.trim())
+  const result = useFileSearch(searchFiles ? needle : '', workspacePath)
+  const matches = result?.data?.items || []
+  const file = matches[selected] || (target.kind === 'file' ? matches[0] : null)
+  const openWeb = () => {
+    openRequest.current?.abort()
+    onTabChange?.('browser', { url: target.url })
+  }
+  const submitLabel = t(!file && target.kind === 'search' ? 'workbench.searchWeb' : 'workbench.openResource')
+  useEffect(() => () => openRequest.current?.abort(), [workspacePath])
+
+  const openFile = async path => {
+    openRequest.current?.abort()
+    const controller = new AbortController()
+    openRequest.current = controller
+    setOpening(true)
+    setError('')
+    try {
+      const signal = controller.signal
+      let selectedPath = path
+      if (!selectedPath) {
+        // Enter can arrive before the debounced suggestions. Resolve the same
+        // query before sending an ambiguous filename to the browser.
+        const data = result?.data || await searchWorkspaceFiles({ workspacePath, query: needle, signal })
+        if (signal.aborted) return
+        const exact = data.items.find(item => item.name?.toLowerCase() === needle.toLowerCase())
+        selectedPath = (target.kind === 'file' ? data.items[0] : exact)?.path
+        if (!selectedPath) {
+          if (target.url && !data.truncated) openWeb()
+          return
+        }
+      }
+      const artifact = await openWorkspaceFile({ workspacePath, path: selectedPath, signal })
+      if (!signal.aborted) onOpenArtifact?.(artifact)
+    } catch (problem) {
+      if (!controller.signal.aborted) setError(problem?.message || t('workbench.fileOpenFailed'))
+    } finally {
+      if (openRequest.current === controller) {
+        openRequest.current = null
+        setOpening(false)
+      }
+    }
+  }
+  const submit = event => {
+    event.preventDefault()
+    if (!query.trim() || opening) return
+    if (file || (workspacePath && ['file', 'domain'].includes(target.kind))) void openFile(file?.path)
+    else if (target.url) openWeb()
+  }
+  const changeQuery = value => {
+    openRequest.current?.abort()
+    setOpening(false)
+    setSelected(-1)
+    setQuery(value)
+    setError('')
+  }
+  const handleKeys = event => {
+    if (event.nativeEvent.isComposing) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      changeQuery('')
+    } else if (matches.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      event.preventDefault()
+      const next = event.key === 'ArrowDown' ? Math.min(matches.length - 1, selected + 1) : Math.max(-1, selected - 1)
+      setSelected(next)
+      document.getElementById('workbench-match-' + next)?.scrollIntoView?.({ block: 'nearest' })
+    }
+  }
   return (
-    <section className="flex min-h-0 flex-1 flex-col justify-center gap-1 px-4" data-testid="workbench-entry">
-      <div className="studio-entry-heading">
-        <h3>{t('workbench.entryHeading')}</h3>
-        <p>{t('workbench.entrySubtitle')}</p>
-      </div>
-      {WORKBENCH_TOOLS.map((tool) => {
-        const Icon = TOOL_GLYPHS[tool.id]
-        const shortcut = shortcutLabelFor(tool)
-        return (
-          <button
-            key={tool.id}
-            type="button"
-            data-testid="workbench-entry-row"
-            data-tool={tool.id}
-            onClick={() => onTabChange?.(tool.id)}
-            className="group flex items-center gap-3 rounded-card px-3 py-3 text-left text-sm text-ink-soft transition-colors hover:bg-ink/[0.05] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
-          >
-            <ToolIconTile icon={Icon} toolId={tool.id} />
-            <span className="min-w-0 flex-1 truncate">{t(tool.labelKey)}
-              <small className="studio-entry-detail">{t('workbench.' + DETAILS[tool.id])}</small>
-            </span>
-            {shortcut && (
-              <kbd className="workbench-entry-key shrink-0 rounded-md border border-ink/10 bg-paper-2/70 px-1.5 py-0.5 font-mono text-xs text-ink-fade shadow-sm" data-testid="workbench-entry-shortcut">
-                {shortcut}
-              </kbd>
-            )}
+    <section className="flex min-h-0 flex-1 flex-col justify-center overflow-y-auto px-4 py-6 sm:px-6" data-testid="workbench-entry">
+      <div className="mx-auto w-full max-w-[560px]">
+        <form onSubmit={submit} className="flex h-11 w-full min-w-0 items-center gap-2 rounded-xl border border-ink/10 bg-surface px-3 shadow-sm focus-within:border-focus">
+          {['url', 'domain'].includes(target.kind) ? <Globe className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" /> : <Search className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" />}
+          <input type="search" data-testid="workbench-search-input" aria-label={t('workbench.searchFilesOrUrl')}
+            placeholder={t('workbench.searchFilesOrUrl')} spellCheck={false} autoComplete="off"
+            value={query} onChange={event => changeQuery(event.target.value)} onKeyDown={handleKeys}
+            aria-activedescendant={matches[selected] ? 'workbench-match-' + selected : undefined}
+            className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-fade" />
+          <button type="submit" data-testid="workbench-search-open" disabled={opening || (!target.url && !(workspacePath && target.kind === 'file'))}
+            aria-label={submitLabel} title={submitLabel}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent text-white disabled:bg-ink/5 disabled:text-ink-fade">
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </button>
-        )
-      })}
-      {contributedTabs.map((contribution) => (
-        <button
-          key={contribution.key}
-          type="button"
-          data-testid={`workbench-tool-${contribution.tabId}`}
-          data-tool={contribution.tabId}
-          data-ui-plugin={contribution.pluginId}
-          onClick={() => onTabChange?.(contribution.tabId)}
-          className="group flex items-center gap-3 rounded-card px-3 py-3 text-left text-sm text-ink-soft transition-colors hover:bg-ink/[0.05] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30"
-        >
-          <ToolIconTile icon={contribution.icon} toolId="fallback" />
-          <span className="min-w-0 flex-1 truncate">{contribution.labelKey ? t(contribution.labelKey) : contribution.label}</span>
-        </button>
-      ))}
+        </form>
+        {error && <p role="alert" className="mt-2 break-words text-xs text-danger">{error}</p>}
+        {target.kind === 'refused' && !error && <p role="alert" className="mt-2 text-xs text-danger">{t('workbench.browserInvalid')}</p>}
+        {searchFiles ? (
+          <div className="mt-3 max-h-[45vh] overflow-y-auto">
+            {target.url && <button type="button" onClick={openWeb} data-testid="workbench-search-web"
+              className="mb-1 flex w-full items-center gap-2 rounded-control px-2 py-2 text-left text-sm text-accent-ink hover:bg-ink/5">
+              <Globe className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{target.kind === 'domain' ? target.url : t('workbench.searchWebQuery', { query: query.trim() })}</span>
+            </button>}
+            {!workspacePath ? target.kind === 'file' && <p role="status" className="text-xs text-ink-fade">{t('workbench.searchNeedsWorkspace')}</p>
+              : !result ? <p role="status" className="text-xs text-ink-fade">{t('workbench.searchingFiles')}</p>
+                : result.error !== undefined ? <p role="alert" className="break-words text-xs text-danger">{result.error || t('workbench.fileOpenFailed')}</p>
+                  : !matches.length ? target.kind === 'file' && <p role="status" className="text-xs text-ink-fade">{t('workbench.noSearchFiles')}</p>
+                    : matches.map((file, index) => <button key={file.path} id={'workbench-match-' + index} aria-current={selected === index || undefined} type="button" data-testid="workbench-search-result" data-path={file.path}
+                      onClick={() => void openFile(file.path)} disabled={opening}
+                      className="flex w-full min-w-0 items-center gap-2 rounded-control px-2 py-2 text-left text-xs text-ink-soft hover:bg-ink/5 aria-current:bg-ink/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40">
+                      <FileTypeGlyph name={file.name} size={16} />
+                      <span className="min-w-0 flex-1 truncate" title={file.relativePath || file.path}>{file.relativePath || file.path}</span>
+                    </button>)}
+            {result?.data?.truncated && <p className="mt-2 text-xs text-ink-fade">{t('workbench.searchLimited')}</p>}
+          </div>
+        ) : (
+          <>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {HOME_TOOLS.map(id => {
+                const tool = WORKBENCH_TOOLS.find(item => item.id === id)
+                const shortcut = shortcutLabelFor(tool)
+                return <button key={id} type="button" data-testid="workbench-entry-row" data-tool={id}
+                  onClick={() => onTabChange?.(id)} title={shortcut}
+                  className="flex min-w-0 flex-col items-center gap-2 rounded-xl border border-ink/10 bg-surface px-1.5 py-3 text-center text-xs text-ink-soft shadow-sm hover:bg-paper-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40">
+                  <ToolIconTile icon={TOOL_GLYPHS[id]} toolId={id} />
+                  <span className="w-full truncate font-medium">{t(tool.labelKey)}</span>
+                  {shortcut && <kbd data-testid="workbench-entry-shortcut" className="text-[10px] text-ink-fade">{shortcut}</kbd>}
+                </button>
+              })}
+            </div>
+            <RecentFiles artifacts={artifacts} openTabs={resourceTabs} onActivate={onActivateResource} onOpenArtifact={onOpenArtifact} t={t} />
+            {contributedTabs.map(item => <button key={item.key} type="button" data-testid={`workbench-tool-${item.tabId}`}
+              onClick={() => onTabChange?.(item.tabId)} className="mt-2 flex w-full items-center gap-2 rounded-control px-2 py-2 text-xs text-ink-soft hover:bg-ink/5">
+              <ToolIconTile icon={item.icon} toolId="fallback" size="sm" />{item.labelKey ? t(item.labelKey) : item.label}
+            </button>)}
+          </>
+        )}
+      </div>
     </section>
   )
 }

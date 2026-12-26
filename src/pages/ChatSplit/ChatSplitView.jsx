@@ -121,8 +121,7 @@ export default function ChatSplitView({
   previewTabs,
   previewActiveId,
   onActivatePreviewTab,
-  onClosePreviewTab,
-  recentWorkspaces,
+  onClosePreviewTab, onConsumeWorkbenchNavigation, workbenchScopeKey, recentWorkspaces,
   workspaceBusy,
   workspaceError,
 }) {
@@ -286,7 +285,7 @@ export default function ChatSplitView({
         previewActiveId={previewActiveId}
         onActivatePreviewTab={onActivatePreviewTab}
         onClosePreviewTab={onClosePreviewTab}
-        onClosePreview={onClosePreview}
+        onConsumeWorkbenchNavigation={onConsumeWorkbenchNavigation} workbenchScopeKey={workbenchScopeKey} onClosePreview={onClosePreview}
         onPreviewMessage={onPreviewMessage}
         selectedWorkspacePath={selectedWorkspacePath}
       />

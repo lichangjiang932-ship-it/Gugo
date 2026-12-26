@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getDesktopBrowserHost } from '../lib/desktopBrowserClient.js'
-import { isLocalWorkbenchPath, normalizeBrowserUrl, resolveBrowserInput } from '../lib/browserUrlPolicy.js'
+import { isLocalWorkbenchPath, resolveBrowserInput } from '../lib/browserUrlPolicy.js'
+import { clearBrowserRecent, readBrowserRecent, rememberBrowserRecent } from '../lib/workbenchBrowserRecent.js'
 
 const EMPTY_STATUS = Object.freeze({
   canGoBack: false,
@@ -9,32 +10,13 @@ const EMPTY_STATUS = Object.freeze({
   title: '',
 })
 
-const RECENT_KEY = 'yma:workbench-browser-recent'
-const RECENT_LIMIT = 6
+// The desktop bridge intentionally has one native browser. Keep it across tab
+// switches and conversation navigation of the same owner, but drop its page
+// and history at an account/backend boundary rather than exposing that state.
+let browserOwner = null
 
-function recentAddress(url) {
-  if (!/^https?:\/\//iu.test(url) || url.length > 1800 || !normalizeBrowserUrl(url)) return ''
-  const value = new URL(url)
-  // Do not persist searches, URL credentials, fragments or query parameters.
-  if (value.search || value.hash || (value.hostname === 'www.bing.com' && value.pathname.startsWith('/search'))) return ''
-  return value.href
-}
-
-function readRecent() {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(RECENT_KEY) || '[]')
-    return Array.isArray(parsed) ? [...new Set(parsed.slice(0, 30).filter(entry => typeof entry === 'string').map(recentAddress).filter(Boolean))].slice(0, RECENT_LIMIT) : []
-  } catch {
-    return []
-  }
-}
-
-function rememberRecent(list, url) {
-  // Searches are not places worth returning to; addresses are.
-  if (!recentAddress(url)) return list
-  const next = [url, ...list.filter((entry) => entry !== url)].slice(0, RECENT_LIMIT)
-  try { window.localStorage.setItem(RECENT_KEY, JSON.stringify(next)) } catch { /* storage is optional */ }
-  return next
+function browserStorage() {
+  try { return window.localStorage } catch { return null }
 }
 
 /** Fired by the preview server bar when a dev server becomes ready. */
@@ -50,10 +32,30 @@ export const BROWSER_OPEN_EVENT = 'workbench-browser:open'
  * which backend is in use instead of leaving the reader to guess why a page is
  * blank.
  */
-export default function useEmbeddedBrowser({ containerRef, active = true } = {}) {
+export default function useEmbeddedBrowser({ containerRef, active = true, ownerScope } = {}) {
   // The capability probe reads a global, so it is resolved once for the mount
   // rather than on every render.
   const [host] = useState(getDesktopBrowserHost)
+  const [claimedScope, setClaimedScope] = useState(() => browserOwner === ownerScope ? ownerScope : null)
+  const scopeReady = !host || ownerScope === undefined || (Boolean(ownerScope) && claimedScope === ownerScope)
+  useEffect(() => {
+    if (!host || ownerScope === undefined || !active) return undefined
+    if (!ownerScope) { void host.hide?.(); return undefined }
+    let cancelled = false
+    const claim = async () => {
+      if (browserOwner && browserOwner !== ownerScope) {
+        await host.hide?.()
+        if (typeof host.destroy !== 'function') return
+        const result = await host.destroy()
+        if (result?.ok === false) return
+      }
+      if (cancelled) return
+      browserOwner = ownerScope
+      setClaimedScope(ownerScope)
+    }
+    void claim().catch(() => {})
+    return () => { cancelled = true }
+  }, [active, host, ownerScope])
 
   const [input, setInput] = useState('')
   const editing = useRef(false)
@@ -61,12 +63,14 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
   const [error, setError] = useState('')
   const [status, setStatus] = useState(EMPTY_STATUS)
   const [reloadKey, setReloadKey] = useState(0)
-  const [recent, setRecent] = useState(readRecent)
+  const [recentState, setRecentState] = useState(() => ({ scope: ownerScope, urls: readBrowserRecent(browserStorage(), ownerScope) }))
+  // Never expose the preceding owner's suggestions even for a single render.
+  const recent = recentState.scope === ownerScope ? recentState.urls : readBrowserRecent(browserStorage(), ownerScope)
 
   const clearRecent = useCallback(() => {
-    setRecent([])
-    try { window.localStorage.removeItem(RECENT_KEY) } catch { /* storage is optional */ }
-  }, [])
+    clearBrowserRecent(browserStorage(), ownerScope)
+    setRecentState({ scope: ownerScope, urls: [] })
+  }, [ownerScope])
 
   const applyStatus = useCallback((next) => {
     if (!next || typeof next !== 'object') return
@@ -85,24 +89,26 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
   }, [])
 
   useEffect(() => {
-    if (!host?.onUpdated) return undefined
-    const unsubscribe = host.onUpdated(applyStatus)
+    if (!host?.onUpdated || !scopeReady) return undefined
+    const unsubscribe = host.onUpdated(next => {
+      if (ownerScope === undefined || browserOwner === ownerScope) applyStatus(next)
+    })
     return () => { unsubscribe?.() }
-  }, [applyStatus, host])
+  }, [applyStatus, host, ownerScope, scopeReady])
 
   // The view outlives this panel: switching tabs hides it rather than unloading
   // the page. A remounted panel therefore starts empty while a page is still
   // loaded, so it asks the main process what is really there before showing
   // anything, instead of presenting a blank address bar over a live view.
   useEffect(() => {
-    if (!host?.state) return undefined
+    if (!host?.state || !scopeReady) return undefined
     let cancelled = false
     void host.state().then((result) => {
-      if (cancelled) return
+      if (cancelled || (ownerScope !== undefined && browserOwner !== ownerScope)) return
       applyStatus(result?.state)
     }).catch(() => {})
     return () => { cancelled = true }
-  }, [applyStatus, host])
+  }, [applyStatus, host, ownerScope, scopeReady])
 
   // Dock the native view onto the panel. It is shown exactly while its container
   // has real area and its view is the active one, so switching tabs hides the
@@ -114,7 +120,10 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
     let frame = 0
     const sync = () => {
       const rect = element.getBoundingClientRect()
-      const usable = active && url && rect.width >= 1 && rect.height >= 1 && !document.querySelector('.modal-overlay')
+      // A narrow/full-view workbench is itself a dialog. Hide the native
+      // browser only for other modal layers, not the dialog owning this view.
+      const outsideModal = Array.from(document.querySelectorAll('.modal-overlay')).some(layer => !layer.contains(element))
+      const usable = active && scopeReady && url && rect.width >= 1 && rect.height >= 1 && !outsideModal
       if (!usable) {
         host.setBounds(null)
         return
@@ -143,11 +152,12 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
       window.removeEventListener('resize', schedule)
       if (frame) cancelAnimationFrame(frame)
     }
-  }, [active, containerRef, host, url])
+  }, [active, containerRef, host, scopeReady, url])
 
   useEffect(() => () => { host?.hide?.() }, [host])
 
   const navigate = useCallback((rawValue) => {
+    if (!scopeReady) return false
     const resolved = resolveBrowserInput(rawValue)
     if (resolved.kind === 'empty') return false
     if (!resolved.url) {
@@ -159,10 +169,10 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
     editing.current = false
     setInput(nextUrl)
     setUrl(nextUrl)
-    setRecent((list) => rememberRecent(list, nextUrl))
+    setRecentState({ scope: ownerScope, urls: rememberBrowserRecent(browserStorage(), ownerScope, nextUrl) })
     host?.navigate?.(nextUrl)
     return true
-  }, [host])
+  }, [host, ownerScope, scopeReady])
 
   // A dev server that just became ready is opened here — unless the reader is
   // already looking at a page, which is theirs and is not replaced.
@@ -192,6 +202,7 @@ export default function useEmbeddedBrowser({ containerRef, active = true } = {})
 
   return {
     backend: host ? 'host' : 'frame',
+    scopeReady,
     error,
     goBack,
     goForward,

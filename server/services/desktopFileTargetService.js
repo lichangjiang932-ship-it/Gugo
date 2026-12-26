@@ -6,6 +6,7 @@ import { getArtifactDir, isSafeArtifactFilename } from './artifactStorage.js'
 import { resolveOwnedArtifactByFilename } from './artifactDelivery.js'
 import { getReferencedLocalFile, getRetainedLocalFile, getVerifiedLocalFile } from './verifiedLocalFileService.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
+import { getWorkspaceFileTicket } from '../adapters/workspaceFileBrowser.js'
 
 const TARGET_ERROR_STATUS = {
   DESKTOP_FILE_REFERENCE_INVALID: 400,
@@ -48,17 +49,25 @@ export function resolveDesktopFileTarget({ userId, request, secret, now = Date.n
     const message = verifyDesktopFileMessage(request, secret, { now })
     if (!['open', 'reveal'].includes(message.action)) throw desktopFileError('DESKTOP_FILE_ACTION_INVALID')
     const reference = normalizeDesktopFileReference(message.reference)
-    const receiptFile = reference.kind === 'artifact' ? null
+    const workspaceFile = reference.kind === 'workspace' ? getWorkspaceFileTicket({ userId, ticket: reference.ticket }) : null
+    const receiptFile = reference.kind === 'artifact' || workspaceFile ? null
       : (reference.kind === 'retained'
           ? getRetainedLocalFile
           : reference.kind === 'referenced' ? getReferencedLocalFile : getVerifiedLocalFile)({ ...reference, userId })
-    const fullPath = receiptFile ? receiptFile.fullPath : resolveManagedTarget(reference, userId)
-    const canonicalPath = fs.realpathSync(fullPath)
+    const fullPath = workspaceFile?.fullPath || (receiptFile ? receiptFile.fullPath : resolveManagedTarget(reference, userId))
+    const canonicalPath = workspaceFile ? fs.realpathSync.native(fullPath) : fs.realpathSync(fullPath)
     // The app's own kept copy lives in the artifact store, not an authorized folder.
     if (receiptFile && !receiptFile.storedCopy) {
       resolveAuthorizedLocalPath({ userId, rawPath: canonicalPath, write: false, allowWorkspace: true })
     }
     const stat = fs.statSync(canonicalPath, { bigint: true })
+    if (workspaceFile) {
+      const current = getWorkspaceFileTicket({ userId, ticket: reference.ticket })
+      if (canonicalPath !== workspaceFile.fullPath || current.fullPath !== canonicalPath
+        || JSON.stringify(desktopFileStatFingerprint(stat)) !== JSON.stringify(desktopFileStatFingerprint(current.stat))) {
+        throw desktopFileError('DESKTOP_FILE_CHANGED')
+      }
+    }
     if (!stat.isFile()) throw desktopFileError('DESKTOP_FILE_NOT_REGULAR')
     const filename = path.basename(canonicalPath)
     const policy = desktopFileOpenPolicy(filename)

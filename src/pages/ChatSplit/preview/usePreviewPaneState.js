@@ -17,9 +17,9 @@ function readStoredWidth() {
   catch { return DEFAULT_PREVIEW_PANE_WIDTH }
 }
 
-export default function usePreviewPaneState({ artifact, embedded = false, onClose, paneRef }) {
+export default function usePreviewPaneState({ artifact, embedded = false, unified = false, onClose, paneRef }) {
   const [view, setView] = useState('preview')
-  const [maximized, updateMaximized] = useState(() => isPresentationArtifact(artifact))
+  const [maximized, updateMaximized] = useState(() => !unified && isPresentationArtifact(artifact))
   const [preferredWidth, setPreferredWidth] = useState(readStoredWidth)
   const [resizing, setResizing] = useState(false)
   const dragStateRef = useRef(null)
@@ -68,6 +68,7 @@ export default function usePreviewPaneState({ artifact, embedded = false, onClos
       // picker. A focused/overlay preview, a key press while it owns focus, or
       // a document-level Escape with no focused control still closes; the
       // legacy global-Escape test and keyboard dismissal use the latter.
+      if (unified && !focusInside) return
       if (!overlay && !maximized && !focusInside && activeElement !== document.body) return
       event.preventDefault()
       event.stopPropagation()
@@ -75,7 +76,7 @@ export default function usePreviewPaneState({ artifact, embedded = false, onClos
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [maximized, onClose, overlay, paneRef])
+  }, [maximized, onClose, overlay, paneRef, unified])
 
   useEffect(() => {
     if (artifact === previousArtifactRef.current) return
@@ -86,8 +87,8 @@ export default function usePreviewPaneState({ artifact, embedded = false, onClos
     if (previousArtifact?.directFile && artifact?.directFile
       && previewArtifactTabId(previousArtifact) === previewArtifactTabId(artifact)) return
     setView('preview')
-    setMaximized(isPresentationArtifact(artifact))
-  }, [artifact, setMaximized])
+    setMaximized(!unified && isPresentationArtifact(artifact))
+  }, [artifact, setMaximized, unified])
 
   useEffect(() => {
     if (!resizing) return undefined

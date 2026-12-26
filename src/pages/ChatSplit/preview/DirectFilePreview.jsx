@@ -8,8 +8,10 @@ import { previewScale, useElementWidth, usePreviewZoom } from './previewZoomStat
 import { DocxPreview, SourceView, XlsxPreview } from './ArtifactRenderers.jsx'
 import PptxFilePreview from './PptxFilePreview.jsx'
 import { InteractiveHtmlFilePreview } from './HtmlFilePreview.jsx'
-import { NativePreviewRenderer, WorkbookPreview } from './NativePreviewRenderers.jsx'
-import { PreviewFallbackActions, PreviewStatus } from './PreviewPrimitives.jsx'
+import { NativePreviewRenderer } from './NativePreviewRenderers.jsx'
+import WorkbookPreview from './WorkbookPreview.jsx'
+import { OpenOriginalLink, PreviewFallbackActions, PreviewStatus } from './PreviewPrimitives.jsx'
+import { withDownloadToken } from '../../../lib/jobClient.js'
 import { BUILTIN_PREVIEW_RENDERER_OWNER, previewRendererRegistry } from './previewRendererRegistry.js'
 import { withPreviewRetry } from './previewUrl.js'
 import { canViewDirectFileSource } from '../../../lib/directFileSource.js'
@@ -26,6 +28,11 @@ function directFilePreviewIdentity(file = {}, url = '') {
 }
 
 export default function DirectFilePreview(props) {
+  if (props.file?.workspaceFile && props.file.previewUnavailable === 'size') {
+    return <PreviewStatus icon={<AlertCircle className="h-6 w-6" />} text={props.t('chatPreview.previewFailed')}
+      detail={props.t('chatPreview.workspacePreviewTooLarge')} errorCode="WORKSPACE_FILE_PREVIEW_TOO_LARGE"
+      action={<OpenOriginalLink url={withDownloadToken(props.file.url)} t={props.t} />} />
+  }
   if (props.view === 'source' && canViewDirectFileSource(props.file)) {
     return <DirectFileSource key={directFilePreviewIdentity(props.file, props.url)} {...props} />
   }
@@ -37,33 +44,40 @@ function DirectFilePreviewRequest({ file, url, t }) {
   const title = String(file?.title || '')
   const type = String(file?.type || '')
   const mimeType = String(file?.mimeType || '')
-  const previewFile = useMemo(() => ({ filename, title, type, mimeType }), [filename, mimeType, title, type])
+  const workspaceFile = file?.workspaceFile === true
+  const previewFile = useMemo(() => ({ filename, title, type, mimeType, workspaceFile }), [filename, mimeType, title, type, workspaceFile])
   const kind = classifyDirectFile(previewFile)
   const initialRenderer = previewRendererRegistry.resolve(kind) || previewRendererRegistry.resolve('unsupported')
   const needsFetch = initialRenderer?.needsFetch === true
+  const needsNativeProbe = file?.workspaceFile === true && ['pdf', 'image', 'audio', 'video'].includes(kind)
+  const needsLoad = needsFetch || needsNativeProbe
   const [retryAttempt, setRetryAttempt] = useState(0)
-  const requestUrl = needsFetch ? withPreviewRetry(url, retryAttempt) : url
+  const requestUrl = needsLoad ? withPreviewRetry(url, retryAttempt) : url
   const requestKey = `${kind}:${requestUrl}:${filename}:${mimeType}:${retryAttempt}`
   const [loadState, setLoadState] = useState(() => ({ key: '', preview: null, error: '' }))
 
   useEffect(() => {
-    if (!needsFetch) return undefined
+    if (!needsLoad) return undefined
     const controller = new AbortController()
-    loadDirectFilePreview({
-      file: previewFile,
-      url: requestUrl,
-      fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
-    }).then((result) => {
+    const load = async () => {
+      if (needsNativeProbe) {
+        const response = await fetch(requestUrl, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw new Error('Workspace file preview is unavailable (' + response.status + ')')
+        return { kind, url: requestUrl }
+      }
+      return loadDirectFilePreview({ file: previewFile, url: requestUrl, signal: controller.signal })
+    }
+    load().then((result) => {
       if (!controller.signal.aborted) setLoadState({ key: requestKey, preview: result, error: '' })
     }).catch((cause) => {
       if (!controller.signal.aborted) setLoadState({ key: requestKey, preview: null, error: cause?.message || String(cause) })
     })
     return () => controller.abort()
-  }, [needsFetch, previewFile, requestKey, requestUrl])
+  }, [kind, needsLoad, needsNativeProbe, previewFile, requestKey, requestUrl])
 
   const currentLoadState = loadState.key === requestKey ? loadState : null
-  const preview = needsFetch ? currentLoadState?.preview : { kind, url }
-  const loading = needsFetch && !currentLoadState
+  const preview = needsLoad ? currentLoadState?.preview : { kind, url }
+  const loading = needsLoad && !currentLoadState
   const error = currentLoadState?.error || ''
 
   if (loading) return <PreviewStatus icon={<LoaderCircle className="h-6 w-6 animate-spin" />} text={t('chatPreview.loadingFile')} />
@@ -244,20 +258,26 @@ function PptxFileRenderer(props) {
   return <PptxFilePreview {...props} />
 }
 
-function WorkbookFileRenderer({ preview }) {
-  return <WorkbookPreview sheets={preview.sheets || []} />
+function WorkbookFileRenderer({ preview, t }) {
+  return <div className="flex h-full min-h-0 flex-col">
+    {preview.truncated && <p className="px-3 py-1 text-xs text-ink-fade" role="status">{t('chatPreview.workspaceTableLimited')}</p>}
+    <div className="min-h-0 flex-1"><WorkbookPreview sheets={preview.sheets} t={t} /></div>
+  </div>
 }
 
-function CsvFileRenderer({ preview }) {
-  return <XlsxPreview rows={preview.rows || []} />
+function CsvFileRenderer({ preview, t }) {
+  return <div className="flex h-full min-h-0 flex-col">
+    {preview.truncated && <p role="status" className="px-3 py-1 text-xs text-ink-fade">{t('chatPreview.csvLimited')}</p>}
+    <div className="min-h-0 flex-1"><XlsxPreview rows={preview.rows || []} /></div>
+  </div>
 }
 
-function MarkdownFileRenderer({ preview }) {
-  return <div data-testid="workbench-markdown-reader" className="workbench-markdown-reader"><MarkdownRenderer>{preview.text}</MarkdownRenderer></div>
+function MarkdownFileRenderer({ preview, file }) {
+  return <div data-testid="workbench-markdown-reader" className="workbench-markdown-reader"><MarkdownRenderer allowImages={!file?.workspaceFile}>{preview.text}</MarkdownRenderer></div>
 }
 
 function SourceFileRenderer({ preview }) {
-  return <SourceView content={preview.text || ''} />
+  return <SourceView content={preview.text || ''} wrap />
 }
 
 function UnsupportedFileRenderer({ file, t, url }) {

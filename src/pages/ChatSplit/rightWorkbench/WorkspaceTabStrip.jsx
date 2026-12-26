@@ -1,0 +1,88 @@
+import { useEffect, useRef } from 'react'
+import { FilePlus, Maximize2, Minimize2, Plus, X } from 'lucide-react'
+import FileActions from '../preview/FileActions.jsx'
+import FileTypeGlyph from '../../../components/FileTypeGlyph.jsx'
+import { WORKBENCH_TOOLS } from '../../../lib/workbenchShortcuts.js'
+import { TOOL_GLYPHS } from './workbenchToolGlyphs.js'
+
+function tabLabel(tab, contributions, t) {
+  if (tab.kind !== 'tool') return tab.preview?.filename || t('workbench.untitledArtifact')
+  if (tab.tool === 'entry') return t('workbench.newTab')
+  const tool = WORKBENCH_TOOLS.find(item => item.id === tab.tool)
+  const contribution = contributions.find(item => item.tabId === tab.tool)
+  return tool ? t(tool.labelKey) : contribution?.labelKey ? t(contribution.labelKey) : contribution?.label || t('workbench.tools')
+}
+
+function TabGlyph({ tab }) {
+  if (tab.kind !== 'tool') return <FileTypeGlyph type={tab.preview?.type} name={tab.preview?.filename} size={15} />
+  const Icon = TOOL_GLYPHS[tab.tool] || FilePlus
+  return <Icon className="h-3.5 w-3.5" aria-hidden="true" strokeWidth={1.7} />
+}
+
+const ACTION = 'flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-fade hover:bg-ink/5 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40'
+
+export default function WorkspaceTabStrip({ tabs, activeId, contributions = [], onActivate, onCloseTab, onNew, onHide, onExpand, expanded, headerFile, toolbar, t }) {
+  const activeRef = useRef(null)
+  const focusAfterClose = useRef(false)
+  const newRef = useRef(null)
+  useEffect(() => {
+    const tab = activeRef.current
+    const list = tab?.closest('[role="tablist"]')
+    const reveal = () => tab?.parentElement?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+    reveal()
+    if (focusAfterClose.current) {
+      focusAfterClose.current = false
+      const target = tab || newRef.current
+      target?.focus({ preventScroll: true })
+    }
+    if (!list || typeof ResizeObserver !== 'function') return undefined
+    const observer = new ResizeObserver(reveal)
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [activeId, tabs.length])
+
+  const keyDown = (event, index) => {
+    let next
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length
+    if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length
+    if (event.key === 'Home') next = 0
+    if (event.key === 'End') next = tabs.length - 1
+    if (next === undefined) return
+    event.preventDefault()
+    onActivate?.(tabs[next].id)
+    event.currentTarget.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]')[next]?.focus()
+  }
+  return (
+    <div data-testid="workspace-tabbar" className="relative z-50 flex h-10 min-w-0 shrink-0 items-center gap-1 border-b border-ink/10 bg-paper px-1.5">
+      <div role="tablist" aria-label={t('chatPreview.openTabs')} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+        {tabs.map((tab, index) => {
+          const active = tab.id === activeId
+          const label = tabLabel(tab, contributions, t)
+          const title = tab.artifact?.directFile?.path || tab.artifact?.preview?.path || label
+          return (
+            <div key={tab.id} className={`flex h-8 min-w-0 max-w-[min(185px,100%)] shrink-0 items-center rounded-md border ${active ? 'border-ink/10 bg-paper-2 text-ink' : 'border-transparent text-ink-fade hover:bg-ink/5'}`}>
+              <button role="tab" type="button" aria-selected={active} tabIndex={active ? 0 : -1} aria-label={label}
+                title={title} ref={active ? activeRef : null} data-testid="workspace-tab" data-kind={tab.kind || 'artifact'} data-tool={tab.tool}
+                onClick={() => onActivate?.(tab.id)}
+                onAuxClick={event => { if (event.button === 1) onCloseTab?.(tab.id) }}
+                onKeyDown={event => keyDown(event, index)}
+                className="flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-l-md px-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40">
+                <span className="shrink-0"><TabGlyph tab={tab} /></span><span className="truncate">{label}</span>
+              </button>
+              <button type="button" data-testid="workspace-tab-close" aria-label={t('chatPreview.closeTab', { filename: label })}
+                title={t('chatPreview.closeTab', { filename: label })} onClick={() => { focusAfterClose.current = true; onCloseTab?.(tab.id) }}
+                className="mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-fade hover:bg-ink/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40">
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      <button type="button" ref={newRef} data-testid="workspace-tab-new" className={ACTION} onClick={onNew} aria-label={t('workbench.newTab')} title={t('workbench.newTab')}><Plus className="h-4 w-4" aria-hidden="true" /></button>
+      {headerFile && <FileActions key={activeId} compact file={headerFile} t={t} />}
+      {toolbar}
+      <button type="button" data-testid="workspace-expand" className={ACTION} onClick={onExpand} aria-pressed={expanded} aria-label={t(expanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')} title={t(expanded ? 'workbench.collapsePanel' : 'workbench.expandPanel')}>{expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}</button>
+      <button type="button" data-testid="workspace-hide" className={ACTION} onClick={onHide} aria-label={t('workbench.hide')} title={t('workbench.hide')}><X className="h-4 w-4" aria-hidden="true" /></button>
+    </div>
+  )
+}

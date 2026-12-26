@@ -26,9 +26,9 @@ export default function UnsupportedFilePreview({ file, t, url }) {
     }
   }
   return (
-    <div data-testid="unsupported-file-preview" className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 bg-paper-2 p-6 text-center">
+    <div data-testid="unsupported-file-preview" className="flex h-full min-h-0 flex-col items-center [justify-content:safe_center] gap-3 overflow-auto bg-paper-2 p-4 text-center">
       <FileTypeGlyph name={filename} type={file?.type} size={44} />
-      <p className="max-w-xs break-words text-sm font-medium text-ink">{filename}</p>
+      <p className="w-full max-w-xs [overflow-wrap:anywhere] text-sm font-medium text-ink">{filename}</p>
       <p className="max-w-xs text-xs leading-5 text-ink-fade">{t(capabilities.supported ? 'chatPreview.unsupportedDesktopHint' : 'chatPreview.unsupportedHint')}</p>
       {capabilities.supported ? (
         <div className="flex flex-wrap items-center justify-center gap-2">

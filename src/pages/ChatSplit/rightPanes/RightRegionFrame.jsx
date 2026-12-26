@@ -6,7 +6,7 @@ function OverlayFocusBoundary({ dialogRef, onClose }) {
   const closeRef = useRef(onClose)
   useEffect(() => { closeRef.current = onClose }, [onClose])
   const close = useCallback(() => closeRef.current?.(), [])
-  useModalFocusTrap({ dialogRef, onClose: close, restoreFocusSelector: '[data-testid="workbench-toggle"]' })
+  useModalFocusTrap({ dialogRef, onClose: close, preservePanelFocus: true, restoreFocusSelector: '[data-testid="workbench-toggle"]' })
   return null
 }
 

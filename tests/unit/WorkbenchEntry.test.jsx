@@ -23,7 +23,7 @@ function setupDom() {
 
 const t = (key) => key
 
-test('the entry page lists every tool with the key that reaches it', async () => {
+test('the launcher lists the three requested entry cards, search and accurate shortcuts', async () => {
   setupDom()
   const root = createRoot(document.getElementById('root'))
   const picked = []
@@ -31,22 +31,70 @@ test('the entry page lists every tool with the key that reaches it', async () =>
     root.render(<HashRouter><WorkbenchEntry onTabChange={(tool) => picked.push(tool)} t={t} /></HashRouter>)
   })
   const rows = [...document.querySelectorAll('[data-testid="workbench-entry-row"]')]
-  assert.deepEqual(rows.map((row) => row.dataset.tool), ['files', 'browser', 'terminal', 'diff'])
+  assert.deepEqual(rows.map((row) => row.dataset.tool), ['browser', 'terminal', 'files'])
   // Each row shows its own shortcut, from the same definitions the key handler uses.
   const chips = [...document.querySelectorAll('[data-testid="workbench-entry-shortcut"]')]
     .map((chip) => chip.textContent)
-  assert.equal(chips.length, 4)
-  assert.match(chips[0], /Alt\+F$/u)
-  assert.match(chips[1], /T$/u)
+  assert.equal(chips.length, 3)
+  assert.match(chips[2], /Alt\+F$/u)
+  assert.match(chips[0], /T$/u)
+  assert.ok(document.querySelector('[data-testid="workbench-search-input"]'))
   // One click on a row picks that tool.
   await act(async () => {
-    rows[1].dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    rows[0].dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
-  await act(async () => rows[3].click())
-  assert.deepEqual(picked, ['browser', 'diff'])
+  await act(async () => rows[2].click())
+  assert.deepEqual(picked, ['browser', 'files'])
   assert.equal(readDockState().panel, '', 'the dock is not asked for a tool any more')
   assert.equal(document.querySelector('[data-testid="workbench-entry-git"]'), null)
-  assert.equal(document.querySelectorAll('[data-testid="workbench-entry-row"]').length, 4)
+  assert.equal(document.querySelectorAll('[data-testid="workbench-entry-row"]').length, 3)
   assert.equal(window.location.hash, '#/')
   await act(async () => root.unmount())
+})
+
+test('Enter navigates or searches the web while local names, paths and unsafe URLs stay local', async context => {
+  const dom = setupDom()
+  const root = createRoot(document.getElementById('root'))
+  const opened = []
+  const searches = []
+  context.after(async () => {
+    await act(async () => root.unmount())
+    dom.window.close()
+  })
+  context.mock.method(globalThis, 'fetch', async (url, options) => {
+    const body = JSON.parse(options.body)
+    if (url.endsWith('workspace-search')) {
+      searches.push(body.query)
+      const items = body.query === 'unknown.xyz' ? [{ kind: 'file', name: body.query, path: 'D:/project/unknown.xyz' }] : []
+      return Response.json({ ok: true, items })
+    }
+    assert.equal(url, '/api/local-files/workspace-open')
+    return Response.json({ ok: true, file: { id: 'workspace-' + 'b'.repeat(64), workspaceFile: true,
+      path: body.path, filename: 'unknown.xyz', url: '/api/local-files/workspace-file/' + 'c'.repeat(32) } })
+  })
+  await act(async () => root.render(<WorkbenchEntry workspacePath="D:/project" t={t}
+    onTabChange={(tab, options) => opened.push([tab, options.url])}
+    onOpenArtifact={artifact => opened.push(['file', artifact.directFile.filename])} />))
+  const input = document.querySelector('input')
+  const submit = async value => {
+    const props = Object.keys(input).find(key => key.startsWith('__reactProps$'))
+    await act(async () => input[props].onChange({ target: { value } }))
+    await act(async () => document.querySelector('button[type="submit"]').click())
+  }
+  await submit('what is a web browser')
+  await submit('localhost:9123/app')
+  await submit('example.co.uk')
+  await submit('unknown.xyz')
+  await submit('file:///D:/project/my%20report.pdf')
+  await submit('D:\\project\\private.txt')
+  await submit('javascript:alert(1)')
+  assert.equal(document.querySelector('button[type="submit"]').disabled, true)
+  assert.deepEqual(opened, [
+    ['browser', 'https://www.bing.com/search?q=what%20is%20a%20web%20browser'],
+    ['browser', 'http://localhost:9123/app'],
+    ['browser', 'https://example.co.uk/'],
+    ['file', 'unknown.xyz'],
+  ])
+  assert.ok(searches.includes('D:/project/my report.pdf'))
+  assert.ok(searches.includes('D:\\project\\private.txt'))
 })

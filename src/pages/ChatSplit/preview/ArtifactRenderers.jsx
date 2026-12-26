@@ -39,9 +39,31 @@ function DocumentBlock({ block }) {
 }
 
 export function XlsxPreview({ rows }) {
-  const header = rows[0] || []
-  const body = rows.slice(1)
-  return <div className="h-full overflow-auto bg-paper" style={{ fontFamily: 'var(--font-artifact-default)' }}><table className="min-w-full border-collapse text-xs"><thead><tr><th className="sticky left-0 top-0 z-20 border-b border-r border-ink-fade/30 bg-paper-2 px-2 py-2 font-mono text-[0.625rem] text-ink-fade">#</th>{header.map((cell, index) => <th key={`${index}-${cell}`} className="sticky top-0 z-10 whitespace-nowrap border-b border-r border-ink-fade/30 bg-paper-2 px-3 py-2 text-left font-semibold text-ink shadow-[0_1px_0_rgb(var(--color-ink-rgb)/0.04)]">{cell || `Column ${index + 1}`}</th>)}</tr></thead><tbody>{body.map((row, rowIndex) => <tr key={`${rowIndex}-${row.join('|')}`} className={rowIndex % 2 ? 'bg-paper-2/30' : 'bg-paper'}><td className="sticky left-0 z-10 border-b border-r border-ink-fade/30 bg-paper-2/90 px-2 py-2 text-right font-mono text-[0.625rem] text-ink-fade">{rowIndex + 1}</td>{header.map((_, cellIndex) => <td key={cellIndex} className="max-w-[260px] truncate border-b border-r border-ink-fade/20 px-3 py-2 text-ink-soft" title={row[cellIndex] || ''}>{row[cellIndex] || ''}</td>)}</tr>)}</tbody></table></div>
+  const { t } = useT()
+  const columnCount = rows.reduce((max, row) => Math.max(max, row.length), 0)
+  if (!columnCount) return <p role="status" className="p-4 text-sm text-ink-fade">{t('chatPreview.emptySheet')}</p>
+  const header = Array.from({ length: columnCount }, (_, index) =>
+    rows[0][index] || t('chatPreview.columnNumber', { number: index + 1 }))
+  return (
+    <div className="workbench-table-reader h-full min-w-0 overflow-auto bg-paper" style={{ fontFamily: 'var(--font-artifact-default)' }}>
+      <table className="min-w-full border-separate border-spacing-0 text-xs">
+        <thead>
+          <tr>
+            <th className="left-0 z-20 font-mono text-ink-fade">#</th>
+            {header.map((cell, index) => <th key={index} scope="col" className="z-10 text-left font-semibold text-ink">{cell}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.slice(1).map((row, rowIndex) => (
+            <tr key={rowIndex} className="even:bg-paper-2/30 hover:bg-ink/[0.03]">
+              <th scope="row" className="left-0 text-right font-mono font-normal text-ink-fade">{rowIndex + 1}</th>
+              {header.map((_, index) => <td key={index} className="text-ink-soft" title={row[index] ?? ''}>{row[index] ?? ''}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
 }
 
 export function SourceView({ content, wrap = false }) {

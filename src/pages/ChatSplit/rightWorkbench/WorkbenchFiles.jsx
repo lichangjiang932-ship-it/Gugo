@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Download, Eye, Files, Menu, Search } from 'lucide-react'
 import { classifyDirectFile, withArtifactPreviewMode } from '../../../lib/directFilePreview.js'
 import { withDownloadToken } from '../../../lib/jobClient.js'
 import { getAuthToken } from '../../../lib/accountClient.js'
+import { openWorkspaceFile } from '../../../lib/workspaceFileClient.js'
 import CurrentFileChange from '../../../components/CurrentFileChange.jsx'
 import FileIdentity from '../preview/FileIdentity.jsx'
 import FileNameLabel from '../../../components/FileNameLabel.jsx'
@@ -92,6 +93,31 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
     value => String(value || '').replaceAll('\\', '/').toLowerCase().includes(needle)))
   const [listOpen, setListOpen] = useState(false)
   const [openPath, setOpenPath] = useState('')
+  const [selectedPath, setSelectedPath] = useState('')
+  const [openState, setOpenState] = useState(null)
+  const requestRef = useRef(null)
+  useEffect(() => () => requestRef.current?.abort(), [])
+  const pickWorkspaceFile = async (path) => {
+    setSelectedPath(path)
+    setListOpen(false)
+    if (typeof onOpenArtifact !== 'function') {
+      setOpenPath(path)
+      return
+    }
+    requestRef.current?.abort()
+    const controller = new AbortController()
+    requestRef.current = controller
+    setOpenState({ loading: true, path })
+    try {
+      const artifact = await openWorkspaceFile({ workspacePath, path, signal: controller.signal })
+      if (!controller.signal.aborted) {
+        setOpenState(null)
+        onOpenArtifact(artifact)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setOpenState({ error: error?.message || t('chatPreview.previewFailed'), path })
+    }
+  }
   const selectKey = (artifact) => String(artifact.id || artifact.url || artifact.filename || '')
   const groups = [
     { key: 'outputs', title: 'workbench.outputFiles', files: visible.filter((file) => !file.userAttachment) },
@@ -119,6 +145,8 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
           ? <FileIdentity preview={{ path: openPath }} t={t} />
           : <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{t('workbench.workspaceFiles')}</span>}
       </div>
+      {openState?.loading && <p role="status" className="px-3 py-2 text-xs text-ink-fade">{t('chatPreview.loadingFile')}</p>}
+      {openState?.error && <div role="alert" className="px-3 py-2 text-xs text-danger break-words">{openState.error} <button type="button" className="underline" onClick={() => pickWorkspaceFile(openState.path)}>{t('chatPreview.retryPreview')}</button></div>}
       {openPath ? (
         <div className="min-h-0 flex-1 overflow-auto p-3" data-testid="workbench-file-content">
           <CurrentFileChange file={{ path: openPath }} t={t} />
@@ -170,9 +198,10 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
       {listOpen && (
         <FileListOverlay
           onClose={() => setListOpen(false)}
-          onPick={(path) => { setOpenPath(path); setListOpen(false) }}
+          onPick={pickWorkspaceFile}
           rootPath={workspacePath}
-          selectedPath={openPath}
+          workspaceSearch={typeof onOpenArtifact === 'function'}
+          selectedPath={selectedPath}
           t={t}
         />
       )}

@@ -18,7 +18,8 @@ const PREVIEW_ROOT_SELECTOR = '.chat-direct-file-content'
 /** The element holding in-app-rendered preview content, or null when the
  *  current preview is frame-based or nothing is open. */
 export function inAppPreviewRoot(root = globalThis.document) {
-  const element = root?.querySelector?.(PREVIEW_ROOT_SELECTOR)
+  const element = Array.from(root?.querySelectorAll?.(PREVIEW_ROOT_SELECTOR) || [])
+    .find(candidate => !candidate.closest('[data-workspace-resource-active="false"]'))
   if (!element) return null
   // An iframe here means the preview keeps its document elsewhere — an opaque
   // origin we cannot read, and a frame is not the thing the reader pointed at.

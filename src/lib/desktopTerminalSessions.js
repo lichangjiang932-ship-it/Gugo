@@ -43,8 +43,9 @@ function markExited(session, exitCode, signal) {
   for (const listener of session.listeners) listener.onExit?.({ exitCode: session.exitCode, signal: session.exitSignal })
 }
 
-export function terminalSessionKey(cwd = '') {
-  return String(cwd || '').trim() || '__default__'
+export function terminalSessionKey(cwd = '', scopeKey = '') {
+  const directory = String(cwd || '').trim() || '__default__'
+  return scopeKey ? JSON.stringify([scopeKey, directory]) : directory
 }
 
 function appendReplay(session, chunk) {

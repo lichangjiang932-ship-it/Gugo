@@ -99,3 +99,71 @@ test('loads and formats JSON/CSV text previews', async () => {
   assert.deepEqual(csv.rows, [['name', 'note'], ['alpha', 'one, two']])
   assert.deepEqual(parseDelimitedPreview('a\tb\n1\t2', '\t'), [['a', 'b'], ['1', '2']])
 })
+
+test('Windows exports preserve Chinese text, quoted separators and table boundaries', async () => {
+  const load = (filename, bytes) => loadDirectFilePreview({
+    file: { filename }, url: '/test', fetchImpl: async () => new Response(bytes),
+  })
+  const gbk = await load('sample.txt', Uint8Array.of(0xd6, 0xd0, 0xce, 0xc4))
+  assert.equal(gbk.text, '中文')
+  const csv = await load('sample.csv', Buffer.from('\ufeffsep=;\r\n项目;备注\r\n一;"a;b"\r\n', 'utf16le'))
+  assert.deepEqual(csv.rows, [['项目', '备注'], ['一', 'a;b']])
+  assert.equal(csv.truncated, false)
+  const wide = await load('sample.csv', Array(101).fill('x').join(','))
+  assert.equal(wide.rows[0].length, 100)
+  assert.equal(wide.truncated, true)
+  assert.equal(classifyDirectFile({ filename: 'Dockerfile' }), 'code')
+  assert.equal(classifyDirectFile({ filename: 'README' }), 'text')
+  assert.equal(classifyDirectFile({ filename: 'data.csv', mimeType: 'application/vnd.ms-excel' }), 'csv')
+})
+
+test('preview retains workbook coordinates and calculates cross-sheet expressions without rewriting text', async () => {
+  const XLSX = await import('@e965/xlsx')
+  const book = XLSX.utils.book_new()
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['类别', '预算', '支出', '结余', '执行率', '状态'],
+    ['餐饮', 200, '=SUMIF(明细!$A$2:$A$8,A2,明细!$B$2:$B$8)', '=B2-C2', '=IF(B2=0,0,C2/B2)', '=IF(C2<=B2,"正常","超支")'],
+    [],
+    ['合计', '=SUM(B2:B3)', '=COUNTIF(明细!A2:A8,"餐饮")'],
+    ['整体执行率', '=E2'],
+    ['Duration', '=B2'],
+  ])
+  sheet.D4 = { t: 'n', f: 'B2/2' }
+  sheet.E4 = { t: 'n', f: 'B2/2', v: 90, z: '0.00' }
+  sheet.F4 = { t: 's', v: '=B2', z: '@' }
+  sheet['!merges'] = [XLSX.utils.decode_range('A3:B3')]
+  sheet['!cols'] = [{ wpx: 145 }]
+  XLSX.utils.book_append_sheet(book, sheet, '预算')
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+    ['类别','金额'], ['餐饮', 30], ['交通', 20], ['餐饮', 50],
+  ]), '明细')
+  const bytes = XLSX.write(book, { type: 'array', bookType: 'xlsx' })
+  const { sheets } = await parseXlsxPreview(bytes)
+  assert.deepEqual(sheets[0].rows[1], ['餐饮', '200', '80', '120', '40.00%', '正常'])
+  assert.deepEqual(sheets[0].rows[3], ['合计', '200', '2', '100', '90.00', '=B2'])
+  assert.equal(sheets[0].rows[4][1], '40.00%')
+  assert.equal(sheets[0].rows[5][1], '200')
+  assert.equal(sheets[0].cells.C2.formula, sheet.C2.v)
+  assert.equal(sheets[0].cells.C2.source, 'simulated')
+  assert.equal(sheets[0].cells.D4.source, 'computed')
+  assert.equal(sheets[0].cells.E4.source, 'cached')
+  assert.equal(sheets[0].merges[0].e.c, 1)
+  assert.ok(sheets[0].widths[0] > 120)
+})
+
+test('partial sheets and unsupported formulas do not produce guessed totals', async () => {
+  const XLSX = await import('@e965/xlsx')
+  const book = XLSX.utils.book_new()
+  const sheet = XLSX.utils.aoa_to_sheet([['=SUM(B1:B2)', 2, '=UNKNOWN(B1)'], ['=A2', 3]])
+  XLSX.utils.book_append_sheet(book, sheet, 'Data')
+  const read = () => parseXlsxPreview(XLSX.write(book, { type: 'array', bookType: 'xlsx' }))
+  const complete = await read()
+  assert.equal(complete.sheets[0].rows[0][0], '5')
+  assert.equal(complete.sheets[0].cells.C1.source, 'unavailable')
+  assert.equal(complete.sheets[0].cells.A2.source, 'unavailable')
+  sheet['!ref'] = 'A1:CX2'
+  sheet.CX2 = { t: 'n', v: 32 }
+  const partial = await read()
+  assert.equal(partial.truncated, true)
+  assert.equal(partial.sheets[0].rows[0][0], '=SUM(B1:B2)')
+})

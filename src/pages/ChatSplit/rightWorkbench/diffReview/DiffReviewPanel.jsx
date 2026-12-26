@@ -40,7 +40,7 @@ const DEFAULT_VIEW = Object.freeze({
  * ordinary user message, so the agent sees them in the conversation it already
  * knows how to read.
  */
-export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandToggle, onSendMessage, panelExpanded = false, t, workspacePath = '' }) {
+export default function DiffReviewPanel({ initialTargetMode, managedTargetRequests = false, targetRequest, onTargetRequestHandled, onClose, onExpandToggle, onSendMessage, panelExpanded = false, t, workspacePath = '' }) {
   const [target, setTarget] = useState(() => WIRED_COMPARE_MODES.includes(initialTargetMode) ? { ...DEFAULT_TARGET, mode: initialTargetMode } : DEFAULT_TARGET)
   const [view, setView] = useState(DEFAULT_VIEW)
   const [files, setFiles] = useState([])
@@ -56,6 +56,8 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
   const [draftActive, setDraftActive] = useState(false)
   const [pendingRefresh, setPendingRefresh] = useState(false)
   const seenRevision = useRef(0)
+  const [targetDecision, setTargetDecision] = useState(null)
+  const handledTarget = useRef(null)
   const locked = draftActive || comments.length > 0
   // Declared before the effects: a dependency array is evaluated during render,
   // so reading this below its declaration would throw before the panel mounts.
@@ -133,7 +135,7 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
   // Opening the review from the chat asks for the conversation target, whether
   // or not this panel was already mounted; the breadcrumb can change it after.
   useEffect(() => {
-    if (typeof window === 'undefined') return undefined
+    if (managedTargetRequests || typeof window === 'undefined') return undefined
     const onOpen = (event) => {
       const mode = event?.detail?.mode
       if (locked || !WIRED_COMPARE_MODES.includes(mode)) return
@@ -143,7 +145,31 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
     }
     window.addEventListener('chat-workbench:open-diff', onOpen)
     return () => window.removeEventListener('chat-workbench:open-diff', onOpen)
-  }, [locked])
+  }, [locked, managedTargetRequests])
+
+  const changeTarget = next => {
+    if (locked) return
+    setTarget(next)
+    setFiles([])
+    setStatus('loading')
+    setSelected('')
+    setDiffs({})
+    setPendingRefresh(false)
+  }
+
+  // Decide once per request, before loading a diff. Unlocking a draft must
+  // never replay an earlier rejected change. Notify the owner after commit.
+  const { mode, request } = targetRequest || {}
+  if (request && request !== targetDecision?.request) {
+    const accepted = !locked && WIRED_COMPARE_MODES.includes(mode)
+    setTargetDecision({ request, accepted })
+    if (accepted && mode !== target.mode) changeTarget({ ...target, mode })
+  }
+  useEffect(() => {
+    if (!request || request !== targetDecision?.request || handledTarget.current === request) return
+    handledTarget.current = request
+    onTargetRequestHandled?.(request, targetDecision.accepted)
+  }, [request, targetDecision, onTargetRequestHandled])
 
   const source = isSession ? feed.files : files
   // Land on a file rather than on an empty pane. The review is opened to read a
@@ -213,7 +239,7 @@ export default function DiffReviewPanel({ initialTargetMode, onClose, onExpandTo
         draftActive={draftActive}
         locked={locked}
         target={target}
-        onTargetChange={next => { if (locked) return; setTarget(next); setFiles([]); setStatus('loading'); setSelected(''); setDiffs({}); setPendingRefresh(false) }}
+        onTargetChange={changeTarget}
         t={t}
         view={view}
       />

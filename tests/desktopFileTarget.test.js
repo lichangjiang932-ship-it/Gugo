@@ -72,6 +72,29 @@ function receiptFixture(filename, transformPath = (value) => value) {
   return { fullPath, reference: { kind: 'verified', fileId: id, turnId: id, sessionId: id } }
 }
 
+test('workspace native opening resolves only the signed authorized capability and denies unsafe types', async () => {
+  const grant = grantLocalPath({ userId: alice.userId, rootPath: allowed, accessMode: 'read_only' })
+  const safe = path.join(allowed, 'workspace-safe.doc')
+  const unsafe = path.join(allowed, 'workspace-unsafe.exe')
+  fs.writeFileSync(safe, 'fixture document')
+  fs.writeFileSync(unsafe, 'not executable, fixture only')
+  const { openWorkspaceFile } = await import('../server/adapters/workspaceFileBrowser.js')
+  try {
+    const open = (file) => ({ kind: 'workspace', ticket: openWorkspaceFile({ userId: alice.userId, workspacePath: allowed, rawPath: file }).url.split('/').pop() })
+    const reference = open(safe)
+    const response = await resolveTarget(request(reference))
+    assert.equal(response.status, 200)
+    const signed = verifyDesktopFileMessage(await response.json(), secret)
+    assert.equal(signed.target.filename, 'workspace-safe.doc')
+    assert.equal((await resolveTarget(request(reference), bob.token)).status, 404)
+    assert.equal((await resolveTarget(request(open(unsafe)))).status, 403)
+    revokeLocalPath({ userId: alice.userId, id: grant.id })
+    assert.equal((await resolveTarget(request(reference))).status, 403)
+  } finally {
+    revokeLocalPath({ userId: alice.userId, id: grant.id })
+  }
+})
+
 test('desktop metadata requires both account identity and a fresh signed main-process request', async () => {
   const { reference } = receiptFixture('signed.txt')
   assert.equal((await resolveTarget(request(reference), '')).status, 401)

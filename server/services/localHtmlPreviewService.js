@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { localPreviewReferences, parsePreviewReferences } from './htmlPreviewReferences.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
+import { openWorkspacePathContent, resolveWorkspaceFilePath } from '../adapters/workspaceFileBrowser.js'
 import { validateLocalHtmlDelivery } from './localHtmlDeliveryValidation.js'
 import {
   getReferencedLocalFile,
@@ -28,14 +29,19 @@ function serviceError(message, statusCode, code) {
   return error
 }
 
-function insideDirectory(rootPath, targetPath) {
+function insideDirectory(rootPath, targetPath, strict = false) {
+  if (strict) {
+    const root = path.normalize(rootPath)
+    const target = path.normalize(targetPath)
+    return target === root || target.startsWith(root.endsWith(path.sep) ? root : root + path.sep)
+  }
   const relative = path.relative(rootPath, targetPath)
   return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
 }
 
-function normalizedPathKey(value) {
+function normalizedPathKey(value, strict = false) {
   const normalized = path.normalize(String(value || ''))
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized
+  return process.platform === 'win32' && !strict ? normalized.toLowerCase() : normalized
 }
 
 function stripQueryAndFragment(value) {
@@ -216,16 +222,21 @@ function collectRetainedHtmlDelivery({ userId, filePath }) {
   return { ok: true, filePath: entryPath, resources }
 }
 
-async function resolveHtmlPreviewDelivery({ userId, file, receiptKind }) {
+function workspacePreviewReadPath(userId, workspaceRoot, candidatePath) {
+  const resolved = resolveWorkspaceFilePath({ userId, workspacePath: workspaceRoot, rawPath: candidatePath })
+  if (normalizedPathKey(resolved.root, true) !== normalizedPathKey(workspaceRoot, true)) {
+    throw serviceError('Workspace preview root changed', 403, 'PATH_NOT_AUTHORIZED')
+  }
+  return resolved.fullPath
+}
+
+async function resolveHtmlPreviewDelivery({ userId, file, receiptKind, workspaceRoot = '' }) {
   const validationOptions = {
     filePath: file.fullPath,
     decodeImages: false,
-    resolveReadPath: (candidatePath) => resolveAuthorizedLocalPath({
-      userId,
-      rawPath: candidatePath,
-      write: false,
-      allowWorkspace: true,
-    }).fullPath,
+    resolveReadPath: (candidatePath) => workspaceRoot
+      ? workspacePreviewReadPath(userId, workspaceRoot, candidatePath)
+      : resolveAuthorizedLocalPath({ userId, rawPath: candidatePath, write: false, allowWorkspace: true }).fullPath,
   }
   if (receiptKind !== 'retained') return validateLocalHtmlDelivery(validationOptions)
   try {
@@ -242,40 +253,45 @@ export async function createLocalHtmlPreviewSession({
   turnId,
   fileId,
   receiptKind = 'verified',
+  workspaceFile = null,
   now = Date.now,
 } = {}) {
   const getReceiptFile = receiptKind === 'retained'
     ? getRetainedLocalFile
     : receiptKind === 'referenced' ? getReferencedLocalFile : getVerifiedLocalFile
-  const file = getReceiptFile({ userId, sessionId, turnId, fileId })
+  const file = workspaceFile || getReceiptFile({ userId, sessionId, turnId, fileId })
+  const workspaceRoot = workspaceFile ? workspaceFile.root : ''
   if (!/^text\/html(?:;|$)/i.test(file.mimeType)) {
     throw serviceError('只有 HTML 文件可以创建网页预览', 400, 'LOCAL_HTML_PREVIEW_TYPE_REQUIRED')
   }
 
   checkEntrySize(file.size)
-  const delivery = await resolveHtmlPreviewDelivery({ userId, file, receiptKind })
+  const delivery = await resolveHtmlPreviewDelivery({ userId, file, receiptKind, workspaceRoot })
 
   const issuedAt = now()
   const ticket = randomBytes(24).toString('base64url')
-  const entryPath = fs.realpathSync(delivery.filePath)
+  const strict = Boolean(workspaceRoot)
+  const canonical = strict ? fs.realpathSync.native : fs.realpathSync
+  const entryPath = canonical(delivery.filePath)
   checkEntrySize(fs.statSync(entryPath).size)
-  const entryCanonicalKey = normalizedPathKey(entryPath)
-  const rootPath = fs.realpathSync(path.dirname(entryPath))
+  const entryCanonicalKey = normalizedPathKey(entryPath, strict)
+  const rootPath = canonical(path.dirname(entryPath))
   const allowedRequestPaths = new Set([
-    normalizedPathKey(entryPath),
-    ...delivery.resources.map((resource) => normalizedPathKey(resource.requestPath || resource.path)),
+    normalizedPathKey(entryPath, strict),
+    ...delivery.resources.map((resource) => normalizedPathKey(resource.requestPath || resource.path, strict)),
   ])
   const allowedCanonicalPaths = new Set([
     entryCanonicalKey,
-    ...delivery.resources.map((resource) => normalizedPathKey(resource.path)),
+    ...delivery.resources.map((resource) => normalizedPathKey(strict ? canonical(resource.path) : resource.path, strict)),
   ])
   const frameTargetCanonicalPaths = new Set(delivery.resources
     .filter((resource) => resource.kind === 'html')
-    .map((resource) => normalizedPathKey(resource.path)))
+    .map((resource) => normalizedPathKey(strict ? canonical(resource.path) : resource.path, strict)))
   const maxExpiresAt = issuedAt + SESSION_MAX_AGE_MS
   const stored = previewSessions.set(ticket, {
     userId,
     rootPath,
+    ...(workspaceRoot ? { workspaceRoot } : {}),
     entryCanonicalKey,
     frameTargetCanonicalPaths,
     allowedRequestPaths,
@@ -295,10 +311,11 @@ export async function createLocalHtmlPreviewSession({
   }
 }
 
-export function getLocalHtmlPreviewResource({ ticket, resourcePath, now = Date.now } = {}) {
+export function getLocalHtmlPreviewResource({ ticket, resourcePath, now = Date.now, openWorkspaceResource = false } = {}) {
   const checkedAt = now()
   sweepExpired(checkedAt)
   const session = previewSessions.get(String(ticket || ''))
+  const strict = Boolean(session?.workspaceRoot)
   if (!session) throw serviceError('网页预览已过期，请重新打开文件', 404, 'LOCAL_HTML_PREVIEW_EXPIRED')
 
   let decodedPath
@@ -318,44 +335,50 @@ export function getLocalHtmlPreviewResource({ ticket, resourcePath, now = Date.n
   if (!insideDirectory(session.rootPath, candidatePath)) {
     throw serviceError('网页资源不能超出 HTML 所在目录', 403, 'LOCAL_HTML_PREVIEW_PATH_OUTSIDE_ROOT')
   }
-  if (!session.allowedRequestPaths.has(normalizedPathKey(candidatePath))) {
+  if (!session.allowedRequestPaths.has(normalizedPathKey(candidatePath, strict))) {
     throw serviceError('网页资源未在 HTML 中声明', 403, 'LOCAL_HTML_PREVIEW_RESOURCE_NOT_DECLARED')
   }
 
   // Re-check the user's current grant for every resource. Revoking a path or
   // all-files access therefore invalidates an already-issued preview ticket.
-  const authorized = resolveAuthorizedLocalPath({
-    userId: session.userId,
-    rawPath: candidatePath,
-    write: false,
-    allowWorkspace: true,
-  })
+  const authorized = session.workspaceRoot
+    ? { fullPath: workspacePreviewReadPath(session.userId, session.workspaceRoot, candidatePath) }
+    : resolveAuthorizedLocalPath({ userId: session.userId, rawPath: candidatePath, write: false, allowWorkspace: true })
   let fullPath
   let stat
   try {
-    fullPath = fs.realpathSync(authorized.fullPath)
+    fullPath = strict ? fs.realpathSync.native(authorized.fullPath) : fs.realpathSync(authorized.fullPath)
     stat = fs.statSync(fullPath)
   } catch {
     throw serviceError('网页资源不存在或无法读取', 404, 'LOCAL_HTML_PREVIEW_RESOURCE_MISSING')
   }
-  if (!insideDirectory(session.rootPath, fullPath)) {
+  if (!insideDirectory(session.rootPath, fullPath, strict)) {
     throw serviceError('网页资源不能通过链接跳出 HTML 所在目录', 403, 'LOCAL_HTML_PREVIEW_SYMLINK_OUTSIDE_ROOT')
   }
-  if (!session.allowedCanonicalPaths.has(normalizedPathKey(fullPath))) {
+  if (!session.allowedCanonicalPaths.has(normalizedPathKey(fullPath, strict))) {
     throw serviceError('网页资源未在 HTML 中声明', 403, 'LOCAL_HTML_PREVIEW_RESOURCE_NOT_DECLARED')
   }
   if (!stat.isFile()) throw serviceError('网页资源不是文件', 404, 'LOCAL_HTML_PREVIEW_RESOURCE_NOT_FILE')
 
   const filename = path.basename(fullPath)
-  const canonicalKey = normalizedPathKey(fullPath)
+  const canonicalKey = normalizedPathKey(fullPath, strict)
   if (canonicalKey === session.entryCanonicalKey) checkEntrySize(stat.size)
+  const opened = strict && openWorkspaceResource ? openWorkspacePathContent({
+    userId: session.userId, workspacePath: session.workspaceRoot, rawPath: candidatePath, expectedPath: fullPath,
+  }) : null
+  if (opened && canonicalKey === session.entryCanonicalKey && Number(opened.stat.size) > MAX_PREVIEW_HTML_BYTES) {
+    fs.closeSync(opened.fd)
+    checkEntrySize(Number(opened.stat.size))
+  }
   previewSessions.touch(ticket, checkedAt, SESSION_TTL_MS)
   return {
     fullPath,
     filename,
     mimeType: localFileMimeType(filename),
-    size: stat.size,
-    etag: `"local-preview-${ticket}-${stat.size}-${Math.floor(stat.mtimeMs)}"`,
+    size: opened ? Number(opened.stat.size) : stat.size,
+    etag: `"local-preview-${ticket}-${opened ? opened.stat.size : stat.size}-${opened ? opened.stat.mtimeNs : Math.floor(stat.mtimeMs)}"`,
+    ...(opened ? { fd: opened.fd } : {}),
+    workspaceFile: Boolean(session.workspaceRoot),
     isEntryDocument: canonicalKey === session.entryCanonicalKey,
     isFrameTarget: session.frameTargetCanonicalPaths.has(canonicalKey),
   }

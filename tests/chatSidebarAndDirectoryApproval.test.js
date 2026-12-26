@@ -92,30 +92,16 @@ test('right workbench toggle leaves the navigation rail mounted', () => {
   assert.match(headerBar, /aria-expanded=\{workbenchOpen\}/)
   assert.match(view, /<ChatRightPanels/)
   assert.match(rightPanels, /<RightWorkbench/)
-  // The workbench and an open file are panes inside the region rather than the
-  // two branches of one ternary behind a single gate. Opening a file used to
-  // switch the tool panel on to carry it, which took the panel away from the
-  // tool that was on screen and parked the tool list above the file; that is
-  // what this file used to pin, and what the reader asked to change.
+  // Hiding the tabbed workbench must retain both the tool and file readers.
   assert.doesNotMatch(rightPanels, /if \(!workbenchOpen\) return null/)
   assert.match(rightPanels, /<RightPaneGrid/)
-  // The tool list is the front door, not a resident pane: with a file or the
-  // task list up it stops taking the pane above them.
-  // The tool list is the panel's front door and the tab is what closes it; it is
-  // not suppressed by whatever else the reader has open, or Back from a tool
-  // would land on a pane with nothing in it.
-  assert.match(rightPanels, /const showWorkbench = workbenchOpen/)
-  assert.match(rightPanels, /const showWorkbench = workbenchOpen\r?\n/)
-  assert.match(rightPanels, /top=\{showWorkbench \?/)
-  assert.match(rightPanels, /bottoms=\{\[/)
-  assert.match(rightPanels, /previewArtifact \? \{/)
-  // Closing the file closes the file: with the panes independent, sending the
-  // preview's close to the region's switch would take the tool panel down too.
-  assert.match(chat, /onClosePreview=\{\(\) => dispatch\(\{ type: 'CLOSE_PREVIEW_ARTIFACT' \}\)\}/)
-  // Opening a file opens the file, and leaves the tool panel's switch alone: it
-  // used to be pressed on as a side effect so the file had somewhere to appear,
-  // which also turned the tool list on above it.
-  assert.match(chat, /onOpenArtifact=\{\(artifact\) => \{ dispatch\(\{ type: 'OPEN_PREVIEW_ARTIFACT'/)
+  assert.match(rightPanels, /const visible = workbenchOpen \|\|/)
+  assert.match(rightPanels, /<Activity mode=\{visible \? 'visible' : 'hidden'\}/)
+  assert.match(rightPanels, /resourceTabs=\{tabs\} activeResource=\{active\}/)
+  assert.match(rightPanels, /<RightPreviewPane embedded unified artifact=\{tab\.artifact\}/)
+  assert.match(rightPanels, /onClose=\{\(\) => onClosePreviewTab\?\.\(tab\.id\)\}/)
+  assert.match(chat, /onOpenArtifact=\{workbench\.openArtifact\}/)
+  assert.match(chat, /onClosePreviewTab=\{workbench\.close\}/)
   assert.match(chat, /writeWorkbenchOpen\(workbenchOpen\)/)
 })
 
@@ -197,18 +183,17 @@ test('right workbench exposes exactly the three tool buttons', () => {
   assert.match(workbench, /resolveDeliveryArtifacts/)
   assert.doesNotMatch(workbench, /buildMessageArtifactPreview/)
   assert.match(workbench, /runWorkbenchTerminal/)
-  // The browser tab is the one shared browser — mounted under the preview's server
-  // bar, which is part of the same tab. Its frame fallback keeps the same sandbox
-  // wherever it is rendered, so the requirement is asserted against the component
-  // that owns it.
-  assert.match(workbench, /activeTab === 'browser' && \([\s\S]{0,600}?<EmbeddedBrowser/)
-  assert.match(workbench, /<PreviewServerBar active t=\{t\} workspacePath=\{workspacePath\} \/>/)
+  assert.match(workbench, /hasTool\('browser'\) && <Activity mode=\{activeTab === 'browser'[\s\S]{0,250}?<EmbeddedBrowser/)
+  const browserPanel = read('../src/pages/ChatSplit/rightWorkbench/RightWorkbenchContent.jsx')
+  assert.doesNotMatch(browserPanel, /<PreviewServerBar/)
+  assert.doesNotMatch(workbench, /data-testid="preview-setup"/)
+  assert.match(workbench, /onPreview && workspacePath && <PreviewServerBar/)
   const embeddedBrowser = read('../src/components/EmbeddedBrowser.jsx')
   assert.match(embeddedBrowser, /sandbox="allow-scripts allow-forms allow-popups"/)
   assert.match(embeddedBrowser, /data-testid="embedded-browser-backend"/)
   // Workspace files are a tool again (they replaced the side chat, by request);
   // changes stay a header review and the plan stays a card of its own.
-  assert.match(workbench, /activeTab === 'files' && <WorkbenchFiles/)
+  assert.match(workbench, /hasTool\('files'\) && <Activity mode=\{activeTab === 'files'[\s\S]{0,100}<WorkbenchFiles/)
   assert.doesNotMatch(workbench, /activeTab === 'chat'|activeTab === 'git'|activeTab === 'plan'/)
   assert.doesNotMatch(workbench, /workbench-navigation|workbench-file-count/)
   assert.doesNotMatch(workbench, /data-testid="workbench-tab-/)

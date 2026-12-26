@@ -126,3 +126,33 @@ test('Markdown file typography is scoped to the reader without changing authored
     assert.equal(reader.querySelector('td').textContent, '示例')
   } finally { globalThis.fetch = originalFetch; await view.close() }
 })
+
+test('worksheet selection, keyboard copy, formula inspection and tab state stay inside the reader', async () => {
+  const { default: WorkbookPreview } = await import('../../src/pages/ChatSplit/preview/WorkbookPreview.jsx')
+  const sheets = [
+    { name: 'Overview', rows: [['Item','Value'],['A',120],['B',80]], cells: { B2: { number: 120, formula: '=100+20', textFormula: true, source: 'simulated' } } },
+    { name: 'Details', rows: [['Other']] },
+  ]
+  const view = await mount(<WorkbookPreview sheets={sheets} t={t} />)
+  const find = selector => view.element.querySelector(selector)
+  const copied = []
+  window.gugoDesktop = { writeClipboardText: async text => copied.push(text) }
+  try {
+    await act(async () => find('[data-cell="B2"]').click())
+    assert.equal(find('.sheet-address').textContent, 'B2')
+    assert.equal(find('.sheet-formula input').value, '=100+20')
+    await act(async () => find('.sheet-trial').click())
+    assert.equal(find('[data-cell="B2"]').textContent, '=100+20')
+    await act(async () => find('.sheet-trial').click())
+    const press = (key, options) => act(async () => find('[role="grid"]').dispatchEvent(
+      new window.KeyboardEvent('keydown', { key, ...options, bubbles: true, cancelable: true })))
+    await press('ArrowDown', { shiftKey: true })
+    await press('c', { ctrlKey: true })
+    assert.deepEqual(copied, ['120\n80'])
+    await act(async () => find('.sheet-tab-scroll button:last-child').click())
+    assert.equal(find('[data-cell="A1"]').textContent, 'Other')
+    await act(async () => find('.sheet-tab-scroll button:first-child').click())
+    assert.equal(find('.sheet-address').textContent, 'B3')
+    assert.equal(view.element.querySelectorAll('[aria-selected="true"]').length, 2)
+  } finally { await view.close() }
+})
