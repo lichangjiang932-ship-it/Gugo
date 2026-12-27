@@ -138,7 +138,11 @@ async function createSession(userId, { headless = process.env.BROWSER_HEADLESS !
   let client
   let outboundProxy
   try {
-    outboundProxy = await startBrowserOutboundProxy({ signal })
+    const session = { preview: null }
+    outboundProxy = await startBrowserOutboundProxy({
+      signal,
+      acceptPreview: url => session.preview?.accepts(url),
+    })
     const launched = await launchProcess(executable, profileDir, {
       headless,
       proxyUrl: outboundProxy.url,
@@ -155,14 +159,15 @@ async function createSession(userId, { headless = process.env.BROWSER_HEADLESS !
     if (!pageTarget) throw new Error('浏览器未创建 Page Target')
     client = new CdpClient(pageTarget.webSocketDebuggerUrl)
     await client.connect({ signal })
-    const session = {
+    Object.assign(session, {
       userId, executable, profileDir, child, client, outboundProxy, debuggerBase,
       targetId: pageTarget.id, sessionId: null, headless, createdAt: Date.now(),
       activeFrameId: null, activeFrameContextId: null, activeFrameUrl: '', mainFrameId: null,
       activeFrameSessionId: null, discoverFrameTargets: true, frameTargetSessions: new Map(),
-    }
+    })
     child.once('exit', () => {
-      sessions.delete(userId)
+      session.preview?.close()
+      if (sessions.get(userId) === session) sessions.delete(userId)
       void outboundProxy.close()
     })
     await enablePageDomains(session, signal)
@@ -234,26 +239,32 @@ async function waitForReady(session, timeoutMs = ACTION_TIMEOUT_MS, signal = nul
   throw new Error('等待页面加载超时')
 }
 
-export async function browserOpenUrl({ userId, url, headed = false, signal = null }) {
-  const targetUrl = await validateUrl(url)
-  throwIfAborted(signal)
-  const session = await getSession(userId, { headed, signal })
-  resetBrowserFrameContext(session)
-  const result = await session.client.request('Page.navigate', { url: targetUrl }, session.sessionId, ACTION_TIMEOUT_MS, signal)
-  if (result.errorText) throw new Error(result.errorText)
-  await waitForReady(session, ACTION_TIMEOUT_MS, signal)
-  return browserState({ userId, signal })
+export async function browserOpenUrl({ userId, url, headed = false, signal = null, preview = null }) {
+  const targetUrl = preview ? preview.url : await validateUrl(url)
+  let session
+  try {
+    throwIfAborted(signal)
+    session = await getSession(userId, { headed, signal })
+    session.preview?.close()
+    session.preview = preview
+    resetBrowserFrameContext(session)
+    const result = await session.client.request('Page.navigate', { url: targetUrl }, session.sessionId, ACTION_TIMEOUT_MS, signal)
+    if (result.errorText) throw new Error(result.errorText)
+    await waitForReady(session, ACTION_TIMEOUT_MS, signal)
+    const state = await browserState({ userId, signal })
+    if (preview && (!state.url || !preview.accepts(new URL(state.url)))) {
+      throw new Error('Local HTML preview did not load the requested document.')
+    }
+    return state
+  } catch (error) {
+    if (preview && session?.preview === preview) session.preview = null
+    preview?.close()
+    throw error
+  }
 }
 
 export async function browserConnectApp({ userId, url, signal = null }) {
-  const targetUrl = await validateUrl(url)
-  throwIfAborted(signal)
-  const session = await getSession(userId, { headed: true, signal })
-  resetBrowserFrameContext(session)
-  const result = await session.client.request('Page.navigate', { url: targetUrl }, session.sessionId, ACTION_TIMEOUT_MS, signal)
-  if (result.errorText) throw new Error(result.errorText)
-  await waitForReady(session, ACTION_TIMEOUT_MS, signal)
-  return browserState({ userId, signal })
+  return browserOpenUrl({ userId, url, headed: true, signal })
 }
 
 export async function browserState({ userId, signal = null }) {
@@ -419,10 +430,22 @@ export async function browserConsole({ userId, clear = false, signal = null } = 
 
 export async function browserClick({ userId, target, signal = null }) {
   const session = await getSession(userId, { signal })
-  const result = await evaluate(session, elementExpression(target, `el.scrollIntoView({block:'center'}); el.click(); return {ok:true}`), signal)
+  const preview = session.preview
+  const before = preview ? await evaluate(session, 'document.body.innerText.slice(0, 4000)', signal) : null
+  const result = await evaluate(session, elementExpression(target, `
+    if (${Boolean(preview)} && el.matches(':disabled')) return {ok:false, error:'element disabled'}
+    el.scrollIntoView({block:'center'})
+    el.click()
+    return {ok:true}
+  `), signal)
   if (!result?.ok) throw new Error(result?.error || '点击失败')
   await abortableDelay(250, signal)
-  return browserState({ userId, signal })
+  const state = await browserState({ userId, signal })
+  if (preview && session.preview === preview && state.url && preview.accepts(new URL(state.url))) {
+    const after = await evaluate(session, 'document.body.innerText.slice(0, 4000)', signal)
+    state.observation = { before, after, visibleTextChanged: before !== after }
+  }
+  return state
 }
 
 export async function browserType({ userId, target, text, submit = false, signal = null }) {
@@ -539,6 +562,7 @@ export function closeBrowserSession(userId) {
   const session = sessions.get(userId)
   if (!session) return false
   sessions.delete(userId)
+  session.preview?.close()
   try { session.client.close() } catch { /* ignore */ }
   try { session.child.kill() } catch { /* ignore */ }
   void session.outboundProxy?.close?.()
@@ -551,6 +575,7 @@ export function shutdownBrowsers() {
 
 export const _browserInternals = {
   CdpClient,
+  currentSession: userId => sessions.get(userId),
   abortableDelay,
   browserLaunchArgs,
   findBrowserExecutable,

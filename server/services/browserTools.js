@@ -1,8 +1,10 @@
 import { listAllSpecs, registerDynamicTool, unregisterByOrigin } from './toolRegistry.js'
 
+const navigationDescription = 'Open HTTP(S), an authorized project .html/.htm path or file:// URL, or the /api/artifacts/... URL returned for a generated HTML artifact. Local HTML automatically runs on an isolated temporary origin. Take a browser_snapshot before and after interacting.'
+
 const definitions = [
-  ['browser_open_url', 'Open or navigate to an http/https URL in the isolated local browser. browser_navigate is the standard-name alias.', { url: { type: 'string' } }, ['url']],
-  ['browser_navigate', 'Navigate the isolated local browser to an http/https URL. Use browser_snapshot after navigation to obtain fresh element refs.', { url: { type: 'string' } }, ['url']],
+  ['browser_open_url', navigationDescription, { url: { type: 'string' } }, ['url']],
+  ['browser_navigate', navigationDescription, { url: { type: 'string' } }, ['url']],
   ['browser_state', 'Read the current browser URL, title and connection state.', {}, []],
   ['browser_tabs', 'List up to 50 open page tabs and popups in the current isolated browser session. Connected-app tabs that are not authorized are redacted.', {}, []],
   ['browser_switch_tab', 'Switch the active automation context to an open tab or popup by targetId from browser_tabs. Take a fresh snapshot after switching.', { targetId: { type: 'string', minLength: 1, maxLength: 512 } }, ['targetId']],

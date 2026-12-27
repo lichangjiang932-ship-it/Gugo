@@ -1,11 +1,10 @@
 import { readJson } from '../utils.js'
 import { authenticateRequest } from '../middleware.js'
 import { isIntegrationEnabled } from '../services/integrationsStore.js'
-import { assertBrowserAppUrlAccess, assertBrowserSessionAppAccess, listConnectedBrowserApps } from '../services/connectorService.js'
+import { assertBrowserSessionAppAccess } from '../services/connectorService.js'
 import { executeBrowserTool } from '../services/browserToolExecutor.js'
 import {
   browserConsole,
-  browserOpenUrl,
   browserScreenshot,
   browserState,
   closeBrowserSession,
@@ -47,9 +46,8 @@ export async function handleBrowserRequest(req, res) {
     }
     const body = await readJson(req)
     if (pathname === '/api/browser/open' || pathname === '/api/browser/navigate') {
-      const connectedApp = assertBrowserAppUrlAccess({ userId, url: body.url })
-      const persistent = !!connectedApp || listConnectedBrowserApps({ userId }).length > 0
-      return sendJson(res, 200, { ok: true, result: await browserOpenUrl({ userId, url: body.url, headed: persistent }) })
+      const result = await executeBrowserTool('browser_navigate', body, { userId })
+      return sendJson(res, 200, { ok: true, result })
     }
     await assertBrowserSessionAppAccess({ userId })
     if (pathname === '/api/browser/tabs') {

@@ -3,7 +3,7 @@ import { withoutScopedFileProhibitions } from './loop/requestedMutationContract.
 import { stableUniqueSpecs, toolName } from './chatToolSpecOrdering.js'
 import { CONNECTOR_TOOL_NAMES } from '../utils/connectorToolSpecs.js'
 import { getDynamicToolSpecRegistrationId } from '../utils/toolSchemaCatalog.js'
-import { resolveTurnToolPolicy } from './turnToolPolicy.js'
+import { HTML_VERIFICATION_TOOLS, needsHtmlVerification, resolveTurnToolPolicy } from './turnToolPolicy.js'
 import { classifySingleFileHtmlIntent, isDirectWebpageOrder, resolveArtifactDeliveryTargets } from '../../shared/artifactIntent.js'
 import {
   isToolFreeResponseRequest,
@@ -320,6 +320,19 @@ export function isStandaloneWebpageRequest(prompt) {
     && isArtifactOnlyRequest(prompt)
 }
 
+function addWebToolNames(selected, stableSpecs, sourceText, { explicitReadOnly, browserIntent }) {
+  if (WEB_LOOKUP_INTENT.test(sourceText)) {
+    selected.add('web_search')
+    selected.add('fetch_url')
+  }
+  if (!explicitReadOnly && needsHtmlVerification(sourceText)) {
+    addMatchingNames(selected, stableSpecs, name => HTML_VERIFICATION_TOOLS.has(name))
+  }
+  if (browserIntent) {
+    addMatchingNames(selected, stableSpecs, (name) => name.startsWith('browser_'))
+  }
+}
+
 function compactSelectedToolNames({
   stableSpecs,
   userPrompt,
@@ -409,13 +422,7 @@ function compactSelectedToolNames({
     || (!explicitReadOnly && localExecution && /\b(?:html|webpage|landing\s*page|svg)\b|(?:网页|单文件\s*html)/iu.test(sourceText))) {
     selected.add('inspect_visual_artifact')
   }
-  if (WEB_LOOKUP_INTENT.test(sourceText)) {
-    selected.add('web_search')
-    selected.add('fetch_url')
-  }
-  if (browserIntent) {
-    addMatchingNames(selected, stableSpecs, (name) => name.startsWith('browser_'))
-  }
+  addWebToolNames(selected, stableSpecs, sourceText, { explicitReadOnly, browserIntent })
   if (MCP_INTENT.test(sourceText)) {
     addMatchingNames(selected, stableSpecs, (name) => name.startsWith('mcp__'))
   }

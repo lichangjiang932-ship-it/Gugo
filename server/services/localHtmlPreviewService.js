@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { localPreviewReferences, parsePreviewReferences } from './htmlPreviewReferences.js'
+import { resolveForFileTool } from './fileToolPathPolicy.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
 import { validateLocalHtmlDelivery } from './localHtmlDeliveryValidation.js'
 import {
@@ -114,16 +115,16 @@ function retainedLocalReference(ownerPath, rawValue, rootPath) {
   return insideDirectory(rootPath, candidatePath) ? candidatePath : null
 }
 
-function authorizedRetainedResource({ userId, rootPath, ownerPath, reference }) {
+function authorizeResource(userId, rawPath, interactive) {
+  if (interactive) return resolveForFileTool(rawPath, { userId })
+  return resolveAuthorizedLocalPath({ userId, rawPath, write: false, allowWorkspace: true })
+}
+
+function authorizedRetainedResource({ userId, rootPath, ownerPath, reference, interactive }) {
   const candidatePath = retainedLocalReference(ownerPath, reference.value, rootPath)
   if (!candidatePath) return null
   try {
-    const authorized = resolveAuthorizedLocalPath({
-      userId,
-      rawPath: candidatePath,
-      write: false,
-      allowWorkspace: true,
-    })
+    const authorized = authorizeResource(userId, candidatePath, interactive)
     const fullPath = fs.realpathSync(authorized.fullPath)
     const stat = fs.statSync(fullPath)
     if (!insideDirectory(rootPath, fullPath) || !stat.isFile()) return null
@@ -138,17 +139,12 @@ function authorizedRetainedResource({ userId, rootPath, ownerPath, reference }) 
   }
 }
 
-function retainedDependencyReferences({ userId, rootPath, resource }) {
+function retainedDependencyReferences({ userId, rootPath, resource, interactive }) {
   if (!TEXT_DEPENDENCY_EXTENSIONS.has(path.extname(resource.path).toLowerCase())) return []
   if (resource.size > RETAINED_MAX_TEXT_DEPENDENCY_BYTES) return []
   let source
   try {
-    const authorized = resolveAuthorizedLocalPath({
-      userId,
-      rawPath: resource.path,
-      write: false,
-      allowWorkspace: true,
-    })
+    const authorized = authorizeResource(userId, resource.path, interactive)
     const readPath = fs.realpathSync(authorized.fullPath)
     if (!insideDirectory(rootPath, readPath)
       || normalizedPathKey(readPath) !== normalizedPathKey(resource.path)) return []
@@ -170,13 +166,8 @@ function checkEntrySize(size) {
   }
 }
 
-function collectRetainedHtmlDelivery({ userId, filePath }) {
-  const authorizedEntry = resolveAuthorizedLocalPath({
-    userId,
-    rawPath: filePath,
-    write: false,
-    allowWorkspace: true,
-  })
+function collectRetainedHtmlDelivery({ userId, filePath, interactive = false }) {
+  const authorizedEntry = authorizeResource(userId, filePath, interactive)
   const entryPath = fs.realpathSync(authorizedEntry.fullPath)
   const entryStat = fs.statSync(entryPath)
   if (!entryStat.isFile()) throw serviceError('网页预览入口不是文件', 400, 'LOCAL_HTML_PREVIEW_ENTRY_NOT_FILE')
@@ -198,6 +189,7 @@ function collectRetainedHtmlDelivery({ userId, filePath }) {
       rootPath,
       ownerPath: item.ownerPath,
       reference: item,
+      interactive,
     })
     if (!resource) continue
     const requestKey = `${resource.kind}\0${normalizedPathKey(resource.requestPath)}`
@@ -208,7 +200,7 @@ function collectRetainedHtmlDelivery({ userId, filePath }) {
     const canonicalKey = `${resource.kind}\0${normalizedPathKey(resource.path)}`
     if (expandedCanonicalPaths.has(canonicalKey)) continue
     expandedCanonicalPaths.add(canonicalKey)
-    for (const reference of retainedDependencyReferences({ userId, rootPath, resource })) {
+    for (const reference of retainedDependencyReferences({ userId, rootPath, resource, interactive })) {
       if (queue.length >= RETAINED_MAX_RESOURCE_COUNT) break
       queue.push({ ...reference, ownerPath: resource.path })
     }
@@ -255,6 +247,15 @@ export async function createLocalHtmlPreviewSession({
   checkEntrySize(file.size)
   const delivery = await resolveHtmlPreviewDelivery({ userId, file, receiptKind })
 
+  return issueLocalSession({ userId, delivery, now })
+}
+
+export function createInteractiveHtmlSession({ userId, filePath }) {
+  const delivery = collectRetainedHtmlDelivery({ userId, filePath, interactive: true })
+  return issueLocalSession({ userId, delivery, interactive: true, now: Date.now })
+}
+
+function issueLocalSession({ userId, delivery, interactive = false, now }) {
   const issuedAt = now()
   const ticket = randomBytes(24).toString('base64url')
   const entryPath = fs.realpathSync(delivery.filePath)
@@ -277,6 +278,7 @@ export async function createLocalHtmlPreviewSession({
     userId,
     rootPath,
     entryCanonicalKey,
+    interactive,
     frameTargetCanonicalPaths,
     allowedRequestPaths,
     allowedCanonicalPaths,
@@ -324,12 +326,7 @@ export function getLocalHtmlPreviewResource({ ticket, resourcePath, now = Date.n
 
   // Re-check the user's current grant for every resource. Revoking a path or
   // all-files access therefore invalidates an already-issued preview ticket.
-  const authorized = resolveAuthorizedLocalPath({
-    userId: session.userId,
-    rawPath: candidatePath,
-    write: false,
-    allowWorkspace: true,
-  })
+  const authorized = authorizeResource(session.userId, candidatePath, session.interactive)
   let fullPath
   let stat
   try {

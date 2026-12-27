@@ -19,7 +19,7 @@ import {
 import { isCodexAppServerModelCatalogAvailable } from './codexAppServerRuntime.js'
 import { discoverTurnToolResources, SKILL_RESOURCE_TOOL_NAME } from './turnToolResourceDiscovery.js'
 import { normalizeServerToolsConfig } from './turnToolsConfig.js'
-import { connectorProvider, resolveTurnToolPolicy } from './turnToolPolicy.js'
+import { connectorProvider, HTML_VERIFICATION_TOOLS, resolveTurnToolPolicy } from './turnToolPolicy.js'
 
 export { resolveTurnToolPolicy } from './turnToolPolicy.js'
 
@@ -204,6 +204,7 @@ function serializeToolPolicy(policy) {
     localTask: policy.localTask === true,
     includeWeb: policy.includeWeb === true,
     includeBrowser: policy.includeBrowser === true,
+    verifyHtml: policy.verifyHtml === true,
     includeMcp: policy.includeMcp === true,
     includeAllConnectors: policy.includeAllConnectors === true,
     includeRuntimePlugins: policy.includeRuntimePlugins === true,
@@ -217,6 +218,7 @@ function serializeToolPolicy(policy) {
 
 function intentToolVisible(name, policy, spec) {
   if (policy.legacyFullCatalog || policy.historicalTools?.has(name)) return true
+  if (policy.verifyHtml && HTML_VERIFICATION_TOOLS.has(name)) return true
   if (name.startsWith('browser_')) return policy.includeBrowser === true
   const provider = connectorProvider(name)
   if (provider) {

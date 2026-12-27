@@ -10,6 +10,7 @@ import {
   resolveChatModelRuntimeBinding,
 } from '../services/modelReadinessService.js'
 import { isIntegrationEnabled } from '../services/integrationsStore.js'
+import { executeBrowserTool } from '../services/browserToolExecutor.js'
 import {
   assertBrowserAppUrlAccess,
   assertBrowserSessionAppAccess,
@@ -28,7 +29,6 @@ import {
 import {
   browserClick,
   browserConsole,
-  browserOpenUrl,
   browserScreenshot,
   browserSnapshot,
   browserType,
@@ -75,7 +75,7 @@ const TOOLS = [
   },
   {
     name: 'browser_open_url',
-    description: 'Open an http/https URL in an isolated local Edge/Chrome session.',
+    description: 'Open an HTTP(S) URL or authorized project HTML file in an isolated Edge/Chrome session.',
     inputSchema: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] },
   },
   {
@@ -228,9 +228,7 @@ async function callTool(userId, name, args = {}) {
     throw new Error('Browser is disabled in Access')
   }
   if (name === 'browser_open_url') {
-    const connectedApp = assertBrowserAppUrlAccess({ userId, url: args.url })
-    const persistent = !!connectedApp || listConnectedBrowserApps({ userId }).length > 0
-    return textResult(await browserOpenUrl({ userId, url: args.url, headed: persistent }))
+    return textResult(await executeBrowserTool(name, args, { userId }))
   }
   if (['browser_snapshot', 'browser_console', 'browser_click', 'browser_type', 'browser_wait', 'browser_screenshot'].includes(name)) {
     await assertBrowserSessionAppAccess({ userId })

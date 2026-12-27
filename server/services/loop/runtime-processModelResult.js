@@ -234,7 +234,7 @@ async function handleExecutionVerificationCompletion(s) {
         : 'Use the exact page or section named by the user.',
       'Call builtin pdf_text with verifyLayout after all writes: include expectedText, exact pages/sectionLabel, source for an existing PDF, required rectangles, and every requested preview path/page.',
       'The host must issue a receipt for the actual output bytes after parsing text and bounds and checking non-target pages/previews.',
-      `Do not use browser_open_url for local file:// PDF or PNG paths; browser tools accept only http/https URLs. Use ${commandExecutionToolLabel(s.activeToolSpecs)} and the validator for local visual evidence.`,
+      `Do not use browser_open_url for local file:// PDF or PNG paths; browser tools accept only http/https URLs for PDF and PNG. Use ${commandExecutionToolLabel(s.activeToolSpecs)} and the validator for local visual evidence.`,
       `The marker ${PDF_LAYOUT_VERIFICATION_OK} from an external script is supplementary output and cannot replace a host verification receipt.`,
     ].join(' '),
   })

@@ -56,10 +56,11 @@ export default function PreviewServerBar({ active = true, t, workspacePath = '' 
   useEffect(() => {
     const previous = lastStatusRef.current
     lastStatusRef.current = status
-    if (status === 'ready' && previous !== 'ready' && server.url) {
+    const navigating = preview.state?.pendingFacts?.some(request => request.ops?.some(op => op.kind === 'navigate'))
+    if (!navigating && status === 'ready' && previous !== 'ready' && server.url) {
       window.dispatchEvent(new CustomEvent(BROWSER_OPEN_EVENT, { detail: { url: server.url } }))
     }
-  }, [server.url, status])
+  }, [preview.state?.pendingFacts, server.url, status])
 
   if (!workspacePath) {
     // No workspace, no server bar: the line that used to explain this was a

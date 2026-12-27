@@ -69,7 +69,14 @@ function guardOptions(options) {
 async function forwardHttp(req, res, options) {
   let target
   try {
-    target = await assertSafeOutboundUrl(requestUrl(req), guardOptions(options))
+    const url = new URL(requestUrl(req))
+    const policy = guardOptions(options)
+    // Only the current browser's private HTML origin and random path may
+    // reach loopback. CONNECT, upgrades and ordinary URLs keep the normal guard.
+    if (['GET', 'HEAD'].includes(req.method) && options.acceptPreview?.(url)) {
+      policy.allowLocal = 'loopback'
+    }
+    target = await assertSafeOutboundUrl(url.href, policy)
   } catch (error) {
     sendProxyError(res, 403, error?.code || 'BROWSER_OUTBOUND_DENIED')
     return
@@ -179,10 +186,11 @@ export async function startBrowserOutboundProxy({
   host = '127.0.0.1',
   lookup,
   allowLocal = false,
+  acceptPreview = null,
   signal = null,
 } = {}) {
   if (signal?.aborted) throw signal.reason || new Error('Browser proxy start cancelled')
-  const options = { lookup, allowLocal }
+  const options = { lookup, allowLocal, acceptPreview }
   const sockets = new Set()
   const server = http.createServer((req, res) => { void forwardHttp(req, res, options) })
   server.on('connect', (req, socket, head) => { void forwardConnect(req, socket, head, options) })

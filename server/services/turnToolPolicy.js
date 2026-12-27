@@ -1,5 +1,36 @@
+import { artifactInstructionText } from '../../shared/artifactIntentSupport.js'
+import { classifySingleFileHtmlIntent } from '../../shared/singleFileHtmlIntent.js'
+import { isToolFreeResponseRequest } from '../../shared/toolFreeResponseIntent.js'
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../utils/toolSchemaMetadata.js'
 import { normalizeNames } from './turnToolsConfig.js'
+
+export const HTML_VERIFICATION_TOOLS = new Set([
+  'browser_navigate', 'browser_snapshot', 'browser_click', 'browser_type', 'browser_press',
+  'browser_select', 'browser_wait', 'browser_console', 'browser_screenshot',
+  'preview_start_server', 'preview_stop_server', 'preview_navigate', 'preview_click',
+  'preview_type', 'preview_inspect_dom', 'preview_get_console_logs', 'preview_screenshot',
+])
+
+const HTML_TARGET = /(?:网页|网站|小游戏|交互页面|浏览器游戏|交互动画)|\b(?:html?|webpage|website|canvas|webgl|three\.js|vite|react|vue|browser game)\b/iu
+const HTML_ACTION = /(?:做|创建|制作|生成|开发|实现|修改|编辑|调整|优化|修复|测试|验证|调试|预览|打开)|\b(?:build|make|create|generate|edit|fix|test|verify|preview|open|implement|update)\b/iu
+const DISCUSSION = /(?:如何|怎样|怎么|为何|为什么)|^(?:请|仅|只|帮我)*(?:解释|说明|讲解|分析|教我)|^(?:please\s+)?(?:explain|describe|summarize|how|what|why|show me how)\b/iu
+const PROHIBITED = /(?:不要|无需|禁止|不用|别)(?:再)?\s*(?:打开|创建|生成|修改|运行|测试|验证|预览)|\b(?:do not|don't|never)\s+(?:open|create|build|edit|run|test|verify|preview)\b/iu
+
+export function needsHtmlVerification(text) {
+  const instruction = artifactInstructionText(text)
+  if (!HTML_TARGET.test(instruction) || isToolFreeResponseRequest(instruction)) return false
+  // A discussion and a separate, affirmative page edit can share a turn.
+  return instruction.split(/[。！？!?；;\n]|\.(?=\s)/u).some(part => {
+    const order = part.trim()
+    if (!HTML_TARGET.test(order) || PROHIBITED.test(order)) return false
+    const intent = classifySingleFileHtmlIntent(order)
+    if (intent === 'create') return true
+    if (intent === 'response' || DISCUSSION.test(order)) return false
+    if (/(?:讲解|介绍|关于)|\b(?:about|explaining)\b/iu.test(order)
+      && /(?:演示文稿|文档|幻灯片)|\b(?:pptx?|docx?|pdf|presentation)\b/iu.test(order)) return false
+    return HTML_ACTION.test(order)
+  })
+}
 
 export const LOCAL_TASK_TOOL_NAMES = new Set([
   'list_directory', 'read_file', 'read_artifact_source', ...BUILTIN_FILE_EDIT_TOOL_NAMES,
@@ -157,6 +188,7 @@ export function resolveTurnToolPolicy({ prompt = '', messages = [], skillIds = [
     localTask,
     includeWeb,
     includeBrowser,
+    verifyHtml: needsHtmlVerification(text),
     includeMcp,
     explicitMcp,
     includeAllConnectors: genericRemote,

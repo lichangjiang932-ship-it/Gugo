@@ -21,61 +21,74 @@ const POLL_INTERVAL_MS = 2_000
  * refused (no grant, no shell, no config) next to the button that tried.
  */
 export default function usePreviewServer({ active = true, workspaceRoot = '' } = {}) {
-  const [state, setState] = useState(null)
-  const [busy, setBusy] = useState('')
-  const [error, setError] = useState(null)
-  const mountedRef = useRef(true)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => { mountedRef.current = false }
-  }, [])
-
-  const apply = useCallback((next) => {
-    if (mountedRef.current && next) setState(next)
-    return next
-  }, [])
-
-  const relayFacts = useMemo(() => createFactsRelay(), [])
+  const scope = useMemo(() => ({ workspaceRoot, active }), [workspaceRoot, active])
+  const [snapshot, setSnapshot] = useState(null)
+  const [action, setAction] = useState(null)
+  const panelRef = useRef(null)
+  const current = snapshot?.scope === scope ? snapshot : null
+  const operation = action?.scope === scope ? action : null
+  const state = current?.state || null
+  const busy = operation?.busy || ''
+  const error = operation?.error || current?.error || null
 
   const refresh = useCallback(async () => {
-    if (!workspaceRoot) {
-      apply(null)
-      return null
-    }
+    const panel = panelRef.current
+    if (panel?.scope !== scope || panel.polling || panel.busy) return null
+    panel.polling = true
+    const revision = panel.revision
+    const isCurrent = () => panelRef.current === panel && panel.revision === revision
     try {
-      const next = apply(await readPreviewState({ workspaceRoot }))
-      // The backend parks page-fact requests where this poll can find them: it
-      // cannot see the page, and this window is the only one that can.
-      if (next?.pendingFacts?.length) {
-        void relayFacts({ workspaceRoot, requests: next.pendingFacts })
-      }
+      const next = await readPreviewState({ workspaceRoot })
+      if (!isCurrent()) return null
+      setSnapshot({ scope, state: next })
+      await panel.relay({ workspaceRoot, requests: next?.pendingFacts, isCurrent })
       return next
     } catch (caught) {
-      if (mountedRef.current) setError({ code: caught?.code || 'PREVIEW_STATE_FAILED', message: caught?.message || String(caught) })
+      if (!isCurrent()) return null
+      const error = { code: caught?.code || 'PREVIEW_STATE_FAILED', message: caught?.message || String(caught) }
+      setSnapshot(previous => ({ scope, state: previous?.scope === scope ? previous.state : null, error }))
       return null
+    } finally {
+      panel.polling = false
     }
-  }, [apply, relayFacts, workspaceRoot])
+  }, [scope, workspaceRoot])
 
   useEffect(() => {
     if (!active || !workspaceRoot) return undefined
-    void refresh()
+    const panel = { scope, relay: createFactsRelay(), revision: 0, polling: false, busy: false }
+    panelRef.current = panel
+    queueMicrotask(() => {
+      if (panelRef.current === panel) void refresh()
+    })
     const timer = setInterval(() => { void refresh() }, POLL_INTERVAL_MS)
-    return () => clearInterval(timer)
-  }, [active, refresh, workspaceRoot])
+    return () => {
+      panelRef.current = null
+      clearInterval(timer)
+    }
+  }, [active, refresh, scope, workspaceRoot])
 
-  const run = useCallback(async (label, action) => {
-    setBusy(label)
-    setError(null)
+  const run = useCallback(async (label, execute) => {
+    const panel = panelRef.current
+    if (panel?.scope !== scope || panel.busy) return null
+    // A stop or restart supersedes any poll sent before that action.
+    panel.revision++
+    panel.busy = true
+    setAction({ scope, busy: label })
     try {
-      return apply(await action())
+      const next = await execute()
+      if (panelRef.current !== panel) return null
+      setSnapshot({ scope, state: next })
+      setAction(null)
+      return next
     } catch (caught) {
-      if (mountedRef.current) setError({ code: caught?.code || 'PREVIEW_ACTION_FAILED', message: caught?.message || String(caught) })
+      if (panelRef.current !== panel) return null
+      const error = { code: caught?.code || 'PREVIEW_ACTION_FAILED', message: caught?.message || String(caught) }
+      setAction({ scope, error })
       return null
     } finally {
-      if (mountedRef.current) setBusy('')
+      panel.busy = false
     }
-  }, [apply])
+  }, [scope])
 
   const start = useCallback((name = '') => run('start', () => startPreviewServer({ workspaceRoot, name })), [run, workspaceRoot])
   const stop = useCallback(() => run('stop', () => stopPreviewServer({ workspaceRoot })), [run, workspaceRoot])

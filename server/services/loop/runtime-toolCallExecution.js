@@ -152,6 +152,7 @@ function authorizedToolInput({
     }) : state.subagentApprovalContext
   return {
     name: toolName, args: executionArgs,
+    previewLifetime: state.previewLifetime,
     ...(toolName==='create_html_app' && executionArgs?.html?.startsWith?.('@source(') ? {deliverySource:deliverySource(state)} : {}),
     job: state.activeArtifactOutputPrompt ? { ...state.job, userPrompt: state.activeArtifactOutputPrompt } : state.job,
     step: state.step, signal, budget: state.budget, skillId: state.explicitSkillId || null,

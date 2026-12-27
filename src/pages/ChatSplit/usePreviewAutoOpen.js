@@ -24,7 +24,7 @@ export default function usePreviewAutoOpen({ active = false, onOpen, sessionId =
       if (cancelled || opened) return
       try {
         const state = await readState({ workspaceRoot, sessionId })
-        if (!cancelled && state?.verify?.active) {
+        if (!cancelled && (state?.verify?.active || state?.pendingFacts?.length)) {
           opened = true
           onOpen()
         }

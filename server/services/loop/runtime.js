@@ -271,10 +271,13 @@ async function runPreparedToolsLoopState(s) {
 export async function executePreparedToolsLoop(prepared) {
   const record = getPreparedRuntimeRecord(prepared)
   record.status = 'executing'
+  const previewLifetime = new AbortController()
   try {
     if (record.terminalOutcome) return record.terminalOutcome.value
+    record.state.previewLifetime = previewLifetime.signal
     return await runPreparedToolsLoopState(record.state)
   } finally {
+    previewLifetime.abort()
     record.status = 'consumed'
     record.state = null
     record.terminalOutcome = null

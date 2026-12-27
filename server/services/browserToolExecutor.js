@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomBytes } from 'node:crypto'
+import { openInteractiveHtml } from './interactiveHtmlPreview.js'
 import { isIntegrationEnabled } from './integrationsStore.js'
 import { assertBrowserAppUrlAccess, assertBrowserSessionAppAccess, listConnectedBrowserApps } from './connectorService.js'
 import { resolveAuthorizedLocalPath } from './localFileAccessService.js'
@@ -172,7 +173,7 @@ function projectAuthorizedBrowserTabs(userId, result) {
 export async function executeBrowserTool(
   name,
   args = {},
-  { userId, idempotencyKey, toolCallId, signal = null } = {},
+  { userId, idempotencyKey, toolCallId, signal = null, previewLifetime } = {},
 ) {
   if (!String(name || '').startsWith('browser_')) throw new Error(`Unknown browser tool: ${name}`)
   if (!userId) throw new Error('Browser tool requires a userId')
@@ -183,7 +184,8 @@ export async function executeBrowserTool(
   if (name === 'browser_open_url' || name === 'browser_navigate') {
     const connectedApp = assertBrowserAppUrlAccess({ userId, url: args.url })
     const persistent = !!connectedApp || listConnectedBrowserApps({ userId }).length > 0
-    return browserOpenUrl({ userId, url: args.url, headed: persistent, ...executionContext })
+    const preview = await openInteractiveHtml({ url: args.url, userId, signal, previewLifetime })
+    return browserOpenUrl({ userId, url: args.url, headed: persistent, preview, ...executionContext })
   }
   if (['browser_tabs', 'browser_switch_tab', 'browser_frames', 'browser_switch_frame', 'browser_snapshot', 'browser_console', 'browser_click', 'browser_type', 'browser_select', 'browser_press', 'browser_wait', 'browser_screenshot'].includes(name)) {
     await assertBrowserSessionAppAccess({ userId })

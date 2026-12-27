@@ -1,4 +1,7 @@
-import { startPreviewServer, stopPreviewServer, waitForPreviewServer } from './previewServerStore.js'
+import { openInteractiveHtml } from './interactiveHtmlPreview.js'
+import {
+  beginPanelNavigation, panelPreviews, previewServerKey, startPreviewServer, stopPreviewServer, waitForPreviewServer,
+} from './previewServerStore.js'
 import { requestPageFacts } from './previewPageFacts.js'
 import { PREVIEW_TOOL_SPECS } from './previewToolSpecs.js'
 
@@ -40,6 +43,43 @@ function describeServer(state) {
   const parts = [`preview server: ${state.status}`, `name ${state.name}`, `port ${state.port}`, `url ${state.url}`]
   if (state.error) parts.push(`error ${state.error}`)
   return parts.join(', ')
+}
+
+async function navigatePanel({ workspaceRoot, userId, input, signal, previewLifetime, requestFacts }) {
+  const key = previewServerKey(userId, workspaceRoot)
+  const pending = beginPanelNavigation(key, { signal, previewLifetime })
+  let preview
+  try {
+    preview = await openInteractiveHtml({
+      userId, workspaceRoot, url: input, signal: pending.signal, previewLifetime,
+      onClose: () => {
+        if (panelPreviews.get(key) === preview) panelPreviews.delete(key)
+      },
+    })
+    pending.signal.throwIfAborted()
+    const url = preview?.url || previewUrl(input)
+    if (!url) return verdict({ success: false, code: 'PREVIEW_URL_INVALID', error: '预览只接受 http(s) 地址或项目内的 HTML 文件' })
+    if (preview) pending.signal.addEventListener('abort', preview.close, { once: true })
+    const result = await runPageAction({
+      workspaceRoot, userId, kind: 'navigate', ops: [{ kind: 'navigate', url }], signal: pending.signal, requestFacts,
+    })
+    pending.signal.throwIfAborted()
+    if (!result.ok) {
+      preview?.close()
+      return result
+    }
+    panelPreviews.get(key)?.close()
+    if (preview) panelPreviews.set(key, preview)
+    return result
+  } catch (error) {
+    preview?.close()
+    if (signal?.aborted || previewLifetime?.aborted) throw error
+    if (pending.signal.aborted) return verdict({ success: false, code: 'PREVIEW_ABORTED', error: '预览导航已取消' })
+    return verdict({ success: false, code: error.code || 'PREVIEW_NAVIGATION_FAILED', error: error.message })
+  } finally {
+    if (preview) pending.signal.removeEventListener('abort', preview.close)
+    pending.finish()
+  }
 }
 
 async function runStartServer({ workspaceRoot, userId, args }) {
@@ -151,14 +191,7 @@ async function runPageAction({ workspaceRoot, userId, ops, kind, signal, request
   return verdict({ success: true, output: typeof step.result === 'string' ? step.result.slice(0, 4_000) : JSON.stringify(step.result ?? null) })
 }
 
-/**
- * A preview address, as an http(s) URL or nothing.
- *
- * Whether it may leave this machine is not decided here: that is the approval
- * policy's question (see explicitConfirmationReason), which asks the reader once
- * for an outside address and remembers the answer. This only refuses what no
- * browser should be pointed at — anything that is not http(s).
- */
+// External HTTP(S) destinations are checked by the approval policy.
 function previewUrl(raw) {
   try {
     const parsed = new URL(String(raw || '').trim())
@@ -176,7 +209,7 @@ function previewUrl(raw) {
  * which launch.json to read.
  */
 export async function executePreviewTool(name, args = {}, {
-  userId = null, workspaceRoot = '', signal = null, requestFacts = requestPageFacts,
+  userId = null, workspaceRoot = '', signal = null, previewLifetime, requestFacts = requestPageFacts,
 } = {}) {
   if (!workspaceRoot) {
     return verdict({
@@ -207,9 +240,7 @@ export async function executePreviewTool(name, args = {}, {
     })
   }
   if (name === 'preview_navigate') {
-    const url = previewUrl(args.url)
-    if (!url) return verdict({ success: false, code: 'PREVIEW_URL_INVALID', error: '预览只接受 http(s) 地址' })
-    return runPageAction({ workspaceRoot, userId, kind: 'navigate', ops: [{ kind: 'navigate', url }], signal, requestFacts })
+    return navigatePanel({ workspaceRoot, userId, input: args.url, signal, previewLifetime, requestFacts })
   }
   throw new Error(`Unknown preview tool: ${name}`)
 }

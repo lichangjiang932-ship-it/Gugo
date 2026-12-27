@@ -26,7 +26,7 @@ const definitions = [
     { selector: { type: 'string', minLength: 1, maxLength: 400 }, text: { type: 'string', maxLength: 4_000 } },
     ['selector', 'text']],
   ['preview_navigate',
-    'Open a URL in the preview panel. Addresses on this machine open directly; an address elsewhere on the internet opens only after the reader approves it once.',
+    'Open HTTP(S), an authorized project HTML path or file:// URL, or a generated /api/artifacts/... HTML URL in the desktop preview. Local HTML requires no launch.json. Addresses on this machine open directly; an address elsewhere on the internet opens only after the reader approves it once.',
     { url: { type: 'string', maxLength: 2_048 } },
     ['url']],
 ]

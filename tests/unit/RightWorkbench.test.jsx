@@ -5,6 +5,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import RightWorkbench from '../../src/pages/ChatSplit/RightWorkbench.jsx'
+import PreviewServerBar from '../../src/pages/ChatSplit/rightWorkbench/PreviewServerBar.jsx'
+import { createFactsRelay, runPreviewFacts } from '../../src/lib/previewFactRunner.js'
 import WorkbenchFiles from '../../src/pages/ChatSplit/rightWorkbench/WorkbenchFiles.jsx'
 import WorkbenchGit from '../../src/pages/ChatSplit/rightWorkbench/WorkbenchGit.jsx'
 import { collectArtifacts } from '../../src/pages/ChatSplit/rightWorkbench/rightWorkbenchArtifacts.js'
@@ -44,6 +46,98 @@ function setupDom() {
   Object.defineProperty(dom.window, 'innerWidth', { configurable: true, writable: true, value: 1024 })
   return dom
 }
+
+test('late preview polls cannot drive the browser after switching workspaces or closing the panel', async () => {
+  const dom = setupDom()
+  const root = createRoot(document.getElementById('root'))
+  const originalFetch = globalThis.fetch
+  const polls = new Map()
+  const visited = []
+  const replies = []
+  window.gugoDesktop = { browser: { navigate(url) { visited.push(url); return { ok: true } } } }
+  globalThis.fetch = async (input, options) => {
+    const url = new URL(input, window.location.href)
+    if (url.pathname === '/api/preview/facts') {
+      replies.push(JSON.parse(options.body).workspaceRoot)
+      return Response.json({ ok: true, matched: true })
+    }
+    const workspace = url.searchParams.get('workspaceRoot')
+    return new Promise(resolve => polls.set(workspace, () => resolve(Response.json({
+      missing: true,
+      pendingFacts: [{ id: workspace, ops: [{ kind: 'navigate', url: 'https://example.test/' + workspace }] }],
+    }))))
+  }
+  const show = workspace => act(async () => {
+    root.render(<PreviewServerBar t={t} workspacePath={workspace} />)
+  })
+  try {
+    await show('first')
+    await show('second')
+    await act(async () => polls.get('second')())
+    await act(async () => polls.get('first')())
+    await show('third')
+    await act(async () => root.render(null))
+    await act(async () => polls.get('third')())
+    assert.deepEqual(visited, ['https://example.test/second'])
+    assert.deepEqual(replies, ['second'])
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.fetch = originalFetch
+    dom.window.close()
+  }
+})
+
+test('a panel action interrupts a running batch and preserves its completed result', async () => {
+  const visited = []
+  const replies = []
+  let current = true
+  const relay = createFactsRelay({
+    run: (request, options) => runPreviewFacts(request, {
+      ...options,
+      getHost: () => ({
+        navigate(url) {
+          visited.push(url)
+          current = false
+          return { ok: true }
+        },
+      }),
+    }),
+    deliver: async reply => { replies.push(reply) },
+  })
+  const ops = ['one', 'two'].map(path => ({ kind: 'navigate', url: 'https://example.test/' + path }))
+  const poll = { workspaceRoot: 'project', requests: [{ id: 'batch', ops }], isCurrent: () => current }
+  await relay(poll)
+  assert.deepEqual(visited, ['https://example.test/one'])
+  assert.equal(replies.length, 0)
+  current = true
+  await relay(poll)
+  assert.equal(visited.length, 1)
+  assert.deepEqual(replies[0]?.results, [{ kind: 'navigate', ok: true }])
+  assert.deepEqual(replies[0].errors, [{ kind: 'navigate', message: 'PREVIEW_ABORTED' }])
+})
+
+test('retrying a preview reply sends the original result without repeating the click', async () => {
+  const request = { id: 'click-once', ops: [{ kind: 'click', selector: '#go' }] }
+  const poll = { workspaceRoot: 'project', requests: [request] }
+  let clicks = 0
+  const replies = []
+  const relay = createFactsRelay({
+    async run() {
+      clicks++
+      return { results: [{ kind: 'click', ok: true, result: clicks }] }
+    },
+    async deliver(reply) {
+      replies.push(reply)
+      if (replies.length === 1) throw new Error('connection interrupted')
+    },
+  })
+  await assert.rejects(relay(poll), /connection interrupted/)
+  await Promise.all([relay(poll), relay(poll)])
+  await relay(poll)
+  assert.equal(clicks, 1)
+  assert.equal(replies.length, 2)
+  assert.deepEqual(replies[1], replies[0])
+})
 
 function pointerEvent(dom, type, values) {
   const event = new dom.window.Event(type, { bubbles: true, cancelable: true })

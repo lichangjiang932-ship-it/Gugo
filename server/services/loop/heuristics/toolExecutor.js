@@ -428,6 +428,7 @@ async function executeAgentOrExternalTool(context, registeredTool) {
   if (name.startsWith('browser_')) {
     try {
       const result = await toolDispatch.executeBrowserTool(name, args || {}, {
+        previewLifetime: context.previewLifetime,
         userId: job?.userId || null, toolCallId, idempotencyKey, signal,
       })
       return result && typeof result === 'object' ? { ok: true, ...result } : { ok: true, result }
@@ -437,7 +438,7 @@ async function executeAgentOrExternalTool(context, registeredTool) {
         code: error?.code || (error?.name === 'AbortError' ? 'browser_cancelled' : 'browser_tool_failed'),
         cancelled: error?.name === 'AbortError',
         error: error?.message || String(error),
-        retryable: error?.name !== 'AbortError',
+        retryable: error?.name !== 'AbortError' && error?.statusCode !== 403 && error?.retryable !== false,
       }
     }
   }
@@ -446,6 +447,7 @@ async function executeAgentOrExternalTool(context, registeredTool) {
       // The project the reader picked is the workspace the preview belongs to;
       // without one there is no launch.json to honour and no panel to ask.
       return await toolDispatch.executePreviewTool(name, args || {}, {
+        previewLifetime: context.previewLifetime,
         userId: job?.userId || null,
         workspaceRoot: toolDispatch.getProjectDirectory({ userId: job?.userId || null }) || '',
         signal,

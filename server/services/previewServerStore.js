@@ -30,9 +30,27 @@ const PORT_SCAN_ATTEMPTS = 20
 const READY_TIMEOUT_MS = 30_000
 
 const servers = new Map()
+export const panelPreviews = new Map()
+const pendingNavigations = new Map()
 
 export function previewServerKey(userId, workspaceRoot) {
   return `${String(userId || '')}\u0000${String(workspaceRoot || '')}`
+}
+
+// Only the latest request can take ownership of a panel. Keep its pending
+// navigation separate from the working page until the window confirms success.
+export function beginPanelNavigation(key, { signal, previewLifetime }) {
+  const controller = new AbortController()
+  const waiting = AbortSignal.any([controller.signal, signal, previewLifetime].filter(Boolean))
+  waiting.throwIfAborted()
+  pendingNavigations.get(key)?.abort()
+  pendingNavigations.set(key, controller)
+  return {
+    signal: waiting,
+    finish() {
+      if (pendingNavigations.get(key) === controller) pendingNavigations.delete(key)
+    },
+  }
 }
 
 function appendLog(current, chunk) {
@@ -232,7 +250,12 @@ async function stopRecord(record) {
 export async function stopPreviewServer({ userId, workspaceRoot } = {}) {
   const key = previewServerKey(userId, workspaceRoot)
   const record = servers.get(key)
-  if (!record) return { ok: true, stopped: false }
+  const pending = pendingNavigations.get(key)
+  pendingNavigations.delete(key)
+  pending?.abort()
+  const preview = panelPreviews.get(key)
+  preview?.close()
+  if (!record) return { ok: true, stopped: Boolean(preview || pending) }
   await stopRecord(record)
   record.status = 'stopped'
   servers.delete(key)
@@ -368,6 +391,9 @@ export async function waitForPreviewServer({ userId, workspaceRoot, timeoutMs = 
 
 /** Shut every preview down — the backend is going away, and these are its children. */
 export async function stopAllPreviewServers() {
+  for (const pending of pendingNavigations.values()) pending.abort()
+  pendingNavigations.clear()
+  for (const preview of panelPreviews.values()) preview.close()
   const records = [...servers.values()]
   servers.clear()
   await Promise.all(records.map((record) => stopRecord(record).catch(() => false)))
