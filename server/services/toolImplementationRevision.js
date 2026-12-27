@@ -5,7 +5,8 @@ import { fileURLToPath } from 'node:url'
 
 import { listEnabledMcpServerRevisionIdentities } from '../mcp/mcpStore.js'
 import { CONNECTOR_TOOL_NAMES } from './connectorTools.js'
-import { getBuiltinSpec, getDynamicTool } from './toolRegistry.js'
+import { getBuiltinSpec, getDynamicTool, getDynamicToolSpecRegistrationId, isCurrentDshAdapterTool } from './toolRegistry.js'
+import { DSH_ADAPTER_TOOL_NAME } from '../utils/dshAdapterToolContract.js'
 
 export const TOOL_IMPLEMENTATION_REVISION_VERSION = 1
 export const TOOL_IMPLEMENTATION_REVISION_UNAVAILABLE = 'TOOL_IMPLEMENTATION_REVISION_UNAVAILABLE'
@@ -211,6 +212,20 @@ export function resolveToolImplementationRevisions({ userId = null, toolSpecs = 
   let mcpServers = null
   let bridgeRevision = null
   for (const name of names) {
+    if (name === DSH_ADAPTER_TOOL_NAME) {
+      const spec = toolSpecs.find((candidate) => candidate?.function?.name === name)
+      const registrationId = getDynamicToolSpecRegistrationId(spec)
+      if (!registrationId || !isCurrentDshAdapterTool(name, { userId, registrationId })) {
+        throw revisionError('DSH adapter has no current scoped registration')
+      }
+      // Process-local fixture registration identity is deliberately part of the
+      // revision: a reinstall/restart cannot consume an old approval or replay.
+      const current = getDynamicTool(name, { userId })
+      implementations.dshTools = [{
+        name, revision: sha256(JSON.stringify({ registrationId, source: current.source })),
+      }]
+      continue
+    }
     if (getBuiltinSpec(name)) continue
     const registration = getDynamicTool(name, { userId })
     if (registration?.origin === 'connector' || CONNECTOR_TOOL_NAME_SET.has(name)) {

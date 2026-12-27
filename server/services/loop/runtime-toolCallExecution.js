@@ -6,6 +6,9 @@ import { existingFileEditPolicyActive } from '../../core/existingFileEditPolicy.
 import { usesScopedReadReference } from './steering.js'
 import { bindSubagentExecutionPolicy } from '../subagentExecutionPolicy.js'
 import { createTruncatedToolCallResult } from '../../core/toolLoopAdapter.js'
+import { DSH_ADAPTER_ORIGIN, DSH_ADAPTER_TOOL_NAME } from '../../utils/dshAdapterToolContract.js'
+import { isCurrentDshAdapterTool } from '../../utils/toolSchemaDynamicRegistry.js'
+import { discardDshAdapterApprovalProof } from '../../utils/dshAdapterApprovalProof.js'
 
 export function createToolAuditLifecycle({ state, call, toolName, args, writeToolAudit, now = Date.now }) {
   const startedAt = now()
@@ -44,8 +47,10 @@ export function createDynamicRegistrationGuard({ state, call, toolName, args, ge
   const validate = (validationArgs = args) => {
     const userId = state.job?.userId || null
     const metadata = getToolMetadata(toolName, { args: validationArgs, userId })
+    const dshAdapter = toolName === DSH_ADAPTER_TOOL_NAME || metadata.origin === DSH_ADAPTER_ORIGIN
     if (expectedRegistrationId) {
-      if (!matchesDynamicToolRegistration(toolName, expectedRegistrationId, { userId })) {
+      if (!matchesDynamicToolRegistration(toolName, expectedRegistrationId, { userId })
+        || (dshAdapter && !isCurrentDshAdapterTool(toolName, { userId, registrationId: expectedRegistrationId }))) {
         return {
           ok: false, code: 'dynamic_tool_registration_changed', retryable: false, refreshToolCatalog: true,
           error: `The registered implementation for ${toolName} changed after its schema was shown to the model. The stale call was not executed.`,
@@ -59,7 +64,7 @@ export function createDynamicRegistrationGuard({ state, call, toolName, args, ge
       }
       return null
     }
-    if (metadata.origin === 'plugin' || metadata.origin === 'mcp') {
+    if (metadata.origin === 'plugin' || metadata.origin === 'mcp' || dshAdapter) {
       return {
         ok: false, code: 'dynamic_tool_registration_unbound', retryable: false, refreshToolCatalog: true,
         error: `The dynamic capability call for ${toolName} has no bound registration identity and was not executed.`,
@@ -83,16 +88,23 @@ export function createCallSideEffectBoundary({
   })
 }
 
+function approvalScope(state, call, toolName) {
+  return {
+    userId: state.job?.userId || null, origin: state.approvalOrigin,
+    jobId: state.approvalOrigin === 'chat' ? null : state.job?.id || null,
+    stepId: state.approvalOrigin === 'chat' ? state.job?.id || null : state.step?.id || null,
+    sessionId: state.approvalSessionId || null, toolName,
+    ...(toolName === DSH_ADAPTER_TOOL_NAME ? { toolCallId: call.id, dynamicToolRegistrationId: call.dynamicToolRegistrationId } : {}),
+  }
+}
+
 export function createToolAuthorizationContext({ state, call, toolName, isTrustedInternalLoopPrincipal }) {
   const hasApprovalSubject = typeof state.job?.userId === 'string' && state.job.userId.trim().length > 0
   const trustedInternalExecution = !hasApprovalSubject && isTrustedInternalLoopPrincipal(state.approvalPrincipal)
   const checkpointPolicyProvenance = Object.hasOwn(call, 'checkpointPolicyProvenance') ? call.checkpointPolicyProvenance : null
   const checkpointHookAuthorizationProvenance = Object.hasOwn(call, 'checkpointHookAuthorizationProvenance') ? call.checkpointHookAuthorizationProvenance : null
   const expectedApprovalContext = (policyProvenance = checkpointPolicyProvenance) => ({
-    userId: state.job?.userId || null, origin: state.approvalOrigin,
-    jobId: state.approvalOrigin === 'chat' ? null : state.job?.id || null,
-    stepId: state.approvalOrigin === 'chat' ? state.job?.id || null : state.step?.id || null,
-    sessionId: state.approvalSessionId || null, toolName, policyProvenance,
+    ...approvalScope(state, call, toolName), policyProvenance,
   })
   return { hasApprovalSubject, trustedInternalExecution, checkpointPolicyProvenance, checkpointHookAuthorizationProvenance, expectedApprovalContext }
 }
@@ -143,7 +155,7 @@ async function markDurableToolExecuting({ durableExecution, iteration, call, gat
 
 function authorizedToolInput({
   state, call, toolName, executionArgs, signal, preparedSideEffect,
-  sideEffectInput, sideEffectExecution, expectedDynamicRegistrationId, executionMetadata,
+  sideEffectInput, sideEffectExecution, expectedDynamicRegistrationId, executionMetadata, dshAdapterApprovalProof,
 }) {
   const approvalContext = toolName === 'Agent' && state.job?.userId && state.goalPlanBinding
     ? bindSubagentExecutionPolicy(state.subagentApprovalContext, {
@@ -166,6 +178,9 @@ function authorizedToolInput({
       scopedReadReferenceRequired: usesScopedReadReference(call.args?.expected_sha256),
     } : {}),
     requiresLocalArtifactDelivery: state.requiresLocalArtifactDelivery, dynamicToolRegistrationId: expectedDynamicRegistrationId,
+    ...(toolName === DSH_ADAPTER_TOOL_NAME ? {
+      dshAdapterApprovalProof, dshAdapterApprovalScope: approvalScope(state, call, toolName),
+    } : {}),
   }
 }
 
@@ -180,6 +195,7 @@ export async function executeAuthorizedTool({
   } = dependencies
   const preparedSideEffect = sideEffectExecution.prepare(executionArgs, { resumeExecuting: resumedExecutingSideEffect })
   if (preparedSideEffect.replayed) {
+    discardDshAdapterApprovalProof(gate.dshAdapterApprovalProof)
     return { result: preparedSideEffect.result, toolExecutionAttempted: false, artifactId: null, artifactIds: [], clarification: null }
   }
   const sideEffectInput = preparedSideEffect.input
@@ -226,6 +242,7 @@ export async function executeAuthorizedTool({
         const toolResult = await state.executeTool(authorizedToolInput({
           state, call, toolName, executionArgs, signal: abortScope.signal,
           preparedSideEffect, sideEffectInput, sideEffectExecution, expectedDynamicRegistrationId, executionMetadata,
+          dshAdapterApprovalProof: gate.dshAdapterApprovalProof,
         }))
         toolReturned = true
         return toolResult
@@ -236,6 +253,7 @@ export async function executeAuthorizedTool({
   } catch (error) {
     sideEffectExecution.rethrowExecutionError({ error, input: sideEffectInput, started: sideEffectStarted, returned: toolReturned, result, checkpointFlushErrorCode: CHECKPOINT_FLUSH_ERROR_CODE })
   } finally {
+    discardDshAdapterApprovalProof(gate.dshAdapterApprovalProof)
     abortScope.dispose()
   }
 

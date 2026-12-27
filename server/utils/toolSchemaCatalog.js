@@ -445,6 +445,7 @@ export {
   getDynamicToolRegistrationId,
   getDynamicToolSpecRegistrationId,
   inheritDynamicToolSpecRegistration,
+  isCurrentDshAdapterTool,
   matchesDynamicToolRegistration,
   registerDynamicTool,
   snapshotDynamicToolSpecRegistrations,

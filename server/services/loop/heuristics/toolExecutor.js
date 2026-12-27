@@ -13,7 +13,9 @@ import { assertToolCall } from '../../../core/hostVerificationPolicy.js'
 import { existingFileEditPolicyActive } from '../../../core/existingFileEditPolicy.js'
 import { getBoundRuntimeTool } from '../../../core/runtimeCapabilityState.js'
 import { executeScopedFileTool } from './scopedFileToolAuthorization.js'
-import { getDynamicTool } from '../../../utils/toolSchemaCatalog.js'
+import { getBuiltinSpec, getDynamicTool, isCurrentDshAdapterTool } from '../../../utils/toolSchemaCatalog.js'
+import { DSH_ADAPTER_TOOL_NAME } from '../../../utils/dshAdapterToolContract.js'
+import { consumeDshAdapterApprovalProof } from '../../../utils/dshAdapterApprovalProof.js'
 import { buildSubagentRequest, inheritedJobSkillIds } from './directoryReview.js'
 import { executeGeneratedArtifactTool, isGeneratedArtifactTool } from './generatedArtifactExecutor.js'
 import { CODEX_MODELS_TOOL_NAME } from '../../codexAppServerToolSpecs.js'
@@ -86,6 +88,7 @@ async function executeBoundTool(context, boundTool) {
       approvalContext,
       toolCallId,
       idempotencyKey,
+      ...(name === DSH_ADAPTER_TOOL_NAME ? { dynamicToolRegistrationId: context.dynamicToolRegistrationId } : {}),
       origin: boundTool.origin,
       source: boundTool.source,
     })
@@ -527,6 +530,19 @@ export async function executeServerTool(context) {
       error: `The capability binding for ${name} changed before execution. The stale call was not executed.`,
       retryable: false, refreshToolCatalog: true,
     }
+  }
+  if (name === DSH_ADAPTER_TOOL_NAME) {
+    if (!dynamicToolRegistrationId || !isCurrentDshAdapterTool(name, {
+      userId: job?.userId || null, registrationId: dynamicToolRegistrationId,
+    }) || getBuiltinSpec(name) || getBoundRuntimeTool(name)) {
+      return { ok: false, code: 'dynamic_tool_registration_unbound', retryable: false,
+        refreshToolCatalog: true, error: 'The scoped DSH adapter identity is not currently bound.' }
+    }
+    if (!consumeDshAdapterApprovalProof(context.dshAdapterApprovalProof, executionContext)) return {
+      ok: false, denied: true, policyDenied: true, retryable: false,
+      code: 'approval_required', error: 'The DSH adapter requires per-call approval.',
+    }
+    return executeBoundTool(executionContext, registeredTool)
   }
   if (isGeneratedArtifactTool(name)) {
     return executeGeneratedArtifactTool({

@@ -9,6 +9,10 @@ import {
 } from '../plugins/pluginRegistry.js'
 import { listRuntimePluginInventory } from './runtimePluginControlService.js'
 import { listRuntimeSkillCatalog } from './skillRegistry.js'
+import { DSH_ADAPTER_ORIGIN, DSH_ADAPTER_TOOL_NAME } from '../utils/dshAdapterToolContract.js'
+import { isCurrentDshAdapterTool } from '../utils/toolSchemaDynamicRegistry.js'
+import { getBuiltinSpec } from '../utils/toolSchemaCatalog.js'
+import { getBoundRuntimeTool } from '../core/runtimeCapabilityState.js'
 
 function requiredUserId(value) {
   if (typeof value !== 'string' || !value.trim()) {
@@ -162,6 +166,15 @@ export function listEffectiveCapabilityInventory({
       .map((binding) => runtimeCapabilityDescriptor(null, binding)),
     ...readSkills({ userId: scopedUserId }).map(skillDescriptor),
     ...readMcpServers(scopedUserId).map(mcpServerDescriptor),
+    ...(isCurrentDshAdapterTool(DSH_ADAPTER_TOOL_NAME, { userId: scopedUserId })
+      && !getBuiltinSpec(DSH_ADAPTER_TOOL_NAME) && !getBoundRuntimeTool(DSH_ADAPTER_TOOL_NAME) ? [createCapabilityDescriptor({
+      kind: DSH_ADAPTER_ORIGIN, id: DSH_ADAPTER_TOOL_NAME, name: 'DSH greeting fixture',
+      origin: DSH_ADAPTER_ORIGIN, scope: 'user', version: 'dsh-v0.2.2-rc.5', risk: 'high',
+      executionName: DSH_ADAPTER_TOOL_NAME, contributes: ['tool'],
+      requirements: ['host-allowlisted-fixture', 'per-call-approval'],
+      state: { discovered: true, configured: true, enabled: true, active: true, selected: true, callable: true, status: 'registered' },
+      health: { status: 'ok' },
+    })] : []),
   ]
   return createCapabilityInventorySnapshot(descriptors)
 }

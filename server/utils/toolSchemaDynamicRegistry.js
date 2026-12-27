@@ -1,4 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import {
+  DSH_ADAPTER_ORIGIN, DSH_ADAPTER_TOOL_NAME, DSH_ADAPTER_SOURCE,
+  DSH_ADAPTER_TOOL_SPEC, DSH_ADAPTER_TOOL_METADATA,
+} from './dshAdapterToolContract.js'
 
 import {
   attachRuntimePluginBeginRevoke,
@@ -13,6 +18,9 @@ const globalDynamicTools = new Map()
 const userDynamicTools = new Map()
 const DYNAMIC_REGISTRATION_STATE = Symbol('gugo.dynamicToolRegistrationState')
 const dynamicToolSpecRegistrationIds = new WeakMap()
+const DSH_REGISTRATION_AUTHORITY = Symbol('host.dsh.adapter.registration')
+const dshAdapterRegistrations = new WeakSet()
+const dshRevocationObservers = new Set()
 
 function newDynamicRegistrationId() {
   return `dynamic-tool:${randomUUID()}`
@@ -73,6 +81,9 @@ function nearestActiveRegistration(registration) {
 function deactivateRegistration(registration) {
   const state = registrationState(registration)
   if (state) state.active = false
+  if (dshAdapterRegistrations.has(registration)) {
+    for (const observer of dshRevocationObservers) observer(registration)
+  }
 }
 
 function normalizeUserScope(userId) {
@@ -113,7 +124,12 @@ export function registerDynamicTool({
   exec = null,
   metadata = null,
   userId = null,
+  authority = null,
 }) {
+  if ((origin === DSH_ADAPTER_ORIGIN || name === DSH_ADAPTER_TOOL_NAME
+    || spec?.function?.name === DSH_ADAPTER_TOOL_NAME) && authority !== DSH_REGISTRATION_AUTHORITY) {
+    throw Object.assign(new Error('The reserved DSH adapter can only be registered by its host capability'), { code: 'DSH_ADAPTER_REGISTRATION_FORBIDDEN' })
+  }
   if (!name || !spec) throw new Error('registerDynamicTool 缺少 name/spec')
   const schemaError = validateToolSchemaDefinition(spec.function?.parameters)
   if (schemaError) throw Object.assign(new Error(schemaError.error), schemaError)
@@ -141,6 +157,11 @@ export function registerDynamicTool({
   Object.defineProperty(registration, DYNAMIC_REGISTRATION_STATE, {
     value: { active: true, previous },
   })
+  if (authority === DSH_REGISTRATION_AUTHORITY) {
+    Object.defineProperty(registration, 'userId', { value: normalizeUserScope(userId) })
+    dshAdapterRegistrations.add(registration)
+    Object.freeze(registration)
+  }
   map.set(name, registration)
 
   let disposed = false
@@ -160,6 +181,37 @@ export function registerDynamicTool({
     dispose()
     return createRuntimePluginRevokeReceipt('revoked')
   })
+}
+
+/** Only the compiled, fixed DSH fixture uses this entry point. No user-defined
+ * names, scopes, metadata, or schemas can turn a plugin into a host adapter. */
+export function registerDshAdapterTool({ userId, spec, exec } = {}) {
+  if (typeof userId !== 'string' || !userId || userId.trim() !== userId
+    || !isDeepStrictEqual(spec, DSH_ADAPTER_TOOL_SPEC) || typeof exec !== 'function') {
+    throw Object.assign(new Error('Invalid scoped DSH adapter registration'), { code: 'DSH_ADAPTER_REGISTRATION_INVALID' })
+  }
+  if (getDynamicTool(DSH_ADAPTER_TOOL_NAME, { userId })) {
+    throw Object.assign(new Error('The reserved DSH adapter name is already registered'), { code: 'DSH_ADAPTER_REGISTRATION_CONFLICT' })
+  }
+  return registerDynamicTool({
+    name: DSH_ADAPTER_TOOL_NAME, origin: DSH_ADAPTER_ORIGIN, source: DSH_ADAPTER_SOURCE,
+    userId, spec: DSH_ADAPTER_TOOL_SPEC, exec, metadata: DSH_ADAPTER_TOOL_METADATA,
+    authority: DSH_REGISTRATION_AUTHORITY,
+  })
+}
+
+export function observeDshAdapterRevocation(observer) {
+  if (typeof observer !== 'function') throw new TypeError('DSH revocation observer must be a function')
+  dshRevocationObservers.add(observer)
+  return () => dshRevocationObservers.delete(observer)
+}
+
+export function isCurrentDshAdapterTool(name, { userId = null, registrationId = null } = {}) {
+  if (name !== DSH_ADAPTER_TOOL_NAME || !userId) return false
+  const current = getDynamicTool(name, { userId })
+  return Boolean(current && dshAdapterRegistrations.has(current) && current.userId === userId
+    && current.origin === DSH_ADAPTER_ORIGIN && current.source === DSH_ADAPTER_SOURCE
+    && (!registrationId || current.registrationId === registrationId))
 }
 
 export function unregisterDynamicTool(name, { userId = null } = {}) {

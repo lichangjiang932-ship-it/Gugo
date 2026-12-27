@@ -3,7 +3,8 @@ import {
   getRuntimeCapabilitySnapshot,
 } from '../core/runtimeCapabilityState.js'
 import { isReadOnlyShellCommand } from './bashGuard.js'
-import { getDynamicTool } from './toolSchemaDynamicRegistry.js'
+import { getDynamicTool, isCurrentDshAdapterTool } from './toolSchemaDynamicRegistry.js'
+import { DSH_ADAPTER_ORIGIN } from './dshAdapterToolContract.js'
 import { normalizeToolRiskMetadata } from './toolRiskMetadata.js'
 import { isReadOnlySubagentRequest } from './subagentTaskPolicy.js'
 
@@ -236,7 +237,10 @@ export function createToolSchemaMetadataCatalog(
     const dynamicIsSelected = !capabilitySnapshot
       || dynamic?.origin !== 'plugin'
       || getBoundRuntimeTool(name)?.exec === dynamic.exec
-    if (dynamicIsSelected && dynamic?.metadata) return dynamic.metadata
+    if (dynamic?.origin === DSH_ADAPTER_ORIGIN) {
+      if (isCurrentDshAdapterTool(name, { userId, registrationId: dynamic.registrationId })
+        && !getBuiltinSpec(name) && !getBoundRuntimeTool(name)) return dynamic.metadata
+    } else if (dynamicIsSelected && dynamic?.metadata) return dynamic.metadata
     const builtin = getBuiltinSpec(name)
     if (!builtin) {
       return normalizeToolRiskMetadata(null, { origin: 'unknown', source: 'fallback' })

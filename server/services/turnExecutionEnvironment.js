@@ -2,6 +2,7 @@ import { normalizeTurnToolAllowlist, validTurnToolAllowlist } from '../../shared
 import { normalizeEditExistingPaths } from '../../shared/existingFileEditScope.js'
 import { normalizeHostVerificationHandoff } from '../utils/hostVerificationHandoff.js'
 import { getBuiltinSpec } from './toolRegistry.js'
+import { DSH_ADAPTER_TOOL_NAME } from '../utils/dshAdapterToolContract.js'
 import {
   DIRECTORY_GRANT_SCOPES,
   RELEASE_CONTENT_DIGEST,
@@ -182,8 +183,15 @@ function toolImplementationProjection(value) {
       }
     })
     .sort((left, right) => left.name.localeCompare(right.name, 'en'))
+  const dshTools = value.dshTools === undefined ? [] : normalizeArray(value.dshTools, 'DSH adapter implementation revisions')
+    .map((entry) => {
+      if (entry?.name !== DSH_ADAPTER_TOOL_NAME || names.has(entry.name)) throw projectionError('invalid DSH adapter tool implementation')
+      names.add(entry.name)
+      return { name: entry.name, revision: implementationRevision(entry.revision, 'DSH adapter implementation revision', { required: true }) }
+    })
   return {
     version: 1,
+    ...(dshTools.length ? { dshTools } : {}),
     builtinRevision: implementationRevision(
       value.builtinRevision,
       'built-in tool implementation revision',

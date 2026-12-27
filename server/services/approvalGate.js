@@ -20,6 +20,8 @@ import {
 } from './approvalStore.js'
 import { createNotification, jobApprovalNotificationData } from './notificationsStore.js'
 import { resolveApprovalTimeoutMs } from '../utils/approvalPolicy.js'
+import { DSH_ADAPTER_TOOL_NAME } from '../utils/dshAdapterToolContract.js'
+import { admitDshAdapterApproval, discardDshAdapterApprovalAdmission } from '../utils/dshAdapterApprovalProof.js'
 import { logError } from '../utils/logger.js'
 import { getActiveRuntimePolicyProvenance } from '../core/runtimePolicyRuntime.js'
 import {
@@ -258,6 +260,7 @@ export async function requestApproval({
   hookAuthorizationProvenance = null,
   requestId = null,
   toolCallId = null,
+  dynamicToolRegistrationId = null,
   taskGrants = [],
   locale = 'zh',
 } = {}) {
@@ -317,6 +320,11 @@ export async function requestApproval({
     }
   }
 
+  if (toolName === DSH_ADAPTER_TOOL_NAME && !admitDshAdapterApproval({ approval, toolCallId, dynamicToolRegistrationId })) {
+    cancelPendingApproval({ userId, id: approval.id })
+    return { proceed: false, approvalId: approval.id, code: 'approval_context_mismatch', retryable: false,
+      reason: 'The DSH adapter admission is missing or its registration changed.' }
+  }
   if (typeof onPending === 'function') {
     try {
       await onPending(approval)
@@ -337,6 +345,7 @@ export async function requestApproval({
       sessionId,
       toolName,
       policyProvenance,
+      ...(toolName === DSH_ADAPTER_TOOL_NAME ? { toolCallId, dynamicToolRegistrationId } : {}),
     },
     locale,
   })
@@ -442,6 +451,7 @@ export function waitForDecision({
       if (!preservePendingApproval && cancelOnAbort?.userId && cancelOnAbort?.approvalId === approvalId) {
         try {
           cancelPendingApproval({ userId: cancelOnAbort.userId, id: approvalId })
+          discardDshAdapterApprovalAdmission(approvalId)
           notifyWaiters(approvalId)
         } catch (err) {
           logError('approval.cancel_on_abort', err, { approvalId, userId: cancelOnAbort.userId })

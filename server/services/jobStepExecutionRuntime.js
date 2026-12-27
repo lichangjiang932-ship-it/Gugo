@@ -1,3 +1,4 @@
+import { DSH_ADAPTER_ORIGIN } from '../utils/dshAdapterToolContract.js'
 import {
   appendJobArtifact,
   getJob as getJobRow,
@@ -101,7 +102,7 @@ async function resolveJobToolCatalog({ enableServerTools, job, skillId }) {
   const { specs: mcpToolSpecs } = await listUserToolSpecs(job.userId)
   const browserToolSpecs = listRegisteredBrowserToolSpecs()
   const runtimeToolSpecs = listAllSpecs({ userId: job.userId })
-    .filter((entry) => entry?.origin === 'plugin')
+    .filter((entry) => entry?.origin === 'plugin' || entry?.origin === DSH_ADAPTER_ORIGIN)
     .map((entry) => entry?.tool)
   const visible = [...new Map(
     [...SERVER_TOOL_SPECS, ...mcpToolSpecs, ...browserToolSpecs, ...runtimeToolSpecs]

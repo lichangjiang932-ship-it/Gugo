@@ -1,3 +1,4 @@
+import { DSH_ADAPTER_INTENT, DSH_ADAPTER_TOOL_NAME } from '../utils/dshAdapterToolContract.js'
 import { needsPlan } from './loop/workCycle.js'
 import { withoutScopedFileProhibitions } from './loop/requestedMutationContract.js'
 import { stableUniqueSpecs, toolName } from './chatToolSpecOrdering.js'
@@ -293,6 +294,17 @@ function addMatchingNames(target, specs, predicate) {
   }
 }
 
+function addExtensionIntentNames(selected, stableSpecs, sourceText) {
+  if (RUNTIME_PLUGIN_INTENT.test(sourceText)) {
+    addMatchingNames(selected, stableSpecs, (name, spec) => name !== DSH_ADAPTER_TOOL_NAME && Boolean(
+      getDynamicToolSpecRegistrationId(spec),
+    ))
+  }
+  if (DSH_ADAPTER_INTENT.test(sourceText)) {
+    addMatchingNames(selected, stableSpecs, (name, spec) => name === DSH_ADAPTER_TOOL_NAME && Boolean(getDynamicToolSpecRegistrationId(spec)))
+  }
+}
+
 function specializedControlNames(text) {
   const names = new Set()
   if (/\b(?:agent|subagent|delegate)\b|(?:子代理|委派)/i.test(text)) names.add('Agent')
@@ -419,11 +431,7 @@ function compactSelectedToolNames({
   if (MCP_INTENT.test(sourceText)) {
     addMatchingNames(selected, stableSpecs, (name) => name.startsWith('mcp__'))
   }
-  if (RUNTIME_PLUGIN_INTENT.test(sourceText)) {
-    addMatchingNames(selected, stableSpecs, (_name, spec) => Boolean(
-      getDynamicToolSpecRegistrationId(spec),
-    ))
-  }
+  addExtensionIntentNames(selected, stableSpecs, sourceText)
   addMatchingNames(selected, stableSpecs, (name) => (
     CONNECTOR_TOOL_NAME_SET.has(name)
       && connectorProviders.has(connectorProviderForTool(name))

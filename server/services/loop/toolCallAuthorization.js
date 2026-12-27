@@ -152,6 +152,7 @@ export async function resolveFreshAuthorization(s, i, context, authorization) {
             hookAuthorizationProvenance,
             requestId: s.step?.id || null,
             toolCallId: call.id,
+            dynamicToolRegistrationId: call.dynamicToolRegistrationId || null,
             taskGrants: s.job?.sourceType === 'cron' ? s.job.grants : [],
             locale: s.locale,
             onPending: async (approval) => {

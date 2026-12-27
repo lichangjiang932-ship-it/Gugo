@@ -1,3 +1,4 @@
+import { DSH_ADAPTER_INTENT } from '../utils/dshAdapterToolContract.js'
 import { BUILTIN_FILE_EDIT_TOOL_NAMES } from '../utils/toolSchemaMetadata.js'
 import { normalizeNames } from './turnToolsConfig.js'
 
@@ -93,6 +94,7 @@ export function resolveTurnToolPolicy({ prompt = '', messages = [], skillIds = [
       explicitMcp: true,
       includeAllConnectors: true,
       includeRuntimePlugins: true,
+      includeDshAdapter: true,
       connectorProviders: new Set(CONNECTOR_PROVIDERS),
       historicalTools: used,
     }
@@ -166,6 +168,7 @@ export function resolveTurnToolPolicy({ prompt = '', messages = [], skillIds = [
     includeGit: /(?:\bgit\b|提交|推送|版本库)/i.test(text) || [...used].some((name) => name.startsWith('git_')),
     includeDocker: /(?:\bdocker\b|\bcontainer\b|容器)/i.test(text) || used.has('docker_exec'),
     includeWait: /(?:等待|定时|到.{0,12}时间)|\b(?:wait|sleep|until)\b/i.test(text) || used.has('sleep_until'),
+    includeDshAdapter: DSH_ADAPTER_INTENT.test(text),
     includeRuntimePlugins: /(?:运行时插件|插件工具)|\b(?:runtime plugin|plugin tool)s?\b/i.test(text),
   }
 }

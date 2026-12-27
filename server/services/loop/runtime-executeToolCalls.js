@@ -1,3 +1,4 @@
+import { discardDshAdapterApprovalProof } from '../../utils/dshAdapterApprovalProof.js'
 import { TOOL_OUTSIDE_ALLOWLIST } from '../../../shared/turnToolAllowlist.js'
 import { assertRuntimeStage } from './runtimeContract.js'
 import { unchangedVerification } from './repairProgression.js'
@@ -302,6 +303,7 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
   if (context.result) return
   gate = revalidateAuthorization(s, context, authorization, effectiveArgs, gate)
   if (gate && !gate.proceed) {
+    discardDshAdapterApprovalProof(resolved.gate?.dshAdapterApprovalProof)
     context.result = s.context.runtime.services.approvals.formatDeniedToolResult(gate, s.locale)
     context.auditTerminalStage = 'denied'
     context.audit.auditStage('denied', {
@@ -340,8 +342,10 @@ async function authorizeAndExecuteTool(s, i, context, durableExecution) {
             locale: s.locale,
           })
         : null)
-    if (finalValidationError) context.result = finalValidationError
-    else {
+    if (finalValidationError) {
+      discardDshAdapterApprovalProof(gate.dshAdapterApprovalProof)
+      context.result = finalValidationError
+    } else {
       if (gate.approvalId && gate.edited === true && ['write_file', 'edit_file'].includes(context.name)) {
         // Persist the user's approved destination with the execution fence.
         // A pre-tool hook or a tool-reported path alone cannot change it.

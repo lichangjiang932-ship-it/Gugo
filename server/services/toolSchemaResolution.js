@@ -5,7 +5,8 @@ import {
 import { isCodexAppServerModelCatalogAvailable } from './codexAppServerRuntime.js'
 import { hasConfiguredLspProvider } from './lspServiceBinding.js'
 import { isToolVisibleInPermissionMode } from '../utils/approvalPolicy.js'
-import { listVisibleDynamicTools } from '../utils/toolSchemaDynamicRegistry.js'
+import { isCurrentDshAdapterTool, listVisibleDynamicTools } from '../utils/toolSchemaDynamicRegistry.js'
+import { DSH_ADAPTER_ORIGIN } from '../utils/dshAdapterToolContract.js'
 
 const CODE_MODE_TOOLS = [
   'run_code',
@@ -67,6 +68,10 @@ export function createToolSchemaResolution({
     }
     for (const [name, info] of visibleDynamic) {
       if (capabilitySnapshot && info.origin === 'plugin' && !selectedPluginNames.has(name)) {
+        continue
+      }
+      if (info.origin === DSH_ADAPTER_ORIGIN && (Object.hasOwn(builtinCatalog, name)
+        || getBoundRuntimeTool(name) || !isCurrentDshAdapterTool(name, { userId, registrationId: info.registrationId }))) {
         continue
       }
       out.push({

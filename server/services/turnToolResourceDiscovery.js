@@ -1,3 +1,4 @@
+import { DSH_ADAPTER_ORIGIN } from '../utils/dshAdapterToolContract.js'
 import { listUserToolSpecs } from '../mcp/mcpManager.js'
 import { listRegisteredBrowserToolSpecs } from './browserTools.js'
 import { getBuiltinSpec, listAllSpecs } from './toolRegistry.js'
@@ -38,7 +39,7 @@ export async function discoverTurnToolResources({ userId, skillIds = [] } = {}) 
     // MCP connection startup happens first. Then observe current global and
     // tenant-scoped plugin registrations without importing unrelated origins.
     runtimeSpecs = listAllSpecs({ userId })
-      .filter((entry) => entry?.origin === 'plugin')
+      .filter((entry) => entry?.origin === 'plugin' || entry?.origin === DSH_ADAPTER_ORIGIN)
       .map((entry) => entry?.tool)
       .filter(Boolean)
   } catch {

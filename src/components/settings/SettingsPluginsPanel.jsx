@@ -97,7 +97,7 @@ export function SettingsPluginsPanel({ navigate, t }) {
         <LocalPluginPackageManager t={t} onPackagesChanged={load} />
       </SettingsGroup>
       <SettingsGroup>
-        <DshPluginCatalogSettings t={t} />
+        <DshPluginCatalogSettings t={t} onRuntimeChanged={load} />
       </SettingsGroup>
       <SettingsGroup title={t('settings.runtimePlugins')} description={t('settings.runtimePluginsDescription')}>
         <RuntimePluginList

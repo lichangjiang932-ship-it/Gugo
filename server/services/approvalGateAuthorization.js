@@ -1,3 +1,5 @@
+import { discardDshAdapterApprovalAdmission, mintDshAdapterApprovalProof } from '../utils/dshAdapterApprovalProof.js'
+import { DSH_ADAPTER_ORIGIN, DSH_ADAPTER_TOOL_NAME } from '../utils/dshAdapterToolContract.js'
 import {
   acquireRuntimePolicy,
   getActiveRuntimePolicyProvenance,
@@ -211,11 +213,14 @@ function plainPolicyData(value) {
 function resolvePolicyInputs({ userId, toolName, args, settings, locale = 'zh' }) {
   const dynamicMetadata = getToolMetadata(toolName, { args, userId })
   const dynamicRegistration = getDynamicTool(toolName, { userId })
-  const isRuntimePlugin = dynamicRegistration?.origin === 'plugin'
+  const isRegistrationScopedTool = dynamicRegistration?.origin === 'plugin'
     || dynamicMetadata?.origin === 'plugin'
+    || dynamicRegistration?.origin === DSH_ADAPTER_ORIGIN
+    || dynamicMetadata?.origin === DSH_ADAPTER_ORIGIN
+    || toolName === DSH_ADAPTER_TOOL_NAME
   // Persisted name-only rules must never transfer to a newly installed or
   // shadowing runtime implementation.
-  const riskOverride = isRuntimePlugin
+  const riskOverride = isRegistrationScopedTool
     ? null
     : settings.riskOverrides?.find((item) => item?.toolName === toolName) || null
   const metadata = riskOverride
@@ -228,7 +233,7 @@ function resolvePolicyInputs({ userId, toolName, args, settings, locale = 'zh' }
           `User risk override: ${riskOverride.riskClass}`),
       }
     : dynamicMetadata
-  return { isRuntimePlugin, riskOverride, metadata }
+  return { isRegistrationScopedTool, riskOverride, metadata }
 }
 
 /**
@@ -295,7 +300,7 @@ export function revalidateToolPermission({
 
   try {
     const settings = getApprovalSettings({ userId })
-    const { isRuntimePlugin, metadata } = resolvePolicyInputs({
+    const { isRegistrationScopedTool, metadata } = resolvePolicyInputs({
       userId,
       toolName,
       args,
@@ -312,7 +317,7 @@ export function revalidateToolPermission({
         mode: 'unattended',
         permissionMode: settings.mode,
         taskGrants,
-        rememberedGrants: isRuntimePlugin ? [] : settings.rememberedGrants,
+        rememberedGrants: isRegistrationScopedTool ? [] : settings.rememberedGrants,
         metadata,
       },
     })
@@ -388,7 +393,10 @@ export function terminalDecisionForCurrentMode(approval, expectedApprovalContext
     return approvalContextMismatchResult(approval, expectedApprovalContext, locale)
   }
   const decision = terminalDecision(approval, locale)
-  if (!decision?.proceed) return decision
+  if (!decision?.proceed) {
+    if (decision && approval?.toolName === DSH_ADAPTER_TOOL_NAME) discardDshAdapterApprovalAdmission(approval.id)
+    return decision
+  }
 
   const args = decision.args ?? approval.effectiveArgs ?? approval.args ?? {}
   const currentPermission = revalidateToolPermission({
@@ -400,9 +408,16 @@ export function terminalDecisionForCurrentMode(approval, expectedApprovalContext
     allowAsk: true,
     locale,
   })
-  return currentPermission.proceed
-    ? { ...decision, policyProvenance: currentPermission.policyProvenance }
-    : { ...currentPermission, approvalId: approval.id }
+  if (!currentPermission.proceed) {
+    if (approval.toolName === DSH_ADAPTER_TOOL_NAME) discardDshAdapterApprovalAdmission(approval.id)
+    return { ...currentPermission, approvalId: approval.id }
+  }
+  if (approval.toolName === DSH_ADAPTER_TOOL_NAME) {
+    const proof = mintDshAdapterApprovalProof({ approval, expected: expectedApprovalContext, args })
+    if (!proof) return approvalContextMismatchResult(approval, expectedApprovalContext, locale)
+    return { ...decision, policyProvenance: currentPermission.policyProvenance, dshAdapterApprovalProof: proof }
+  }
+  return { ...decision, policyProvenance: currentPermission.policyProvenance }
 }
 
 export function authorizeApprovalRequest({
@@ -433,7 +448,7 @@ export function authorizeApprovalRequest({
   } catch (err) {
     logError('approval.settings', err, { userId, origin, jobId, stepId, sessionId, toolName })
   }
-  const { isRuntimePlugin, riskOverride, metadata } = resolvePolicyInputs({
+  const { isRegistrationScopedTool, riskOverride, metadata } = resolvePolicyInputs({
     userId,
     toolName,
     args,
@@ -448,7 +463,7 @@ export function authorizeApprovalRequest({
       mode: effectiveMode,
       permissionMode: settings.mode,
       taskGrants,
-      rememberedGrants: isRuntimePlugin ? [] : settings.rememberedGrants,
+      rememberedGrants: isRegistrationScopedTool ? [] : settings.rememberedGrants,
       metadata,
     },
   })

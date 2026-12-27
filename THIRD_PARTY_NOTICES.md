@@ -165,3 +165,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+## DeepSeek Harness official tool tutorial fixture
+
+`server/plugins/dsh/greetFixture.js` adapts only the official code example in
+[DeepSeek Harness, Build a tool, release dsh-v0.2.2-rc.5](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/docs/user/develop/basic/tool.md).
+The release is pinned to commit `9c2670d3bce5275e0d1610272958121af87787bb`.
+The tutorial's tool name, dependency declaration, parameter specification,
+canonical greeting value, and text renderer are retained. Gugo drops the
+TypeScript-only Cordis import and substitutes an audited local implementation
+of the small `defineTool` / `ctx.tools.register` boundary. No DSH runtime,
+npm package, or arbitrary plugin code is loaded by this fixture.
+
+Copyright (c) 2026 DeepSeek. The fixture is redistributed under the upstream
+[MIT License](https://github.com/deepseek-ai/deepseek-harness/blob/9c2670d3bce5275e0d1610272958121af87787bb/LICENSE).
+The complete original license and copyright notice are shipped alongside the
+fixture at `server/plugins/dsh/fixtures/LICENSE.deepseek`. Gugo's local
+adapter and tests are separate implementation code, not upstream DSH source.

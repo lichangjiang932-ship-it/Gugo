@@ -395,3 +395,46 @@ export async function listDshPluginCatalogApi({ query = '', category = '', page 
   }
   return data
 }
+
+// This host-local compatibility snapshot is independent of the public catalog.
+// It conveys version-specific evidence, never permission to install a package.
+const DSH_COMPATIBILITY_STAGES = new Set(['static-recognized', 'tool-verified', 'integrated'])
+
+function compatibilityIdentity(item) {
+  return item && typeof item.name === 'string' && item.name.length > 0 && item.name.length <= 214
+    && typeof item.version === 'string' && item.version.length > 0 && item.version.length <= 128
+}
+
+function assertDshCompatibilitySnapshot(data) {
+  const fixture = data?.fixture
+  if (data?.ok !== true || data.schemaVersion !== 1 || !Array.isArray(data.entries) || data.entries.length > 256
+      || !compatibilityIdentity(fixture) || fixture.stage !== 'tool-verified'
+      || !['enabled', 'disabled', 'error'].includes(fixture.state)
+      || fixture.scope !== 'runtime-session'
+      || typeof fixture.toolName !== 'string' || !fixture.toolName || fixture.toolName.length > 128) {
+    throw new TypeError('Invalid DSH compatibility snapshot')
+  }
+  const seen = new Set()
+  const entries = data.entries.map(entry => {
+    if (!compatibilityIdentity(entry) || !DSH_COMPATIBILITY_STAGES.has(entry.stage)) throw new TypeError('Invalid DSH compatibility entry')
+    const identity = JSON.stringify([entry.name, entry.version])
+    if (seen.has(identity)) throw new TypeError('Duplicate DSH compatibility entry')
+    seen.add(identity)
+    return { name: entry.name, version: entry.version, stage: entry.stage }
+  })
+  return {
+    entries,
+    fixture: { name: fixture.name, version: fixture.version, stage: fixture.stage, state: fixture.state, toolName: fixture.toolName, scope: fixture.scope },
+  }
+}
+
+export async function listDshPluginCompatibilityApi({ signal } = {}) {
+  const response = await fetch('/api/plugins/dsh/compatibility', { headers: authHeaders(), signal })
+  return assertDshCompatibilitySnapshot(await jsonOk(response))
+}
+
+export async function dshFixtureActionApi(action) {
+  if (action !== 'enable' && action !== 'uninstall') throw new TypeError('Invalid built-in fixture action')
+  const response = await fetch(`/api/plugins/dsh/fixture/${action}`, { method: 'POST', headers: authHeaders() })
+  return assertDshCompatibilitySnapshot(await jsonOk(response))
+}

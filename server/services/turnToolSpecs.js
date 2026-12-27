@@ -1,3 +1,4 @@
+import { DSH_ADAPTER_TOOL_NAME } from '../utils/dshAdapterToolContract.js'
 import { TOOL_OUTSIDE_ALLOWLIST, turnToolAllowed } from '../../shared/turnToolAllowlist.js'
 import { CONNECTOR_TOOL_NAMES } from './connectorTools.js'
 import { projectToolSpecs } from '../core/hostVerificationPolicy.js'
@@ -207,6 +208,7 @@ function serializeToolPolicy(policy) {
     includeMcp: policy.includeMcp === true,
     includeAllConnectors: policy.includeAllConnectors === true,
     includeRuntimePlugins: policy.includeRuntimePlugins === true,
+    ...(policy.includeDshAdapter === true ? { includeDshAdapter: true } : {}),
     connectorProviders: [...(policy.connectorProviders || [])].sort(),
     artifactKinds: [...(policy.artifactKinds || [])].sort(),
     includeGit: policy.includeGit === true,
@@ -223,6 +225,7 @@ function intentToolVisible(name, policy, spec) {
     return policy.includeAllConnectors === true || policy.connectorProviders?.has(provider) === true
   }
   if (name.startsWith('mcp__')) return policy.explicitMcp === true
+  if (name === DSH_ADAPTER_TOOL_NAME) return policy.includeDshAdapter === true && Boolean(getDynamicToolSpecRegistrationId(spec))
   // Runtime-plugin schemas stay deferred unless the user explicitly requests plugin tools.
   if (getDynamicToolSpecRegistrationId(spec)) return policy.includeRuntimePlugins === true
   return true
@@ -261,6 +264,10 @@ export function projectToolSpecsForRuntimePolicy(specs, {
     }
     else if (disabledByTurn.has(name)) reason = 'tool_disabled'
     else if (overrides[name] === false) reason = 'user_tool_disabled'
+    else if (name === DSH_ADAPTER_TOOL_NAME && !dynamicState.current) {
+      reason = 'dynamic_tool_registration_unbound'
+      stage = 'permission'
+    }
     else if (dynamicState.bound && !dynamicState.current) {
       reason = 'dynamic_tool_registration_stale'
       stage = 'permission'

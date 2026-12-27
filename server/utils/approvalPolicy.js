@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import { CONNECTOR_WRITE_TOOL_SET } from '../../shared/connectorWriteTools.js'
 import { findMatchingTaskGrant } from './taskGrants.js'
 import { isReadOnlySubagentRequest } from './subagentTaskPolicy.js'
+import { DSH_ADAPTER_TOOL_NAME } from './dshAdapterToolContract.js'
 
 export const APPROVAL_MODES = Object.freeze(['off', 'unattended', 'all'])
 export const DEFAULT_APPROVAL_MODE = 'unattended'
@@ -223,11 +224,11 @@ const WRITE_INTENT_RE = /(^|_)(create|update|delete|remove|write|send|post|put|p
 
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 const SHELL_TOOLS = new Set(['bash_exec', 'run_command', 'run_project_check', 'run_test', 'docker_exec'])
-const NON_REMEMBERABLE_TOOLS = new Set([...SHELL_TOOLS, 'run_code', 'codex_models'])
+const NON_REMEMBERABLE_TOOLS = new Set([...SHELL_TOOLS, 'run_code', 'codex_models', DSH_ADAPTER_TOOL_NAME])
 // Model-authored source is a distinct trust decision on every invocation.
 // Unlike ordinary high-risk tools, neither bypass mode nor a persisted task
 // grant may turn this into standing authority.
-const MANDATORY_PER_CALL_APPROVAL_TOOLS = new Set(['run_code', 'codex_models'])
+const MANDATORY_PER_CALL_APPROVAL_TOOLS = new Set(['run_code', 'codex_models', DSH_ADAPTER_TOOL_NAME])
 const TARGET_KEYS = Object.freeze([
   'to', 'recipient', 'recipientEmail', 'email', 'channelId', 'channel', 'conversationId',
   'repository', 'repo', 'owner', 'url', 'path', 'target', 'resourceId', 'id',
@@ -268,6 +269,7 @@ function normalizedTarget(args = {}) {
 export function buildRememberedGrant(toolName, args = {}) {
   const name = str(toolName).trim()
   if (!name) throw new Error('toolName is required')
+  if (name === DSH_ADAPTER_TOOL_NAME) throw new Error('DSH adapter approval cannot be remembered; approve every call explicitly')
   if (NON_REMEMBERABLE_TOOLS.has(name)) {
     throw new Error('Shell tools cannot be remembered; model-authored code also cannot be remembered; approve each execution explicitly')
   }
@@ -405,6 +407,9 @@ function applyArgumentRisk(name, safeArgs, initialRisk, initialReason) {
 
 function forcedPerCallApproval(name, mode, risk, reason) {
   if (!requiresPerCallApproval(name)) return null
+  if (name === DSH_ADAPTER_TOOL_NAME) return mode === 'off'
+    ? { needsApproval: false, denied: true, risk: 'high', reason: 'DSH adapter requires per-call approval, but the approval channel is disabled.' }
+    : { needsApproval: true, risk: 'high', reason: 'DSH adapter requires explicit approval for each call.' }
   const resolvedReason = reason || (name === 'run_code'
     ? '执行模型生成的受限代码，每次调用都需要明确批准'
     : '查询外部 Codex app-server 模型目录，每次调用都需要明确批准')

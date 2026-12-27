@@ -1,6 +1,20 @@
 import { useEffect, useState } from 'react'
 import { BookOpen, ChevronLeft, ChevronRight, ExternalLink, Search } from 'lucide-react'
 import { listDshPluginCatalogApi } from '../../lib/pluginClient.js'
+import { DshCompatibilityFixture } from './DshCompatibilityFixture.jsx'
+import { DshManifestInspectionSettings } from './DshManifestInspectionSettings.jsx'
+import useDshPluginCompatibility from './useDshPluginCompatibility.js'
+
+const STAGE_KEYS = Object.freeze({
+  'static-recognized': 'settings.dshCatalogStaticRecognized',
+  'tool-verified': 'settings.dshCatalogToolVerified',
+  integrated: 'settings.dshCatalogIntegrated',
+})
+
+function catalogStageKey(plugin, entries) {
+  const evidence = entries?.find(item => item.name === plugin.name && item.version === plugin.version)
+  return evidence ? STAGE_KEYS[evidence.stage] : 'settings.dshCatalogBrowseOnly'
+}
 
 function localText(value, language) {
   return typeof value?.[language] === 'string' ? value[language] : value?.en || ''
@@ -16,7 +30,8 @@ function catalogSourceUrl(value) {
   return ''
 }
 
-export function DshPluginCatalogSettings({ t }) {
+export function DshPluginCatalogSettings({ t, onRuntimeChanged }) {
+  const compatibility = useDshPluginCompatibility(onRuntimeChanged)
   const [input, setInput] = useState('')
   const [request, setRequest] = useState(null)
   const [state, setState] = useState(null)
@@ -52,6 +67,8 @@ export function DshPluginCatalogSettings({ t }) {
       </div>
       {!open && <button type="button" className="settings-action-button shrink-0" onClick={() => submit('', '')}>{t('settings.dshCatalogBrowse')}</button>}
     </div>
+    <DshCompatibilityFixture compatibility={compatibility} t={t} />
+    <DshManifestInspectionSettings t={t} />
     {open && <>
       <form className="flex flex-wrap items-center gap-2" onSubmit={event => {
         event.preventDefault()
@@ -83,10 +100,10 @@ export function DshPluginCatalogSettings({ t }) {
           {data.plugins.map(plugin => {
             const source = catalogSourceUrl(plugin.sourceUrl)
             const categoryTitle = data.categories.find(item => item.id === plugin.category)?.title
-            return <article key={plugin.name} className="p-3 space-y-1.5" data-testid="dsh-catalog-plugin">
+            return <article key={`${plugin.name}@${plugin.version}`} className="p-3 space-y-1.5" data-testid="dsh-catalog-plugin">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <h3 className="min-w-0 break-words text-sm font-medium text-ink">{localText(plugin.title, language)}</h3>
-                <span className="shrink-0 rounded-full border border-ink/10 bg-paper-2 px-2 py-0.5 text-xs text-ink-fade">{t('settings.dshCatalogBrowseOnly')}</span>
+                <span className="shrink-0 rounded-full border border-ink/10 bg-paper-2 px-2 py-0.5 text-xs text-ink-fade">{t(catalogStageKey(plugin, compatibility.snapshot?.entries))}</span>
               </div>
               <div className="text-xs text-ink-fade break-all">{plugin.name} · {plugin.version}{categoryTitle ? ' · ' + localText(categoryTitle, language) : ''}</div>
               {plugin.dshRange && <p className="text-xs text-ink-fade break-all">DSH: {plugin.dshRange}</p>}
