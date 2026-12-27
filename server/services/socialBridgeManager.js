@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
+import { adapterStartedStatus, getPublicBridgeStatus } from './socialBridgeStatus.js'
 import { getDb } from '../db.js'
-import { createChannel, getChannel, subscribeChannelMessages } from './channelStore.js'
+import { getIntegrationCredentialsById } from './integrationsStore.js'
+import { createChannel, getChannel } from './channelStore.js'
 import { dispatchUserMessage } from './channelDispatcher.js'
 import { ensureDefaultAgent, getAgent } from './agentStore.js'
 import { describeImageAttachments } from '../adapters/visionAssist.js'
@@ -9,6 +11,12 @@ import { createFeishuBridgeAdapter } from '../adapters/social/feishuBridge.js'
 import { createQQBridgeAdapter } from '../adapters/social/qqBridge.js'
 import { createWechatIlinkBridgeAdapter } from '../adapters/social/wechatIlinkBridge.js'
 import { createNotification } from './notificationsStore.js'
+import { stableProviderId } from '../adapters/social/bridgeEventIdentity.js'
+import {
+  bridgeBinding, claimBridgeReceipt, getBridgeReceipt, getParkingReceipt, publicBridgeReceipt,
+  transitionBridgeReceipt, recoverInterruptedBridgeReceipts,
+} from './bridgeMessageReceiptStore.js'
+import { createBridgeDeferredDelivery, isBridgeReceiptAuthorized } from './bridgeDeferredDelivery.js'
 import {
   getBridgeContact,
   getParkedBridgeMessage,
@@ -50,7 +58,8 @@ function sanitizedInboundPayload(message, provider = '') {
   return {
     text: cleanString(message.text),
     isGroup: !!message.isGroup,
-    messageId: cleanString(message.messageId) || null,
+    messageId: stableProviderId(message.messageId),
+    eventId: stableProviderId(message.eventId),
     attachments: (Array.isArray(message.attachments) ? message.attachments : [])
       .slice(0, 20)
       .map((item) => ({
@@ -227,34 +236,11 @@ async function buildInboundText(runtime, {
   return [base, ...blocks].filter(Boolean).join('\n\n')
 }
 
-function waitForAgentReply(runtime, { channelId, parentMessageId }) {
-  const existing = getDb().prepare(`
-    SELECT content, sender_kind AS senderKind, parent_message_id AS parentMessageId
-    FROM channel_messages
-    WHERE channel_id = ? AND sender_kind = 'agent' AND parent_message_id = ?
-    ORDER BY created_at ASC
-    LIMIT 1
-  `).get(channelId, parentMessageId)
-  if (existing) return Promise.resolve(existing)
-  return new Promise((resolve) => {
-    let done = false
-    const finish = (message = null) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      unsubscribe()
-      resolve(message)
-    }
-    const unsubscribe = subscribeChannelMessages(channelId, (message) => {
-      if (message?.senderKind === 'agent' && message.parentMessageId === parentMessageId) {
-        finish(message)
-      }
-    })
-    const timer = setTimeout(() => finish(null), runtime.replyTimeoutMs)
-  })
-}
-
 async function stopBridgeIntegration(runtime, integrationId, provider = null) {
+  const previous = runtime.integrations.get(integrationId)
+  if (provider && previous && previous.provider !== provider) return
+  runtime.bindings.delete(integrationId)
+  runtime.delivery.forgetIntegration(integrationId)
   const keys = []
   for (const key of runtime.adapters.keys()) {
     if (key.endsWith(`:${integrationId}`)
@@ -266,18 +252,31 @@ async function stopBridgeIntegration(runtime, integrationId, provider = null) {
     runtime.adapters.delete(key)
   }
   runtime.integrations.delete(integrationId)
+  if (!runtime.integrations.size) runtime.delivery.clear()
 }
 
 async function startBridgeIntegration(runtime, integration) {
   if (!integration?.id) throw new Error('integration required')
+  const owner = integrationUserId(integration)
+  const current = owner ? getIntegrationCredentialsById({ userId: owner, id: integration.id }) : null
+  if (current?.provider === integration.provider) integration = current
   const provider = integration.provider
   const key = adapterKey(provider, integration.id)
-  await stopBridgeIntegration(runtime, integration.id, provider)
+  await stopBridgeIntegration(runtime, integration.id)
   runtime.integrations.set(integration.id, integration)
+  runtime.bindings.set(integration.id, integrationUserId(integration) ? bridgeBinding({
+    userId: integrationUserId(integration), integrationId: integration.id, provider,
+  }) : null)
+  if (runtime.bindings.get(integration.id) && !runtime.started.has(integration.id)) {
+    recoverInterruptedBridgeReceipts({
+      userId: integrationUserId(integration), integrationId: integration.id, provider,
+    })
+    runtime.started.add(integration.id)
+  }
   const factory = runtime.adapterFactories[provider]
   if (!factory) {
-    runtime.adapters.set(key, { status: 'configured', adapter: null, error: null })
-    return { ok: true, status: 'configured' }
+    runtime.adapters.set(key, { status: 'unsupported', adapter: null, error: null })
+    return { ok: true, status: 'unsupported' }
   }
   const entry = { status: 'starting', adapter: null, error: null }
   runtime.adapters.set(key, entry)
@@ -286,11 +285,12 @@ async function startBridgeIntegration(runtime, integration) {
       integration,
       onMessage: (message) => receiveExternalMessage(runtime, {
         ...message, integrationId: integration.id, provider,
-      }),
+      }, { waitForReply: false }),
     })
     entry.adapter = adapter
     await adapter?.start?.()
-    entry.status = 'connected'
+    entry.status = adapterStartedStatus(provider, integration.config)
+    runtime.delivery.activate()
     return { ok: true, status: entry.status }
   } catch (error) {
     entry.status = 'error'
@@ -300,35 +300,101 @@ async function startBridgeIntegration(runtime, integration) {
 }
 
 async function sendBridgeReply(runtime, { integrationId, provider, chatId, text, context = {} }) {
+  const integration = runtime.integrations.get(integrationId)
+  const binding = runtime.bindings.get(integrationId)
   const entry = runtime.adapters.get(adapterKey(provider, integrationId))
-  if (!entry?.adapter?.sendMessage) return { ok: false, error: 'adapter is not running' }
-  await entry.adapter.sendMessage({ chatId, text, context })
-  return { ok: true }
+  if (!integration || !binding || integration.provider !== provider || !entry?.adapter?.sendMessage
+    || bridgeBinding({ userId: integrationUserId(integration), integrationId, provider }) !== binding) {
+    return { ok: false, error: 'adapter is not running or binding changed' }
+  }
+  const result = await entry.adapter.sendMessage({ chatId, text, context })
+  return result?.ok === false ? result : { ok: true }
 }
 
-async function receiveExternalMessage(runtime, message = {}) {
+async function dispatchBridgeReceipt(runtime, receipt, message) {
+  let attempted = false
+  try {
+    if (!isBridgeReceiptAuthorized(runtime, receipt)) {
+      transitionBridgeReceipt(receipt.id, 'dispatching', 'blocked', { reason: 'binding_or_contact_changed' })
+      return
+    }
+    const { user_id: userId, integration_id: integrationId, provider, chat_id: chatId,
+      external_user_id: externalUserId } = receipt
+    const integration = runtime.integrations.get(integrationId)
+    const text = await buildInboundText(runtime, {
+      userId, integrationId, provider, text: message.text, attachments: message.attachments || [],
+    })
+    if (!isBridgeReceiptAuthorized(runtime, receipt)) {
+      transitionBridgeReceipt(receipt.id, 'dispatching', 'blocked', { reason: 'binding_or_contact_changed' })
+      return
+    }
+    const bridgeSession = ensureBridgeSession(runtime, {
+      integration, provider, chatId, externalUserId, senderName: cleanString(message.senderName),
+      chatType: receipt.is_group ? 'group' : 'dm', isGroup: !!receipt.is_group,
+    })
+    attempted = true
+    const dispatch = await dispatchUserMessage({
+      channelId: bridgeSession.channelId, userId, text, terminalReplyOnly: true,
+    })
+    transitionBridgeReceipt(receipt.id, 'dispatching', dispatch.jobIds?.length ? 'waiting' : 'unavailable', {
+      channelId: bridgeSession.channelId, messageId: dispatch.messageId,
+      reason: dispatch.jobIds?.length ? null : 'no_agent_target',
+    })
+    runtime.delivery.activate()
+  } catch {
+    transitionBridgeReceipt(receipt.id, 'dispatching', attempted ? 'unknown' : 'unavailable', {
+      reason: attempted ? 'dispatch_outcome_unknown' : 'dispatch_unavailable',
+    })
+  } finally {
+    if (!['waiting', 'sending'].includes(getBridgeReceipt(receipt.id)?.state)) runtime.delivery.forget(receipt.id)
+  }
+}
+
+async function receiveExternalMessage(runtime, message = {}, { waitForReply = true, approvedReceipt = null } = {}) {
   const integrationId = cleanString(message.integrationId)
   const provider = cleanString(message.provider)
   const chatId = cleanString(message.chatId)
-  if (!integrationId || !provider || !chatId) {
-    throw new Error('integrationId + provider + chatId required')
-  }
+  if (!integrationId || !provider || !chatId) throw new Error('integrationId + provider + chatId required')
   const integration = runtime.integrations.get(integrationId)
-  if (!integration) throw new Error('integration is not running')
+  if (!integration?.enabled || integration.provider !== provider) {
+    throw Object.assign(new Error('integration is not running for this provider'), { statusCode: 409 })
+  }
   const userId = integrationUserId(integration)
+  const bindingHash = runtime.bindings.get(integrationId)
+  if (!bindingHash || bridgeBinding({ userId, integrationId, provider }) !== bindingHash) {
+    throw Object.assign(new Error('integration binding changed'), { statusCode: 409 })
+  }
+  if (!runtime.adapters.get(adapterKey(provider, integrationId))?.adapter?.sendMessage) {
+    throw Object.assign(new Error('bridge adapter unavailable'), { statusCode: 503 })
+  }
   const externalUserId = cleanString(message.externalUserId || message.userId || chatId)
   const senderName = cleanString(message.senderName)
   const config = integrationConfig(integration)
   const contact = getBridgeContact({ userId, integrationId, provider, externalUserId })
   const inboundPolicy = cleanString(config?.inboundPolicy || 'contacts')
-  if (message.__bypassParking !== true && inboundPolicy !== 'open' && contact?.status !== 'allowed') {
-    if (contact?.status === 'blocked') {
-      return { ok: true, blocked: true, parked: false, replied: false }
-    }
-    const parked = parkBridgeMessage({
-      userId, integrationId, provider, chatId, externalUserId, senderName,
-      payload: sanitizedInboundPayload(message, provider),
-    })
+  const claim = approvedReceipt ? { receipt: approvedReceipt, duplicate: false } : claimBridgeReceipt({
+    userId, integrationId, provider, chatId, externalUserId, bindingHash,
+    eventId: stableProviderId(message.eventId) || (stableProviderId(message.messageId) ? `message:${stableProviderId(message.messageId)}` : null),
+    providerMessageId: stableProviderId(message.messageId), isGroup: !!message.isGroup,
+  })
+  const receipt = claim.receipt
+  if (claim.duplicate) return { ...publicBridgeReceipt(receipt), duplicate: true }
+  if (contact?.status === 'blocked') {
+    transitionBridgeReceipt(receipt.id, 'dispatching', 'blocked', { reason: 'contact_blocked' })
+    return publicBridgeReceipt(getBridgeReceipt(receipt.id))
+  }
+  runtime.delivery.remember(receipt, message)
+  if (inboundPolicy !== 'open' && contact?.status !== 'allowed') {
+    const parked = getDb().transaction(() => {
+      const pending = parkBridgeMessage({
+        userId, integrationId, provider, chatId, externalUserId, senderName,
+        payload: sanitizedInboundPayload(message, provider),
+      })
+      if (!transitionBridgeReceipt(receipt.id, 'dispatching', 'parked', { parkingId: pending.id })) {
+        throw new Error('receipt state changed')
+      }
+      return pending
+    })()
     try {
       createNotification({
         userId,
@@ -338,78 +404,60 @@ async function receiveExternalMessage(runtime, message = {}) {
         link: `/access?bridgeParkingId=${encodeURIComponent(parked.id)}`,
         data: { bridgeParkingId: parked.id, integrationId, provider, externalUserId },
       })
-    } catch (error) {
-      console.error('[bridge] parking notification failed:', error?.stack || error)
-    }
-    return { ok: true, parked: true, parkingId: parked.id, replied: false }
+    } catch { /* parked receipt is durable even if the notification failed */ }
+    return publicBridgeReceipt(getBridgeReceipt(receipt.id))
   }
-  const bridgeSession = ensureBridgeSession(runtime, {
-    integration,
-    provider,
-    chatId,
-    chatType: message.isGroup ? 'group' : 'dm',
-    externalUserId,
-    senderName,
-    isGroup: !!message.isGroup,
-  })
-  const text = await buildInboundText(runtime, {
-    userId, integrationId, provider, text: message.text, attachments: message.attachments || [],
-  })
-  const dispatch = await dispatchUserMessage({ channelId: bridgeSession.channelId, userId, text })
-  const reply = await waitForAgentReply(runtime, {
-    channelId: bridgeSession.channelId,
-    parentMessageId: dispatch.messageId,
-  })
-  if (reply?.content) {
-    await sendBridgeReply(runtime, {
-      integrationId, provider, chatId, text: reply.content, context: message,
-    })
+  // Webhooks and polling must acknowledge durable intake, not wait for model work.
+  // A crash before dispatch completion is uncertain and never redispatched blindly.
+  const process = dispatchBridgeReceipt(runtime, receipt, message)
+  if (!waitForReply) {
+    void process.catch(() => {})
+    return publicBridgeReceipt(getBridgeReceipt(receipt.id))
   }
-  return {
-    ok: true,
-    channelId: bridgeSession.channelId,
-    messageId: dispatch.messageId,
-    replied: !!reply?.content,
-  }
+  await process
+  return runtime.delivery.waitForReceipt(receipt.id, runtime.replyTimeoutMs)
 }
 
 async function allowAndDeliver(runtime, { userId, parkingId } = {}) {
   const parked = getParkedBridgeMessage({ userId, id: parkingId })
   if (!parked) return null
   if (parked.status === 'delivered') return { ok: true, parked, alreadyDelivered: true }
-  if (parked.status !== 'parked' && parked.status !== 'failed') {
-    return { ok: false, parked, error: `message is ${parked.status}` }
+  if (parked.status !== 'parked') return { ok: false, parked, error: `message is ${parked.status}` }
+  const integration = runtime.integrations.get(parked.integrationId)
+  const receipt = getParkingReceipt(userId, parkingId)
+  const binding = runtime.bindings.get(parked.integrationId)
+  if (!integration?.enabled || integrationUserId(integration) !== userId || integration.provider !== parked.provider
+    || !binding || bridgeBinding({ userId, integrationId: parked.integrationId, provider: parked.provider }) !== binding
+    || (receipt && (receipt.state !== 'parked' || receipt.binding_hash !== binding
+      || receipt.integration_id !== parked.integrationId || receipt.provider !== parked.provider
+      || receipt.chat_id !== parked.chatId || receipt.external_user_id !== parked.externalUserId))) {
+    return { ok: false, parked, error: 'integration binding or receipt changed' }
   }
-  setBridgeContactStatus({
-    userId,
-    integrationId: parked.integrationId,
-    provider: parked.provider,
-    externalUserId: parked.externalUserId,
-    displayName: parked.senderName,
-    status: 'allowed',
-  })
-  const claimed = transitionParkedBridgeMessage({
-    userId, id: parkingId, from: parked.status, to: 'delivering',
-  })
+  const claimed = getDb().transaction(() => {
+    const updated = transitionParkedBridgeMessage({ userId, id: parkingId, from: 'parked', to: 'delivering' })
+    if (!updated) return false
+    if (receipt && !transitionBridgeReceipt(receipt.id, 'parked', 'dispatching')) throw new Error('receipt state changed')
+    setBridgeContactStatus({
+      userId, integrationId: parked.integrationId, provider: parked.provider,
+      externalUserId: parked.externalUserId, displayName: parked.senderName, status: 'allowed',
+    })
+    return true
+  })()
   if (!claimed) return { ok: false, error: 'message state changed; refresh and retry' }
   try {
     const delivered = await receiveExternalMessage(runtime, {
-      ...parked.payload,
-      integrationId: parked.integrationId,
-      provider: parked.provider,
-      chatId: parked.chatId,
-      externalUserId: parked.externalUserId,
-      senderName: parked.senderName,
-      __bypassParking: true,
-    })
+      ...parked.payload, integrationId: parked.integrationId, provider: parked.provider,
+      chatId: parked.chatId, externalUserId: parked.externalUserId, senderName: parked.senderName,
+    }, { approvedReceipt: receipt })
+    const dispatched = !!delivered.messageId
     const updated = transitionParkedBridgeMessage({
-      userId, id: parkingId, from: 'delivering', to: 'delivered',
+      userId, id: parkingId, from: 'delivering', to: dispatched ? 'delivered' : 'failed',
+      error: dispatched ? null : 'agent dispatch not confirmed',
     })
-    return { ok: true, delivered, parked: updated }
+    return { ok: dispatched, delivered, parked: updated }
   } catch (error) {
     transitionParkedBridgeMessage({
-      userId, id: parkingId, from: 'delivering', to: 'failed',
-      error: error?.message || String(error),
+      userId, id: parkingId, from: 'delivering', to: 'failed', error: 'agent dispatch not confirmed',
     })
     throw error
   }
@@ -418,24 +466,26 @@ async function allowAndDeliver(runtime, { userId, parkingId } = {}) {
 function rejectParked(runtime, { userId, parkingId } = {}) {
   const parked = getParkedBridgeMessage({ userId, id: parkingId })
   if (!parked) return null
-  if (parked.status !== 'parked') {
-    return { ok: false, parked, error: `message is ${parked.status}` }
-  }
-  setBridgeContactStatus({
-    userId,
-    integrationId: parked.integrationId,
-    provider: parked.provider,
-    externalUserId: parked.externalUserId,
-    displayName: parked.senderName,
-    status: 'blocked',
-  })
-  const updated = transitionParkedBridgeMessage({
-    userId, id: parkingId, from: 'parked', to: 'rejected',
-  })
-  return { ok: true, parked: updated }
+  if (parked.status !== 'parked') return { ok: false, parked, error: `message is ${parked.status}` }
+  return getDb().transaction(() => {
+    const updated = transitionParkedBridgeMessage({ userId, id: parkingId, from: 'parked', to: 'rejected' })
+    if (!updated) return { ok: false, error: 'message state changed' }
+    setBridgeContactStatus({
+      userId, integrationId: parked.integrationId, provider: parked.provider,
+      externalUserId: parked.externalUserId, displayName: parked.senderName, status: 'blocked',
+    })
+    const receipt = getParkingReceipt(userId, parkingId)
+    if (receipt) {
+      transitionBridgeReceipt(receipt.id, 'parked', 'blocked', { reason: 'contact_blocked' })
+      runtime.delivery.forget(receipt.id)
+    }
+    return { ok: true, parked: updated }
+  })()
 }
 
 function stopAllBridges(runtime) {
+  runtime.bindings.clear()
+  runtime.delivery.clear()
   const operations = [...runtime.adapters.keys()].map(async (key) => {
     const entry = runtime.adapters.get(key)
     try { await entry?.adapter?.stop?.() } catch { /* best effort */ }
@@ -461,7 +511,10 @@ export function createSocialBridgeManager({
     replyTimeoutMs,
     adapters: new Map(),
     integrations: new Map(),
+    bindings: new Map(),
+    started: new Set(),
   }
+  runtime.delivery = createBridgeDeferredDelivery(runtime)
   return {
     startIntegration: (integration) => startBridgeIntegration(runtime, integration),
     hasIntegration: (integrationId) => runtime.integrations.has(integrationId),
@@ -469,14 +522,18 @@ export function createSocialBridgeManager({
       stopBridgeIntegration(runtime, integrationId, provider)
     ),
     stopAll: () => stopAllBridges(runtime),
-    receiveExternalMessage: (message) => receiveExternalMessage(runtime, message),
+    receiveExternalMessage: (message, { waitForReply = true } = {}) => receiveExternalMessage(runtime, message, { waitForReply }),
     allowAndDeliver: (input) => allowAndDeliver(runtime, input),
     rejectParked: (input) => rejectParked(runtime, input),
     sendReply: (input) => sendBridgeReply(runtime, input),
-    getStatus: () => [...runtime.adapters.entries()].map(([key, entry]) => {
-      const [provider, integrationId] = key.split(':')
-      return { integrationId, provider, status: entry.status, error: entry.error || null }
-    }),
+    getStatus: ({ userId } = {}) => {
+      if (!userId) return []
+      return [...runtime.integrations.values()].filter((integration) => integrationUserId(integration) === userId)
+        .flatMap((integration) => {
+          const entry = runtime.adapters.get(adapterKey(integration.provider, integration.id))
+          return entry ? [getPublicBridgeStatus(integration, entry)] : []
+        })
+    },
   }
 }
 

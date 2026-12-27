@@ -18,7 +18,7 @@ import {
   revokeMobileKey,
   verifyAccessKey,
 } from '../services/mobileAccessKeyStore.js'
-import { checkRateLimit, createSession, getUserById } from '../db.js'
+import { checkRateLimit, createMobileSession, getUserById } from '../db.js'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8' }
 
@@ -82,11 +82,16 @@ export async function handleMobileRequest(req, res) {
         return sendJson(res, 401, { ok: false, error: '账户不存在' })
       }
       const token = 'tkn_' + randomBytes(24).toString('hex')
-      createSession({ token, userId: user.id })
+      const session = createMobileSession({ token, userId: user.id, mobileKeyId: result.keyId })
+      if (!session) {
+        auditHandshake({ clientId, userId: user.id, keyId: result.keyId, status: 'denied' })
+        return unauthorized(res)
+      }
       auditHandshake({ clientId, userId: user.id, keyId: result.keyId, status: 'ok' })
       return sendJson(res, 200, {
         ok: true,
         token,
+        expiresAt: session.expiresAt,
         user: {
           id: user.id,
           email: user.email,

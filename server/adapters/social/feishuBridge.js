@@ -1,6 +1,6 @@
 import { fetchSafeOutbound } from '../../utils/outboundNetworkGuard.js'
+import { createFeishuSocketTransport, feishuDomain } from './feishuSocketTransport.js'
 
-const FEISHU_BASE = 'https://open.feishu.cn/open-apis'
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000
 
 function clean(value) {
@@ -111,14 +111,27 @@ export function createFeishuBridgeAdapter({
   fetchImpl = fetch,
   lookup,
   timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  onMessage,
+  onStatus,
+  sdkLoader,
+  connectTimeoutMs,
+  healthPollMs,
+  retryDelaysMs,
 } = {}) {
   const { appId, appSecret } = credentials(integration)
   if (!appId || !appSecret) throw new Error('Feishu appId and appSecret are required')
+  const base = feishuDomain(integration?.config).origin + '/open-apis'
+  const transport = integration?.config?.mode === 'websocket'
+    ? createFeishuSocketTransport({
+        integration, appId, appSecret, onMessage, onStatus, sdkLoader, fetchImpl, lookup,
+        connectTimeoutMs, healthPollMs, retryDelaysMs,
+      })
+    : null
   let tokenCache = null
 
   async function tenantToken() {
     if (tokenCache && tokenCache.expiresAt > Date.now() + 60_000) return tokenCache.token
-    const data = await fetchFeishuOutbound(`${FEISHU_BASE}/auth/v3/tenant_access_token/internal`, {
+    const data = await fetchFeishuOutbound(`${base}/auth/v3/tenant_access_token/internal`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
@@ -138,7 +151,7 @@ export function createFeishuBridgeAdapter({
 
   async function feishuPost(path, body) {
     const token = await tenantToken()
-    const data = await fetchFeishuOutbound(`${FEISHU_BASE}${path}`, {
+    const data = await fetchFeishuOutbound(`${base}${path}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -153,8 +166,9 @@ export function createFeishuBridgeAdapter({
   }
 
   return {
-    async start() {},
-    async stop() {},
+    async start() { await transport?.start() },
+    async stop() { transport?.stop() },
+    ...(transport ? { getStatus: transport.getStatus } : {}),
     async sendMessage({ chatId, text, context = {} }) {
       const content = JSON.stringify({ text: clean(text) })
       if (context.messageId) {

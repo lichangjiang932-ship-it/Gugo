@@ -160,6 +160,7 @@ function runAgentTurn({
   fromAgentId = null,
   modelBinding,
   locale,
+  terminalReplyOnly = false,
 }) {
   if (!getChannel({ userId, channelId })) return null
   const id = newSubagentRunId()
@@ -193,6 +194,7 @@ function runAgentTurn({
       modelConfigRevision: modelBinding.modelConfigRevision,
       locale,
     })
+    if (terminalReplyOnly && run?.status && run.status !== 'completed') return
     const resultText = String(run?.resultText || run?.result_text || '').trim()
     if (!resultText) return
     const latestChannel = getChannel({ userId, channelId })
@@ -232,6 +234,7 @@ export async function dispatchUserMessage(channelIdOrArgs, userIdArg, textArg, o
     modelProviderId = null,
     modelConfigRevision = null,
     locale = 'zh',
+    terminalReplyOnly = false,
   } = normalizeUserArgs(channelIdOrArgs, userIdArg, textArg, optsArg)
   if (!channelId || !userId) throw new Error('channelId + userId required')
   const channel = getChannel({ userId, channelId })
@@ -273,6 +276,7 @@ export async function dispatchUserMessage(channelIdOrArgs, userIdArg, textArg, o
       cleanedText: parsed.cleanedText,
       modelBinding,
       locale: normalizeTurnLocale(locale),
+      terminalReplyOnly,
     }))
     .filter(Boolean)
 

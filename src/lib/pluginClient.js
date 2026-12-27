@@ -381,3 +381,17 @@ export function renderPromptTemplate(content, ctx = {}) {
     return v == null ? '' : String(v)
   })
 }
+
+/** Browse the fixed DSH public catalog; this is not a package install API. */
+export async function listDshPluginCatalogApi({ query = '', category = '', page = 1, signal } = {}) {
+  const params = new URLSearchParams({ q: query, category, page: String(page) })
+  const response = await fetch('/api/plugins/dsh/catalog?' + params, { headers: authHeaders(), signal })
+  const data = await jsonOk(response)
+  if (!data || data.compatibility !== 'browse-only' || !Array.isArray(data.plugins) ||
+      !Array.isArray(data.categories) || data.plugins.length > 24 || data.categories.length > 129 ||
+      !Number.isSafeInteger(data.total) || !Number.isSafeInteger(data.page) || !Number.isSafeInteger(data.pageCount) ||
+      data.plugins.some(plugin => !plugin || typeof plugin.name !== 'string' || typeof plugin.version !== 'string' || plugin.compatibility !== 'browse-only')) {
+    throw new TypeError('Invalid DSH catalog response')
+  }
+  return data
+}

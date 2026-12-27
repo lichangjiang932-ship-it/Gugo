@@ -26,12 +26,17 @@ export function manualIntegrationValues(provider, form = {}) {
                 : provider === 'salesforce'
                   ? { instanceUrl: form.instanceUrl || '' }
       : provider === 'telegram'
-        ? { botUsername: form.botUsername || '', mode: 'polling' }
+        ? { botUsername: form.botUsername || '', mode: form.mode === 'webhook' ? 'webhook' : 'polling' }
+        : provider === 'feishu'
+          ? { appId: form.appId || '', mode: form.mode === 'websocket' ? 'websocket' : 'webhook' }
         : provider === 'discord'
           ? { applicationId: form.appId || '' }
           : { appId: form.appId || '' }
   const secret = {}
   if (['feishu', 'qq'].includes(provider) && form.appSecret) secret.appSecret = form.appSecret
+  if (provider === 'feishu' && form.verificationToken) secret.verificationToken = form.verificationToken
+  if (provider === 'feishu' && form.encryptKey) secret.encryptKey = form.encryptKey
+  if (provider === 'telegram' && form.webhookSecret) secret.webhookSecret = form.webhookSecret
   if (provider === 'qq' && form.token) secret.token = form.token
   if (provider === 'telegram' && form.token) secret.botToken = form.token
   if (provider === 'discord' && form.token) secret.botToken = form.token

@@ -25,6 +25,7 @@ import {
 } from '../services/approvalSettingsStore.js'
 import { decideApprovalRequest } from '../services/approvalDecisionService.js'
 import { createStreamTicket, consumeStreamTicket } from '../utils/streamTicket.js'
+import { mobileStreamGuard } from '../services/mobileSessionAuthorization.js'
 
 const VALID_DECISIONS = new Set(['approve', 'deny', 'edit'])
 const VALID_STATUS_FILTERS = new Set(['pending', 'approved', 'denied', 'edited', 'expired', 'cancelled', 'all'])
@@ -112,7 +113,7 @@ export async function handleApprovalRequest(req, res) {
   if (req.method === 'POST' && pathname === '/api/approvals/stream-ticket') {
     const userId = authenticateRequest(req)
     if (!userId) return unauthorized(res)
-    return sendJson(res, 201, { ticket: createStreamTicket(userId), expiresIn: 60 })
+    return sendJson(res, 201, { ticket: createStreamTicket(userId, { mobileSessionToken: req.mobileSessionToken }), expiresIn: 60 })
   }
 
   // SSE 放在鉴权之前:EventSource 不能带 header,允许 ?token= 兜底(与 notifications 一致)
@@ -120,7 +121,7 @@ export async function handleApprovalRequest(req, res) {
     let userId = authenticateRequest(req)
     if (!userId) {
       const ticket = url.searchParams.get('ticket')
-      if (ticket) userId = consumeStreamTicket(ticket)
+      if (ticket) userId = consumeStreamTicket(ticket, { request: req })
     }
     if (!userId) return unauthorized(res)
     res.writeHead(200, {
@@ -128,13 +129,16 @@ export async function handleApprovalRequest(req, res) {
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',
     })
+    const canStream = mobileStreamGuard(req, res, userId)
+    if (!canStream()) return
     sendSse(res, 'ready', { ok: true })
     const unsubscribe = subscribeNotifications(userId, (notification) => {
-      if (notification?.kind === 'approval') {
+      if (notification?.kind === 'approval' && canStream()) {
         sendSse(res, 'approval', notification)
       }
     })
     req.on('close', unsubscribe)
+    res.on?.('close', unsubscribe)
     return undefined
   }
 

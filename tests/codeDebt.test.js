@@ -39,7 +39,6 @@ const SERVER_DIRECT_CONSOLE_BASELINE = Object.freeze({
   'server/services/notificationsStore.js': 1,
   'server/services/runtimeConfigRecoveryServer.js': 1,
   'server/services/sessionStore.js': 1,
-  'server/services/socialBridgeManager.js': 1,
   'server/services/turnEventStore.js': 1,
   'server/services/turnWebSocket.js': 4,
   'server/utils/audit.js': 1,

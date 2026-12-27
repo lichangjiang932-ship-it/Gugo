@@ -128,6 +128,8 @@ test('bridge route normalizes Telegram webhook messages', async () => {
   assert.deepEqual(calls[0], {
     integrationId: 'int-telegram',
     provider: 'telegram',
+    messageId: '10',
+    eventId: 'message:10',
     chatId: '123',
     externalUserId: '42',
     senderName: 'Alice',
@@ -335,4 +337,70 @@ test('bridge route preserves the WeChat iLink unavailable error code', async () 
     error: 'WeChat iLink service is unavailable',
     code: 'WECHAT_ILINK_UNAVAILABLE',
   })
+})
+
+
+test('default webhook lookup verifies an actual enabled integration without exposing internal IDs', async () => {
+  const { issueEmailCode, verifyEmailCode } = await import('../server/adapters/authAccount.js')
+  const { upsertIntegration } = await import('../server/services/integrationsStore.js')
+  const { createBridgeRequestHandler } = await import('../server/routes/bridgeRoutes.js')
+  const issued = issueEmailCode({ email: 'bridge-signed-lookup@example.test' })
+  const { user } = verifyEmailCode({ email: issued.email, code: issued.devCode })
+  const integration = upsertIntegration({
+    userId: user.id, provider: 'telegram', enabled: true, name: 'Signed test',
+    secret: { webhookSecret: 'real-scoped-webhook-secret' },
+  })
+  const calls = []
+  const route = createBridgeRequestHandler({
+    manager: { receiveExternalMessage: async (message, options) => {
+      calls.push({ message, options })
+      return { channelId: 'secret-channel', receiptId: 'internal-receipt' }
+    } },
+  })
+  const body = { update_id: 777, message: { message_id: 11, chat: { id: 22, type: 'private' }, from: { id: 33 }, text: 'hello' } }
+  const response = await call(route, {
+    method: 'POST', url: `/api/bridge/webhook/telegram/${integration.id}`,
+    headers: { 'x-telegram-bot-api-secret-token': 'real-scoped-webhook-secret' }, body,
+  })
+  assert.equal(response.statusCode, 200)
+  assert.deepEqual(response.json(), { ok: true })
+  assert.equal(calls[0].message.eventId, 'update:777')
+  assert.deepEqual(calls[0].options, { waitForReply: false })
+  const badProvider = await call(route, {
+    method: 'POST', url: `/api/bridge/webhook/feishu/${integration.id}`,
+    headers: { 'x-telegram-bot-api-secret-token': 'real-scoped-webhook-secret' }, body,
+  })
+  assert.equal(badProvider.statusCode, 401)
+  assert.equal(calls.length, 1)
+})
+
+test('Feishu WebSocket configuration rejects HTTP webhook intake after authentication', async () => {
+  let delivered = 0
+  const { createBridgeRequestHandler } = await import('../server/routes/bridgeRoutes.js')
+  const route = createBridgeRequestHandler({
+    getIntegration: () => ({
+      id: 'feishu-ws', provider: 'feishu', enabled: true, config: { mode: 'websocket' },
+      secret: { verificationToken: 'verify-feishu-ws' },
+    }),
+    manager: { receiveExternalMessage: async () => { delivered++ } },
+  })
+  const response = await call(route, {
+    method: 'POST', url: '/api/bridge/webhook/feishu/feishu-ws',
+    body: { type: 'url_verification', challenge: 'challenge-token', token: 'verify-feishu-ws' },
+  })
+  assert.equal(response.statusCode, 409)
+  assert.equal(delivered, 0)
+})
+
+test('provider event identity does not guess numeric uint64 ids or hash message text', async () => {
+  const { messageEventIdentity, telegramEventIdentity } = await import('../server/adapters/social/bridgeEventIdentity.js')
+  const { _telegramInternals } = await import('../server/adapters/social/telegramBridge.js')
+  const message = { message_id: 3, chat: { id: 1 }, from: { id: 2 }, text: 'same' }
+  assert.deepEqual(telegramEventIdentity({ update_id: 42 }, message), { messageId: '3', eventId: 'update:42' })
+  assert.equal(_telegramInternals.normalizeUpdate({ update_id: 42, message }).eventId, 'update:42')
+  assert.equal(_telegramInternals.normalizeUpdate({ update_id: 43, edited_message: message }).eventId, 'update:43')
+  assert.deepEqual(messageEventIdentity('18446744073709551615'), {
+    messageId: '18446744073709551615', eventId: 'message:18446744073709551615',
+  })
+  assert.deepEqual(messageEventIdentity(Number('18446744073709551615')), { messageId: null, eventId: null })
 })

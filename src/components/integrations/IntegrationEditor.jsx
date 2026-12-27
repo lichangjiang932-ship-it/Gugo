@@ -2,6 +2,7 @@ import { ChevronDown, Circle, TestTube2, X } from 'lucide-react'
 import IntegrationToggle from './IntegrationToggle.jsx'
 import { normalizeFields, SECRET_SENTINEL } from './integrationFormUtils.js'
 import Modal from '../Modal.jsx'
+import { BridgeSetupHint, BridgeTransportSelect } from './BridgeRuntimeStatus.jsx'
 
 function Field({ field, form, onChange, t }) {
   const value = field.location === 'secret' ? form.secret?.[field.key] || '' : form.config?.[field.key] || ''
@@ -28,13 +29,17 @@ function WechatQrCard({ qr, state, onRefresh, t }) {
 }
 
 export default function IntegrationEditor({ form, meta, saving, testingId, testMessage, wechatQr, wechatState, onChange, onSave, onTest, onWechatQr, onClose, t }) {
-  const fields = normalizeFields(meta)
+  const fields = normalizeFields(meta).filter((field) => field.key !== 'mode' || !['telegram', 'feishu'].includes(form.provider))
   const requiredFields = fields.filter((field) => !field.optional)
   const optionalFields = fields.filter((field) => field.optional)
   return <Modal onClose={onClose} closeOnBackdrop={false} ariaLabelledby="integration-editor-title" className="max-w-lg border-ink">
     <form onSubmit={onSave} className="max-h-[88vh] overflow-y-auto p-5 flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3"><div><h2 id="integration-editor-title" className="font-display text-xl text-ink">{meta?.label || form.provider}</h2><div className="font-mono text-[0.625rem] text-ink-fade">{form.provider}</div></div><button type="button" onClick={onClose} className="p-1 rounded hover:bg-paper-2 text-ink-fade hover:text-ink"><X className="w-4 h-4" /></button></div>
       <label className="flex flex-col gap-1.5"><span className="text-xs text-ink-fade">{t('integrations.name')}</span><input value={form.name} onChange={(event) => onChange('name', event.target.value)} className="h-10 px-3 rounded-md border border-ink-fade/40 bg-paper text-sm outline-none focus:border-focus" /></label>
+      {meta?.kind === 'social' && meta.capabilityLevel !== 'native_api' && <>
+        <BridgeTransportSelect provider={form.provider} config={form.config} onChange={(value) => onChange({ key: 'mode', location: 'config' }, value)} t={t} />
+        <BridgeSetupHint provider={form.provider} config={form.config} t={t} showSafety />
+      </>}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">{requiredFields.map((field) => <Field key={`${field.location}.${field.key}`} field={field} form={form} onChange={onChange} t={t} />)}</div>
       {!!optionalFields.length && <details className="rounded-md border border-ink-fade/30 px-3 py-2 group"><summary className="cursor-pointer text-sm text-ink-soft select-none list-none flex items-center gap-1.5"><ChevronDown className="w-3.5 h-3.5 transition-transform group-open:rotate-180" />{t('integrations.advancedOptions')}</summary><div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3">{optionalFields.map((field) => <Field key={`${field.location}.${field.key}`} field={field} form={form} onChange={onChange} t={t} />)}</div></details>}
       {form.provider === 'wechat_personal' && <WechatQrCard qr={wechatQr} state={wechatState} onRefresh={onWechatQr} t={t} />}

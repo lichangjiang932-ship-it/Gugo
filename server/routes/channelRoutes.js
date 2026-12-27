@@ -17,6 +17,7 @@ import {
   isModelReadinessError,
 } from '../services/modelReadinessService.js'
 import { createStreamTicket, consumeStreamTicket } from '../utils/streamTicket.js'
+import { mobileStreamGuard } from '../services/mobileSessionAuthorization.js'
 
 function unauthorized(res) {
   return sendJson(res, 401, { ok: false, error: 'Unauthorized' })
@@ -39,7 +40,7 @@ function authForSse(req, url, channelId) {
   let userId = authenticateRequest(req)
   if (!userId) {
     const ticket = url.searchParams.get('ticket')
-    if (ticket) userId = consumeStreamTicket(ticket, { scope: channelStreamScope(channelId) })
+    if (ticket) userId = consumeStreamTicket(ticket, { scope: channelStreamScope(channelId), request: req })
   }
   return userId
 }
@@ -58,7 +59,7 @@ function handleChannelStreamTicket(req, res, channelId) {
   if (!channel) return sendJson(res, 404, { ok: false, error: 'channel not found' })
   return sendJson(res, 201, {
     ok: true,
-    ticket: createStreamTicket(userId, { scope: channelStreamScope(channelId) }),
+    ticket: createStreamTicket(userId, { scope: channelStreamScope(channelId), mobileSessionToken: req.mobileSessionToken }),
     expiresIn: 60,
   })
 }
@@ -75,12 +76,14 @@ function handleChannelStream(req, res, url, channelId) {
     'X-Accel-Buffering': 'no',
   })
   res.flushHeaders?.()
+  const canStream = mobileStreamGuard(req, res, userId)
+  if (!canStream()) return
   sendSse(res, 'ready', { ok: true, channelId })
   const unsubscribe = subscribeChannelMessages(channelId, (message) => {
-    sendSse(res, 'channel_message', message)
+    if (canStream()) sendSse(res, 'channel_message', message)
   })
   const heartbeat = setInterval(() => {
-    if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n')
+    if (canStream() && !res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n')
   }, 15_000)
   heartbeat.unref?.()
   let cleanedUp = false

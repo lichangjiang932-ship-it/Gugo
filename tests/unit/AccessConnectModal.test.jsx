@@ -288,3 +288,43 @@ test('服务器没有配置 OAuth 的连接器不提供一键授权，直接给�
     globalThis.fetch = originalFetch
   }
 })
+
+
+test('Feishu legacy transport is selectable without losing prior safety config or resending secrets', async () => {
+  const originalFetch = globalThis.fetch
+  const dom = setupDom()
+  const requests = []
+  const connected = []
+  const feishuConnector = { provider: 'feishu', label: 'Feishu', hintKey: 'access.feishuHint', qrConnect: true }
+  const existing = {
+    id: 'feishu-fixture', provider: 'feishu', enabled: true,
+    config: { appId: 'fixture-app', authSource: 'qr', inboundPolicy: 'contacts', defaultAgentId: 'fixture-agent' },
+  }
+  globalThis.fetch = async (url, init = {}) => {
+    requests.push({ url: String(url), init })
+    if (String(url).endsWith('/test')) return jsonResponse({ ok: true, result: { ok: true } })
+    return jsonResponse({ ok: true, integration: { ...existing, config: { ...existing.config, mode: 'websocket' } } })
+  }
+  let root
+  try {
+    const rendered = await renderModal(dom, (value) => connected.push(value), { connector: feishuConnector, integration: existing })
+    root = rendered.root
+    const select = dom.window.document.querySelector('select')
+    assert.equal(select.value, 'webhook', 'missing legacy mode must remain webhook')
+    await act(async () => {
+      select.value = 'websocket'
+      select.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
+    })
+    await submit(dom)
+    assert.equal(requests.length, 3, 'only config save, credential test and enable')
+    const submitted = JSON.parse(requests[0].init.body)
+    assert.deepEqual(submitted.config, { ...existing.config, mode: 'websocket' })
+    assert.deepEqual(submitted.secret, {})
+    assert.equal(submitted.enabled, false)
+    assert.equal(connected.length, 1)
+  } finally {
+    if (root) await act(async () => root.unmount())
+    dom.window.close()
+    globalThis.fetch = originalFetch
+  }
+})

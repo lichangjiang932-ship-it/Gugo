@@ -6,6 +6,7 @@ import {
   runtimePluginPermissionChallenge,
 } from '../../lib/pluginClient.js'
 import { LocalPluginPackageManager } from './LocalPluginPackageSettings.jsx'
+import { DshPluginCatalogSettings } from './DshPluginCatalogSettings.jsx'
 import { RuntimePluginList } from './RuntimePluginSettings.jsx'
 import { SettingsGroup, SettingsPanel, SettingsRow } from './SettingsPrimitives.jsx'
 
@@ -94,6 +95,9 @@ export function SettingsPluginsPanel({ navigate, t }) {
       </SettingsGroup>
       <SettingsGroup>
         <LocalPluginPackageManager t={t} onPackagesChanged={load} />
+      </SettingsGroup>
+      <SettingsGroup>
+        <DshPluginCatalogSettings t={t} />
       </SettingsGroup>
       <SettingsGroup title={t('settings.runtimePlugins')} description={t('settings.runtimePluginsDescription')}>
         <RuntimePluginList

@@ -8,6 +8,8 @@ import { collectAgentEventOutboxSchemaProblems } from './agentEventOutboxSchemaC
 import { collectAgentEventSubscriptionSchemaProblems } from './agentEventSubscriptionSchemaContract.js'
 import { collectSessionTranscriptRecoverySchemaProblems } from './sessionTranscriptRecoverySchemaContract.js'
 import { collectMemorySearchSchemaProblems } from './memorySearchSchemaContract.js'
+import { collectMobileSessionSchemaProblems } from './mobileSessionSchemaContract.js'
+import { collectBridgeReceiptSchemaProblems } from './bridgeReceiptSchemaContract.js'
 import { databaseSchemaIncompleteError } from './dbSchemaErrors.js'
 
 export { databaseSchemaIncompleteError } from './dbSchemaErrors.js'
@@ -524,6 +526,8 @@ export function assertCurrentSchemaContract(db, expectedVersion, { stage = 'post
   }
   if (expectedVersion >= 116) missing.push(...collectSessionTranscriptRecoverySchemaProblems(db))
   if (expectedVersion >= 120) missing.push(...collectMemorySearchSchemaProblems(db))
+  if (expectedVersion >= 125) missing.push(...collectMobileSessionSchemaProblems(db))
+  if (expectedVersion >= 126) missing.push(...collectBridgeReceiptSchemaProblems(db))
 
   if (missing.length > 0) {
     throw databaseSchemaIncompleteError({ expectedVersion, stage, missing })

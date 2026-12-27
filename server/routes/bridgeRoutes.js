@@ -2,10 +2,11 @@ import QRCode from 'qrcode'
 import { readJson, readJsonWithRaw, sendJson } from '../utils.js'
 import { authenticateRequest } from '../middleware.js'
 import { socialBridgeManager } from '../services/socialBridgeManager.js'
-import { getIntegrationCredentialsById, upsertIntegration } from '../services/integrationsStore.js'
+import { getBridgeWebhookIntegration, getIntegrationCredentialsById, upsertIntegration } from '../services/integrationsStore.js'
 import { getWechatIlinkQrcode, pollWechatIlinkQrcode } from '../adapters/social/wechatIlinkBridge.js'
 import { getParkedBridgeMessage, listParkedBridgeMessages } from '../services/bridgeParkingStore.js'
 import { verifyBridgeWebhook } from '../utils/webhookVerification.js'
+import { telegramEventIdentity, messageEventIdentity } from '../adapters/social/bridgeEventIdentity.js'
 
 function clean(value) {
   return String(value ?? '').trim()
@@ -42,6 +43,7 @@ function normalizeTelegram(body, integrationId) {
   return {
     integrationId,
     provider: 'telegram',
+    ...telegramEventIdentity(body, msg),
     chatId: clean(chat.id),
     externalUserId: clean(from.id),
     senderName: pickName(from),
@@ -79,7 +81,7 @@ function normalizeFeishu(body, integrationId) {
     senderName: clean(event.sender?.sender_type || sender.name || sender.open_id || 'Feishu user'),
     text: clean(text),
     isGroup: clean(message.chat_type || message.chatType) !== 'p2p',
-    messageId: message.message_id,
+    ...messageEventIdentity(message.message_id),
     attachments,
     raw: body,
   }
@@ -98,13 +100,13 @@ function normalizeQQ(body, integrationId) {
     senderName: pickName(author),
     text: clean(data.content || data.text || data.message),
     isGroup: !!groupId,
-    messageId: data.id || data.msg_id,
+    ...messageEventIdentity(data.id || data.msg_id),
     attachments: [],
     raw: body,
   }
 }
 
-function normalizeWechat(body, integrationId) {
+function normalizeWechat(body, integrationId, provider) {
   const data = body.data || body
   const chatId = data.chatId || data.chat_id || data.conversation_id || data.from_user || data.fromUser
   const userId = data.userId || data.user_id || data.from_user || data.fromUser
@@ -114,7 +116,8 @@ function normalizeWechat(body, integrationId) {
   }
   return {
     integrationId,
-    provider: 'wechat_personal',
+    provider,
+    ...messageEventIdentity(data.message_id),
     chatId: clean(chatId),
     externalUserId: clean(userId),
     senderName: clean(data.senderName || data.sender_name || data.nickname || userId),
@@ -129,7 +132,7 @@ function normalizeWebhook(provider, body, integrationId) {
   if (provider === 'telegram') return normalizeTelegram(body, integrationId)
   if (provider === 'feishu') return normalizeFeishu(body, integrationId)
   if (provider === 'qq') return normalizeQQ(body, integrationId)
-  if (provider === 'wechat' || provider === 'wechat_personal') return normalizeWechat(body, integrationId)
+  if (provider === 'wechat' || provider === 'wechat_personal') return normalizeWechat(body, integrationId, provider)
   return {
     integrationId,
     provider,
@@ -152,7 +155,7 @@ export function createBridgeRequestHandler({
   authenticate = authenticateRequest,
   getWechatQrcode = getWechatIlinkQrcode,
   pollWechatQrcode = pollWechatIlinkQrcode,
-  getIntegration = getIntegrationCredentialsById,
+  getIntegration = getBridgeWebhookIntegration,
   verifyWebhook = verifyBridgeWebhook,
 } = {}) {
   return async function handleBridgeRequest(req, res) {
@@ -164,7 +167,7 @@ export function createBridgeRequestHandler({
         const provider = clean(parts[3])
         const integrationId = decodeURIComponent(parts[4] || '')
         const { body, raw } = await readJsonWithRaw(req, { maxBytes: 8 * 1024 * 1024 })
-        const integration = getIntegration({ id: integrationId })
+        const integration = getIntegration({ id: integrationId, provider })
         verifyWebhook({
           provider,
           headers: req.headers,
@@ -172,6 +175,9 @@ export function createBridgeRequestHandler({
           body,
           integration,
         })
+        if (provider === 'feishu' && integration?.config?.mode === 'websocket') {
+          return sendJson(res, 409, { ok: false, error: 'Feishu WebSocket mode is active; webhook intake is disabled' })
+        }
         if (provider === 'feishu' && body.challenge) {
           return sendJson(res, 200, { challenge: body.challenge })
         }
@@ -180,8 +186,9 @@ export function createBridgeRequestHandler({
         if (manager.startIntegration && !manager.hasIntegration?.(integrationId)) {
           if (integration?.enabled) await manager.startIntegration(integration)
         }
-        const result = await manager.receiveExternalMessage(message)
-        return sendJson(res, 200, { ok: true, result })
+        await manager.receiveExternalMessage(message, { waitForReply: false })
+        // Providers only need an acknowledgment, not our internal receipt/channel IDs.
+        return sendJson(res, 200, { ok: true })
       }
 
       const userId = authenticate(req)
@@ -216,7 +223,7 @@ export function createBridgeRequestHandler({
       }
 
       if (req.method === 'GET' && url.pathname === '/api/bridge/status') {
-        return sendJson(res, 200, { ok: true, status: manager.getStatus?.() || [] })
+        return sendJson(res, 200, { ok: true, status: manager.getStatus?.({ userId }) || [] })
       }
 
       if (req.method === 'GET' && url.pathname === '/api/bridge/wechat/qrcode') {

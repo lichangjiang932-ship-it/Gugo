@@ -1,4 +1,5 @@
 import { fetchSafeOutbound } from '../../utils/outboundNetworkGuard.js'
+import { telegramEventIdentity } from './bridgeEventIdentity.js'
 
 const API_BASE = 'https://api.telegram.org'
 const MAX_CHUNK = 3900
@@ -236,6 +237,7 @@ function normalizeUpdate(update = {}) {
     })
   }
   return {
+    ...telegramEventIdentity(update, msg),
     chatId: clean(chat.id),
     externalUserId: clean(from.id),
     senderName: pickName(from),
@@ -272,9 +274,10 @@ export function createTelegramBridgeAdapter({
           timeoutMs: Math.max(timeoutMs, 30_000),
         })
         for (const update of data.result || []) {
-          offset = Math.max(offset, Number(update.update_id || 0) + 1)
           const message = normalizeUpdate(update)
-          if (message.chatId && (message.text || message.attachments.length)) onMessage(message)
+          if (message.chatId && (message.text || message.attachments.length)) await onMessage(message)
+          // Advance only after successful durable intake (or an ignored update).
+          offset = Math.max(offset, Number(update.update_id || 0) + 1)
         }
       } catch {
         if (stopped || controller.signal.aborted) return

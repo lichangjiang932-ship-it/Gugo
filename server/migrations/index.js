@@ -94,6 +94,8 @@ import { migrateToV121 } from './v121GoalPlanColumnRepair.js'
 import { migrateToV122 } from './v122SessionToolDisclosures.js'
 import { migrateToV123 } from './v123JobWorkspaceBinding.js'
 import { migrateToV124 } from './v124GoalDependencies.js'
+import { migrateToV125 } from './v125MobileSessionBinding.js'
+import { migrateToV126 } from './v126BridgeMessageReceipts.js'
 export { migrateToV120 }
 export { migrateToV121 }
 
@@ -198,6 +200,8 @@ export const schemaMigrations = Object.freeze([
   { version: 122, up: migrateToV122, atomicWithVersion: true },
   { version: 123, up: migrateToV123, atomicWithVersion: true },
   { version: 124, up: migrateToV124, atomicWithVersion: true },
+  { version: 125, up: migrateToV125, atomicWithVersion: true },
+  { version: 126, up: migrateToV126, atomicWithVersion: true },
 ])
 
 export const LATEST_SCHEMA_VERSION = schemaMigrations.at(-1)?.version || 30

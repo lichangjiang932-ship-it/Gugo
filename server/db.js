@@ -128,6 +128,7 @@ export const isToolPermittedForUser = userToolPermissions.isToolPermittedForUser
 export const setUserToolPermission = userToolPermissions.setUserToolPermission
 
 export const createSession = authSessions.createSession
+export const createMobileSession = authSessions.createMobileSession
 export const deleteExpiredSessions = authSessions.deleteExpiredSessions
 export const deleteSession = authSessions.deleteSession
 export const getSessionByToken = authSessions.getSessionByToken

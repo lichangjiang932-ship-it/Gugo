@@ -49,7 +49,7 @@ export function formatTestTime(value) {
 }
 
 export function emptyIntegrationForm(provider, meta) {
-  return { id: '', provider, name: meta?.label || provider, enabled: true, config: {}, secret: {} }
+  return { id: '', provider, name: meta?.label || provider, enabled: true, config: provider === 'feishu' ? { mode: 'websocket' } : {}, secret: {} }
 }
 
 export function formFromIntegration(integration, meta) {

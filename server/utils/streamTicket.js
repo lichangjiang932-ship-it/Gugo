@@ -11,6 +11,7 @@
  * 进程内存级 Map(单进程足够;多 worker 需上 Redis,与 rateLimiter 同注)。
  */
 import crypto from 'node:crypto'
+import { isLinkedMobileSessionLive } from '../services/mobileSessionAuthorization.js'
 
 const TICKET_TTL_MS = 60 * 1000
 const MAX_PENDING_TICKETS = 4096
@@ -39,6 +40,7 @@ export function createStreamTicket(userId, {
   now = Date.now,
   ttlMs = TICKET_TTL_MS,
   scope = null,
+  mobileSessionToken = null,
 } = {}) {
   if (!userId) throw new Error('userId 必填')
   const issuedAt = now()
@@ -48,11 +50,12 @@ export function createStreamTicket(userId, {
     userId,
     scope: normalizedScope(scope),
     expiresAt: issuedAt + ttlMs,
+    mobileSessionToken,
   })
   return ticket
 }
 
-export function consumeStreamTicket(ticket, { now = Date.now, scope = null } = {}) {
+export function consumeStreamTicket(ticket, { now = Date.now, scope = null, request = null } = {}) {
   if (typeof ticket !== 'string' || !ticket) return null
   const entry = tickets.get(ticket)
   if (!entry) return null
@@ -60,6 +63,8 @@ export function consumeStreamTicket(ticket, { now = Date.now, scope = null } = {
   tickets.delete(ticket)
   if (entry.expiresAt <= now()) return null
   if (entry.scope !== normalizedScope(scope)) return null
+  if (entry.mobileSessionToken && !isLinkedMobileSessionLive(entry.mobileSessionToken, entry.userId)) return null
+  if (request) request.mobileSessionToken = entry.mobileSessionToken || null
   return entry.userId
 }
 

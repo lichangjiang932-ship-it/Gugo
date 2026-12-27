@@ -75,6 +75,7 @@ runtime dependency families and declared licenses are:
 | Package | License |
 |---|---|
 | `@e965/xlsx` | Apache-2.0 |
+| `@larksuiteoapi/node-sdk` | MIT |
 | `@fontsource-variable/noto-sans-sc` | OFL-1.1 |
 | `@tailwindcss/typography` | MIT |
 | `better-sqlite3` | MIT |
@@ -128,3 +129,39 @@ conversion details, and checksum are shipped beside the font in
 Run `npm run licenses` after dependency changes. The command inspects every
 package in the production lock graph and fails on missing, unknown, or
 non-allowlisted license metadata.
+
+
+## Feishu long-connection implementation
+
+`server/adapters/social/feishuSocketTransport.js` adapts the long-connection
+lifecycle and event-dispatch approach from
+[xmanrui/dsh-im, feishu-runtime.mjs at commit 6494e8c24a89b84d7d62b2b555b17cece077512b](https://github.com/xmanrui/dsh-im/blob/6494e8c24a89b84d7d62b2b555b17cece077512b/src/channels/feishu/feishu-runtime.mjs).
+It is not a DSH runtime or client injection. Gugo modifies the implementation
+to retain its own outbound network, authorization, and delivery boundaries.
+
+The official `@larksuiteoapi/node-sdk@1.73.0` (MIT, Lark Technologies Pte. Ltd.)
+is a pinned npm dependency; its license is shipped with that package.
+
+Original [dsh-im MIT License](https://github.com/xmanrui/dsh-im/blob/6494e8c24a89b84d7d62b2b555b17cece077512b/LICENSE):
+
+MIT License
+
+Copyright (c) 2026 xmanrui
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

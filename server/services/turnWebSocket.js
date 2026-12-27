@@ -1,5 +1,6 @@
 import { WebSocketServer } from 'ws'
 import { getSessionByToken } from '../db.js'
+import { isLinkedMobileSessionLive } from './mobileSessionAuthorization.js'
 import { describeTurnEngineHostUnavailableError } from './turnEngineHostErrorContract.js'
 import {
   listTurnEvents,
@@ -344,6 +345,7 @@ function handleTurnWebSocketUpgrade(runtime, request, socket, head) {
     return
   }
   request.userId = session.user_id
+  request.mobileSessionToken = session.mobile_access_key_id ? token : null
   webSocketServer.handleUpgrade(request, socket, head, (client) => {
     webSocketServer.emit('connection', client, request)
   })
@@ -353,7 +355,7 @@ function createTurnSocketClientMessageHandler(context) {
   const { socket, request, subscriptions, subscriptionLimit, sendFrame, deliver,
     deliverActivity, listEvents, failSubscription } = context
   return async (raw) => {
-    if (context.connectionClosed || socket.readyState !== socket.OPEN) return
+    if (context.connectionClosed || socket.readyState !== socket.OPEN || !context.mobileAuthLive()) return
     const validation = parseTurnWebSocketClientFrame(raw, { userId: request.userId })
     if (!validation.ok) {
       sendFrame({
@@ -441,7 +443,12 @@ function attachTurnWebSocketConnection(runtime, socket, request) {
     capacity: runtime.messageRateCapacity,
     refillPerSecond: runtime.messageRateRefillPerSecond,
   })
-  const sendFrame = (value) => send(socket, value, { maxBufferedBytes: runtime.maxBufferedBytes })
+  const mobileAuthLive = () => {
+    if (!request.mobileSessionToken || isLinkedMobileSessionLive(request.mobileSessionToken, request.userId)) return true
+    closeSocket(socket, 1008, 'Mobile session revoked or expired')
+    return false
+  }
+  const sendFrame = (value) => mobileAuthLive() && send(socket, value, { maxBufferedBytes: runtime.maxBufferedBytes })
   const deliver = (subscription, event) => {
     if (!event || event.sequence <= subscription.cursor) return
     const expectedSequence = subscription.cursor + 1
@@ -480,12 +487,12 @@ function attachTurnWebSocketConnection(runtime, socket, request) {
   }
   const context = {
     socket, request, subscriptions, subscriptionLimit, sendFrame, deliver,
-    deliverActivity, listEvents: runtime.listEvents, failSubscription,
+    deliverActivity, listEvents: runtime.listEvents, failSubscription, mobileAuthLive,
     connectionClosed: false,
   }
   let pollInFlight = false
   const pollSubscriptions = () => {
-    if (pollInFlight) return
+    if (pollInFlight || !mobileAuthLive()) return
     pollInFlight = true
     void pollTurnSubscriptions({
       subscriptions,

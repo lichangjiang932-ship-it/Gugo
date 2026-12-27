@@ -1,4 +1,5 @@
 import { authenticateRequest } from '../middleware.js'
+import { mobileStreamGuard } from '../services/mobileSessionAuthorization.js'
 import { resolveAuthMode } from '../adapters/authAccount.js'
 import { readJson, sendJson } from '../utils.js'
 import { logWarn } from '../utils/logger.js'
@@ -318,8 +319,9 @@ async function openTurnEventStream(req, res, url, runtime, userId) {
     state.unsubscribeEvents()
     state.unsubscribeActivities()
   }
+  const canStream = mobileStreamGuard(req, res, userId, cleanup)
   const failStream = async (error) => {
-    if (state.closed) return
+    if (state.closed || !canStream()) return
     try {
       const projected = publicTurnErrorProjection(error)
       await sendSse(res, 'error', projected.payload)
@@ -329,7 +331,7 @@ async function openTurnEventStream(req, res, url, runtime, userId) {
     }
   }
   const sendEvent = async (event) => {
-    if (state.closed || event.sequence <= state.lastSequence) return false
+    if (state.closed || !canStream() || event.sequence <= state.lastSequence) return false
     const expectedSequence = state.lastSequence + 1
     if (!canAdvanceTurnEventCursor(event, state.lastSequence)) {
       throw new TurnEventSequenceGapError({
@@ -348,7 +350,7 @@ async function openTurnEventStream(req, res, url, runtime, userId) {
     return true
   }
   const sendActivity = async (activity) => {
-    if (!state.closed) await sendSse(res, 'turn_activity', activity)
+    if (!state.closed && canStream()) await sendSse(res, 'turn_activity', activity)
   }
   const drainDurableEvents = async () => {
     let page
@@ -395,6 +397,7 @@ async function openTurnEventStream(req, res, url, runtime, userId) {
   req.on('close', cleanup)
   res.on?.('close', cleanup)
   try {
+    if (!canStream()) return
     await sendSse(res, 'ready', { phase: 'connecting', after: state.lastSequence })
     await drainDurableEvents()
     while (!state.closed && state.pending.length > 0) {
@@ -413,13 +416,13 @@ async function openTurnEventStream(req, res, url, runtime, userId) {
   }
   if (!state.closed) {
     state.databasePoll = setInterval(() => {
-      if (state.closed || state.pollQueued) return
+      if (state.closed || state.pollQueued || !canStream()) return
       state.pollQueued = true
       queueDelivery(drainDurableEvents).catch(() => {}).finally(() => { state.pollQueued = false })
     }, resolveTurnEventStreamPollInterval(runtime.env))
     state.databasePoll.unref?.()
     state.heartbeat = setInterval(() => {
-      if (!res.destroyed && !res.writableEnded) res.write(': keepalive\n\n')
+      if (canStream() && !res.destroyed && !res.writableEnded) res.write(': keepalive\n\n')
     }, 15_000)
     state.heartbeat.unref?.()
   }

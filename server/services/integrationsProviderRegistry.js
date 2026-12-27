@@ -1,4 +1,5 @@
 import { WEB_CONNECTOR_CATALOG } from '../../shared/webConnectorCatalog.js'
+import { getSocialBridgeCapability } from '../../shared/socialBridgeCapabilities.js'
 import { testMailCredentials, testQqMailCredentials } from './mailProtocolClient.js'
 import {
   testAirtable,
@@ -235,7 +236,7 @@ export const PROVIDER_REGISTRY = {
       config: ['appId'],
       secret: ['appSecret'],
       optional: {
-        config: ['botName', 'defaultAgentId'],
+        config: ['botName', 'defaultAgentId', 'mode'],
         secret: ['verificationToken', 'encryptKey'],
       },
     },
@@ -249,7 +250,7 @@ export const PROVIDER_REGISTRY = {
   },
   wechat_personal: {
     kind: 'social',
-    label: '企业微信 / Work',
+    label: '个人微信 / WeChat',
     fields: { config: ['botId', 'baseUrl', 'defaultAgentId'], secret: ['botToken'] },
     test: testWechatPersonal,
   },
@@ -317,9 +318,10 @@ export function listProviderRegistry() {
   return Object.entries(PROVIDER_REGISTRY).map(([provider, meta]) => {
     const nativeTools = NATIVE_CONNECTOR_TOOLS[provider]
     const browserShortcut = meta.kind === 'browser_app' || provider === 'browser'
+    const bridgeTransport = getSocialBridgeCapability(provider)
     const capabilityLevel = nativeTools
       ? 'native_api'
-      : (browserShortcut ? 'browser_shortcut' : (meta.kind === 'social' ? 'social_bridge' : null))
+      : (browserShortcut ? 'browser_shortcut' : (bridgeTransport ? 'social_bridge' : null))
     return {
       provider,
       kind: meta.kind,
@@ -328,7 +330,9 @@ export function listProviderRegistry() {
       capabilityLevel,
       integrationDepth: nativeTools
         ? 'provider_api'
-        : (browserShortcut ? 'browser_navigation_only' : (meta.kind === 'social' ? 'provider_bridge' : null)),
+        : (browserShortcut ? 'browser_navigation_only' : (bridgeTransport ? 'provider_bridge' : (meta.kind === 'social' ? 'credentials_only' : null))),
+      bridgeSupported: Boolean(bridgeTransport),
+      bridgeTransport,
       providerSpecificTools: nativeTools ? [...nativeTools] : [],
       availableTools: nativeTools
         ? [...nativeTools]

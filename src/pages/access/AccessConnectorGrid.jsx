@@ -2,6 +2,7 @@ import { CheckCircle2, Settings2, Unplug } from 'lucide-react'
 import { Spinner as LoaderCircle } from '../../components/ui/LoadingState.jsx'
 import AccessMcpConnectorCard from '../../components/AccessMcpConnectorCard.jsx'
 import ConnectorBrandIcon from '../../components/ConnectorBrandIcon.jsx'
+import { BridgeRuntimeBadge } from '../../components/integrations/BridgeRuntimeStatus.jsx'
 import { findInstalledMcpPreset } from '../../lib/mcpPresets.js'
 import { ConnectionMethodBadge, ConnectorCapabilityBadge, ConnectorSection, Toggle } from './AccessViewPrimitives.jsx'
 
@@ -24,10 +25,12 @@ function NativeConnectors({ connectors, controller, t }) {
         const integration = controller.byProvider[connector.provider]
         const isBrowser = connector.provider === 'browser'
         const isConnected = isBrowser || !!integration
+        const isBridge = connector.capabilityLevel === 'social_bridge'
         const enabled = isBrowser ? integration?.enabled !== false : integration?.enabled === true
         const busy = controller.busyProvider === connector.provider
         return (
-          <ConnectorCard key={connector.provider} connector={connector} connected={isConnected} description={t(connector.descriptionKey)} t={t}>
+          <ConnectorCard key={connector.provider} connector={connector} connected={!isBridge && isConnected} description={t(connector.descriptionKey)} statusBadge={isBridge && <BridgeRuntimeBadge provider={connector.provider} integration={integration} byId={controller.bridgeRuntime} t={t} />} t={t}>
+            {connector.provider === 'feishu' && integration?.config?.authSource === 'qr' && !integration.config.mode && <p className="mt-2 text-xs leading-5 text-ink-soft">{t('access.bridgeFeishuQrNext')}</p>}
             {integration?.lastTest?.message && <p className={`mt-3 text-xs ${integration.lastTest.ok ? 'text-success' : 'text-danger'}`}>{integration.lastTest.message}</p>}
             <div className="mt-4 flex items-center justify-end gap-2 border-t border-dashed border-ink-fade/30 pt-3">
               {isConnected ? <>
@@ -79,10 +82,10 @@ function WebConnectors({ connectors, controller, t }) {
   )
 }
 
-function ConnectorCard({ children, connected, connector, description, persistent = false, t }) {
+function ConnectorCard({ children, connected, connector, description, persistent = false, statusBadge, t }) {
   return (
     <article className="rounded-xl border border-ink-fade/35 bg-paper p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md" data-testid={`connector-${connector.provider}`}>
-      <div className="flex items-start gap-3"><ConnectorBrandIcon connector={connector} /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium text-ink">{connector.label}</h3><ConnectorCapabilityBadge capabilityLevel={connector.capabilityLevel} t={t} /><ConnectionMethodBadge method={connector.connectionMethod} t={t} />{connected && <span className="inline-flex items-center gap-1 rounded-full border border-success/20 bg-success/5 px-2 py-0.5 text-[0.625rem] text-success"><CheckCircle2 className="h-3 w-3" />{t(persistent ? 'access.persistentConnected' : 'access.connected')}</span>}</div><p className="mt-1 text-xs leading-5 text-ink-soft">{description}</p></div></div>
+      <div className="flex items-start gap-3"><ConnectorBrandIcon connector={connector} /><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h3 className="font-medium text-ink">{connector.label}</h3><ConnectorCapabilityBadge capabilityLevel={connector.capabilityLevel} t={t} /><ConnectionMethodBadge method={connector.connectionMethod} t={t} />{statusBadge}{connected && <span className="inline-flex items-center gap-1 rounded-full border border-success/20 bg-success/5 px-2 py-0.5 text-[0.625rem] text-success"><CheckCircle2 className="h-3 w-3" />{t(persistent ? 'access.persistentConnected' : 'access.connected')}</span>}</div><p className="mt-1 text-xs leading-5 text-ink-soft">{description}</p></div></div>
       {children}
     </article>
   )

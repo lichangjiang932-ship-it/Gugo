@@ -65,10 +65,17 @@ export function createMobileKey({ userId, label = '', ttlMs = null, now = Date.n
 export function revokeMobileKey({ userId, id, now = Date.now() }) {
   if (!userId || !id) return false
   const db = getDb()
-  const result = db
-    .prepare('UPDATE mobile_access_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
-    .run(now, id, userId)
-  return result.changes > 0
+  return db.transaction(() => {
+    const result = db
+      .prepare('UPDATE mobile_access_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
+      .run(now, id, userId)
+    if (result.changes === 0) return false
+    db.prepare(`
+      DELETE FROM sessions
+      WHERE user_id = ? AND mobile_access_key_id = ? AND id IS NULL AND title IS NULL
+    `).run(userId, id)
+    return true
+  }).immediate()
 }
 
 /**

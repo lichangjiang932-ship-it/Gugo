@@ -754,10 +754,8 @@ test('schema migration registry is contiguous and owns the latest version', () =
     plan.map(({ version }) => version),
     Array.from({ length: LATEST_SCHEMA_VERSION }, (_, index) => index + 1),
   )
-  // 124 adds prerequisite positions and blocker notes; the contiguity check
-  // above proves the sequence has no gap, so a new migration cannot be added
-  // without landing here.
-  assert.equal(LATEST_SCHEMA_VERSION, 124)
+  // 125 binds new mobile access-key sessions without relabeling historical sessions.
+  assert.equal(LATEST_SCHEMA_VERSION, 126)
   assert.equal(DB_SCHEMA_VERSION, LATEST_SCHEMA_VERSION)
   assert.equal(schemaMigrations.at(-1).version, LATEST_SCHEMA_VERSION)
 })

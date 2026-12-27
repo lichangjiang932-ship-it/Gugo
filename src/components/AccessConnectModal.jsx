@@ -17,6 +17,8 @@ import { openOAuthAuthorizationWindow } from '../lib/oauthPopup.js'
 import { manualIntegrationValues } from '../lib/accessManualCredentials.js'
 import { copyTextToClipboard } from '../lib/clipboard.js'
 import Modal from './Modal.jsx'
+import { BridgeSetupHint, BridgeTransportSelect } from './integrations/BridgeRuntimeStatus.jsx'
+import { getSocialBridgeCapability, getSocialBridgeTransport } from '../../shared/socialBridgeCapabilities.js'
 
 const EMPTY = Object.freeze({
   workspace: '', account: '', token: '', appId: '', appSecret: '', botUsername: '',
@@ -44,6 +46,8 @@ export default function AccessConnectModal({ connector, integration, onClose, on
     baseUrl: integration?.config?.baseUrl || '',
     subdomain: integration?.config?.subdomain || '',
     instanceUrl: integration?.config?.instanceUrl || '',
+    mode: integration ? getSocialBridgeTransport(connector.provider, integration.config) : (connector.provider === 'feishu' ? 'websocket' : getSocialBridgeTransport(connector.provider)),
+    verificationToken: '', encryptKey: '', webhookSecret: '',
   }))
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -263,7 +267,7 @@ export default function AccessConnectModal({ connector, integration, onClose, on
         // 凭据先以禁用状态保存；只有真实探测成功后才启用。
         // 避免无效 token 在刷新后被显示成“已连接”。
         enabled: false,
-        config,
+        config: { ...(integration?.config || {}), ...config },
         secret,
       })
       const tested = await testIntegrationApi(saved.integration.id)
@@ -286,7 +290,7 @@ export default function AccessConnectModal({ connector, integration, onClose, on
   const showOAuthGuide = oauthUnavailable || oauthHelp
 
   return (
-    <Modal onClose={onClose} closeOnBackdrop={false} ariaLabel={`${connector.label} ${t('access.connect')}`} overlayClassName="bg-ink/30" className="max-w-md border-ink-fade/40">
+    <Modal onClose={onClose} closeOnBackdrop={false} ariaLabel={`${connector.label} ${t('access.connect')}`} overlayClassName="bg-ink/30" className="max-w-md max-h-[90vh] overflow-y-auto border-ink-fade/40">
         <div className="flex items-start justify-between gap-3 p-5 border-b border-dashed border-ink-fade/40">
           <div>
             <h2 className="font-semibold text-2xl text-ink">{connector.label}</h2>
@@ -299,6 +303,7 @@ export default function AccessConnectModal({ connector, integration, onClose, on
           <div className="p-6 flex flex-col items-center gap-4">
             {qr?.qrcodeUrl ? <img src={qr.qrcodeUrl} alt="WeChat QR code" className="w-56 h-56 rounded-lg border border-ink-fade/30 bg-white" /> : <div className="w-56 h-56 rounded-lg bg-paper-2 flex items-center justify-center"><QrCode className="w-16 h-16 text-ink-fade" /></div>}
             <div className="text-sm text-ink-soft flex items-center gap-2">{busy && <LoaderCircle className="w-4 h-4 animate-spin" />}{qrStatus || t('access.qrLoading')}</div>
+            <BridgeSetupHint provider={connector.provider} config={integration?.config} t={t} showSafety />
             {message && <p className="text-sm text-danger text-center">{message}</p>}
           </div>
         ) : (
@@ -307,6 +312,7 @@ export default function AccessConnectModal({ connector, integration, onClose, on
               <div className="rounded-lg border border-ink/10 bg-paper-2/40 p-4" data-testid="qr-connect-panel">
                 <p className="text-xs font-semibold text-ink">{t('access.scanTitle')}</p>
                 <p className="mt-1 text-xs leading-5 text-ink-fade">{t('access.scanHint')}</p>
+                {connector.provider === 'feishu' && <p className="mt-1 text-xs leading-5 text-ink-soft">{t('access.bridgeFeishuQrNext')}</p>}
                 <div className="mt-3 flex flex-col items-center gap-2">
                   <img src={scan.qrcodeUrl} alt="" className="h-44 w-44 rounded-md border border-ink/10 bg-white" />
                   <p className="text-center text-xs text-ink-fade" role="status">{scanStatus}</p>
@@ -361,7 +367,16 @@ export default function AccessConnectModal({ connector, integration, onClose, on
             {connector.provider === 'gitlab' && <TextField label="API URL" value={form.baseUrl} onChange={(value) => set('baseUrl', value)} placeholder="https://gitlab.com/api/v4" />}
             {connector.provider === 'zendesk' && <><TextField label="Zendesk subdomain" value={form.subdomain} onChange={(value) => set('subdomain', value)} placeholder="company" required /><TextField type="email" label={t('access.accountEmail')} value={form.email} onChange={(value) => set('email', value)} required /></>}
             {connector.provider === 'salesforce' && <TextField label={t('access.instanceUrl')} value={form.instanceUrl} onChange={(value) => set('instanceUrl', value)} placeholder="https://company.my.salesforce.com" required />}
+            {getSocialBridgeCapability(connector.provider) && <>
+              <BridgeTransportSelect provider={connector.provider} config={form} onChange={(value) => set('mode', value)} t={t} />
+              <BridgeSetupHint provider={connector.provider} config={form} t={t} showSafety />
+            </>}
             {connector.provider === 'feishu' && <TextField label={t('access.appId')} value={form.appId} onChange={(value) => set('appId', value)} required />}
+            {connector.provider === 'feishu' && form.mode === 'webhook' && <>
+              <TextField type="password" label={t('access.bridgeVerificationToken')} value={form.verificationToken} onChange={(value) => set('verificationToken', value)} placeholder={passwordPlaceholder} required={!integration} />
+              <TextField type="password" label={t('access.bridgeEncryptKey')} value={form.encryptKey} onChange={(value) => set('encryptKey', value)} placeholder={passwordPlaceholder} />
+            </>}
+            {connector.provider === 'telegram' && form.mode === 'webhook' && <TextField type="password" label={t('access.bridgeWebhookSecret')} value={form.webhookSecret} onChange={(value) => set('webhookSecret', value)} placeholder={passwordPlaceholder} required={!integration} />}
             {connector.provider === 'telegram' && <TextField label={t('access.botUsername')} value={form.botUsername} onChange={(value) => set('botUsername', value)} />}
             {connector.provider === 'discord' && <TextField label={t('access.appId')} value={form.appId} onChange={(value) => set('appId', value)} />}
             {connector.provider === 'qq' && <TextField label={t('access.appId')} value={form.appId} onChange={(value) => set('appId', value)} required />}

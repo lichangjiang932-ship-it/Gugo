@@ -216,6 +216,7 @@ export function authenticateRequest(req) {
   if (!session) return null
   req.userId = session.user_id
   req.token = token
+  req.mobileSessionToken = session.mobile_access_key_id ? token : null
   return session.user_id
 }
 
@@ -235,6 +236,7 @@ export function requireAuth(req, res, next) {
   }
   req.userId = session.user_id
   req.token = token
+  req.mobileSessionToken = session.mobile_access_key_id ? token : null
   next()
 }
 

@@ -9,6 +9,7 @@ import {
   subscribeNotifications,
 } from '../services/notificationsStore.js'
 import { createStreamTicket, consumeStreamTicket } from '../utils/streamTicket.js'
+import { mobileStreamGuard } from '../services/mobileSessionAuthorization.js'
 
 const NOTIFICATION_STREAM_SCOPE = 'notifications'
 
@@ -33,7 +34,7 @@ export async function handleNotificationRequest(req, res) {
     const userId = authenticateRequest(req)
     if (!userId) return unauthorized(res)
     return sendJson(res, 201, {
-      ticket: createStreamTicket(userId, { scope: NOTIFICATION_STREAM_SCOPE }),
+      ticket: createStreamTicket(userId, { scope: NOTIFICATION_STREAM_SCOPE, mobileSessionToken: req.mobileSessionToken }),
       expiresIn: 60,
     })
   }
@@ -42,7 +43,7 @@ export async function handleNotificationRequest(req, res) {
     let userId = authenticateRequest(req)
     if (!userId) {
       const ticket = url.searchParams.get('ticket')
-      if (ticket) userId = consumeStreamTicket(ticket, { scope: NOTIFICATION_STREAM_SCOPE })
+      if (ticket) userId = consumeStreamTicket(ticket, { scope: NOTIFICATION_STREAM_SCOPE, request: req })
     }
     if (!userId) return unauthorized(res)
     res.writeHead(200, {
@@ -52,12 +53,14 @@ export async function handleNotificationRequest(req, res) {
       'X-Accel-Buffering': 'no',
     })
     res.flushHeaders?.()
+    const canStream = mobileStreamGuard(req, res, userId)
+    if (!canStream()) return
     sendSse(res, 'ready', { ok: true })
     const unsubscribe = subscribeNotifications(userId, (notification) => {
-      sendSse(res, 'notification', notification)
+      if (canStream()) sendSse(res, 'notification', notification)
     })
     const heartbeat = setInterval(() => {
-      if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n')
+      if (canStream() && !res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n')
     }, 15_000)
     heartbeat.unref?.()
     let cleanedUp = false

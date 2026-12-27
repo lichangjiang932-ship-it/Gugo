@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { fetchSafeOutbound } from '../../utils/outboundNetworkGuard.js'
+import { messageEventIdentity } from './bridgeEventIdentity.js'
 
 const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const LONG_POLL_MS = 40_000
@@ -69,6 +70,7 @@ function normalizeInbound(msg = {}) {
     }
   }
   return {
+    ...messageEventIdentity(msg.message_id),
     chatId: from,
     externalUserId: from,
     senderName: from.split('@')[0] || from,
@@ -119,13 +121,13 @@ export function createWechatIlinkBridgeAdapter({ integration, onMessage, fetchIm
           get_updates_buf: updateBuffer,
           base_info: { channel_version: '1.0.0' },
         }, LONG_POLL_MS)
-        if (data.get_updates_buf) updateBuffer = data.get_updates_buf
         for (const msg of data.msgs || []) {
           const inbound = normalizeInbound(msg)
           if (!inbound.chatId || inbound.chatId.endsWith('@im.bot')) continue
           if (msg.context_token) contextTokens.set(inbound.chatId, msg.context_token)
-          if (inbound.text || inbound.attachments.length) onMessage(inbound)
+          if (inbound.text || inbound.attachments.length) await onMessage(inbound)
         }
+        if (data.get_updates_buf) updateBuffer = data.get_updates_buf
       } catch {
         if (stopped || controller.signal.aborted) return
         await sleep(3000)
@@ -133,8 +135,7 @@ export function createWechatIlinkBridgeAdapter({ integration, onMessage, fetchIm
     }
   }
 
-  async function sendText(chatId, text) {
-    const contextToken = contextTokens.get(chatId)
+  async function sendText(chatId, text, contextToken) {
     if (!contextToken) throw new Error('WeChat requires a recent inbound message context before replying')
     await api('ilink/bot/sendmessage', {
       msg: {
@@ -159,10 +160,11 @@ export function createWechatIlinkBridgeAdapter({ integration, onMessage, fetchIm
       controller.abort()
       try { await loop } catch { /* ignore */ }
     },
-    async sendMessage({ chatId, text }) {
+    async sendMessage({ chatId, text, context = {} }) {
+      const contextToken = context.contextToken || contextTokens.get(chatId)
       const source = clean(text)
       for (let i = 0; i < source.length; i += 3900) {
-        await sendText(chatId, source.slice(i, i + 3900))
+        await sendText(chatId, source.slice(i, i + 3900), contextToken)
       }
     },
   }

@@ -165,6 +165,15 @@ export function getIntegrationCredentialsById({ userId, id }) {
   return row2integrationCredentials(row)
 }
 
+// Server-internal: webhook URLs identify one exact enabled connector. Its
+// provider secret is verified before intake; no credentials are exposed in the response.
+export function getBridgeWebhookIntegration({ id, provider } = {}) {
+  if (!id || !provider) return null
+  return row2integrationCredentials(getDb().prepare(`
+    SELECT * FROM integrations WHERE id = ? AND provider = ? AND enabled = 1 AND kind = 'social'
+  `).get(id, provider))
+}
+
 export function getIntegration({ userId, id }) {
   if (!userId || !id) return null
   const row = getDb().prepare('SELECT * FROM integrations WHERE user_id = ? AND id = ?').get(userId, id)

@@ -6,6 +6,7 @@ import {
   isModelReadinessError,
 } from '../services/modelReadinessService.js'
 import { createStreamTicket, consumeStreamTicket } from '../utils/streamTicket.js'
+import { mobileStreamGuard } from '../services/mobileSessionAuthorization.js'
 import {
   getPendingJobModelRequestRecovery,
   resolvePendingJobModelRequest,
@@ -90,7 +91,7 @@ function openJobEventStream(req, res, runtime, url) {
   let userId = authenticateRequest(req)
   if (!userId) {
     const ticket = url.searchParams.get('ticket')
-    if (ticket) userId = consumeStreamTicket(ticket)
+    if (ticket) userId = consumeStreamTicket(ticket, { request: req })
   }
   if (!userId) return unauthorized(res)
   res.writeHead(200, {
@@ -100,10 +101,12 @@ function openJobEventStream(req, res, runtime, url) {
     'X-Accel-Buffering': 'no',
   })
   res.flushHeaders?.()
+  const canStream = mobileStreamGuard(req, res, userId)
+  if (!canStream()) return
   sendSse(res, 'ready', { ok: true })
-  const unsubscribe = runtime.subscribe(userId, (event) => sendSse(res, 'job_event', event))
+  const unsubscribe = runtime.subscribe(userId, (event) => { if (canStream()) sendSse(res, 'job_event', event) })
   const heartbeat = setInterval(() => {
-    if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n')
+    if (canStream() && !res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n')
   }, 15_000)
   heartbeat.unref?.()
   let cleanedUp = false
@@ -363,7 +366,7 @@ export async function handleJobRequest(req, res, runtime, { env = process.env } 
   if (req.method === 'POST' && url.pathname === '/api/jobs/stream-ticket') {
     const userId = authenticateRequest(req)
     if (!userId) return unauthorized(res)
-    return sendJson(res, 201, { ticket: createStreamTicket(userId), expiresIn: 60 })
+    return sendJson(res, 201, { ticket: createStreamTicket(userId, { mobileSessionToken: req.mobileSessionToken }), expiresIn: 60 })
   }
   if (req.method === 'GET' && url.pathname === '/api/jobs/stream') {
     return openJobEventStream(req, res, runtime, url)

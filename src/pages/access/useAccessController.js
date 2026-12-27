@@ -14,10 +14,12 @@ import {
 import { deleteMcpServerApi, getMcpCatalogApi, listMcpServersApi } from '../../lib/mcpClient.js'
 import { installMcpPreset } from '../../lib/mcpPresetInstaller.js'
 import { getMcpServerPreset } from '../../lib/mcpPresets.js'
+import useBridgeRuntimeStatus from '../../lib/useBridgeRuntimeStatus.js'
 
 export default function useAccessController(t) {
   const [integrations, setIntegrations] = useState([])
   const [parkedMessages, setParkedMessages] = useState([])
+  const bridgeRuntime = useBridgeRuntimeStatus(integrations)
   const [mcpServers, setMcpServers] = useState([])
   const [mcpRuntime, setMcpRuntime] = useState([])
   const [query, setQuery] = useState('')
@@ -122,7 +124,7 @@ export default function useAccessController(t) {
   }
 
   return {
-    activeConnector, activeFilter, busyParkingId, busyProvider, byProvider, catalogCounts, connected, connectors,
+    activeConnector, activeFilter, busyParkingId, busyProvider, bridgeRuntime, byProvider, catalogCounts, connected, connectors,
     connectWeb, decideParkedMessage, disconnect, error, highlightedParkingId, installMcp, launchWebApp, loading,
     mcpRuntime, mcpServers, parkedMessages, query, removeMcp, setActiveConnector, setActiveFilter, setQuery, toggle,
   }

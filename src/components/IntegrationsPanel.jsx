@@ -16,10 +16,12 @@ import IntegrationList from './integrations/IntegrationList.jsx'
 import { emptyIntegrationForm, formFromIntegration, normalizeFields, SECRET_SENTINEL } from './integrations/integrationFormUtils.js'
 import { useWechatIntegrationQr } from './integrations/useWechatIntegrationQr.js'
 import IntegrationPanelHeader from './integrations/IntegrationPanelHeader.jsx'
+import useBridgeRuntimeStatus from '../lib/useBridgeRuntimeStatus.js'
 
 export default function IntegrationsPanel({ kind, t }) {
   const [providers, setProviders] = useState([])
   const [integrations, setIntegrations] = useState([])
+  const bridgeRuntime = useBridgeRuntimeStatus(integrations, kind === 'social')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [providerMenuOpen, setProviderMenuOpen] = useState(false)
@@ -233,7 +235,7 @@ export default function IntegrationsPanel({ kind, t }) {
             {t('integrations.emptyCta')}
           </button>
         </div>
-      ) : <IntegrationList integrations={integrations} providersById={providersById} testingId={testingId} onTest={test} onEdit={openEdit} onToggle={toggleEnabled} onRemove={remove} t={t} />}
+      ) : <IntegrationList integrations={integrations} providersById={providersById} bridgeRuntime={bridgeRuntime} testingId={testingId} onTest={test} onEdit={openEdit} onToggle={toggleEnabled} onRemove={remove} t={t} />}
 
       {form && <IntegrationEditor form={form} meta={activeMeta} saving={saving} testingId={testingId} testMessage={testMessage} wechatQr={wechatQr} wechatState={wechatState} onChange={updateFormValue} onSave={save} onTest={test} onWechatQr={openWechatQr} onClose={() => setForm(null)} t={t} />}
 

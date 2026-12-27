@@ -60,6 +60,7 @@ import {
   handleRemotePluginRegistryRequest,
   isRemotePluginRegistryRoute,
 } from './remotePluginRegistryRoutes.js'
+import { DSH_PLUGIN_CATALOG_PATH, handleDshPluginCatalogRequest } from './dshPluginCatalogRoutes.js'
 import { authorizeRuntimeControl } from './pluginRouteAuthorization.js'
 import { assertOnlyFields, isPlainObject } from './pluginRouteValidation.js'
 
@@ -445,6 +446,8 @@ export async function handlePluginRequest(req, res, {
       service: localPluginPackageService,
     })
   }
+
+  if (url.pathname === DSH_PLUGIN_CATALOG_PATH) return handleDshPluginCatalogRequest(req, res, { url, env })
 
   if (isRemotePluginRegistryRoute(url)) {
     return handleRemotePluginRegistryRequest(req, res, {

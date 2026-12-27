@@ -1,5 +1,6 @@
 import { readJson } from '../utils.js'
 import { authenticateRequest } from '../middleware.js'
+import { mobileStreamGuard } from '../services/mobileSessionAuthorization.js'
 import { getActiveSubagentRunPersistencePort } from '../core/subagentRunPersistencePort.js'
 import { getSubagentRun, listSubagentTypes, runSubagent } from '../services/subagentRuntime.js'
 
@@ -41,6 +42,8 @@ export async function handleSubagentRequest(req, res, {
           'Cache-Control': 'no-cache',
           Connection: 'keep-alive',
         })
+        const canStream = mobileStreamGuard(req, res, userId)
+        if (!canStream()) return
         writeSse(res, { type: 'start', description: body.description || '' })
         try {
           const run = await runSubagentImpl({
@@ -57,11 +60,11 @@ export async function handleSubagentRequest(req, res, {
             modelConfigRevision: body.modelConfigRevision ?? body.model_config_revision ?? null,
             locale: body.locale,
           })
-          writeSse(res, { type: 'done', run })
+          if (canStream()) writeSse(res, { type: 'done', run })
         } catch (err) {
-          writeSse(res, { type: 'error', error: err?.message || String(err), run: err?.run || null })
+          if (canStream()) writeSse(res, { type: 'error', error: err?.message || String(err), run: err?.run || null })
         } finally {
-          res.end()
+          if (!res.writableEnded) res.end()
         }
         return
       }
