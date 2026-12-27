@@ -249,7 +249,7 @@ export default function EmbeddedBrowser({ active = true, t, annotation, navigati
             key={frameKey}
             title={t('workbench.browser')}
             src={browser.url}
-            sandbox="allow-scripts allow-forms allow-popups"
+            sandbox="allow-scripts allow-forms"
             onErrorCapture={() => setFailedUrl(frameKey)}
             referrerPolicy="no-referrer"
             className={`h-full w-full border-0 bg-white ${frameFailed ? 'hidden' : ''}`}

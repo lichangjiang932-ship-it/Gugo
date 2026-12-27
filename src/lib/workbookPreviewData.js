@@ -31,6 +31,52 @@ function displayValue(value, format, date1904) {
   return XLSX.SSF.format('General', value)
 }
 
+function cellAppearance(format, fonts) {
+  const font = format.applyFont === false ? null : fonts[format.fontId]
+  const appearance = {}
+  if (font?.bold) appearance.bold = true
+  if (font?.italic) appearance.italic = true
+  if (font?.underline) appearance.underline = true
+  if (font?.strike) appearance.strike = true
+  const rgb = font?.color?.rgb
+  if (format.fontId && !font?.color?.auto && /^[a-f\d]{6}$/i.test(rgb)) appearance.color = '#' + rgb
+  const size = font?.sz / (fonts[0]?.sz || 11)
+  if (size > 0 && size !== 1) appearance.scale = Math.min(2.5, Math.max(0.85, size))
+  const align = format.alignment?.horizontal
+  if (format.applyAlignment !== false && ['left', 'center', 'right'].includes(align)) appearance.align = align
+  return Object.keys(appearance).length ? appearance : null
+}
+
+// SheetJS resolves fills on cells but keeps fonts and alignment on the workbook.
+// Join the styles using the worksheet's cell references and style indices.
+function workbookAppearances(data) {
+  const styles = data.Styles?.CellXf?.map(format => cellAppearance(format, data.Styles.Fonts || []))
+  const files = data.files || {}
+  const rels = files['xl/_rels/workbook.xml.rels']?.content
+  if (!rels || !styles?.some(Boolean)) return () => null
+  const decoder = new TextDecoder()
+  const targets = new Map()
+  for (const [tag] of decoder.decode(rels).matchAll(/<(?:\w+:)?Relationship\s[^<>]*>/g)) {
+    const id = tag.match(/\sId\s*=\s*["']([^"']+)["']/)?.[1]
+    const path = tag.match(/\sTarget\s*=\s*["'](?:\/xl\/|\.\/)?(worksheets\/[^/"']+\.xml)["']/)?.[1]
+    if (id && path) targets.set(id, 'xl/' + path)
+  }
+  return (index, source) => {
+    const part = targets.get(data.Workbook?.Sheets?.[index]?.id)
+    const bytes = files[part]?.content
+    if (!bytes) return null
+    const entries = new Map()
+    for (const [tag] of decoder.decode(bytes).matchAll(/<(?:\w+:)?c\s[^<>]*>/g)) {
+      const styleId = tag.match(/\ss\s*=\s*["'](\d+)["']/)?.[1]
+      const appearance = styles[styleId]
+      if (!appearance) continue
+      const address = tag.match(/\sr\s*=\s*["']([A-Z]{1,3}\d{1,7})["']/)?.[1]
+      if (address && source[address]) entries.set(address, appearance)
+    }
+    return entries
+  }
+}
+
 function gridSheet(name, source) {
   const range = XLSX.utils.decode_range(source['!ref'] || 'A1')
   const full = XLSX.utils.decode_range(source['!fullref'] || source['!ref'] || 'A1')
@@ -47,7 +93,7 @@ function gridSheet(name, source) {
   }
 }
 
-function readSheet(sheet, source, index, book, pending) {
+function readSheet(sheet, source, index, book, pending, appearances) {
   for (const address of Object.keys(source)) {
     if (address.startsWith('!')) continue
     const { r, c } = XLSX.utils.decode_cell(address)
@@ -59,6 +105,8 @@ function readSheet(sheet, source, index, book, pending) {
     sheet.rows[r][c] = display
     const color = cell.s?.fgColor?.rgb
     const meta = {}
+    const appearance = appearances?.get(address)
+    if (appearance) meta.appearance = appearance
     if (cell.t === 'n' && Number.isFinite(cell.v)) meta.number = cell.v
     if (cell.s?.patternType === 'solid' && /^[a-f\d]{6}$/i.test(color)) meta.fill = '#' + color
     if (expression) {
@@ -73,22 +121,23 @@ function readSheet(sheet, source, index, book, pending) {
         pending.push({ sheet, index, r, c, meta, format: cell.z })
       }
     } else if (value != null) book.setValue(index, r + 1, c + 1, value)
-    if (meta.number !== undefined || meta.formula || meta.fill) sheet.cells[address] = meta
+    if (meta.number !== undefined || meta.formula || meta.fill || meta.appearance) sheet.cells[address] = meta
   }
 }
 
 export function readWorkbookPreview(input) {
   const data = XLSX.read(new Uint8Array(input), {
-    type: 'array', sheetRows: ROWS, cellStyles: true, cellNF: true, sheetStubs: true,
+    type: 'array', sheetRows: ROWS, cellStyles: true, cellNF: true, sheetStubs: true, bookFiles: true,
   })
   const date1904 = Boolean(data.Workbook?.WBProps?.date1904)
   const book = new Workbook({ date1904 })
   const pending = []
+  const appearanceFor = workbookAppearances(data)
   const sheets = data.SheetNames.slice(0, SHEETS).map((name, index) => {
     book.addSheet(name)
     const source = data.Sheets[name] || {}
     const sheet = gridSheet(name, source)
-    readSheet(sheet, source, index, book, pending)
+    readSheet(sheet, source, index, book, pending, appearanceFor(index, source))
     return sheet
   })
   if (!sheets.length) throw new Error('Invalid spreadsheet: no worksheets were found')

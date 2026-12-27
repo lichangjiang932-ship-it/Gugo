@@ -57,19 +57,27 @@ export function selectionSummary(sheet, range, original, t) {
 }
 
 function textWidth(value, fontSize) {
-  // Full-width characters take roughly one em, Latin letters and digits half.
-  const units = value.slice(0, 100).replace(/[\u0100-\uffff]/g, 'xx').length
-  return units * fontSize * 0.5
+  // Uppercase identifiers and full-width labels need more room than prose.
+  const sample = value.slice(0, 100)
+  const units = sample.replace(/[\u0100-\uffff]/g, 'xx').length
+  const capitals = sample.match(/[A-Z]/g)?.length || 0
+  return (units * 0.5 + capitals * 0.16) * fontSize
 }
 
-function estimatedWidth(rows, col) {
+export function splitHeading(value) {
+  return typeof value === 'string' && value.match(/^(.+?)([（(][^（）()]{1,10}[）)])$/)
+}
+
+function estimatedWidth(rows, col, wrapUnit = false) {
   let width = 0
   for (const row of rows.slice(0, 80)) {
     const value = String(row[col] ?? '')
     if (value.startsWith('=')) continue
-    width = Math.max(width, textWidth(value, 13))
+    const parts = wrapUnit && row === rows[0] && splitHeading(value)
+    const labelWidth = parts ? Math.max(textWidth(parts[1], 14), textWidth(parts[2], 14)) : textWidth(value, 14)
+    width = Math.max(width, labelWidth)
   }
-  return Math.max(76, Math.min(270, width + 18))
+  return Math.max(84, Math.min(320, width + 20))
 }
 
 function offsets(sizes) {
@@ -84,10 +92,26 @@ export function sheetLayout(sheet, zoom, frameWidth) {
     const width = sheet.widths?.[c]
     return width ? Math.max(32, Math.min(480, width)) : estimatedWidth(sheet.rows, c)
   })
-  const natural = base.slice(0, columns).reduce((sum, width) => sum + width, 0)
-  const fit = Math.max(0.7, Math.min(1, (frameWidth - 46) / (natural || 1)))
+  const firstRow = sheet.rows[0] || []
+  const plainTable = sheet.rows.length > 1 && firstRow.filter(Boolean).length >= 2
+    && firstRow.every((value, c) => {
+      const meta = sheet.cells?.[address({ r: 0, c })]
+      return !meta?.fill && !meta?.appearance && !meta?.formula && meta?.number === undefined && typeof value !== 'number'
+    })
+  const availableWidth = frameWidth - 46
+  let natural = base.slice(0, columns).reduce((sum, width) => sum + width, 0)
+  if (plainTable && zoom === 'fit' && natural > availableWidth) {
+    // Wrap units onto a second line before shrinking short labels and amounts.
+    firstRow.forEach((label, c) => {
+      if (sheet.widths?.[c] || !splitHeading(label)) return
+      const compact = estimatedWidth(sheet.rows, c, true)
+      natural -= base[c] - compact
+      base[c] = compact
+    })
+  }
+  const fit = Math.max(0.7, Math.min(1, availableWidth / (natural || 1)))
   const scale = zoom === 'fit' && frameWidth > 0 ? fit : Number(zoom) / 100 || 1
-  const fontSize = Math.max(13 * scale, Math.min(12, 16 * scale))
+  const fontSize = Math.max(14 * scale, Math.min(13, 19 * scale))
   const widths = base.map(width => Math.floor(width * scale))
   const merges = new Map()
   // Map covered coordinates to the anchor so a selection cannot land on
@@ -103,26 +127,32 @@ export function sheetLayout(sheet, zoom, frameWidth) {
   }
   const x = offsets(widths)
   const heights = Array.from({ length: Math.max(70, sheet.rows.length) }, (_, r) => {
-    const minimum = Math.max(r === 0 ? 28 : 22, Math.round((r === 0 ? 32 : 26) * scale))
+    const minimum = Math.max(r === 0 ? 32 : 25, Math.round((r === 0 ? 35 : 28) * scale))
     if (sheet.heights?.[r]) return Math.max(minimum, Math.round(Math.min(240, sheet.heights[r]) * scale))
     // Let labels and descriptions wrap in narrow panes. Expressions belong
     // in the formula bar and must never inflate a whole row.
     let height = minimum
     sheet.rows[r]?.forEach((value, c) => {
-      if (typeof value !== 'string' || !value || value.startsWith('=')) return
+      if (value == null || value === '') return
       const key = address({ r, c })
-      if (sheet.cells?.[key]?.number !== undefined) return
+      const meta = sheet.cells?.[key]
+      const size = fontSize * (meta?.appearance?.scale || 1)
+      height = Math.max(height, Math.ceil(size * 1.25) + 5)
+      if (meta?.number !== undefined || typeof value !== 'string' || value.startsWith('=')) return
       const merge = merges.get(key)
       if (merge && merge.s.r !== merge.e.r) return
-      const padding = r === 0 ? 0.4 : 0.76
-      const available = x[(merge?.e.c ?? c) + 1] - x[c] - fontSize * padding - 1
+      const heading = plainTable && r === 0
+      const padding = heading ? 0.2 : 0.76
+      const available = x[(merge?.e.c ?? c) + 1] - x[c] - size * padding - 2
       if (available <= 0) return
-      const lines = Math.ceil(textWidth(value, fontSize) / available)
-      if (lines > 1) height = Math.max(height, Math.ceil(fontSize * 1.25 * Math.min(lines, 3)) + 5)
+      let lines = Math.ceil(textWidth(value, size) / available)
+      const parts = heading && lines > 1 && splitHeading(value)
+      if (parts) lines = Math.ceil(textWidth(parts[1], size) / available) + Math.ceil(textWidth(parts[2], size) / available)
+      if (lines > 1) height = Math.max(height, Math.ceil(size * 1.25 * Math.min(lines, 3)) + 5)
     })
     return height
   })
-  return { widths, heights, x, y: offsets(heights), scale, fontSize, merges }
+  return { widths, heights, x, y: offsets(heights), scale, fontSize, merges, plainTable }
 }
 
 export function firstVisible(offsets, start) {

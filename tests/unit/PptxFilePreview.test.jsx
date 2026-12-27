@@ -67,8 +67,8 @@ function LiveArtifactPreview({ initialState, exposeDispatch }) {
   </>
 }
 
-function PaneStateProbe({ artifact }) {
-  const pane = usePreviewPaneState({ artifact })
+function PaneStateProbe({ artifact, unified = false }) {
+  const pane = usePreviewPaneState({ artifact, unified })
   return <>
     <button type="button" onClick={() => pane.setMaximized(true)}>Maximize</button>
     <output data-testid="pane-state" data-maximized={String(pane.maximized)} />
@@ -264,6 +264,24 @@ test('completed style revision flows through the event, same-id stream collectio
     assert.equal(tabs.getAttribute('data-active-id'), initialState.previewActiveId)
     assert.equal(serverArtifacts.length, 1)
     assert.equal(serverArtifacts[0].previewRevision, 'b'.repeat(64))
+  } finally { await h.close() }
+})
+
+test('decks maximize on open and file changes only outside the unified workbench', async () => {
+  const h = harness()
+  try {
+    for (const unified of [false, true]) {
+      const render = type => act(async () => {
+        h.root.render(<PaneStateProbe key={String(unified)} unified={unified} artifact={{ preview: { type } }} />)
+      })
+      const maximized = () => h.container.querySelector('output').dataset.maximized
+      await render('pptx')
+      assert.equal(maximized(), String(!unified))
+      await render('markdown')
+      assert.equal(maximized(), 'false')
+      await render('pptx')
+      assert.equal(maximized(), String(!unified))
+    }
   } finally { await h.close() }
 })
 

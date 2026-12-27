@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from 'react'
 import { workbookLabels } from '../../../i18n/domains/chatPreview.js'
-import { address, columnLabel, displayCell, firstVisible } from './worksheetLayout.js'
+import { address, columnLabel, displayCell, firstVisible, splitHeading } from './worksheetLayout.js'
 
 const ROW_LABEL = 40
 const COL_LABEL = 25
 
 function headingLabel(value) {
   // Keep a short trailing unit together when the column needs two lines.
-  const parts = typeof value === 'string' && value.match(/^(.+?)([（(][^（）()]{1,10}[）)])$/)
-  return parts ? <>{parts[1]}<wbr /><span className="whitespace-nowrap">{parts[2]}</span></> : value
+  const parts = splitHeading(value)
+  if (!parts) return value
+  return <>
+    <span className="inline-block max-w-full">{parts[1]}</span>
+    <wbr />
+    <span className="inline-block max-w-full">{parts[2]}</span>
+  </>
 }
 
 function cellStyle(layout, r, c, meta) {
@@ -22,6 +27,15 @@ function cellStyle(layout, r, c, meta) {
     const rgb = parseInt(meta.fill.slice(1), 16)
     const light = (rgb >> 16) * 0.299 + ((rgb >> 8) & 255) * 0.587 + (rgb & 255) * 0.114
     style.color = light < 135 ? 'var(--sheet-paper)' : 'var(--sheet-ink)'
+  }
+  const appearance = meta?.appearance
+  if (appearance) {
+    if (appearance.color) style.color = appearance.color
+    if (appearance.bold) style.fontWeight = 700
+    if (appearance.italic) style.fontStyle = 'italic'
+    if (appearance.scale) style.fontSize = layout.fontSize * appearance.scale
+    if (appearance.align) style.textAlign = appearance.align
+    style.textDecoration = [appearance.underline && 'underline', appearance.strike && 'line-through'].filter(Boolean).join(' ')
   }
   return style
 }
@@ -102,10 +116,13 @@ export default function WorksheetGrid({ sheet, layout, range, cursor, select, or
     const selected = range.top <= r && r <= range.bottom && range.left <= c && c <= range.right
     const number = !(original && meta?.textFormula) && (meta?.number !== undefined || typeof value === 'number')
     const inData = c < (sheet.rows[r]?.length || 0)
-    const isTotal = inData && workbookLabels.total.test(sheet.rows[r]?.[0]?.trim?.() || '')
+    const plain = layout.plainTable && inData && !meta?.appearance && !meta?.fill
+    const isTotal = plain && workbookLabels.total.test(sheet.rows[r]?.[0]?.trim?.() || '')
+    const isHeading = plain && r === 0
     return <div key={key} role="gridcell" aria-selected={selected} aria-colindex={c + 1}
       data-cell={key} data-active={active === key || undefined} data-number={number || undefined}
-      data-total={isTotal || undefined} data-heading={inData && r === 0 && !number || undefined}
+      data-total={isTotal || undefined} data-heading={isHeading || undefined}
+      data-banded={plain && r > 0 && r % 2 === 0 && value !== '' || undefined}
       data-wrap={!number && value && !String(value).startsWith('=') && heights[r] >= layout.fontSize * 2.5 || undefined}
       data-unavailable={meta?.source === 'unavailable' || undefined}
       className="sheet-cell" style={cellStyle(layout, r, c, meta)}
@@ -120,7 +137,7 @@ export default function WorksheetGrid({ sheet, layout, range, cursor, select, or
         if (dragging.current && event.buttons === 1) select({ r, c }, true)
       }}
       onClick={event => { if (event.detail === 0) select({ r, c }, event.shiftKey) }}>
-      {r === 0 ? headingLabel(value) : value}
+      {isHeading ? headingLabel(value) : value}
     </div>
   }
 

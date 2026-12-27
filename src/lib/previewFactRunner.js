@@ -20,10 +20,15 @@ export async function runPreviewFacts(request, {
   evaluate = evaluateInDesktopPreview,
   consoleEntries = readDesktopPreviewConsole,
   getHost = getDesktopBrowserHost,
+  isCurrent = () => true,
 } = {}) {
   const results = []
   const errors = []
   for (const step of planFactsOperations(request?.ops)) {
+    if (!isCurrent()) {
+      errors.push({ kind: step.kind, message: 'PREVIEW_ABORTED' })
+      break
+    }
     try {
       if (step.kind === 'screenshot') results.push({ kind: 'screenshot', ...await capture() })
       else if (step.kind === 'console') results.push({ kind: 'console', ...await consoleEntries({ clear: true }) })
@@ -44,17 +49,36 @@ export async function runPreviewFacts(request, {
  * response was slow would be the panel acting on the page twice.
  */
 export function createFactsRelay({ run = runPreviewFacts, deliver = deliverPreviewFacts } = {}) {
-  const answered = new Set()
-  return async function relayPendingFacts({ workspaceRoot, requests } = {}) {
+  const handled = new Map()
+  return async function relayPendingFacts({ workspaceRoot, requests, isCurrent = () => true } = {}) {
     const list = Array.isArray(requests) ? requests : []
+    // The server polls expose only outstanding requests, including any replies
+    // lost in transit. Release cached screenshots as soon as their IDs disappear.
+    const pending = new Set(list.map(request => request?.id))
+    for (const id of handled.keys()) {
+      if (!pending.has(id)) handled.delete(id)
+    }
     for (const request of list) {
-      if (!request?.id || answered.has(request.id)) continue
-      answered.add(request.id)
-      // Bounded: the ids are per page session and this set lives as long as the
-      // panel does, but a long-lived panel should not hold every id forever.
-      if (answered.size > 200) answered.clear()
-      const outcome = await run(request)
-      await deliver({ workspaceRoot, id: request.id, ...outcome })
+      if (!isCurrent()) return
+      if (!request?.id) continue
+      const saved = handled.get(request.id)
+      if (saved && !saved.retry) continue
+      const entry = saved || {}
+      entry.retry = false
+      handled.set(request.id, entry)
+      if (!saved) entry.outcome = await run(request, { isCurrent })
+      if (!isCurrent()) {
+        entry.retry = true
+        return
+      }
+      try {
+        await deliver({ workspaceRoot, id: request.id, ...entry.outcome })
+        entry.outcome = null
+      } catch (error) {
+        // Retry the reply on the next poll, never replay a click or keystroke.
+        entry.retry = true
+        throw error
+      }
     }
   }
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import JSZip from 'jszip'
+import { sheetLayout } from '../src/pages/ChatSplit/preview/worksheetLayout.js'
 
 import {
   classifyDirectFile,
@@ -149,6 +150,52 @@ test('preview retains workbook coordinates and calculates cross-sheet expression
   assert.equal(sheets[0].cells.E4.source, 'cached')
   assert.equal(sheets[0].merges[0].e.c, 1)
   assert.ok(sheets[0].widths[0] > 120)
+})
+
+test('XLSX preview keeps author colors, emphasis and alignment on the correct worksheet', async () => {
+  const XLSX = await import('@e965/xlsx')
+  const book = XLSX.utils.book_new()
+  for (const name of ['First', 'Second']) {
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['Title', 'Price'], ['One', 42]]), name)
+  }
+  const zip = await JSZip.loadAsync(XLSX.write(book, { type: 'array', bookType: 'xlsx' }))
+  const styles = await zip.file('xl/styles.xml').async('string')
+  zip.file('xl/styles.xml', styles
+    .replace('<fonts count="1">', '<fonts count="2">')
+    .replace('</fonts>', '<font><b/><i/><color rgb="FFFFD65C"/><sz val="18"/></font></fonts>')
+    .replace('<fills count="2">', '<fills count="3">')
+    .replace('</fills>', '<fill><patternFill patternType="solid"><fgColor rgb="FF183456"/></patternFill></fill></fills>')
+    .replace('<cellXfs count="1">', '<cellXfs count="2">')
+    .replace('</cellXfs>', '<xf numFmtId="0" fontId="1" fillId="2" borderId="0"><alignment horizontal="right"/></xf></cellXfs>'))
+  const xml = await zip.file('xl/worksheets/sheet2.xml').async('string')
+  zip.file('xl/worksheets/sheet2.xml', xml.replace('<c r="A1"', '<c s="1" r="A1"'))
+  const { sheets } = await parseXlsxPreview(await zip.generateAsync({ type: 'uint8array' }))
+  const title = sheets[1].cells.A1
+  assert.equal(title.fill, '#183456')
+  assert.equal(title.appearance.color, '#FFD65C')
+  assert.equal(title.appearance.bold, true)
+  assert.equal(title.appearance.italic, true)
+  assert.equal(title.appearance.align, 'right')
+  assert.equal(title.appearance.scale, 1.5)
+  assert.equal(sheets[0].cells.A1?.appearance, undefined)
+  assert.equal(sheets[1].cells.B2.number, 42)
+  assert.equal(sheetLayout(sheets[1], 'fit', 466).plainTable, false)
+})
+
+test('a narrow sheet wraps units before shrinking short labels and keeps numeric data out of header styling', () => {
+  const rows = [
+    ['类别', '预算金额（元）', '实际支出（元）', '结余（元）', '预算执行率', '状态'],
+    ['医疗健康', 300, 250, 50, '83.33%', '正常'],
+  ]
+  const layout = sheetLayout({ rows }, 'fit', 466)
+  assert.equal(layout.plainTable, true)
+  assert.ok(layout.fontSize >= 13)
+  assert.ok(layout.x[6] + 46 <= 466)
+  assert.ok(layout.widths[4] >= 5 * layout.fontSize + 7)
+  assert.ok(layout.heights[0] >= 2.5 * layout.fontSize)
+  assert.ok(layout.heights[1] < 2.5 * layout.fontSize)
+  const data = { rows: [['1', '2'], ['3', '4']], cells: { A1: { number: 1 } } }
+  assert.equal(sheetLayout(data, 'fit', 466).plainTable, false)
 })
 
 test('partial sheets and unsupported formulas do not produce guessed totals', async () => {

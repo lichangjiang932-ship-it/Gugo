@@ -38,13 +38,13 @@ test('pptx default download uses premium visual export and keeps editable fallba
   assert.match(source, /downloadPptxFromMarkdown\(content, \{/)
 })
 
-test('presentation artifacts open in an immersive fixed-ratio canvas', () => {
+test('standalone presentations maximize while unified tabs keep the fixed-ratio canvas in the sidebar', () => {
   const source = fs.readFileSync(new URL('../src/pages/ChatSplit/RightPreviewPane.jsx', import.meta.url), 'utf8') + previewSource()
   const styles = fs.readFileSync(new URL('../src/index.css', import.meta.url), 'utf8')
 
   assert.match(source, /function isPresentationArtifact/)
-  assert.match(source, /useState\(\(\) => isPresentationArtifact\(artifact\)\)/)
-  assert.match(source, /setMaximized\(isPresentationArtifact\(artifact\)\)/)
+  assert.match(source, /useState\(\(\) => !unified && isPresentationArtifact\(artifact\)\)/)
+  assert.match(source, /setMaximized\(!unified && isPresentationArtifact\(artifact\)\)/)
   assert.match(source, /maximized \? 'chat-preview-pane-maximized fixed inset-0 w-screen'/)
   assert.match(source, /focused \? 'chat-preview-pane-focused absolute inset-0 w-full' : 'relative shrink-0'/)
   assert.match(source, /html-deck-stage/)

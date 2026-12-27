@@ -189,7 +189,7 @@ test('right workbench exposes exactly the three tool buttons', () => {
   assert.doesNotMatch(workbench, /data-testid="preview-setup"/)
   assert.match(workbench, /onPreview && workspacePath && <PreviewServerBar/)
   const embeddedBrowser = read('../src/components/EmbeddedBrowser.jsx')
-  assert.match(embeddedBrowser, /sandbox="allow-scripts allow-forms allow-popups"/)
+  assert.match(embeddedBrowser, /sandbox="allow-scripts allow-forms"/)
   assert.match(embeddedBrowser, /data-testid="embedded-browser-backend"/)
   // Workspace files are a tool again (they replaced the side chat, by request);
   // changes stay a header review and the plan stays a card of its own.

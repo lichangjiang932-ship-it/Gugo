@@ -218,7 +218,7 @@ export default function WorkbenchEntry({ contributedTabs = [], onTabChange, onOp
   return (
     <section className="workbench-launcher flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-6" data-testid="workbench-entry">
       <div className="workbench-launcher-inner mx-auto w-full max-w-[560px] shrink-0">
-        <form onSubmit={submit} className="workbench-launcher-search flex h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-ink/10 bg-surface px-3 focus-within:border-ink/35 focus-within:ring-1 focus-within:ring-focus/20">
+        <form onSubmit={submit} className="workbench-launcher-search flex h-10 w-full min-w-0 items-center gap-2 rounded-lg border border-ink/10 bg-surface px-3 focus-within:border-ink/45">
           {['url', 'domain'].includes(target.kind) ? <Globe className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" /> : <Search className="h-4 w-4 shrink-0 text-ink-fade" aria-hidden="true" />}
           <input type="search" data-testid="workbench-search-input" aria-label={t('workbench.searchFilesOrUrl')}
             placeholder={t('workbench.searchFilesOrUrl')} spellCheck={false} autoComplete="off"

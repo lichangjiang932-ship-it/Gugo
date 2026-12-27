@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module'
 
-import { isSafeExternalUrl, isTrustedNavigation } from './security.js'
+import { isTrustedNavigation } from './security.js'
 import {
   BROWSER_VIEW_PARTITION,
   BROWSER_VIEW_WEB_PREFERENCES,
@@ -59,7 +59,7 @@ function clampEvaluated(value) {
  * loader, so a static import would make this module impossible to load — and
  * therefore impossible to test — anywhere else. Deferring it keeps every decision
  * this file makes testable in plain Node, while the shipped app still reaches the
- * real Electron API. The createView/session/openExternal seams below are what the
+ * real Electron API. The createView and session seams below are what the
  * tests substitute; in the app they are the defaults.
  */
 let electronModule = null
@@ -73,17 +73,10 @@ function defaultCreateView() {
   return new WebContentsView({ webPreferences: BROWSER_VIEW_WEB_PREFERENCES })
 }
 
-/**
- * Hand a vetted URL to the operating system. The caller has already decided the
- * URL may leave the app, so this only has to survive a window that has gone away
- * by the time a late link arrives.
- */
-function defaultOpenExternal(url) {
-  try {
-    void electron().shell.openExternal(url).catch(() => {})
-  } catch {
-    // Nothing to do: the shell is unavailable, and the link is simply dropped.
-  }
+function loadBrowserPage(contents, url) {
+  // Chromium also rejects loadURL when a later navigation cancels this one.
+  // Loading and failure events report the current page to the renderer.
+  void contents.loadURL(String(url)).catch(() => {})
 }
 
 /**
@@ -119,7 +112,6 @@ export function createDesktopBrowserHost({
   getMainWindow,
   createView = defaultCreateView,
   session = null,
-  openExternalUrl = defaultOpenExternal,
 } = {}) {
   let view = null
   let dockedBounds = null
@@ -194,13 +186,14 @@ export function createDesktopBrowserHost({
 
     const created = createView()
     const contents = created.webContents
-    contents.setWindowOpenHandler(({ url }) => {
-      // A link that wants a new window belongs in the reader's own browser: the
-      // docked view is one panel, and stacking popups inside it would be a
-      // second, unnamed browser wearing the app's chrome. The vetted-URL rule is
-      // applied here rather than inside the opener, so the guarantee holds however
-      // the app chooses to open links.
-      if (isSafeExternalUrl(url)) openExternalUrl(url)
+    contents.setWindowOpenHandler(({ url, postBody }) => {
+      // Finish denying the popup before navigating the existing isolated view.
+      // A form POST must never be replayed as a GET.
+      if (!postBody && dockedBounds && isAllowedBrowserUrl(url)) {
+        setImmediate(() => {
+          if (dockedBounds && liveContents() === contents) loadBrowserPage(contents, url)
+        })
+      }
       return { action: 'deny' }
     })
     for (const name of [
@@ -259,7 +252,7 @@ export function createDesktopBrowserHost({
       const contents = created?.webContents
       if (!contents) return { ok: false, reason: 'window' }
       if (dockedBounds) applyBounds(dockedBounds)
-      void contents.loadURL(String(url)).catch(() => {})
+      loadBrowserPage(contents, url)
       return { ok: true }
     })
     ipcMain.handle('desktop:browser-action', (event, action) => {
@@ -346,6 +339,7 @@ export function createDesktopBrowserHost({
     })
     ipcMain.handle('desktop:browser-hide', (event) => {
       assertTrusted(event)
+      dockedBounds = null
       view?.setVisible?.(false)
       return { ok: true }
     })

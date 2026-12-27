@@ -32,12 +32,16 @@ test('answer outline stays scoped to its own response and ignores heading syntax
   assert.equal(document.activeElement.textContent,'Third')
 })
 
-test('browser start page filters legacy URLs, focuses the address and can clear local history without navigating',async t=>{
+test('browser start page filters scoped URLs, focuses the address and can clear local history without navigating',async t=>{
   const { mount,get }=await setup(t)
-  const key='yma:workbench-browser-recent'
+  const ownerScope = JSON.stringify(['server-a','owner-a'])
+  const key = 'gugo:workbench-browser-recent:v2:' + ownerScope
+  localStorage.setItem('yma:workbench-browser-recent', JSON.stringify(['https://legacy.invalid/']))
   localStorage.setItem(key,JSON.stringify(['https://example.org/guide?token=private','https://example.org/guide','javascript:bad','file:///private']))
-  await mount(<EmbeddedBrowser t={k=>k} />)
+  await mount(<EmbeddedBrowser ownerScope={ownerScope} t={k=>k} />)
   assert.equal(get('embedded-browser-recent').querySelectorAll('li').length,1)
+  assert.doesNotMatch(document.body.innerHTML, /legacy\.invalid/)
+  assert.match(get('embedded-browser-recent').textContent,/example\.org/)
   assert.doesNotMatch(document.body.innerHTML,/token=private|javascript:bad|file:\/\/\/private/)
   await act(async()=>get('browser-start-focus').click())
   assert.equal(document.activeElement,document.querySelector('input'))
@@ -56,7 +60,7 @@ test('frame retry clears failure, keeps isolation and copies the current address
   assert.ok(get('embedded-browser-failed'))
   await act(async()=>get('embedded-browser-reload').click())
   assert.equal(get('embedded-browser-failed'),null)
-  assert.equal(document.querySelector('iframe').getAttribute('sandbox'),'allow-scripts allow-forms allow-popups')
+  assert.equal(document.querySelector('iframe').getAttribute('sandbox'),'allow-scripts allow-forms')
   await act(async()=>get('browser-copy-address').click())
   assert.deepEqual(copied,['https://example.org/page'])
 })

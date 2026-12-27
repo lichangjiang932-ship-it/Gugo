@@ -389,7 +389,7 @@ test('workbench browser rejects local files and explains cross-origin embedding 
     await enter('https://example.invalid/report')
     const frame = element.querySelector('iframe')
     assert.equal(frame.getAttribute('src'), 'https://example.invalid/report')
-    assert.equal(frame.getAttribute('sandbox'), 'allow-scripts allow-forms allow-popups')
+    assert.equal(frame.getAttribute('sandbox'), 'allow-scripts allow-forms')
     assert.match(element.textContent, /禁止嵌入/)
     assert.match(element.querySelector('a[target="_blank"]').rel, /noopener/)
     await act(async () => frame.dispatchEvent(new dom.window.Event('load')))

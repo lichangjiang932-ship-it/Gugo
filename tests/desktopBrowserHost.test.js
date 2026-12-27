@@ -101,7 +101,6 @@ function harness({ contentSize = [1000, 800] } = {}) {
   }
   const handlers = new Map()
   const ipcMain = { handle: (name, handler) => handlers.set(name, handler) }
-  const opened = []
   const partitions = []
   const host = createDesktopBrowserHost({
     ipcMain,
@@ -121,7 +120,6 @@ function harness({ contentSize = [1000, 800] } = {}) {
         return entry
       },
     },
-    openExternalUrl: (url) => opened.push(url),
   })
   host.register()
 
@@ -132,7 +130,7 @@ function harness({ contentSize = [1000, 800] } = {}) {
   }, payload)
 
   return {
-    added, call, created, host, mainWindow, opened, partitions, sent, windowHandlers,
+    added, call, created, host, mainWindow, partitions, sent, windowHandlers,
     get view() { return created.at(-1) },
   }
 }
@@ -304,21 +302,46 @@ test('an action before anything was navigated is a no-op, not a crash', () => {
   assert.deepEqual(app.call('desktop:browser-hide'), { ok: true })
 })
 
-test('a page that wants a new window is refused and handed to the real browser', () => {
+test('new-window results navigate the same docked view and retain its history', async () => {
   const app = harness()
-  app.call('desktop:browser-navigate', 'https://example.com/')
-  const decision = app.view.webContents.windowOpenHandler({ url: 'https://elsewhere.example/doc' })
-  assert.deepEqual(decision, { action: 'deny' })
-  assert.deepEqual(app.opened, ['https://elsewhere.example/doc'])
+  const search = 'https://www.bing.com/search?q=github'
+  const result = 'https://github.com/'
+  app.call('desktop:browser-navigate', search)
+  app.call('desktop:browser-set-bounds', { x: 10, y: 40, width: 500, height: 600 })
+  const contents = app.view.webContents
+  assert.deepEqual(contents.windowOpenHandler({ url: result, disposition: 'foreground-tab' }), { action: 'deny' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(app.created.length, 1)
+  assert.deepEqual(contents.loaded, [search, result])
+  contents.backAvailable = true
+  contents.fire('did-navigate')
+  assert.equal(app.sent.at(-1).payload.url, result)
+  app.call('desktop:browser-action', 'back')
+  assert.equal(contents.wentBack, 1)
 })
 
-test('a new window pointing at a local or script URL is refused outright', () => {
+test('a new window pointing at a local or script URL is refused outright', async () => {
   const app = harness()
   app.call('desktop:browser-navigate', 'https://example.com/')
-  for (const url of ['file:///C:/Windows/notepad.exe', 'javascript:alert(1)', 'ms-settings:', 'vscode://x']) {
+  const bounds = { x: 0, y: 0, width: 400, height: 400 }
+  app.call('desktop:browser-set-bounds', bounds)
+  const contents = app.view.webContents
+  for (const url of ['file:///C:/Windows/notepad.exe', 'javascript:alert(1)', 'ms-settings:', 'vscode://x',
+    'about:blank', 'https://reader@example.org/', 'https://example.com/' + 'a'.repeat(MAX_BROWSER_URL_LENGTH)]) {
     assert.deepEqual(app.view.webContents.windowOpenHandler({ url }), { action: 'deny' })
   }
-  assert.deepEqual(app.opened, [], 'nothing unsafe reached the operating system')
+  assert.deepEqual(contents.windowOpenHandler({ url: 'https://example.com/', postBody: { data: [] } }), { action: 'deny' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(contents.loaded, ['https://example.com/'])
+  app.call('desktop:browser-hide')
+  contents.windowOpenHandler({ url: 'https://example.org/hidden' })
+  await new Promise(resolve => setImmediate(resolve))
+  app.call('desktop:browser-set-bounds', bounds)
+  contents.windowOpenHandler({ url: 'https://example.org/closed' })
+  app.host.destroy()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(contents.loaded, ['https://example.com/'])
+  assert.equal(app.created.length, 1)
 })
 
 test('page state is reported to the renderer as it changes', () => {
