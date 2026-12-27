@@ -1,6 +1,6 @@
 import { serialize } from 'node:v8'
 
-export const MAX_PREVIEW_HTML_BYTES = 8 * 1024 * 1024
+export { MAX_PREVIEW_HTML_BYTES } from '../../shared/previewLimits.js'
 const MAX_CACHE_BYTES = 32 * 1024 * 1024
 const MAX_PER_USER = 8
 

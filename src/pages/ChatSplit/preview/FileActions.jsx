@@ -3,6 +3,7 @@ import { AppWindow, ChevronDown, Copy, FolderOpen, FolderSearch } from 'lucide-r
 import FileTypeGlyph from '../../../components/FileTypeGlyph.jsx'
 import FileNameLabel from '../../../components/FileNameLabel.jsx'
 import { copyTextToClipboard } from '../../../lib/clipboard.js'
+import { withDownloadToken } from '../../../lib/jobClient.js'
 import { desktopFileCapabilities, desktopFileErrorKey, openDesktopFile } from '../../../lib/desktopFileClient.js'
 import { CHIP_CLASS } from './previewChipStyles.js'
 import useDetailsDismiss from './useDetailsDismiss.js'
@@ -108,7 +109,12 @@ export default function FileActions({ file, tabbed = false, compact = false, t }
         </div>
       </details>
       {result && <p role={result.error ? 'alert' : 'status'} className={`absolute z-50 w-72 ${placement} ${PANEL_CLASS} p-3 text-xs ${result.error ? 'text-danger' : 'text-ink-soft'}`}>
-        {t(result.key)}<button type="button" onClick={() => setResult(null)} className="ml-2 underline underline-offset-2">{t('chatPreview.dismissMessage')}</button>
+        {t(result.key)}
+        {result.key === 'chatPreview.originalMissingCached' && file?.url && (
+          <a data-testid="preview-download-cached" href={withDownloadToken(file.url)} download={filename}
+            className="mt-1 block font-medium text-ink underline underline-offset-2">{t('chatPreview.downloadCachedCopy')}</a>
+        )}
+        <button type="button" onClick={() => setResult(null)} className="ml-2 underline underline-offset-2">{t('chatPreview.dismissMessage')}</button>
       </p>}
     </div>
   )

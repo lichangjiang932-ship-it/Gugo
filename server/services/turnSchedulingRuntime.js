@@ -60,6 +60,7 @@ export function createTurnSchedulingRuntime({
       active.set(key, entry)
       const execute = () => runWithProjectDirectory({
         userId: context.userId,
+        workspacePath: context.workspacePath,
         projectDirectory: context.projectDirectory,
         defaultOutputDirectory: context.defaultOutputDirectory,
       }, () => executeTurn({ ...context, executionLease }, controller.signal))

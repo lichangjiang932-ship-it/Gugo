@@ -410,6 +410,7 @@ async function initializeTurnStart(ports, input) {
       intentMode: request.normalizedIntentMode,
       ...(request.normalizedLocale ? { locale: request.normalizedLocale } : {}),
       approvalMode: request.normalizedApprovalMode,
+      workspacePath: prepared.normalizedWorkspacePath,
       projectDirectory: prepared.projectDirectory,
       defaultOutputDirectory: prepared.defaultOutputDirectory,
     },

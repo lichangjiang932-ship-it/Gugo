@@ -59,6 +59,19 @@ export function getScopedTurnProjectDirectory({ userId } = {}) {
   return scoped?.userId === userId ? scoped.projectDirectory || null : null
 }
 
+/** Return the host-selected project, not a model hint or saved preference.
+ * CLI callers intentionally retain their configured output-directory behavior.
+ */
+export function getScopedSelectedProjectDirectory({ userId } = {}) {
+  if (typeof userId !== 'string' || !userId.trim()) return null
+  const scoped = projectDirectoryScope(userId)
+  if (!scoped?.workspacePath
+    || !samePath(scoped.workspacePath, scoped.projectDirectory)
+    || !samePath(scoped.projectDirectory, scoped.defaultOutputDirectory)) return null
+  const cliRoot = cliExplicitWorkspaceRoot()
+  return cliRoot && samePath(cliRoot, scoped.projectDirectory) ? null : scoped.projectDirectory
+}
+
 /** Read a host-bound temporary subagent worktree root, if active in this async scope. */
 export function getScopedAuthorizedWorktreeRoot({ userId } = {}) {
   const scoped = turnProjectDirectoryContext.getStore()
@@ -313,6 +326,7 @@ export function createManagedProjectDirectory({ userId, name, now = Date.now() }
 export function withTurnProjectDirectory({
   userId,
   projectDirectory,
+  workspacePath = null,
   defaultOutputDirectory = projectDirectory,
   authorizedWorktreeRoot = null,
   validateJobDirectory = null,
@@ -326,6 +340,7 @@ export function withTurnProjectDirectory({
     validateJobDirectory: validateJobDirectory || (parentScope && parentScope.userId === userId ? parentScope.validateJobDirectory : null),
     userId: userId || null,
     projectDirectory: path.normalize(normalizedProjectDirectory),
+    workspacePath: workspacePath ? path.normalize(String(workspacePath)) : null,
     defaultOutputDirectory: path.normalize(
       String(defaultOutputDirectory || normalizedProjectDirectory).trim(),
     ),

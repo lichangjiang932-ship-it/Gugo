@@ -21,3 +21,13 @@ export async function recoverTurnDirectory(deps, userId, payload) {
     throw error
   }
 }
+/** Project the recovered host bindings as one scheduling context. */
+export function resumedTurnDirectoryContext(recoveredDirectory) {
+  return {
+    editExistingBinding: recoveredDirectory?.editExistingBinding,
+    workspacePath: recoveredDirectory?.workspacePath || null,
+    projectDirectory: recoveredDirectory?.projectDirectory || null,
+    defaultOutputDirectory: recoveredDirectory?.defaultOutputDirectory
+      || recoveredDirectory?.projectDirectory || null,
+  }
+}

@@ -121,7 +121,7 @@ function referencedReceiptList(message, { userId } = {}) {
  * and recorded against the same turn; the receipt names that artifact (or, for
  * older receipts, shares its name), and the copy must have the very byte size
  * the receipt recorded, so a different file of the same name never stands in.
- * The copy is only ever read: opening "in its folder" shows the store's copy.
+ * The copy is available for preview or explicit download, not native Open or Reveal.
  */
 function storedCopyOfReceipt({ userId, sessionId, turnId, receipt }) {
   const expectedSize = Number(receipt?.size)

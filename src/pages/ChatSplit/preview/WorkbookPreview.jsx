@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, ChevronUp, Copy, List, Minus, Plus, Search, X } from 'lucide-react'
 import { copyTextToClipboard } from '../../../lib/clipboard.js'
-import { useElementWidth } from './previewZoomState.js'
 import WorksheetGrid from './WorksheetGrid.jsx'
-import { address, displayCell, rangeOf, selectionSummary, selectionText, sheetLayout } from './worksheetLayout.js'
+import { address, contentWidth, displayCell, rangeOf, selectionSummary, selectionText, sheetLayout } from './worksheetLayout.js'
 import './workbook.css'
 
 const first = { r: 0, c: 0 }
@@ -13,16 +12,26 @@ function SheetButton({ label, children, ...props }) {
   return <button type="button" aria-label={label} title={label} {...props}>{children}</button>
 }
 
-export default function WorkbookPreview({ sheets, t }) {
-  const [index, setIndex] = useState(0)
+export default function WorkbookPreview({ sheets, activeSheet = 0, t }) {
+  if (!Array.isArray(sheets) || !sheets.length) {
+    return <p role="status" className="p-4 text-sm text-ink-fade">{t('chatPreview.emptySheet')}</p>
+  }
+  return <WorkbookReader sheets={sheets} activeSheet={activeSheet} t={t} />
+}
+
+function WorkbookReader({ sheets, activeSheet, t }) {
+  const [selectedIndex, setIndex] = useState(Number.isInteger(activeSheet) ? activeSheet : 0)
+  const index = sheets[selectedIndex] ? selectedIndex : 0
   const [zoom, setZoom] = useState('fit')
   const [original, setOriginal] = useState(false)
   const [positions, setPositions] = useState({})
+  const [resized, setResized] = useState({})
   const [copied, setCopied] = useState('')
   const [query, setQuery] = useState(null)
   const [expanded, setExpanded] = useState(false)
-  const [frameRef, width] = useElementWidth()
+  const [width, setWidth] = useState(0)
   const gridRef = useRef(null)
+  const scrollPositions = useRef(new Map())
   const searchRef = useRef(null)
   const tabRef = useRef(null)
   const sheet = sheets[index]
@@ -31,19 +40,27 @@ export default function WorkbookPreview({ sheets, t }) {
   }, [index])
   const { cursor, anchor } = positions[index] || { cursor: first, anchor: first }
   const range = rangeOf(anchor, cursor)
-  const layout = useMemo(() => sheetLayout(sheet, zoom, width), [sheet, zoom, width])
+  const columns = resized[index]
+  const layout = useMemo(() => sheetLayout(sheet, zoom, width, columns), [sheet, zoom, width, columns])
+  const resizeColumn = (c, size = contentWidth(sheet, layout, c, original)) => {
+    setResized(all => ({ ...all, [index]: { ...all[index], [c]: size / layout.scale } }))
+  }
+  const fit = () => {
+    setResized(all => ({ ...all, [index]: undefined }))
+    setZoom('fit')
+  }
   const percent = Math.round(layout.scale * 100)
-  const meta = sheet.cells?.[address(cursor)]
+  const activeLabel = address(cursor, sheet)
+  const meta = sheet.cells?.[activeLabel]
   const formula = meta?.formula || displayCell(sheet, cursor.r, cursor.c, original)
   const hasTrial = useMemo(() => Object.values(sheet.cells || {}).some(cell => cell.source === 'simulated'), [sheet])
   const summary = selectionSummary(sheet, range, original, t)
-  const activeLabel = address(cursor)
   const matches = useMemo(() => {
     const needle = query?.trim().toLowerCase()
     if (!needle) return []
     const found = []
     sheet.rows.forEach((row, r) => row.forEach((value, c) => {
-      if (String(value).toLowerCase().includes(needle) || sheet.cells?.[address({ r, c })]?.formula?.toLowerCase().includes(needle)) {
+      if (String(value).toLowerCase().includes(needle) || sheet.cells?.[address({ r, c }, sheet)]?.formula?.toLowerCase().includes(needle)) {
         found.push({ r, c })
       }
     }))
@@ -58,7 +75,7 @@ export default function WorkbookPreview({ sheets, t }) {
   }, [copied])
 
   const select = (cell, extend = false) => {
-    const next = layout.merges.get(address(cell))?.s || cell
+    const next = layout.merges.get(address(cell, sheet))?.s || cell
     setPositions(current => ({ ...current, [index]: { cursor: next, anchor: extend ? anchor : next } }))
   }
   const find = step => {
@@ -83,7 +100,7 @@ export default function WorkbookPreview({ sheets, t }) {
     if (query !== null) gridRef.current?.focus()
   }
 
-  return <section className="sheet-reader" data-testid="workbook-reader" ref={frameRef}
+  return <section className="sheet-reader" data-testid="workbook-reader"
     onKeyDown={event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault()
@@ -121,8 +138,9 @@ export default function WorkbookPreview({ sheets, t }) {
       <SheetButton disabled={!matches.length} label={t('chatPreview.sheetFindNext')} onClick={() => find(1)}><ChevronDown size={15} /></SheetButton>
       <SheetButton label={t('chatPreview.close')} onClick={toggleFind}><X size={15} /></SheetButton>
     </div>}
-    <WorksheetGrid key={index} sheet={sheet} layout={layout} gridRef={gridRef} original={original}
-      cursor={cursor} range={range} select={select} onCopy={copy} t={t} />
+    <WorksheetGrid key={index} sheet={sheet} layout={layout} gridRef={gridRef} onWidth={setWidth} original={original}
+      cursor={cursor} range={range} select={select} resizeColumn={resizeColumn}
+      scrollPositions={scrollPositions} onCopy={copy} t={t} />
     <div className="sheet-tabs">
       <label className="sheet-list">
         <List size={16} aria-hidden="true" />
@@ -148,7 +166,7 @@ export default function WorkbookPreview({ sheets, t }) {
       )}</span>
       <SheetButton label={t('chatPreview.sheetZoomOut')} disabled={percent <= limits[0]}
         onClick={() => setZoom(limits.findLast(value => value < percent))}><Minus size={14} /></SheetButton>
-      <SheetButton label={t('chatPreview.sheetFit')} aria-pressed={zoom === 'fit'} onClick={() => setZoom('fit')}>
+      <SheetButton label={t('chatPreview.sheetFit')} aria-pressed={zoom === 'fit' && !columns} onClick={fit}>
         {percent}%
       </SheetButton>
       <SheetButton label={t('chatPreview.sheetZoomIn')} disabled={percent >= limits.at(-1)}

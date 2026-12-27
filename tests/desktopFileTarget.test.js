@@ -259,10 +259,9 @@ test('unavailable bridge is 503 and unknown I/O failures are redacted 500 rather
   }
 })
 
-test('opening or revealing a delivered file whose original is gone uses the copy the app kept', async () => {
-  // A file the agent wrote to a folder that was later cleaned up still has its
-  // copy in the artifact store; the desktop menu used to fail with a generic
-  // "the system could not open this file" for both actions.
+test('missing delivered originals are not silently replaced by the managed recovery copy for native actions', async () => {
+  // The cached bytes remain downloadable without implying that the original
+  // project file is still present or opening the internal artifact directory.
   grantLocalPath({ userId: alice.userId, rootPath: allowed, accessMode: 'read_only' })
   const id = 'kept-copy-receipt'
   const bytes = Buffer.from('kept deck bytes')
@@ -275,12 +274,36 @@ test('opening or revealing a delivered file whose original is gone uses the copy
   upsertMessage({ id: `${id}:assistant`, userId: alice.userId, sessionId: id, role: 'assistant', content: 'fixture',
     modelContext: { version: 1, turnId: id, verifiedLocalFiles: [{ id, path: original, filename: 'kept-copy.pptx',
       size: bytes.length, relatedArtifactIds: ['kept-copy-artifact'] }] } })
-  fs.rmSync(original)
+  const reference = { kind: 'verified', fileId: id, turnId: id, sessionId: id }
   for (const action of ['open', 'reveal']) {
-    const body = request({ kind: 'verified', fileId: id, turnId: id, sessionId: id }, action)
+    const body = request(reference, action)
     const response = await resolveTarget(body)
-    assert.equal(response.status, 200, `${action}: ${await response.clone().text()}`)
+    assert.equal(response.status, 200)
     const { target } = verifyDesktopFileMessage(await response.json(), secret, { nonce: body.nonce })
-    assert.equal(fs.realpathSync(path.dirname(target.fullPath)), fs.realpathSync(artifacts))
+    assert.equal(target.fullPath, fs.realpathSync(original))
   }
+  fs.rmSync(original)
+  const unexpectedNativeActions = []
+  const shellImpl = {
+    showItemInFolder: target => unexpectedNativeActions.push(target),
+    openPath: async target => { unexpectedNativeActions.push(target); return '' },
+  }
+  for (const action of ['open', 'reveal']) {
+    const response = await resolveTarget(request(reference, action))
+    assert.equal(response.status, 404)
+    const error = await response.json()
+    assert.equal(error.error.code, 'DESKTOP_FILE_ORIGINAL_MISSING_CACHED')
+    assert.equal(JSON.stringify(error).includes(artifacts), false, 'no internal path exposed')
+    await assert.rejects(() => executeDesktopFileAction({ action, reference, authToken: alice.token }, {
+      applicationOrigin: origin, secret, shellImpl,
+    }), { code: 'DESKTOP_FILE_ORIGINAL_MISSING_CACHED' })
+  }
+  assert.deepEqual(unexpectedNativeActions, [])
+  const download = await fetch(`${origin}/api/local-files/verified/${id}?turnId=${id}&sessionId=${id}`, {
+    headers: { Authorization: `Bearer ${alice.token}` },
+  })
+  assert.equal(download.status, 200)
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes)
+  assert.equal(fs.existsSync(original), false, 'a read must not restore a removed file')
+  assert.deepEqual(fs.readFileSync(path.join(artifacts, 'kept-copy.pptx')), bytes)
 })

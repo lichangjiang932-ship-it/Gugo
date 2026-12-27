@@ -71,7 +71,7 @@ export function createJobWorkspaceBinding({ userId, workspacePath }) {
   const output = samePath(projectDirectory, defaultOutputDirectory) ? null : pinDirectory(
     userId, defaultOutputDirectory, { requiresTrust: false, allowHostDefault: true },
   )
-  return { version: 1, project, output }
+  return { version: 1, project, output, ...(selection.workspacePath ? { selectedProject: true } : {}) }
 }
 
 function directoryAuthorityIsLive(userId, pinned) {
@@ -116,10 +116,11 @@ export function assertJobWorkspaceBinding({ userId, workspaceBinding }) {
 export function withJobWorkspaceBinding(job, operation) {
   const validateJobDirectory = () => assertJobWorkspaceBinding(job)
   validateJobDirectory()
-  const { userId, workspaceBinding: { project, output } } = job
+  const { userId, workspaceBinding: { project, output, selectedProject } } = job
   return withTurnProjectDirectory({
     userId,
     projectDirectory: project.path,
+    workspacePath: selectedProject === true ? project.path : null,
     defaultOutputDirectory: output?.path || project.path,
     validateJobDirectory,
   }, operation)

@@ -81,9 +81,9 @@ function DirectoryContents({ directoryPath, tree }) {
   )
 }
 
-function WorkspaceSearchRows({ rootPath, needle, selectedPath, onPick, t }) {
+function WorkspaceSearchRows({ rootPath, needle, selectedPath, onPick, t, refreshKey }) {
   const [state, setState] = useState(null)
-  const key = rootPath + '\0' + needle
+  const key = JSON.stringify([rootPath, needle, refreshKey])
   useEffect(() => {
     const controller = new AbortController()
     searchWorkspaceFiles({ workspacePath: rootPath, query: needle, signal: controller.signal })
@@ -107,10 +107,10 @@ function WorkspaceSearchRows({ rootPath, needle, selectedPath, onPick, t }) {
   </>
 }
 
-export default function WorkspaceFileTree({ rootPath, needle, selectedPath, onPick, t, workspaceSearch = false }) {
-  const { directories, toggle } = useWorkspaceDirectoryTree(rootPath)
+export default function WorkspaceFileTree({ rootPath, needle, selectedPath, onPick, t, workspaceSearch = false, refreshKey = '' }) {
+  const { directories, toggle } = useWorkspaceDirectoryTree(rootPath, refreshKey)
   const matches = useMemo(() => findVisibleEntries(directories, rootPath, needle), [directories, rootPath, needle])
   const tree = { directories, matches, toggle, selectedPath, onPick, t }
-  if (workspaceSearch && needle) return <WorkspaceSearchRows {...{ rootPath, needle, selectedPath, onPick, t }} />
+  if (workspaceSearch && needle) return <WorkspaceSearchRows {...{ rootPath, needle, selectedPath, onPick, t, refreshKey }} />
   return <DirectoryContents directoryPath={rootPath} tree={tree} />
 }

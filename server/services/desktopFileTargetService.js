@@ -12,6 +12,7 @@ const TARGET_ERROR_STATUS = {
   DESKTOP_FILE_REFERENCE_INVALID: 400,
   DESKTOP_FILE_ACTION_INVALID: 400,
   DESKTOP_FILE_NOT_FOUND: 404,
+  DESKTOP_FILE_ORIGINAL_MISSING_CACHED: 404,
   DESKTOP_FILE_BRIDGE_UNAVAILABLE: 503,
   DESKTOP_FILE_SERVICE_UNTRUSTED: 403,
   DESKTOP_FILE_PATH_INVALID: 403,
@@ -54,10 +55,13 @@ export function resolveDesktopFileTarget({ userId, request, secret, now = Date.n
       : (reference.kind === 'retained'
           ? getRetainedLocalFile
           : reference.kind === 'referenced' ? getReferencedLocalFile : getVerifiedLocalFile)({ ...reference, userId })
+    // Preview and download may read the owned recovery copy, but native Open
+    // and Reveal must act on the actual delivered file, not silently substitute
+    // the application's private artifact directory for the user's project.
+    if (receiptFile?.storedCopy) throw desktopFileError('DESKTOP_FILE_ORIGINAL_MISSING_CACHED')
     const fullPath = workspaceFile?.fullPath || (receiptFile ? receiptFile.fullPath : resolveManagedTarget(reference, userId))
     const canonicalPath = workspaceFile ? fs.realpathSync.native(fullPath) : fs.realpathSync(fullPath)
-    // The app's own kept copy lives in the artifact store, not an authorized folder.
-    if (receiptFile && !receiptFile.storedCopy) {
+    if (receiptFile) {
       resolveAuthorizedLocalPath({ userId, rawPath: canonicalPath, write: false, allowWorkspace: true })
     }
     const stat = fs.statSync(canonicalPath, { bigint: true })

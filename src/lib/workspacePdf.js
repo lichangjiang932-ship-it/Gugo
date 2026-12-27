@@ -1,3 +1,4 @@
+import { readPreviewBytes } from './previewBytes.js'
 import { getAuthToken } from './accountClient.js'
 
 // Limits apply to actual fetched bytes and actual canvas allocation, not only
@@ -15,40 +16,18 @@ function tooLarge() {
   return pdfError('PDF exceeds the inline preview limit', 'WORKSPACE_PDF_TOO_LARGE')
 }
 
-async function boundedPdfBytes(response, signal) {
-  if (Number(response.headers.get('content-length')) > WORKSPACE_PDF_MAX_BYTES) {
-    await response.body?.cancel()
-    throw tooLarge()
-  }
-  if (!response.body?.getReader) {
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    if (bytes.length > WORKSPACE_PDF_MAX_BYTES) throw tooLarge()
-    return bytes
-  }
-  const reader = response.body.getReader()
-  const chunks = []
-  let length = 0
+// Blob URLs are scoped to the application's own origin. Data URLs must be PDFs.
+// These local inline sources are not substitutes for a workspace-file grant.
+export function isInlinePdfUrl(url) {
+  if (typeof url !== 'string') return false
+  if (/^data:application\/pdf[;,]/iu.test(url)) return true
+  if (!url.startsWith('blob:')) return false
   try {
-    while (true) {
-      const { done, value } = await reader.read()
-      signal?.throwIfAborted()
-      if (done) break
-      length += value.byteLength
-      if (length > WORKSPACE_PDF_MAX_BYTES) {
-        await reader.cancel()
-        throw tooLarge()
-      }
-      chunks.push(value)
-    }
-    const result = new Uint8Array(length)
-    let offset = 0
-    for (const chunk of chunks) {
-      result.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return result
-  } finally {
-    reader.releaseLock()
+    const origin = globalThis.window?.location?.origin || globalThis.location?.origin
+    const parsed = new URL(url)
+    return Boolean(origin && parsed.origin === origin && !parsed.username && !parsed.password)
+  } catch {
+    return false
   }
 }
 
@@ -65,14 +44,31 @@ export function isSidebarPdfUrl(url) {
 
 export async function fetchWorkspacePdf({ url, signal, fetchImpl = fetch, workspaceFile = true }) {
   const origin = globalThis.window?.location?.origin || globalThis.location?.origin
-  const parsed = new URL(url, origin)
+  signal?.throwIfAborted()
+  const credential = getAuthToken()
+  if (!workspaceFile && isInlinePdfUrl(url)) {
+    // Base64 data expands by 4/3; reject an oversized encoded string before
+    // fetch can allocate its decoded representation. Always bound actual bytes.
+    if (url.length > WORKSPACE_PDF_MAX_BYTES * 1.5) throw tooLarge()
+    const response = await fetchImpl(url, {
+      credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal,
+    })
+    if (!response.ok) throw pdfError('PDF unavailable', 'WORKSPACE_FILE_UNAVAILABLE')
+    const bytes = await readPreviewBytes(response, WORKSPACE_PDF_MAX_BYTES, tooLarge, signal)
+    signal?.throwIfAborted()
+    if (credential !== getAuthToken()) throw new DOMException('Workspace identity changed', 'AbortError')
+    return bytes
+  }
+  let parsed
+  try { parsed = new URL(url, origin) } catch {
+    throw pdfError('Invalid workspace PDF preview source', 'WORKSPACE_FILE_DENIED')
+  }
   const allowed = workspaceFile
     ? /^\/api\/local-files\/workspace-file\/[A-Za-z0-9_-]{32}$/u.test(parsed.pathname)
     : isSidebarPdfUrl(url)
   if (!allowed || parsed.origin !== origin || parsed.username || parsed.password) {
     throw pdfError('Invalid workspace PDF preview source', 'WORKSPACE_FILE_DENIED')
   }
-  const credential = getAuthToken()
   parsed.searchParams.delete('token')
   parsed.searchParams.set('preview', '1')
   const response = await fetchImpl(parsed.pathname + parsed.search, {
@@ -80,7 +76,7 @@ export async function fetchWorkspacePdf({ url, signal, fetchImpl = fetch, worksp
     credentials: 'same-origin', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer', signal,
   })
   if (!response.ok) throw pdfError('PDF request failed (' + response.status + ')', 'WORKSPACE_FILE_UNAVAILABLE')
-  const bytes = await boundedPdfBytes(response, signal)
+  const bytes = await readPreviewBytes(response, WORKSPACE_PDF_MAX_BYTES, tooLarge, signal)
   signal?.throwIfAborted()
   if (credential !== getAuthToken()) throw new DOMException('Workspace identity changed', 'AbortError')
   return bytes

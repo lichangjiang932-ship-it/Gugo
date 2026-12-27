@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react'
+import { AlertCircle, ChevronLeft, ChevronRight, RotateCw } from 'lucide-react'
 import { Spinner as LoaderCircle } from '../../../components/ui/LoadingState.jsx'
 import { fetchWorkspacePdf, WORKSPACE_PDF_MAX_BYTES } from '../../../lib/workspacePdf.js'
 import { PreviewFallbackActions, PreviewStatus } from './PreviewPrimitives.jsx'
 import { useElementSize } from './previewZoomState.js'
-import { createPdfPagePool, createPdfScrollLayout, pdfHorizontalLayout, pdfRasterBounds, pdfRasterBudget, pdfScrollTrack, pdfViewportPages } from './workspacePdfScroll.js'
+import { boundPdfTextContent, createPdfPagePool, createPdfScrollLayout, PDF_TEXT_CONCURRENCY,
+  pdfHorizontalLayout, pdfRasterBounds, pdfRasterBudget, pdfScrollTrack, pdfViewportPages } from './workspacePdfScroll.js'
 
 const RENDER_TIMEOUT_MS = 30000
+const TEXT_TIMEOUT_MS = 10000
 const ZOOM_OPTIONS = ['fit', 50, 75, 100, 125, 150, 200]
 
 async function loadDocument(bytes) {
@@ -77,6 +79,7 @@ export default function WorkspacePdfPreview({ file, url, t, loader = loadDocumen
 function PdfFilePreview({ file, url, t, loader }) {
   const [attempt, setAttempt] = useState(0)
   const [zoom, setZoom] = useState('fit')
+  const [rotation, setRotation] = useState(0)
   const [measured, setMeasured] = useState(() => new Map())
   // Parent-owned position survives worker disposal/reload and Activity. Keep
   // the latest native scroll sample synchronously between animation frames.
@@ -103,11 +106,12 @@ function PdfFilePreview({ file, url, t, loader }) {
     {state?.document ? <ContinuousPdfDocument key={state.generation} pdf={state.document} isCurrent={state.isCurrent}
       onFatal={state.invalidate} onRetry={retry} position={position} readPosition={readPosition}
       recordPosition={recordPosition} updatePosition={updatePosition} measured={measured}
-      onDimensions={onDimensions} zoom={zoom} setZoom={setZoom} t={t} url={url} file={file} /> : <PdfLoading t={t} />}
+      onDimensions={onDimensions} zoom={zoom} setZoom={setZoom} rotation={rotation}
+      setRotation={setRotation} t={t} url={url} file={file} /> : <PdfLoading t={t} />}
   </div>
 }
 
-function PdfNavigation({ currentPage, count, jump, zoom, setZoom, t }) {
+function PdfNavigation({ currentPage, count, jump, zoom, setZoom, rotate, t }) {
   // Follow the scrolling reader, but don't overwrite a number while the
   // reader is typing or remount the input and lose its keyboard focus.
   const [draft, setDraft] = useState(null)
@@ -142,10 +146,15 @@ function PdfNavigation({ currentPage, count, jump, zoom, setZoom, t }) {
       className="h-8 rounded-control border border-ink/15 bg-paper px-2">
       {ZOOM_OPTIONS.map(value => <option key={value} value={value}>{value === 'fit' ? t('chatPreview.zoomFit') : value + '%'}</option>)}
     </select>
+    <button type="button" data-testid="workspace-pdf-rotate" onClick={rotate}
+      aria-label={t('chatPreview.pdfRotate')} title={t('chatPreview.pdfRotate')}
+      className="flex h-8 w-8 items-center justify-center rounded-control hover:bg-paper-2">
+      <RotateCw className="h-4 w-4" />
+    </button>
   </div>
 }
 
-function ContinuousPdfDocument({ pdf, isCurrent, onFatal, onRetry, position, readPosition, recordPosition, updatePosition, measured, onDimensions, zoom, setZoom, t, url, file }) {
+function ContinuousPdfDocument({ pdf, isCurrent, onFatal, onRetry, position, readPosition, recordPosition, updatePosition, measured, onDimensions, zoom, setZoom, rotation, setRotation, t, url, file }) {
   const [frameRef, frame] = useElementSize()
   const scrollRef = useRef(null)
   const frameCallback = useCallback(node => { scrollRef.current = node; frameRef(node) }, [frameRef])
@@ -156,9 +165,10 @@ function ContinuousPdfDocument({ pdf, isCurrent, onFatal, onRetry, position, rea
   const currentPage = Math.min(count, position.active)
   // Quantize resize events to avoid starting a new raster for every pixel.
   const width = Math.floor(frame.width / 8) * 8
-  const layout = useMemo(() => createPdfScrollLayout(count, measured, Math.max(24, width), zoom),
-    [count, measured, width, zoom])
+  const layout = useMemo(() => createPdfScrollLayout(count, measured, Math.max(24, width), zoom, rotation),
+    [count, measured, width, zoom, rotation])
   const [pool] = useState(() => createPdfPagePool())
+  const [textPool] = useState(() => createPdfPagePool(PDF_TEXT_CONCURRENCY))
   const { height, offset } = pdfScrollTrack(layout, position.anchor)
   const viewport = pdfViewportPages(layout, position.anchor, currentPage, frame.height)
   const horizontal = pdfHorizontalLayout(layout, viewport.slots, currentPage, frame.width)
@@ -210,7 +220,8 @@ function ContinuousPdfDocument({ pdf, isCurrent, onFatal, onRetry, position, rea
   }
 
   return <>
-    <PdfNavigation currentPage={currentPage} count={count} jump={jump} zoom={zoom} setZoom={setZoom} t={t} />
+    <PdfNavigation currentPage={currentPage} count={count} jump={jump} zoom={zoom} setZoom={setZoom}
+      rotate={() => setRotation(value => (value + 90) % 360)} t={t} />
     <div ref={frameCallback} data-testid="workspace-pdf-scroll" role="region" tabIndex={0}
       aria-label={file?.filename || file?.title || 'PDF'} onScroll={onScroll}
       className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-[-1px]"
@@ -223,7 +234,8 @@ function ContinuousPdfDocument({ pdf, isCurrent, onFatal, onRetry, position, rea
             return <div key={page} data-testid="workspace-pdf-page-slot" data-page-number={page}
               className="absolute bg-white shadow-sm"
               style={{ top: layout.start(page) + 8 - offset, left: horizontal.leftFor(page), width: size.width, height: size.height }}>
-              {raster ? <PdfPageCanvas key={width + ':' + zoom + ':' + rasterBudget} pdf={pdf} pool={pool} budget={rasterBudget} isCurrent={isCurrent}
+              {raster ? <PdfPageCanvas key={[width, zoom, rasterBudget, rotation].join(':')} pdf={pdf} pool={pool} textPool={textPool}
+                rotation={rotation} budget={rasterBudget} isCurrent={isCurrent}
                 pageNumber={page} width={width} zoom={zoom} onDimensions={onDimensions}
                 onFatal={onFatal} onRetry={onRetry} t={t} url={url} />
                 : <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-xs text-black/30">{page}</span>}
@@ -234,7 +246,57 @@ function ContinuousPdfDocument({ pdf, isCurrent, onFatal, onRetry, position, rea
   </>
 }
 
-function PdfPageCanvas({ pdf, pool, budget, isCurrent, pageNumber, width, zoom, onDimensions, onFatal, onRetry, t, url }) {
+// Attach selectable text to the matching virtual page only. PDF.js handles
+// native selection and copying, including joining nearby pages. Bound and
+// cancel the worker text stream independently so a huge page cannot starve
+// raster rendering or leave document-wide selection listeners behind.
+function PdfTextLayer({ page, viewport, pool, isCurrent, t }) {
+  const ref = useRef(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    const container = ref.current
+    let layer
+    let disposed = false
+    const removeQueued = pool.schedule(async () => {
+      if (disposed || !isCurrent()) return
+      let timer
+      try {
+        const { TextLayerBuilder } = await import('pdfjs-dist/web/pdf_viewer.mjs')
+        if (disposed || !isCurrent()) return
+        layer = new TextLayerBuilder({
+          pdfPage: { streamTextContent: params => boundPdfTextContent(page.streamTextContent(params)) },
+        })
+        // Omit marked-content IDs; the annotation layer remains disabled and
+        // the document cannot inject identifiers into application DOM.
+        container.replaceChildren(layer.div)
+        timer = setTimeout(() => layer.cancel(), TEXT_TIMEOUT_MS)
+        await layer.render(viewport, { includeMarkedContent: false, disableNormalization: true })
+        if (disposed || !isCurrent()) { layer.cancel(); return }
+        // Keep copied words from adjacent pages separate.
+        layer.div.append(window.document.createElement('br'))
+        container.dataset.ready = 'true'
+      } catch {
+        layer?.cancel()
+        container.replaceChildren()
+        if (!disposed && isCurrent()) setFailed(true)
+      } finally { clearTimeout(timer) }
+    })
+    return () => {
+      disposed = true
+      removeQueued()
+      layer?.cancel()
+      container.replaceChildren()
+      delete container.dataset.ready
+    }
+  }, [page, viewport, pool, isCurrent])
+  return <>
+    <div ref={ref} data-testid="workspace-pdf-text-layer" className="pdf-page-text"
+      style={{ '--scale-factor': viewport.scale }} />
+    {failed && <span role="status" className="absolute bottom-1 left-1 rounded bg-paper px-1 text-xs text-ink-soft">{t('chatPreview.pdfTextFailed')}</span>}
+  </>
+}
+
+function PdfPageCanvas({ pdf, pool, textPool, budget, rotation, isCurrent, pageNumber, width, zoom, onDimensions, onFatal, onRetry, t, url }) {
   const canvasRef = useRef(null)
   const [state, setState] = useState({ status: 'loading' })
   useEffect(() => {
@@ -258,19 +320,24 @@ function PdfPageCanvas({ pdf, pool, budget, isCurrent, pageNumber, width, zoom, 
         setState({ status: 'loading' })
         page = await pdf.getPage(pageNumber)
         if (cancelled || !isCurrent()) return
-        const dimensions = page.getViewport({ scale: 1 })
+        const base = page.getViewport({ scale: 1 })
+        const angle = ((Number(base.rotation) || 0) + rotation) % 360
+        const dimensions = page.getViewport({ scale: 1, rotation: angle })
         const bounds = pdfRasterBounds(dimensions, width, zoom, window.devicePixelRatio, budget)
-        onDimensions(pageNumber, { width: dimensions.width, height: dimensions.height })
+        // Preserve intrinsic dimensions. View rotation is a presentation
+        // transform applied consistently to the layout and raster viewport.
+        onDimensions(pageNumber, { width: base.width, height: base.height })
         canvas.width = bounds.canvasWidth
         canvas.height = bounds.canvasHeight
         canvas.style.width = bounds.width + 'px'
         canvas.style.height = bounds.height + 'px'
         const context = canvas.getContext('2d', { alpha: false })
         if (!context) throw new Error('PDF canvas unavailable')
-        task = page.render({ canvasContext: context, viewport: page.getViewport({ scale: bounds.scale }),
+        const viewport = page.getViewport({ scale: bounds.scale, rotation: angle })
+        task = page.render({ canvasContext: context, viewport,
           transform: [bounds.outputScale, 0, 0, bounds.outputScale, 0, 0], annotationMode: 0 })
         await task.promise
-        if (!cancelled && isCurrent()) setState({ status: 'ready' })
+        if (!cancelled && isCurrent()) setState({ status: 'ready', page, viewport })
       } catch (error) {
         if (!cancelled && isCurrent()) { releaseCanvas(); setState({ status: 'error', error }) }
       } finally {
@@ -289,11 +356,12 @@ function PdfPageCanvas({ pdf, pool, budget, isCurrent, pageNumber, width, zoom, 
       task?.cancel()
       if (!running) releaseCanvas()
     }
-  }, [budget, isCurrent, onDimensions, onFatal, pageNumber, pdf, pool, width, zoom])
+  }, [budget, isCurrent, onDimensions, onFatal, pageNumber, pdf, pool, rotation, width, zoom])
   return <div className="absolute inset-0">
     <canvas ref={canvasRef} width={0} height={0} data-testid="workspace-pdf-page" data-ready={state.status === 'ready' ? 'true' : 'false'}
       data-page={pageNumber} aria-label={t('chatPreview.workspacePdfPage') + ' ' + pageNumber}
       className={state.status === 'ready' ? 'block max-w-none bg-white' : 'hidden'} />
+    {state.status === 'ready' && <PdfTextLayer page={state.page} viewport={state.viewport} pool={textPool} isCurrent={isCurrent} t={t} />}
     {state.status === 'loading' && <PdfLoading t={t} />}
     {state.status === 'error' && <PdfFailure cause={state.error} onRetry={onRetry} t={t} url={url} />}
   </div>

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import JSZip from 'jszip'
-import { sheetLayout } from '../src/pages/ChatSplit/preview/worksheetLayout.js'
+import { readPreviewBytes } from '../src/lib/previewBytes.js'
+import { address, ROW_LABEL, selectionSummary, selectionText, sheetLayout } from '../src/pages/ChatSplit/preview/worksheetLayout.js'
 
 import {
   classifyDirectFile,
@@ -190,7 +191,7 @@ test('a narrow sheet wraps units before shrinking short labels and keeps numeric
   const layout = sheetLayout({ rows }, 'fit', 466)
   assert.equal(layout.plainTable, true)
   assert.ok(layout.fontSize >= 13)
-  assert.ok(layout.x[6] + 46 <= 466)
+  assert.ok(layout.x[6] + ROW_LABEL <= 466)
   assert.ok(layout.widths[4] >= 5 * layout.fontSize + 7)
   assert.ok(layout.heights[0] >= 2.5 * layout.fontSize)
   assert.ok(layout.heights[1] < 2.5 * layout.fontSize)
@@ -213,4 +214,183 @@ test('partial sheets and unsupported formulas do not produce guessed totals', as
   const partial = await read()
   assert.equal(partial.truncated, true)
   assert.equal(partial.sheets[0].rows[0][0], '=SUM(B1:B2)')
+})
+
+test('fit keeps compact columns legible and the last column visible for a seven-column sheet', () => {
+  const rows = [
+    ['序号', '名称', '分组', '类型', '当前负责人', '上任负责人', '备注信息'],
+    ['1', '运营部', '一组', '常规项', '王小明', '小张', '协调、跟进、跟踪反馈'],
+  ]
+  for (const width of [390, 466, 680]) {
+    const visible = width - 12 // include scrollbar rounding on fractional-DPI desktops
+    const layout = sheetLayout({ rows }, 'fit', visible)
+    assert.ok(layout.x[7] + ROW_LABEL <= visible, String(width))
+    assert.ok(layout.fontSize >= 13)
+    assert.ok(layout.widths[1] >= layout.fontSize * 3 + 11)
+    if (width >= 466) assert.ok(layout.widths[4] >= layout.fontSize * 5 + 5)
+  }
+  assert.equal(sheetLayout({ rows }, 100, 390).scale, 1)
+  assert.equal(sheetLayout({ rows, widths: [121] }, 100, 390).widths[0], 121)
+})
+
+test('explicit file types take precedence over text or conflicting MIME guesses', () => {
+  assert.equal(classifyDirectFile({ filename: 'program.py', mimeType: 'text/markdown' }), 'code')
+  assert.equal(classifyDirectFile({ filename: 'table.csv', mimeType: 'application/vnd.ms-excel' }), 'csv')
+  assert.equal(classifyDirectFile({ filename: 'library.dll', mimeType: 'text/plain' }), 'unsupported')
+  assert.equal(classifyDirectFile({ filename: 'readme', mimeType: 'text/markdown' }), 'markdown')
+})
+
+test('CSV preview handles BOM, quoted line breaks, semicolon exports and bounded rows', async () => {
+  const read = text => loadDirectFilePreview({ file: { filename: 'table.csv' }, fetchImpl: async () => new Response(text) })
+  const preview = await read('\uFEFFsep=;\r\nname;note\r\nA;"one; two\n""quoted"""')
+  assert.deepEqual(preview.rows, [['name', 'note'], ['A', 'one; two\n"quoted"']])
+  assert.equal(preview.truncated, false)
+  assert.equal((await read('a,b\n'.repeat(2001))).truncated, true)
+  assert.equal((await read('a,b\n'.repeat(2000))).truncated, false)
+  assert.equal((await read('a,'.repeat(100) + 'b')).truncated, true)
+})
+
+test('hidden cells stay available to formulas, but visible rows keep the original addresses and selection values', async () => {
+  const XLSX = await import('@e965/xlsx')
+  const book = XLSX.utils.book_new()
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['Item', 'Internal', 'Count', 'Total'],
+    ['Hidden', 5, 3, 7],
+    ['Visible', 4, 2, 0],
+    ['Footer'],
+  ])
+  sheet.D3 = { t: 'n', f: 'SUM(B2:C3)+Rates!A1' }
+  sheet['!merges'] = [XLSX.utils.decode_range('A4:C4')]
+  sheet['!cols'] = [{ wpx: 90 }, { hidden: true }, { wpx: 122 }]
+  sheet['!rows'] = [{ hpt: 27 }, { hidden: true }]
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['index']]), 'Contents')
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([[9]]), 'Rates')
+  XLSX.utils.book_append_sheet(book, sheet, 'Report')
+  XLSX.utils.book_set_sheet_visibility(book, 1, 2)
+  const zip = await JSZip.loadAsync(XLSX.write(book, { type: 'array', bookType: 'xlsx' }))
+  const workbook = await zip.file('xl/workbook.xml').async('string')
+  zip.file('xl/workbook.xml', workbook.replace('<sheets>', '<bookViews><workbookView activeTab="2"/></bookViews><sheets>'))
+  const preview = await parseXlsxPreview(await zip.generateAsync({ type: 'uint8array' }))
+  assert.deepEqual(preview.sheets.map(s => s.name), ['Contents', 'Report'])
+  assert.equal(preview.activeSheet, 1)
+  const report = preview.sheets[1]
+  assert.deepEqual(report.rows[1], ['Visible', '2', '23'])
+  assert.equal(report.cells.D3.number, 23)
+  assert.equal(address({ r: 1, c: 2 }, report), 'D3')
+  assert.equal(address({ r: 3, c: 3 }, report), 'E5')
+  assert.deepEqual(report.merges[0], { s: { r: 2, c: 0 }, e: { r: 2, c: 1 } })
+  const range = { left: 0, right: 2, top: 0, bottom: 1 }
+  assert.equal(selectionText(report, range, false), 'Item\tCount\tTotal\nVisible\t2\t23')
+  assert.equal(selectionSummary(report, range, false, (_, info) => info.sum), '25')
+})
+
+test('XLSX preview restores authored borders, wrapping, grid visibility and frozen pane coordinates', async () => {
+  const XLSX = await import('@e965/xlsx')
+  const book = XLSX.utils.book_new()
+  const sheet = XLSX.utils.aoa_to_sheet([['Name', 'Price'], ['One', 'two\nthree\nfour\nfive']])
+  XLSX.utils.book_append_sheet(book, sheet, 'Sheet')
+  const zip = await JSZip.loadAsync(XLSX.write(book, { type: 'array', bookType: 'xlsx' }))
+  const styles = await zip.file('xl/styles.xml').async('string')
+  zip.file('xl/styles.xml', styles
+    .replace('<borders count="1">', '<borders count="2">')
+    .replace('</borders>', '<border><right style="thin"/><bottom style="double"><color rgb="FF006B48"/></bottom></border></borders>')
+    .replace('<cellXfs count="1">', '<cellXfs count="2">')
+    .replace('</cellXfs>', '<xf fontId="0" fillId="0" borderId="1"><alignment wrapText="1" vertical="top"/></xf></cellXfs>'))
+  const xml = await zip.file('xl/worksheets/sheet1.xml').async('string')
+  zip.file('xl/worksheets/sheet1.xml', xml
+    .replace(/<sheetViews>.*?<\/sheetViews>/, '<sheetViews><sheetView showGridLines="0"><pane xSplit="1" ySplit="1" state="frozen"/></sheetView></sheetViews>')
+    .replace('<c r="B2"', '<c r="B2" s="1"'))
+  const { sheets: [result] } = await parseXlsxPreview(await zip.generateAsync({ type: 'uint8array' }))
+  assert.equal(result.showGridLines, false)
+  assert.deepEqual(result.freeze, { rows: 1, columns: 1 })
+  assert.equal(result.cells.B2.appearance.vertical, 'top')
+  assert.equal(result.cells.B2.appearance.wrap, true)
+  assert.equal(result.cells.B2.appearance.borders.borderBottom, '3px double #006B48')
+  assert.equal(result.cells.B2.appearance.borders.borderRight, '1px solid var(--sheet-auto-border)')
+  const layout = sheetLayout(result, 100, 500)
+  assert.ok(layout.heights[1] >= layout.fontSize * 1.25 * 4)
+  assert.equal(layout.plainTable, false)
+})
+
+test('hidden sheets do not exhaust the preview slots and partial workbooks skip recalculation', async () => {
+  const XLSX = await import('@e965/xlsx')
+  const book = XLSX.utils.book_new()
+  for (let i = 0; i < 24; i++) {
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([[i]]), 'Input' + i)
+    XLSX.utils.book_set_sheet_visibility(book, i, 1)
+  }
+  const sheet = XLSX.utils.aoa_to_sheet([['Total', 0]])
+  sheet.B1 = { t: 'n', f: 'Input2!A1+1' }
+  XLSX.utils.book_append_sheet(book, sheet, 'Report')
+  const result = await parseXlsxPreview(XLSX.write(book, { type: 'array', bookType: 'xlsx' }))
+  assert.deepEqual(result.sheets.map(s => s.name), ['Report'])
+  assert.equal(result.truncated, true)
+  assert.equal(result.sheets[0].cells.B1.source, 'unavailable')
+})
+
+test('merge bounds extend past sparse data and edge borders do not alter a shared style', async () => {
+  const XLSX = await import('@e965/xlsx')
+  const book = XLSX.utils.book_new()
+  const sheet = XLSX.utils.aoa_to_sheet([['Title'], [], ['Label']])
+  sheet['!merges'] = [XLSX.utils.decode_range('A1:D2')]
+  XLSX.utils.book_append_sheet(book, sheet, 'Report')
+  const zip = await JSZip.loadAsync(XLSX.write(book, { type: 'array', bookType: 'xlsx' }))
+  const styles = await zip.file('xl/styles.xml').async('string')
+  zip.file('xl/styles.xml', styles
+    .replace('<borders count="1">', '<borders count="2">')
+    .replace('</borders>', '<border><bottom style="medium"><color rgb="FF083F80"/></bottom></border></borders>')
+    .replace('<cellXfs count="1">', '<cellXfs count="3">')
+    .replace('</cellXfs>', '<xf fontId="0" fillId="0" borderId="1"/><xf fontId="0" fillId="0" borderId="0"><alignment horizontal="center"/></xf></cellXfs>'))
+  const xml = await zip.file('xl/worksheets/sheet1.xml').async('string')
+  zip.file('xl/worksheets/sheet1.xml', xml
+    .replace(/<c r="(A[13])"/g, '<c r="$1" s="2"')
+    .replace('<row r="3"', '<row r="2"><c r="D2" s="1"/></row><row r="3"'))
+  const { sheets: [result] } = await parseXlsxPreview(await zip.generateAsync({ type: 'uint8array' }))
+  assert.equal(result.widths.length, 4)
+  assert.equal(result.merges[0].e.c, 3)
+  assert.equal(result.cells.A1.appearance.borders.borderBottom, '2px solid #083F80')
+  assert.equal(result.cells.A1.appearance.align, 'center')
+  assert.equal(result.cells.A3.appearance.borders, undefined)
+})
+
+test('explicit Office and plain-text extensions retained alongside strict binary classification', () => {
+  for (const filename of ['a.docm', 'a.dotx', 'a.dotm']) assert.equal(classifyDirectFile({ filename, mimeType: 'text/plain' }), 'docx')
+  for (const filename of ['a.ppsx', 'a.ppsm', 'a.potx']) assert.equal(classifyDirectFile({ filename, mimeType: 'text/plain' }), 'pptx')
+  for (const filename of ['a.mdown', 'a.mkd']) assert.equal(classifyDirectFile({ filename }), 'markdown')
+  assert.equal(classifyDirectFile({ filename: 'README' }), 'text')
+  assert.equal(classifyDirectFile({ filename: 'program.exe', mimeType: 'text/html' }), 'unsupported')
+})
+
+test('workspace Office archives retain the package entry guard before parsing', async () => {
+  const zip = new JSZip()
+  for (let i = 0; i < 2001; i++) zip.file('entry-' + i, '')
+  const bytes = await zip.generateAsync({ type: 'uint8array' })
+  for (const filename of ['oversized.docx', 'oversized.xlsx']) {
+    await assert.rejects(loadDirectFilePreview({ file: { filename, workspaceFile: true }, fetchImpl: async () => new Response(bytes) }), /Office package exceeds/)
+  }
+})
+
+test('bounded preview bytes cancel overflow and aborted streams', async () => {
+  let cancelled = false
+  const oversized = new Response(new ReadableStream({ pull(c) { c.enqueue(Uint8Array.of(1, 2, 3)) }, cancel() { cancelled = true } }))
+  const error = () => Object.assign(new Error('limit'), { code: 'PREVIEW_TOO_LARGE' })
+  await assert.rejects(readPreviewBytes(oversized, 2, error), { code: 'PREVIEW_TOO_LARGE' })
+  assert.equal(cancelled, true)
+  assert.equal(oversized.body.locked, false)
+  const ac = new AbortController()
+  let abortCancelled = false
+  const stalled = new Response(new ReadableStream({ cancel() { abortCancelled = true } }))
+  const read = readPreviewBytes(stalled, 100, error, ac.signal)
+  ac.abort()
+  await assert.rejects(read, { name: 'AbortError' })
+  assert.equal(abortCancelled, true)
+  assert.equal(stalled.body.locked, false)
+})
+
+test('direct text preview rejects chunked content above the actual byte cap', async () => {
+  let cancelled = false
+  const bytes = new Uint8Array(1024 * 1024)
+  const stream = new ReadableStream({ pull(c) { c.enqueue(bytes) }, cancel() { cancelled = true } })
+  await assert.rejects(loadDirectFilePreview({ file: { filename: 'big.txt' }, fetchImpl: async () => new Response(stream) }), { code: 'PREVIEW_TOO_LARGE' })
+  assert.equal(cancelled, true)
 })

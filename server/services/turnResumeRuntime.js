@@ -20,7 +20,7 @@ import {
 } from './turnStartRuntime.js'
 import { createTurnResolutionRuntime, isUserPausedEvent, TurnEngineError } from './turnResolutionRuntime.js'
 import { createTurnResumeDirectoryGrantGuard } from './turnResumeDirectoryGrant.js'
-import { recoverTurnDirectory } from './turnExistingEditBinding.js'
+import { recoverTurnDirectory, resumedTurnDirectoryContext } from './turnExistingEditBinding.js'
 import { hasOnlyPrivateDraftWork } from './turnFailedRetryPolicy.js'
 
 function rejectResumeApprovalModeOverride(value) {
@@ -535,12 +535,9 @@ async function scheduleTurnResume(runtime, input, resumeState) {
       skillDefinitions: started.payload.skillDefinitions,
     }),
     toolsConfig: normalizeServerToolsConfig(started.payload.toolsConfig),
-    editExistingBinding: recoveredDirectory?.editExistingBinding,
+    ...resumedTurnDirectoryContext(recoveredDirectory),
     intentMode: normalizeTurnIntentMode(started.payload.intentMode),
     approvalMode: normalizeTurnApprovalModeOverride(started.payload.approvalMode),
-    projectDirectory: recoveredDirectory?.projectDirectory || null,
-    defaultOutputDirectory: recoveredDirectory?.defaultOutputDirectory
-      || recoveredDirectory?.projectDirectory || null,
     failedRetryActive,
     manualFailedRetryActive,
     privateDraftRestart: manualFailedRetryActive && checkpoint.eventSequence === retry.latestFailedRetry.payload.checkpointSequence

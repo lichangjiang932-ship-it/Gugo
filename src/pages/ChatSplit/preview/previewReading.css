@@ -96,3 +96,62 @@
 @container chat-preview (max-width: 480px) {
   .workbench-markdown-reader { padding: 1rem; }
 }
+
+/* Keep PDF.js selection coordinates local to each page, including rotation. */
+.pdf-page-text {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  color-scheme: light;
+  user-select: text;
+}
+.pdf-page-text .textLayer {
+  position: absolute;
+  inset: 0;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+}
+.pdf-page-text [data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.pdf-page-text [data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.pdf-page-text [data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
+.pdf-page-text :is(span, br) {
+  position: absolute;
+  z-index: 1;
+  color: transparent;
+  white-space: pre;
+  transform-origin: 0 0;
+  cursor: text;
+}
+.pdf-page-text .markedContent { top: 0; height: 0; }
+.pdf-page-text ::selection { background: rgb(28 109 226 / 28%); color: transparent; }
+.pdf-page-text br::selection { background: transparent; }
+.pdf-page-text .endOfContent { position: absolute; inset: 100% 0 0; user-select: none; }
+.pdf-page-text .selecting .endOfContent { top: 0; }
+.workbench-code-reader {
+  display: flex;
+  padding: 0;
+  background: var(--color-paper);
+}
+.workbench-code-reader pre,
+.workbench-line-numbers {
+  margin: 0;
+  flex: none;
+  padding: .875rem;
+  font: inherit;
+  white-space: pre;
+}
+.workbench-code-reader pre { min-width: 0; }
+.workbench-code-reader .workbench-line-numbers {
+  position: sticky;
+  left: 0;
+  height: max-content;
+  min-height: 100%;
+  text-align: right;
+  color: rgb(var(--color-ink-rgb) / .54);
+  background: var(--color-paper-2);
+  border-right: 1px solid rgb(var(--color-ink-rgb) / .1);
+  user-select: none;
+}

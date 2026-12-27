@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { workbookLabels } from '../../../i18n/domains/chatPreview.js'
-import { address, columnLabel, displayCell, firstVisible, splitHeading } from './worksheetLayout.js'
+import { address, columnLabel, displayCell, firstVisible, listParts, ROW_LABEL, sourceIndex, splitHeading } from './worksheetLayout.js'
 
-const ROW_LABEL = 40
 const COL_LABEL = 25
 
 function headingLabel(value) {
@@ -16,8 +15,8 @@ function headingLabel(value) {
   </>
 }
 
-function cellStyle(layout, r, c, meta) {
-  const end = layout.merges.get(address({ r, c }))?.e || { r, c }
+function cellStyle(layout, r, c, meta, merge) {
+  const end = merge?.e || { r, c }
   const style = {
     left: ROW_LABEL + layout.x[c], top: COL_LABEL + layout.y[r],
     width: layout.x[end.c + 1] - layout.x[c], height: layout.y[end.r + 1] - layout.y[r],
@@ -35,30 +34,125 @@ function cellStyle(layout, r, c, meta) {
     if (appearance.italic) style.fontStyle = 'italic'
     if (appearance.scale) style.fontSize = layout.fontSize * appearance.scale
     if (appearance.align) style.textAlign = appearance.align
+    if (appearance.font) style.fontFamily = '"' + appearance.font + '", var(--font-artifact-default)'
+    if (appearance.vertical) style.alignContent = { top: 'start', center: 'center', bottom: 'end' }[appearance.vertical]
+    if (appearance.borders) Object.assign(style, appearance.borders)
     style.textDecoration = [appearance.underline && 'underline', appearance.strike && 'line-through'].filter(Boolean).join(' ')
   }
   return style
 }
 
-export default function WorksheetGrid({ sheet, layout, range, cursor, select, original, onCopy, gridRef, t }) {
-  const [scroll, setScroll] = useState({ top: 0, height: 800 })
+// Frozen sections must leave room for at least one scrollable row or column.
+function frozenCount(requested, offsets, space) {
+  if (!requested || space <= 0) return 0
+  return Math.min(requested, firstVisible(offsets, space))
+}
+
+function updateFrozenPosition(grid) {
+  grid.style.setProperty('--sheet-scroll-x', grid.scrollLeft + 'px')
+  grid.style.setProperty('--sheet-scroll-y', grid.scrollTop + 'px')
+}
+
+function reveal(start, end, scroll, visible, frozen) {
+  if (start < frozen) return scroll
+  if (start < scroll + frozen) return start - frozen
+  if (end > scroll + visible) return Math.min(start - frozen, end - visible)
+  return scroll
+}
+
+function ColumnResize({ label, width, onResize, active }) {
+  const drag = useRef(null)
+  const reset = event => {
+    if (!drag.current || drag.current.pointer !== event.pointerId) return
+    drag.current.grid.style.removeProperty('--sheet-resize-x')
+    drag.current = null
+  }
+  const begin = event => {
+    if (event.button || drag.current) return
+    event.stopPropagation()
+    const target = event.currentTarget
+    const grid = target.closest('.sheet-grid')
+    const left = target.parentElement.getBoundingClientRect().left - grid.getBoundingClientRect().left
+    drag.current = { pointer: event.pointerId, start: event.clientX, left, grid }
+    target.setPointerCapture(event.pointerId)
+  }
+  const resize = event => {
+    const current = drag.current
+    if (!current || current.pointer !== event.pointerId) return
+    const next = Math.min(800, Math.max(24, Math.round(width + event.clientX - current.start)))
+    if (event.type === 'pointermove') {
+      current.grid.style.setProperty('--sheet-resize-x', (current.left + next + current.grid.scrollLeft) + 'px')
+    } else {
+      reset(event)
+      if (next !== width) onResize(next)
+    }
+  }
+  const keyDown = event => {
+    event.stopPropagation()
+    if (event.key === 'Enter') onResize()
+    else if (event.key === 'ArrowLeft') onResize(Math.max(24, width - 8))
+    else if (event.key === 'ArrowRight') onResize(Math.min(800, width + 8))
+    else return
+    event.preventDefault()
+  }
+  return <span role="separator" aria-label={label} title={label} tabIndex={active ? 0 : -1}
+    aria-orientation="vertical" aria-valuemin={Math.min(24, width)} aria-valuemax={Math.max(800, width)} aria-valuenow={width}
+    className="sheet-column-resize" onKeyDown={keyDown} onDoubleClick={() => onResize()}
+    onPointerDown={begin} onPointerMove={resize} onPointerUp={resize} onLostPointerCapture={reset} onPointerCancel={reset} />
+}
+
+function ColumnHeaders({ sheet, widths, frozenCols, range, cursor, resizeColumn, t }) {
+  return widths.map((width, c) => {
+    const label = columnLabel(sourceIndex(sheet.colIndices, c))
+    return <div role="columnheader" key={c} style={{ width }} data-frozen-col={c < frozenCols || undefined}
+      data-marked={c >= range.left && c <= range.right || undefined}>
+      {label}
+      <ColumnResize label={t('chatPreview.sheetResizeColumn', { column: label })} width={width}
+        active={cursor.c === c} onResize={size => resizeColumn(c, size)} />
+    </div>
+  })
+}
+
+export default function WorksheetGrid({ sheet, layout, range, cursor, select, resizeColumn, original, onCopy, gridRef, onWidth, scrollPositions, t }) {
+  const [scroll, setScroll] = useState({ top: 0, height: 800, width: 0 })
   const dragging = useRef(false)
   const { x, y, widths, heights, merges } = layout
   const lastRow = heights.length - 1
   const lastCol = widths.length - 1
   const start = Math.max(0, firstVisible(y, scroll.top) - 4)
   const end = Math.min(lastRow, firstVisible(y, scroll.top + scroll.height) + 5)
-  const visibleRows = Array.from({ length: end - start + 1 }, (_, i) => start + i)
-  const active = address(cursor)
+  const frozenRows = frozenCount(sheet.freeze?.rows, y, scroll.height - COL_LABEL - 40)
+  const frozenCols = frozenCount(sheet.freeze?.columns, x, scroll.width - ROW_LABEL - 70)
+  const visibleRows = [
+    ...Array.from({ length: Math.min(start, frozenRows) }, (_, i) => i),
+    ...Array.from({ length: end - start + 1 }, (_, i) => start + i),
+  ]
+  const active = address(cursor, sheet)
+  const previousView = useRef({ cursor, scale: layout.scale })
+
+  useLayoutEffect(() => {
+    const grid = gridRef.current
+    const saved = scrollPositions.current.get(sheet.name)
+    if (saved) {
+      grid.scrollLeft = saved.left
+      grid.scrollTop = saved.top
+    }
+    updateFrozenPosition(grid)
+  }, [gridRef, scrollPositions, sheet.name])
 
   useEffect(() => {
     const grid = gridRef.current
-    const resize = () => setScroll({ top: grid.scrollTop, height: grid.clientHeight || 800 })
+    const resize = () => {
+      // clientWidth excludes the actual scrollbar, which varies across hosts.
+      onWidth(grid.clientWidth)
+      setScroll({ top: grid.scrollTop, height: grid.clientHeight || 800, width: grid.clientWidth })
+    }
+    resize()
     if (typeof ResizeObserver !== 'function') return
     const observer = new ResizeObserver(resize)
     observer.observe(grid)
     return () => observer.disconnect()
-  }, [gridRef])
+  }, [gridRef, onWidth])
 
   useEffect(() => {
     const finish = () => { dragging.current = false }
@@ -72,18 +166,18 @@ export default function WorksheetGrid({ sheet, layout, range, cursor, select, or
     }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    // On a tab switch restore its viewport, even if the user scrolled away
+    // from the active cell. Navigation and zoom bring the selection into view.
+    const { scale } = layout
+    if (previousView.current.cursor === cursor && previousView.current.scale === scale) return
+    previousView.current = { cursor, scale }
     const grid = gridRef.current
     const { r, c } = cursor
-    if (x[c] < grid.scrollLeft) grid.scrollLeft = x[c]
-    else if (x[c + 1] + ROW_LABEL > grid.scrollLeft + grid.clientWidth) {
-      grid.scrollLeft = Math.min(x[c], x[c + 1] + ROW_LABEL - grid.clientWidth)
-    }
-    if (y[r] < grid.scrollTop) grid.scrollTop = y[r]
-    else if (y[r + 1] + COL_LABEL > grid.scrollTop + grid.clientHeight) {
-      grid.scrollTop = Math.min(y[r], y[r + 1] + COL_LABEL - grid.clientHeight)
-    }
-  }, [cursor, gridRef, x, y])
+    const edge = merges.get(active)?.e || cursor
+    grid.scrollLeft = reveal(x[c], x[edge.c + 1], grid.scrollLeft, grid.clientWidth - ROW_LABEL, x[frozenCols])
+    grid.scrollTop = reveal(y[r], y[edge.r + 1], grid.scrollTop, grid.clientHeight - COL_LABEL, y[frozenRows])
+  }, [active, cursor, frozenCols, frozenRows, gridRef, layout, merges, x, y])
 
   const keyDown = event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
@@ -108,7 +202,7 @@ export default function WorksheetGrid({ sheet, layout, range, cursor, select, or
   }
 
   const cell = (r, c) => {
-    const key = address({ r, c })
+    const key = address({ r, c }, sheet)
     const merge = merges.get(key)
     if (merge && (merge.s.r !== r || merge.s.c !== c)) return null
     const meta = sheet.cells?.[key]
@@ -119,13 +213,16 @@ export default function WorksheetGrid({ sheet, layout, range, cursor, select, or
     const plain = layout.plainTable && inData && !meta?.appearance && !meta?.fill
     const isTotal = plain && workbookLabels.total.test(sheet.rows[r]?.[0]?.trim?.() || '')
     const isHeading = plain && r === 0
-    return <div key={key} role="gridcell" aria-selected={selected} aria-colindex={c + 1}
+    const wrap = meta?.appearance?.wrap ?? (heights[r] >= layout.fontSize * 2.5)
+    const items = plain && !isHeading && wrap && listParts(value)
+    return <div key={key} role="gridcell" aria-selected={selected} aria-colindex={sourceIndex(sheet.colIndices, c) + 1}
       data-cell={key} data-active={active === key || undefined} data-number={number || undefined}
       data-total={isTotal || undefined} data-heading={isHeading || undefined}
       data-banded={plain && r > 0 && r % 2 === 0 && value !== '' || undefined}
-      data-wrap={!number && value && !String(value).startsWith('=') && heights[r] >= layout.fontSize * 2.5 || undefined}
+      data-frozen-row={r < frozenRows || undefined} data-frozen-col={c < frozenCols || undefined}
+      data-wrap={!number && value && !String(value).startsWith('=') && wrap || undefined}
       data-unavailable={meta?.source === 'unavailable' || undefined}
-      className="sheet-cell" style={cellStyle(layout, r, c, meta)}
+      className="sheet-cell" style={cellStyle(layout, r, c, meta, merge)}
       title={meta?.source === 'unavailable' ? t('chatPreview.sheetUnavailable') : undefined}
       onPointerDown={event => {
         if (event.button !== 0) return
@@ -137,33 +234,39 @@ export default function WorksheetGrid({ sheet, layout, range, cursor, select, or
         if (dragging.current && event.buttons === 1) select({ r, c }, true)
       }}
       onClick={event => { if (event.detail === 0) select({ r, c }, event.shiftKey) }}>
-      {isHeading ? headingLabel(value) : value}
+      {isHeading ? headingLabel(value) : items
+        ? items.map((item, index) => <span className="inline-block max-w-full" key={index}>{item}</span>)
+        : value}
     </div>
   }
 
   return <div role="grid" aria-label={sheet.name} aria-readonly="true" tabIndex={0}
-    aria-rowcount={heights.length} aria-colcount={widths.length}
+    data-gridlines={sheet.showGridLines} aria-rowcount={sourceIndex(sheet.rowIndices, lastRow) + 1}
+    aria-colcount={sourceIndex(sheet.colIndices, lastCol) + 1}
     ref={gridRef} className="sheet-grid" onKeyDown={keyDown}
     onScroll={event => {
-      const { scrollTop, clientHeight } = event.currentTarget
-      if (scrollTop !== scroll.top) setScroll({ top: scrollTop, height: clientHeight })
+      const grid = event.currentTarget
+      scrollPositions.current.set(sheet.name, { top: grid.scrollTop, left: grid.scrollLeft })
+      if (sheet.freeze) updateFrozenPosition(grid)
+      if (grid.scrollTop !== scroll.top) setScroll({ ...scroll, top: grid.scrollTop })
     }}>
-    <div className="sheet-surface" style={{ width: x.at(-1) + ROW_LABEL, height: y.at(-1) + COL_LABEL, fontSize: layout.fontSize }}>
+    <div className="sheet-surface" style={{ width: x.at(-1) + ROW_LABEL, height: y.at(-1) + COL_LABEL, fontSize: layout.fontSize, fontFamily: 'var(--font-artifact-default)' }}>
       <div className="sheet-col-labels" role="row" style={{ height: COL_LABEL }}>
         <div className="sheet-corner" style={{ width: ROW_LABEL }} />
-        {widths.map((width, c) => <div role="columnheader" key={c} style={{ width }}
-          data-marked={c >= range.left && c <= range.right || undefined}>{columnLabel(c)}</div>)}
+        <ColumnHeaders sheet={sheet} widths={widths} frozenCols={frozenCols} range={range}
+          cursor={cursor} resizeColumn={resizeColumn} t={t} />
       </div>
-      {visibleRows.map(r => <div role="row" key={r} aria-rowindex={r + 1}>
+      {visibleRows.map(r => <div role="row" key={r} aria-rowindex={sourceIndex(sheet.rowIndices, r) + 1}>
         {widths.map((_, c) => cell(r, c))}
       </div>)}
       {start > 0 && widths.map((_, c) => {
-        const anchor = merges.get(address({ r: start, c }))?.s
-        return anchor && anchor.r < start && c === anchor.c ? cell(anchor.r, anchor.c) : null
+        const anchor = merges.get(address({ r: start, c }, sheet))?.s
+        return anchor && anchor.r >= frozenRows && anchor.r < start && c === anchor.c ? cell(anchor.r, anchor.c) : null
       })}
-      <div className="sheet-row-labels" style={{ width: ROW_LABEL }}>
+      <div className="sheet-row-labels font-mono" style={{ width: ROW_LABEL }}>
         {visibleRows.map(r => <div key={r} role="rowheader" data-marked={r >= range.top && r <= range.bottom || undefined}
-          style={{ top: y[r], height: heights[r] }}>{r + 1}</div>)}
+          data-frozen-row={r < frozenRows || undefined}
+          style={{ top: y[r], height: heights[r] }}>{sourceIndex(sheet.rowIndices, r) + 1}</div>)}
       </div>
     </div>
   </div>

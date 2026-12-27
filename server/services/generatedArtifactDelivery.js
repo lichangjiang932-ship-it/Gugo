@@ -4,6 +4,7 @@ import path from 'node:path'
 import { getDefaultOutputDirectory, resolveAuthorizedLocalPath } from './localFileAccessService.js'
 import { readArtifactSourceSnapshot, writeArtifactSourceSnapshot } from './artifactSourceStore.js'
 import { expandHtmlArtifactAssets } from './htmlArtifactAssets.js'
+import { checkedArtifactDeliveryDirectory } from './artifactDeliveryDestination.js'
 
 function samePath(left, right) {
   const a = path.normalize(left)
@@ -243,6 +244,8 @@ export function syncGeneratedArtifactToOutputDirectory({
   toolName,
   userId = null,
   outputDirectory = '',
+  projectDeliveryRoot = null,
+  rejectManagedCache = false,
 } = {}) {
   const rawSourcePath = String(artifact?.fullPath || '').trim()
   const artifactId = String(artifact?.id || '').trim()
@@ -264,17 +267,18 @@ export function syncGeneratedArtifactToOutputDirectory({
   const explicitOutputDirectory = String(outputDirectory || '').trim()
   const configuredOutputDirectory = String(getDefaultOutputDirectory({ userId }) || '').trim()
   const rawRequestedDirectory = explicitOutputDirectory || configuredOutputDirectory
-  const requestedDirectory = explicitOutputDirectory && userId
+  const requestedDirectory = (explicitOutputDirectory || projectDeliveryRoot) && userId
     ? resolveAuthorizedLocalPath({
         userId,
-        rawPath: explicitOutputDirectory,
+        rawPath: rawRequestedDirectory,
         write: true,
         allowMissing: true,
         allowWorkspace: true,
       }).fullPath
     : path.resolve(rawRequestedDirectory)
-  fs.mkdirSync(requestedDirectory, { recursive: true })
-  const directory = fs.realpathSync(requestedDirectory)
+  const safeDirectory = checkedArtifactDeliveryDirectory(requestedDirectory, { projectDeliveryRoot, rejectManagedCache })
+  fs.mkdirSync(safeDirectory, { recursive: true })
+  const directory = checkedArtifactDeliveryDirectory(fs.realpathSync(safeDirectory), { projectDeliveryRoot, rejectManagedCache })
   const priorSnapshot = readArtifactSourceSnapshot(artifactId)
   const snapshot = artifact?.replaced === true ? priorSnapshot : null
   let deliveryPath = artifact?.replaced === true

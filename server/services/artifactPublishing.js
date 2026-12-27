@@ -40,9 +40,7 @@ import path from 'node:path'
 import {
   syncGeneratedArtifactToOutputDirectory,
 } from './generatedArtifactDelivery.js'
-import {
-  requestedArtifactOutputDirective,
-} from './artifactOutputDirective.js'
+import { selectArtifactDeliveryDestination } from './artifactDeliveryDestination.js'
 import {
   markSideEffectOutcomeKnownFailed,
 } from './sideEffectFailureMarker.js'
@@ -287,15 +285,12 @@ export function publishedArtifactResult({
     ...extra,
     ...artifactPreviewIdentity(artifact),
   }
+  let projectDeliveryRequired = false
   try {
-    // The latest user instruction is authoritative. A model can accidentally
-    // echo the configured default directory into output_directory even when
-    // the same turn explicitly says "write to E drive". Resolve that
-    // deterministic destination first so model arguments cannot reverse the
-    // documented explicit-path > default-directory priority.
-    const requestedOutput = requestedArtifactOutputDirective(
-      job?.userPrompt || job?.prompt || '',
-    )
+    const destination = selectArtifactDeliveryDestination({
+      prompt: job?.userPrompt || job?.prompt || '', args, userId: job?.userId,
+    })
+    projectDeliveryRequired = destination.projectDeliveryRequired
     return {
       ...result,
       ...syncGeneratedArtifactToOutputDirectory({
@@ -303,13 +298,12 @@ export function publishedArtifactResult({
         args,
         toolName: name,
         userId: job?.userId,
-        outputDirectory: String(
-          requestedOutput.hasDirective
-            ? requestedOutput.directory
-            : args?.output_directory || args?._outputDirectory || '',
-        ).trim(),
+        outputDirectory: destination.outputDirectory,
+        projectDeliveryRoot: destination.projectDeliveryRoot,
+        rejectManagedCache: destination.rejectManagedCache,
       }),
       deliveryStatus: 'delivered',
+      ...(destination.adjusted ? { outputDirectoryAdjusted: true } : {}),
     }
   } catch (error) {
     const deliveryError = {
@@ -322,7 +316,7 @@ export function publishedArtifactResult({
     // disk write into a semantic success.
     return {
       ...result,
-      ...(requiresLocalArtifactDelivery
+      ...(requiresLocalArtifactDelivery || projectDeliveryRequired
         ? {
             ok: false,
             code: deliveryError.code,

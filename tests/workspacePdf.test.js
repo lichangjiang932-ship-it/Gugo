@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fetchWorkspacePdf, WORKSPACE_PDF_MAX_BYTES, workspacePdfPageScale } from '../src/lib/workspacePdf.js'
+import { fetchWorkspacePdf, isInlinePdfUrl, WORKSPACE_PDF_MAX_BYTES, workspacePdfPageScale } from '../src/lib/workspacePdf.js'
 import { setAuthToken } from '../src/lib/accountClient.js'
 
 const endpoint = '/api/local-files/workspace-file/' + 'a'.repeat(32)
@@ -90,4 +90,44 @@ test('sidebar PDFs from attachments, local receipts and artifacts use authentica
     await assert.rejects(fetchWorkspacePdf({ url, workspaceFile: false, fetchImpl: () => assert.fail('unexpected fetch') }),
       { code: 'WORKSPACE_FILE_DENIED' })
   }
+})
+
+test('local inline PDFs are credentialless and cannot bypass a workspace-file grant', async context => {
+  useLocalHost(context)
+  const data = 'data:application/pdf;base64,JVBERg=='
+  const blob = 'blob:http://localhost:5175/a1a1-a1a1'
+  for (const url of [data, blob]) {
+    assert.equal(isInlinePdfUrl(url), true)
+    const bytes = await fetchWorkspacePdf({ url, workspaceFile: false, fetchImpl: async (actual, options) => {
+      assert.equal(actual, url)
+      assert.equal(options.credentials, 'omit')
+      assert.equal(options.headers, undefined)
+      assert.equal(options.redirect, 'error')
+      return new Response(Uint8Array.from([37, 80, 68, 70]))
+    } })
+    assert.deepEqual(bytes, Uint8Array.from([37, 80, 68, 70]))
+    await assert.rejects(fetchWorkspacePdf({ url, fetchImpl: () => assert.fail('inline cannot bypass the workspace gate') }),
+      { code: 'WORKSPACE_FILE_DENIED' })
+  }
+  for (const url of ['data:text/html,<script>', 'blob:https://hostile.invalid/a', 'https://hostile.invalid/test.pdf']) {
+    assert.equal(isInlinePdfUrl(url), false)
+    await assert.rejects(fetchWorkspacePdf({ url, workspaceFile: false, fetchImpl: () => assert.fail('unexpected fetch') }),
+      { code: 'WORKSPACE_FILE_DENIED' })
+  }
+})
+
+test('inline PDF reads respect bounded bytes, cancellation and account change', async context => {
+  useLocalHost(context)
+  const url = 'blob:http://localhost:5175/pdf'
+  await assert.rejects(fetchWorkspacePdf({ url, workspaceFile: false, fetchImpl: async () =>
+    new Response('', { headers: { 'content-length': WORKSPACE_PDF_MAX_BYTES + 1 } }) }),
+  { code: 'WORKSPACE_PDF_TOO_LARGE' })
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(fetchWorkspacePdf({ url, workspaceFile: false, signal: controller.signal,
+    fetchImpl: () => assert.fail('aborted request must not fetch') }), { name: 'AbortError' })
+  await assert.rejects(fetchWorkspacePdf({ url, workspaceFile: false, fetchImpl: async () => {
+    setAuthToken('another-owner')
+    return new Response('stale inline')
+  } }), { name: 'AbortError' })
 })

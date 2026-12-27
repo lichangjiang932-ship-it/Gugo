@@ -1,3 +1,5 @@
+import { readPreviewBytes } from './previewBytes.js'
+import { isBinaryChangePath } from './currentFileContent.js'
 import { assertPptxPreviewPackage, readPptxFilePreview } from './pptxFilePreview.js'
 import { PPTX_PREVIEW_BYTE_LIMITS, readPptxXmlText, readPptxZipPart } from './pptxPreviewArchive.js'
 
@@ -28,23 +30,43 @@ export function directFileExtension(file = {}) {
   return /^[a-z0-9]{1,12}$/.test(declaredType) ? declaredType : ''
 }
 
-export function classifyDirectFile(file = {}) {
-  const extension = directFileExtension(file)
-  const mime = String(file.mimeType || file.type || '').split(';', 1)[0].trim().toLowerCase()
-  if (['csv', 'tsv'].includes(extension) || mime.includes('csv') || mime.includes('tab-separated')) return 'csv'
-  if (mime === 'application/pdf' || extension === 'pdf') return 'pdf'
-  if (mime.startsWith('image/') || IMAGE_EXTENSIONS.has(extension)) return 'image'
-  if (mime.startsWith('audio/') || AUDIO_EXTENSIONS.has(extension)) return 'audio'
-  if (mime.startsWith('video/') || VIDEO_EXTENSIONS.has(extension)) return 'video'
-  if (['docx', 'docm', 'dotx', 'dotm'].includes(extension) || mime.includes('wordprocessingml')) return 'docx'
-  if (['xlsx', 'xls', 'xlsm', 'xlsb', 'xltx', 'xltm', 'ods'].includes(extension) || mime.includes('spreadsheet') || mime.includes('excel')) return 'xlsx'
-  if (['pptx', 'pptm', 'ppsx', 'ppsm', 'potx'].includes(extension) || mime.includes('presentationml')) return 'pptx'
-  if (['html', 'htm'].includes(extension) || mime.includes('text/html')) return 'html'
-  if (MARKDOWN_EXTENSIONS.has(extension) || mime.includes('markdown')) return 'markdown'
-  if (extension === 'json' || mime.includes('json')) return 'json'
-  if (extension === 'xml' || mime.includes('xml')) return 'xml'
+function extensionKind(extension) {
+  if (extension === 'pdf') return 'pdf'
+  if (IMAGE_EXTENSIONS.has(extension)) return 'image'
+  if (AUDIO_EXTENSIONS.has(extension)) return 'audio'
+  if (VIDEO_EXTENSIONS.has(extension)) return 'video'
+  if (['docx', 'docm', 'dotx', 'dotm'].includes(extension)) return 'docx'
+  if (['xlsx', 'xls', 'xlsm', 'xlsb', 'xltx', 'xltm', 'ods'].includes(extension)) return 'xlsx'
+  if (['pptx', 'pptm', 'ppsx', 'ppsm', 'potx'].includes(extension)) return 'pptx'
+  if (['html', 'htm'].includes(extension)) return 'html'
+  if (MARKDOWN_EXTENSIONS.has(extension)) return 'markdown'
+  if (extension === 'json' || extension === 'xml') return extension
+  if (extension === 'csv' || extension === 'tsv') return 'csv'
   if (CODE_EXTENSIONS.has(extension)) return 'code'
-  if (TEXT_EXTENSIONS.has(extension) || mime.startsWith('text/')) return 'text'
+  if (TEXT_EXTENSIONS.has(extension)) return 'text'
+  if (isBinaryChangePath('file.' + extension)) return 'unsupported'
+}
+
+export function classifyDirectFile(file = {}) {
+  const kind = extensionKind(directFileExtension(file))
+  const mime = String(file.mimeType || file.type || '').split(';', 1)[0].trim().toLowerCase()
+  // Bare README-like names have no explicit extension: honor their
+  // declared Markdown type without losing the plain-text fallback.
+  const bareText = /^(?:readme|license|changelog|notice)$/i.test(String(file.filename || file.title || ''))
+  if (kind && !(bareText && mime.includes('markdown'))) return kind
+  if (mime === 'application/pdf') return 'pdf'
+  if (mime.startsWith('image/')) return 'image'
+  if (mime.startsWith('audio/')) return 'audio'
+  if (mime.startsWith('video/')) return 'video'
+  if (mime.includes('wordprocessingml')) return 'docx'
+  if (mime.includes('spreadsheet') || mime.includes('excel')) return 'xlsx'
+  if (mime.includes('presentationml')) return 'pptx'
+  if (mime.includes('text/html')) return 'html'
+  if (mime.includes('markdown')) return 'markdown'
+  if (mime.includes('json')) return 'json'
+  if (mime.includes('xml')) return 'xml'
+  if (mime.includes('csv') || mime.includes('tab-separated')) return 'csv'
+  if (mime.startsWith('text/')) return 'text'
   return 'unsupported'
 }
 
@@ -229,9 +251,8 @@ export function parseDelimitedPreview(text, delimiter = ',') {
   return delimitedTable(text, delimiter).rows
 }
 
-function assertPreviewSize(response, limit) {
-  const declared = Number(response.headers?.get?.('content-length'))
-  if (Number.isFinite(declared) && declared > limit) throw new Error('File is too large to preview safely')
+function fileTooLarge() {
+  return Object.assign(new Error('File is too large to preview safely'), { code: 'PREVIEW_TOO_LARGE' })
 }
 
 export function decodePreviewText(bytes) {
@@ -252,9 +273,8 @@ export async function loadDirectFilePreview({ file = {}, url = '', signal, fetch
   const response = await fetchImpl(url, { credentials: 'same-origin', cache: 'no-store', signal })
   if (!response.ok) throw new Error(`Could not load file preview (${response.status})`)
   const office = ['docx', 'xlsx', 'pptx'].includes(kind)
-  assertPreviewSize(response, office ? OFFICE_PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT)
-  const buffer = await response.arrayBuffer()
-  if (buffer.byteLength > (office ? OFFICE_PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT)) throw new Error('File is too large to preview safely')
+  const bytes = await readPreviewBytes(response, office ? OFFICE_PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT, fileTooLarge, signal)
+  const buffer = bytes.buffer
   if (file.workspaceFile && ['docx', 'xlsx'].includes(kind)) await assertWorkspaceOfficeArchive(buffer)
   if (kind === 'docx') return { kind, ...(await parseDocxPreview(buffer, file.filename || file.title)), bytes: buffer }
   if (kind === 'xlsx') return { kind, ...(await parseXlsxPreview(buffer, signal)) }

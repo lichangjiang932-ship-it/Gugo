@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createPdfPagePool, createPdfScrollLayout, pdfHorizontalLayout, pdfRasterBounds, pdfRasterBudget,
-  pdfScrollTrack, pdfViewportPages, PDF_CANVAS_LIMIT, PDF_RENDER_CONCURRENCY } from '../src/pages/ChatSplit/preview/workspacePdfScroll.js'
+import { boundPdfTextContent, createPdfPagePool, createPdfScrollLayout, pdfHorizontalLayout, pdfRasterBounds, pdfRasterBudget,
+  pdfScrollTrack, pdfViewportPages, PDF_CANVAS_LIMIT, PDF_RENDER_CONCURRENCY, PDF_TEXT_ITEM_LIMIT, PDF_TEXT_CHAR_LIMIT } from '../src/pages/ChatSplit/preview/workspacePdfScroll.js'
 
 const letter = { width: 612, height: 792 }
 const landscape = { width: 792, height: 612 }
@@ -108,4 +108,43 @@ test('mixed-width PDFs do not center later portrait pages offscreen at explicit 
   assert.equal(narrow.trackWidth, 426)
   assert.equal(narrow.leftFor(20), 53)
   assert.equal(narrow.maxLeft, 0)
+})
+test('rotation swaps intrinsic and estimated page geometry without losing the saved anchor', () => {
+  const measured = new Map([[1, letter], [7, landscape], [19, { width: 380, height: 650 }]])
+  const before = createPdfScrollLayout(80, measured, 900, 100)
+  const anchor = before.anchorAt(before.start(19) + before.size(19).height * 0.25)
+  for (const angle of [90, 180, 270, 0]) {
+    const rotated = createPdfScrollLayout(80, measured, 900, 100, angle)
+    const after = rotated.anchorAt(rotated.offsetFor(anchor))
+    assert.equal(after.page, 19)
+    assert.ok(Math.abs(after.fraction - anchor.fraction) < 1e-8)
+    const dimensions = angle % 180 ? {width: 650, height: 380} : {width: 380, height: 650}
+    assert.equal(rotated.size(19).width, dimensions.width)
+    assert.equal(rotated.size(19).height, dimensions.height)
+    const bounds = pdfRasterBounds(dimensions, 900, 100, 2, pdfRasterBudget(8))
+    assert.equal(bounds.width, rotated.size(19).width)
+    assert.equal(bounds.height, rotated.size(19).height)
+  }
+  const initial = createPdfScrollLayout(80, new Map(), 900, 100, 90)
+  assert.equal(initial.size(1).width, 792)
+  assert.equal(initial.size(1).height, 612)
+})
+
+test('PDF text layer streaming is bounded by items and characters and cancels oversized producers', async () => {
+  const chunks = [{ items: [{ str: 'one' }], styles: {} }, { items: [{ str: 'two' }], styles: {} }]
+  const original = new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close() } })
+  const reader = boundPdfTextContent(original).getReader()
+  assert.deepEqual((await reader.read()).value, chunks[0])
+  assert.deepEqual((await reader.read()).value, chunks[1])
+  assert.equal((await reader.read()).done, true)
+  for (const items of [Array.from({ length: PDF_TEXT_ITEM_LIMIT + 1 }, () => ({ str: 'x' })),
+    [{ str: 'a'.repeat(PDF_TEXT_CHAR_LIMIT + 1) }]]) {
+    let cancelled = false
+    const huge = new ReadableStream({ pull(controller) { controller.enqueue({ items, styles: {} }) },
+      cancel() { cancelled = true } })
+    const tooMuch = boundPdfTextContent(huge).getReader()
+    await assert.rejects(tooMuch.read(), /exceeds the preview budget/u)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(cancelled, true)
+  }
 })

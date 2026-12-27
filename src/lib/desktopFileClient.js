@@ -26,6 +26,7 @@ export async function openDesktopFile(file, action, {
 }
 
 export function desktopFileErrorKey(code) {
+  if (code === 'DESKTOP_FILE_ORIGINAL_MISSING_CACHED') return 'chatPreview.originalMissingCached'
   if (['PATH_NOT_AUTHORIZED', 'WORKSPACE_FILE_OUTSIDE_ROOT', 'WORKSPACE_FILE_OUTSIDE_GRANT', 'WORKSPACE_FILE_ACCESS_DENIED', 'DESKTOP_FILE_AUTH_REQUIRED', 'UNAUTHORIZED', 'LOCAL_ONLY'].includes(code)) return 'chatPreview.fileActionDenied'
   if (['ENOENT', 'PATH_NOT_FOUND', 'DESKTOP_FILE_NOT_FOUND', 'VERIFIED_FILE_NOT_FOUND', 'RETAINED_FILE_NOT_FOUND', 'VERIFIED_FILE_MISSING', 'RETAINED_FILE_MISSING', 'WORKSPACE_FILE_TICKET_NOT_FOUND', 'WORKSPACE_FILE_NOT_FOUND'].includes(code)) return 'chatPreview.sourceMissing'
   if (code === 'DESKTOP_FILE_OPEN_UNSAFE') return 'chatPreview.fileOpenUnsafe'

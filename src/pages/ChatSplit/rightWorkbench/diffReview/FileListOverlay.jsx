@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FolderOpen, Search, X } from 'lucide-react'
+import { FolderOpen, RefreshCw, Search, X } from 'lucide-react'
 import { isCompositionEvent } from '../../../../lib/compositionEvent.js'
 import { workspaceRelativePath } from '../../../../lib/sessionChanges.js'
 import ChangedFileRow from '../ChangedFileRow.jsx'
 import WorkspaceFileTree from '../WorkspaceFileTree.jsx'
 
 /** Supplied change entries are never a request to browse the workspace, even when empty. */
-export default function FileListOverlay({ entries = null, selectedPath = '', onClose, onPick, rootPath, t, workspaceSearch = false, returnFocusRef }) {
+export default function FileListOverlay({ entries = null, selectedPath = '', onClose, onPick, rootPath, t, workspaceSearch = false, returnFocusRef, workspaceRevision = '' }) {
   const [term, setTerm] = useState('')
+  const [manualRefresh, setManualRefresh] = useState(0)
+  const refreshKey = JSON.stringify([workspaceRevision, manualRefresh])
   const fieldRef = useRef(null)
   const supplied = Array.isArray(entries)
 
@@ -40,6 +42,13 @@ export default function FileListOverlay({ entries = null, selectedPath = '', onC
           aria-label={searchLabel}
           className="h-7 min-w-0 flex-1 rounded-control border-0 bg-transparent px-1 text-xs text-ink outline-none placeholder:text-ink-fade focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
         />
+        {!supplied && rootPath && (
+          <button type="button" data-testid="workspace-tree-refresh" aria-label={t('foundation.refreshFiles')}
+            title={t('foundation.refreshFiles')} onClick={() => setManualRefresh(value => value + 1)}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control text-ink-fade hover:bg-ink/[0.06] hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onClose}
@@ -58,7 +67,7 @@ export default function FileListOverlay({ entries = null, selectedPath = '', onC
       )}
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         {!supplied && (rootPath
-          ? <WorkspaceFileTree key={rootPath} rootPath={rootPath} needle={needle} selectedPath={selectedPath} onPick={onPick} t={t} workspaceSearch={workspaceSearch} />
+          ? <WorkspaceFileTree key={rootPath} rootPath={rootPath} needle={needle} selectedPath={selectedPath} onPick={onPick} t={t} workspaceSearch={workspaceSearch} refreshKey={refreshKey} />
           : <p className="p-3 text-xs leading-5 text-ink-fade">{t('diffReview.fileListNoFolder')}</p>)}
         {supplied && (visible.length === 0
           ? <p className="p-3 text-xs leading-5 text-ink-fade">{t('diffReview.fileListEmpty')}</p>

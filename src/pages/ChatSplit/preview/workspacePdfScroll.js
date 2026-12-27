@@ -2,6 +2,9 @@ import { workspacePdfPageScale } from '../../../lib/workspacePdf.js'
 
 export const PDF_CANVAS_LIMIT = 8
 export const PDF_RENDER_CONCURRENCY = 3
+export const PDF_TEXT_CONCURRENCY = 2
+export const PDF_TEXT_ITEM_LIMIT = 6000
+export const PDF_TEXT_CHAR_LIMIT = 200_000
 const SLOT_LIMIT = 32
 const GAP = 12
 const GUTTER = 8
@@ -10,15 +13,16 @@ const ESTIMATED_PAGE = { width: 612, height: 792 }
 
 // Keep the layout sparse: even a large PDF needs just one estimate and a
 // prefix sum of the sizes actually encountered. No eager getPage() scan.
-export function createPdfScrollLayout(count, measured, width, zoom) {
-  const base = workspacePdfPageScale(measured.get(1) || ESTIMATED_PAGE, width, zoom)
+export function createPdfScrollLayout(count, measured, width, zoom, rotation = 0) {
+  const oriented = size => rotation % 180 === 0 ? size : { width: size.height, height: size.width }
+  const base = workspacePdfPageScale(oriented(measured.get(1) || ESTIMATED_PAGE), width, zoom)
   const scaled = new Map()
   const corrections = []
   let delta = 0
   let maxWidth = Math.max(width, base.width + GUTTER * 2)
   for (const [page, dimensions] of [...measured].sort((a, b) => a[0] - b[0])) {
     if (page < 1 || page > count) continue
-    const size = workspacePdfPageScale(dimensions, width, zoom)
+    const size = workspacePdfPageScale(oriented(dimensions), width, zoom)
     scaled.set(page, size)
     delta += size.height - base.height
     corrections.push({ page, delta })
@@ -150,4 +154,22 @@ export function createPdfPagePool(limit = PDF_RENDER_CONCURRENCY) {
       return () => { waiting.delete(run) }
     },
   }
+}
+
+// Bound text DOM independently of the raster budget. The PDF.js viewer normally
+// allows 100k text divs per page; that is excessive in a virtual sidebar with
+// several pages. Erroring the stream also cancels its producer in the worker.
+export function boundPdfTextContent(source) {
+  let items = 0
+  let characters = 0
+  return source.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      items += chunk.items.length
+      for (const item of chunk.items) characters += typeof item.str === 'string' ? item.str.length : 0
+      if (items > PDF_TEXT_ITEM_LIMIT || characters > PDF_TEXT_CHAR_LIMIT) {
+        throw new Error('PDF page text layer exceeds the preview budget')
+      }
+      controller.enqueue(chunk)
+    },
+  }))
 }

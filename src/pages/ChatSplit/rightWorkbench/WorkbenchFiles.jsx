@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Download, Eye, Files, FolderOpen, Search } from 'lucide-react'
+import { normalizeVerifiedLocalFilePath } from '../../../lib/verifiedLocalFileIdentity.js'
 import { classifyDirectFile, withArtifactPreviewMode } from '../../../lib/directFilePreview.js'
 import { withDownloadToken } from '../../../lib/jobClient.js'
 import { getAuthToken } from '../../../lib/accountClient.js'
@@ -80,7 +81,21 @@ export default function WorkbenchFiles(props) {
   return <ScopedWorkbenchFiles key={scope} {...props} />
 }
 
+// Terminal, verified project outputs are a stable refresh signal, unlike live
+// text/tool deltas or a new array identity on every transcript update.
+function workspaceOutputRevision(artifacts, workspacePath) {
+  const root = normalizeVerifiedLocalFilePath(workspacePath)
+  if (!root) return ''
+  const prefix = root.endsWith('/') ? root : root + '/'
+  return JSON.stringify(artifacts.flatMap(file => {
+    const target = normalizeVerifiedLocalFilePath(file.path)
+    if (!file.verifiedLocalFile || !target.startsWith(prefix)) return []
+    return [JSON.stringify([target, file.id, file.sourceTurnId || file.messageId, file.size])]
+  }).sort())
+}
+
 function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = '' }) {
+  const workspaceRevision = useMemo(() => workspaceOutputRevision(artifacts, workspacePath), [artifacts, workspacePath])
   const [selectedKey, setSelectedKey] = useState('')
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -207,6 +222,7 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
           onPick={pickWorkspaceFile}
           rootPath={workspacePath}
           workspaceSearch={workspaceSearch}
+          workspaceRevision={workspaceRevision}
           returnFocusRef={workspaceSearch ? browseRef : undefined}
           selectedPath={selectedPath}
           t={t}
