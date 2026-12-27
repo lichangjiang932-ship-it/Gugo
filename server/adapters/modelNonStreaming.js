@@ -1,3 +1,4 @@
+import { parseModelResponseBody, readModelResponseText } from './modelResponseBody.js'
 import { extractModelResponseError, extractUsage, modelHttpResponseError, parseModelProviderResponse } from './modelProviderResponse.js'
 import { createReasoningLoopDetector } from './reasoningLoopDetector.js'
 import { getModelWireDiagnostics } from './modelWireDiagnostics.js'
@@ -73,7 +74,7 @@ async function fetchTextWithTimeout(fetchImpl, url, init, {
   try {
     const response = await fetchImpl(url, { ...init, signal: controller.signal })
     if (typeof onResponse === 'function') onResponse()
-    const text = await response.text()
+    const text = await readModelResponseText(response)
     return { response, text }
   } catch (error) {
     if (timedOut && !externalSignal?.aborted) {
@@ -150,19 +151,9 @@ export async function* requestNonStreamingAsEvents({
       requestStarted: getRequestStarted?.() === true,
     })
   }
-  let data
-  try { data = text ? JSON.parse(text) : null } catch { data = { raw: text } }
-  if (!response.ok) {
-    const error = modelHttpResponseError(data, response, text)
-    throw modelRequestOutcomeUnknown(error, {
-      modelRequestId,
-      phase: 'response',
-      responseReceived: true,
-      externalAborted: externalSignal?.aborted === true,
-    })
-  }
-
   try {
+    const data = parseModelResponseBody(text, response)
+    if (!response.ok) throw modelHttpResponseError(data, response, text)
     yield* modelProviderResponseEvents(data, profile, { providerRequest })
   } catch (error) {
     throw modelRequestOutcomeUnknown(error, {

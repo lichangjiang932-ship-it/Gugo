@@ -4,10 +4,10 @@ export function isExecutionShortStepStop(error) {
   return executionShortStepStops.has(error)
 }
 
-async function cancelOpenReader(reader, reason, signal) {
+export async function cancelOpenReader(reader, reason, signal, { timeoutMs = null } = {}) {
   const closed = reader.closed
   if (signal.aborted || typeof closed?.then !== 'function') return false
-  let onAbort
+  let onAbort, timer
   const interrupted = new Promise((resolve) => {
     onAbort = () => resolve(false)
     signal.addEventListener('abort', onAbort, { once: true })
@@ -19,10 +19,15 @@ async function cancelOpenReader(reader, reason, signal) {
     const stateBeforeCancel = Promise.race([closed, Promise.resolve(open)])
     const cancelled = Promise.all([stateBeforeCancel, reader.cancel(reason), closed])
       .then(([state]) => state === open)
-    return await Promise.race([cancelled, interrupted])
+    const attempts = [cancelled, interrupted]
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      attempts.push(new Promise(resolve => { timer = setTimeout(() => resolve(false), timeoutMs) }))
+    }
+    return await Promise.race(attempts)
   } catch {
     return false
   } finally {
+    clearTimeout(timer)
     signal.removeEventListener('abort', onAbort)
   }
 }

@@ -9,6 +9,9 @@ export function receiptScope(receipt) {
 }
 
 export function isBridgeReceiptAuthorized(runtime, receipt) {
+  // Contact approval alone cannot authorize disclosure to a group. Current
+  // versioned bindings also fail closed for old receipts lacking DM provenance.
+  if (receipt.is_group !== 0) return false
   const integration = runtime.integrations.get(receipt.integration_id)
   if (!integration || !integration.enabled || integration.provider !== receipt.provider
     || (integration.userId || integration.user_id) !== receipt.user_id) return false
@@ -30,12 +33,22 @@ export function createBridgeDeferredDelivery(runtime) {
   function remember(receipt, message) {
     // Provider context tokens are ephemeral, never persisted or replaced by a later chat token.
     const token = message.raw?.context_token || message.raw?.data?.context_token
-    if (typeof token === 'string' && token && token.length <= 8192) {
+    if (message.isGroup === false && receipt.is_group === 0
+      && typeof token === 'string' && token && token.length <= 8192) {
       contexts.set(receipt.id, { integrationId: receipt.integration_id, token })
     }
   }
   function forgetIntegration(integrationId) {
     for (const [id, value] of contexts) if (value.integrationId === integrationId) contexts.delete(id)
+  }
+  function pruneIntegration(integrationId) {
+    // Inbox expiry and block decisions may retire several parked receipts at
+    // once. Keep ephemeral provider tokens only for currently live receipts.
+    for (const [id, value] of contexts) {
+      if (value.integrationId !== integrationId) continue
+      const state = getBridgeReceipt(id)?.state
+      if (!['parked', 'dispatching', 'waiting', 'sending'].includes(state)) contexts.delete(id)
+    }
   }
   function clear() {
     contexts.clear()
@@ -139,5 +152,5 @@ export function createBridgeDeferredDelivery(runtime) {
     } while (Date.now() < deadline)
     return publicBridgeReceipt(getBridgeReceipt(id))
   }
-  return { remember, forget, forgetIntegration, clear, pump, activate, waitForReceipt }
+  return { remember, forget, forgetIntegration, pruneIntegration, clear, pump, activate, waitForReceipt }
 }

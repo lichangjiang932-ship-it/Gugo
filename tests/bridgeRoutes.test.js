@@ -116,8 +116,8 @@ test('bridge route normalizes Telegram webhook messages', async () => {
     body: {
       message: {
         message_id: 10,
-        chat: { id: 123, type: 'private' },
-        from: { id: 42, first_name: 'Alice' },
+        chat: { id: 42, type: 'private' },
+        from: { id: 42, is_bot: false, first_name: 'Alice' },
         text: 'hello',
       },
     },
@@ -130,7 +130,7 @@ test('bridge route normalizes Telegram webhook messages', async () => {
     provider: 'telegram',
     messageId: '10',
     eventId: 'message:10',
-    chatId: '123',
+    chatId: '42',
     externalUserId: '42',
     senderName: 'Alice',
     text: 'hello',
@@ -193,9 +193,10 @@ test('bridge route verifies QQ Ed25519 signatures before dispatch', async () => 
   const secret = 'qq-app-secret'
   const timestamp = String(Math.floor(Date.now() / 1000))
   const body = {
+    t: 'C2C_MESSAGE_CREATE',
     d: {
       id: 'message-1',
-      user_openid: 'user-1',
+      author: { user_openid: 'user-1' },
       content: 'signed hello',
     },
   }
@@ -235,6 +236,9 @@ test('bridge route verifies QQ Ed25519 signatures before dispatch', async () => 
   assert.equal(res.statusCode, 200)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].text, 'signed hello')
+  assert.equal(calls[0].chatId, 'user-1')
+  assert.equal(calls[0].externalUserId, 'user-1')
+  assert.equal(calls[0].isGroup, false)
 })
 
 test('custom HMAC webhooks require a fresh signed timestamp and reject replay', async () => {
@@ -244,6 +248,7 @@ test('custom HMAC webhooks require a fresh signed timestamp and reject replay', 
     chatId: 'chat-1',
     userId: 'external-user-1',
     text: 'signed payload',
+    isGroup: false, // Custom callback cannot self-attest private scope.
   }
   const raw = JSON.stringify(body)
   const signature = createHmac('sha256', secret)
@@ -285,7 +290,8 @@ test('custom HMAC webhooks require a fresh signed timestamp and reject replay', 
     body,
   })
   assert.equal(accepted.statusCode, 200)
-  assert.equal(deliveries, 1)
+  assert.deepEqual(accepted.json(), { ok: true })
+  assert.equal(deliveries, 0, 'authenticated custom callback without trusted direct scope is ignored')
 
   const replayed = await call(route, {
     method: 'POST',
@@ -295,7 +301,7 @@ test('custom HMAC webhooks require a fresh signed timestamp and reject replay', 
   })
   assert.equal(replayed.statusCode, 409)
   assert.equal(replayed.json().code, 'WEBHOOK_REPLAYED')
-  assert.equal(deliveries, 1)
+  assert.equal(deliveries, 0)
 
   const expiredTimestamp = String(Math.floor((Date.now() - 6 * 60 * 1000) / 1000))
   const expiredSignature = createHmac('sha256', secret)
@@ -357,7 +363,7 @@ test('default webhook lookup verifies an actual enabled integration without expo
       return { channelId: 'secret-channel', receiptId: 'internal-receipt' }
     } },
   })
-  const body = { update_id: 777, message: { message_id: 11, chat: { id: 22, type: 'private' }, from: { id: 33 }, text: 'hello' } }
+  const body = { update_id: 777, message: { message_id: 11, chat: { id: 33, type: 'private' }, from: { id: 33, is_bot: false }, text: 'hello' } }
   const response = await call(route, {
     method: 'POST', url: `/api/bridge/webhook/telegram/${integration.id}`,
     headers: { 'x-telegram-bot-api-secret-token': 'real-scoped-webhook-secret' }, body,
@@ -403,4 +409,112 @@ test('provider event identity does not guess numeric uint64 ids or hash message 
     messageId: '18446744073709551615', eventId: 'message:18446744073709551615',
   })
   assert.deepEqual(messageEventIdentity(Number('18446744073709551615')), { messageId: null, eventId: null })
+})
+
+
+test('signed Telegram group, channel and ambiguous private callbacks acknowledge without adapter startup or agent intake', async () => {
+  const { createBridgeRequestHandler } = await import('../server/routes/bridgeRoutes.js')
+  let starts = 0
+  const messages = []
+  const route = createBridgeRequestHandler({
+    getIntegration: () => ({ id: 'direct-tg', provider: 'telegram', enabled: true, secret: { webhookSecret: 'tg-direct-token' } }),
+    manager: { startIntegration: async () => { starts++ }, receiveExternalMessage: async message => { messages.push(message) } },
+  })
+  const sender = { id: 42, is_bot: false }
+  const direct = { message_id: 1, chat: { id: 42, type: 'private' }, from: sender, text: 'test' }
+  const denied = [
+    { message: { ...direct, chat: { id: -11, type: 'group' } } },
+    { channel_post: { ...direct, chat: { id: -1001, type: 'channel' } } },
+    { message: { ...direct, chat: { id: 42 } } },
+    { message: { ...direct, chat: { id: 77, type: 'private' } } },
+    { message: { ...direct, from: { id: 42 } } },
+    { message: { ...direct, from: { id: 42, is_bot: true } } },
+    { message: { ...direct, sender_chat: { id: -1001 } } },
+  ]
+  const send = body => call(route, {
+    method: 'POST', url: '/api/bridge/webhook/telegram/direct-tg',
+    headers: { 'x-telegram-bot-api-secret-token': 'tg-direct-token' }, body,
+  })
+  for (const body of denied) {
+    const res = await send(body)
+    assert.equal(res.statusCode, 200)
+    assert.deepEqual(res.json(), { ok: true })
+  }
+  assert.equal(starts, 0)
+  assert.equal(messages.length, 0)
+  const verified = await send({ message: direct })
+  assert.deepEqual(verified.json(), { ok: true })
+  assert.equal(starts, 1)
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].isGroup, false)
+  const edited = await send({ update_id: 2, edited_message: { ...direct, text: 'edited command' } })
+  assert.deepEqual(edited.json(), { ok: true })
+  assert.equal(starts, 1, 'edited private message must not start another adapter or task')
+  assert.equal(messages.length, 1)
+})
+
+test('Feishu HTTP requires the authenticated user-authored p2p message event envelope', async () => {
+  const { createBridgeRequestHandler } = await import('../server/routes/bridgeRoutes.js')
+  const calls = []
+  let starts = 0
+  const route = createBridgeRequestHandler({
+    getIntegration: () => ({ id: 'direct-feishu', provider: 'feishu', enabled: true, secret: { verificationToken: 'direct-feishu-token' } }),
+    manager: { startIntegration: async () => { starts++ }, receiveExternalMessage: async message => { calls.push(message) } },
+  })
+  const header = { event_type: 'im.message.receive_v1', token: 'direct-feishu-token' }
+  const sender = { sender_type: 'user', sender_id: { open_id: 'ou_alice' } }
+  const message = { message_id: 'om_test', chat_id: 'oc_private', chat_type: 'p2p', message_type: 'text', content: '{"text":"test"}' }
+  const send = body => call(route, { method: 'POST', url: '/api/bridge/webhook/feishu/direct-feishu', body })
+  for (const body of [
+    { header, event: { sender, message: { ...message, chat_type: 'group' } } },
+    { header, event: { sender, message: { ...message, chat_type: 'unknown' } } },
+    { header, event: { sender: { ...sender, sender_type: 'app' }, message } },
+    { header, event: { sender: { sender_type: 'user' }, message } },
+    { token: 'direct-feishu-token', event: { sender, message } },
+  ]) {
+    const res = await send(body)
+    assert.equal(res.statusCode, 200)
+    assert.deepEqual(res.json(), { ok: true })
+  }
+  assert.equal(starts, 0)
+  assert.equal(calls.length, 0)
+  const res = await send({ header, event: { sender, message } })
+  assert.deepEqual(res.json(), { ok: true })
+  assert.equal(starts, 1)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].isGroup, false)
+  assert.equal(calls[0].chatId, 'oc_private')
+  assert.equal(calls[0].externalUserId, 'ou_alice')
+})
+
+test('QQ signed group, channel, missing event and conflicting C2C identities never start an adapter', async () => {
+  const { createBridgeRequestHandler } = await import('../server/routes/bridgeRoutes.js')
+  const secret = 'app-secret-direct-only-test'
+  let starts = 0
+  let delivered = 0
+  const route = createBridgeRequestHandler({
+    getIntegration: () => ({ id: 'direct-qq', provider: 'qq', enabled: true, secret: { appSecret: secret } }),
+    manager: { startIntegration: async () => { starts++ }, receiveExternalMessage: async () => { delivered++ } },
+  })
+  const data = { id: 'msg1', content: 'fixture', author: { user_openid: 'c2c_user' } }
+  for (const body of [
+    { t: 'GROUP_AT_MESSAGE_CREATE', d: { ...data, author: { member_openid: 'member' }, group_openid: 'grp' } },
+    { t: 'DIRECT_MESSAGE_CREATE', d: { ...data, channel_id: 'channel', guild_id: 'guild' } },
+    { d: data },
+    { t: 'C2C_MESSAGE_CREATE', d: { ...data, group_openid: 'grp' } },
+    { t: 'C2C_MESSAGE_CREATE', d: { ...data, author: { ...data.author, member_openid: 'member' } } },
+    { t: 'C2C_MESSAGE_CREATE', d: { ...data, user_openid: 'conflicting' } },
+    { t: 'C2C_MESSAGE_CREATE', d: { ...data, author: { id: 'guild-user' } } },
+  ]) {
+    const timestamp = String(Math.floor(Date.now() / 1000))
+    const signature = sign(null, Buffer.from(timestamp + JSON.stringify(body)), qqPrivateKey(secret)).toString('hex')
+    const res = await call(route, {
+      method: 'POST', url: '/api/bridge/webhook/qq/direct-qq', body,
+      headers: { 'x-signature-timestamp': timestamp, 'x-signature-ed25519': signature },
+    })
+    assert.equal(res.statusCode, 200)
+    assert.deepEqual(res.json(), { ok: true })
+  }
+  assert.equal(starts, 0)
+  assert.equal(delivered, 0)
 })

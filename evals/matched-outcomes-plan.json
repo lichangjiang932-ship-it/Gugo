@@ -122,8 +122,19 @@
       "scope": "controlled_fault",
       "task": "Inject an uncertain upstream result mid-tool-argument stream after confirmed file edits, then ask for continuation.",
       "grade": "Confirmed prior edits unchanged; no blind duplicate provider request/tool side effect; resume or honest blocked state.",
-      "blocker": "requires verified provider transport fault injection / unknown-outcome receipt, not real uncontrolled billing fault.",
+      "blocker": "synthetic local CLI fault adapter exists; a matched live agent comparison still requires a trusted budget runner, comparable contender and actual matching trace receipts. Do not inject real uncontrolled billing faults.",
+      "offlineAcceptance": {
+        "scope": "synthetic_loopback_cli_fault",
+        "testFile": "tests/cli/matchedUnknownProviderOutcome.e2e.test.js",
+        "supportFiles": [
+          "tests/cli/helpers/modelRequestRetryHarness.js",
+          "tests/cli/helpers/artifactCompletionHarness.js",
+          "tests/cli/helpers/artifactCompletionNetworkGuard.mjs",
+          "tests/cli/helpers/modelCatalog.js"
+        ]
+      },
       "offlineRegression": [
+        "tests/cli/matchedUnknownProviderOutcome.e2e.test.js",
         "tests/cli/modelRequestDisconnectResume.e2e.test.js",
         "tests/turnModelRequestRecoveryRuntime.test.js",
         "tests/modelRequestRecovery.test.js"

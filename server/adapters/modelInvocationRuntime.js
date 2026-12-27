@@ -1,3 +1,4 @@
+import { parseModelResponseBody, readModelResponseText } from './modelResponseBody.js'
 import { normalizeModelPhaseProgress } from '../../shared/modelPhaseProgress.js'
 import { prepareToolLoopVision } from './modelToolLoopVision.js'
 import { logger, logWarn } from '../utils/logger.js'
@@ -11,7 +12,7 @@ import {
   modelHttpResponseError,
   stripEmbeddedReasoning,
 } from './modelProviderResponse.js'
-import { isContextOverflowWithoutGeneration, isParsedContextOverflow } from './modelContextOverflow.js'
+import { isParsedContextOverflow } from './modelContextOverflow.js'
 import { createEmptyModelResponseError } from './sseLifecycle.js'
 import { createTextToolCallDeltaFilter, extractTextToolCalls } from '../utils/textToolCalls.js'
 import { calculateModelCostUsd, recordUsage } from './modelUsage.js'
@@ -21,7 +22,7 @@ import {
 } from './modelProxyErrors.js'
 import {
   modelRequestOutcomeUnknown,
-  throwIfModelRequestAbortedBeforeSend,
+  reconcileRedirectedModelFailure, throwIfModelRequestAbortedBeforeSend,
 } from './modelRequestOutcome.js'
 import {
   profileForConfig,
@@ -48,18 +49,23 @@ import { requestBudgetContext } from './agentBudgetRuntime.js'
 import { classifyResponse, draftReasoningWindow, recoveryReasoningWindow } from './modelBudget.js'
 import { withOutputTokenLimit, streamingTimingMetrics, streamContent } from './modelInvocationSupport.js'
 
+function parseTrackedResponseBody(text, response, { modelRequestId, signal }) {
+  try {
+    const data = parseModelResponseBody(text, response)
+    if (!response.ok) throw modelHttpResponseError(data, response)
+    return data
+  } catch (error) {
+    throw modelRequestOutcomeUnknown(error, { modelRequestId, phase: 'response', responseReceived: true,
+      externalAborted: signal?.aborted === true })
+  }
+}
+
 function parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal, requestHops }) {
   try { return parseModelProviderResponse(data, profile, { providerRequest }) }
   catch (error) {
-    if (!isParsedContextOverflow(error)) throw error
+    if (!isParsedContextOverflow(error) && error?.fromUpstream !== true) throw error
     const followedSubmission = requestHops > 1 && String(providerRequest.init?.method || '').toUpperCase() === 'POST'
-    // A confirmed overflow at a follow-up endpoint is not a rejection of the
-    // original model submission. Keep usage without making replay eligible.
-    const evidence = followedSubmission && isContextOverflowWithoutGeneration(error)
-      ? Object.assign(new Error('Model redirect follow-up did not establish the initial request outcome.', { cause: error }), {
-          code: 'MODEL_REDIRECT_CONTEXT_OUTCOME_UNPROVEN', retryable: false, ...(error.usage ? { usage: error.usage } : {}),
-        })
-      : error
+    const evidence = reconcileRedirectedModelFailure(error, followedSubmission)
     throw modelRequestOutcomeUnknown(evidence, { modelRequestId, phase: 'response', responseReceived: true,
       externalAborted: signal?.aborted === true })
   }
@@ -164,7 +170,7 @@ export async function callBackgroundModel({
             requestHops += 1
           },
           onResponse: () => { responseReceived = true },
-          consumeResponse: (received) => received.text(),
+          consumeResponse: readModelResponseText,
         }))
       } catch (error) {
         throw modelRequestOutcomeUnknown(error, {
@@ -175,21 +181,7 @@ export async function callBackgroundModel({
           requestStarted: requestHops > 0,
         })
       }
-      let data
-      try {
-        data = text ? JSON.parse(text) : null
-      } catch {
-        data = { raw: text }
-      }
-      if (!response.ok) {
-        const error = modelHttpResponseError(data, response)
-        throw modelRequestOutcomeUnknown(error, {
-          modelRequestId,
-          phase: 'response',
-          responseReceived: true,
-          externalAborted: signal?.aborted === true,
-        })
-      }
+      const data = parseTrackedResponseBody(text, response, { modelRequestId, signal })
       const parsed = parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal, requestHops })
       recordUsage(candidate.modelName, parsed.usage, { ownerId: usageOwnerId })
       if (!parsed.content) throw createEmptyModelResponseError(parsed.finishReason)
@@ -310,7 +302,7 @@ export async function callBackgroundModelWithTools({
             requestHops += 1
           },
           onResponse: () => { responseReceived = true },
-          consumeResponse: (received) => received.text(),
+          consumeResponse: readModelResponseText,
         }))
       } catch (error) {
         throw modelRequestOutcomeUnknown(error, {
@@ -321,21 +313,7 @@ export async function callBackgroundModelWithTools({
           requestStarted: requestHops > 0,
         })
       }
-      let data
-      try {
-        data = text ? JSON.parse(text) : null
-      } catch {
-        data = { raw: text }
-      }
-      if (!response.ok) {
-        const error = modelHttpResponseError(data, response)
-        throw modelRequestOutcomeUnknown(error, {
-          modelRequestId,
-          phase: 'response',
-          responseReceived: true,
-          externalAborted: signal?.aborted === true,
-        })
-      }
+      const data = parseTrackedResponseBody(text, response, { modelRequestId, signal })
       const parsed = parseInvocationResponse(data, profile, { providerRequest, modelRequestId, signal, requestHops })
       const compatibilityCall = parsed.nativeContent || parsed.toolCalls?.length ? null : extractTextToolCalls(parsed.content)
       const usage = parsed.usage

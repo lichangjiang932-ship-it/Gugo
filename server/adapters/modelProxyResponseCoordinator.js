@@ -1,3 +1,4 @@
+import { parseModelResponseBody, readModelResponseText } from './modelResponseBody.js'
 import { dispatchHooks } from '../services/hooksService.js'
 import { scheduleAutoMemoryExtraction } from '../services/autoMemoryService.js'
 import { withRetry } from '../utils/modelRetry.js'
@@ -281,15 +282,14 @@ export async function handleNonStreamingModelProxyResponse({
     })
     const { url, init } = providerRequest
     const data = await withRedactedModelErrors(candidate, () => withRetry(async () => {
-      const response = await fetchWithTimeout(fetchWithEnvProxy, url, init, {
+      const { response, consumed: text } = await fetchWithTimeout(fetchWithEnvProxy, url, init, {
         timeoutMs: candidateProfile.timeouts.requestMs,
         externalSignal: null,
         phase: 'request',
         config: candidate,
+        consumeResponse: readModelResponseText,
       })
-      const text = await response.text()
-      let parsed
-      try { parsed = text ? JSON.parse(text) : null } catch { parsed = { raw: text } }
+      const parsed = parseModelResponseBody(text, response)
       if (!response.ok) {
         const message = parsed?.error?.message || parsed?.message || text.slice(0, 240) || response.statusText
         const error = new Error(message)

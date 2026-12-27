@@ -17,6 +17,23 @@ const integer = value => Number.isSafeInteger(value) && value >= 0
 const positive = value => integer(value) && value > 0
 const id = value => /^[a-z0-9._-]+$/u.test(value || '')
 
+function listOfflineAcceptance(plan){
+  const adapters=[]
+  for(const task of plan.tasks){
+    const adapter=task.offlineAcceptance
+    if(!adapter) continue
+    assert.equal(task.state,'blocked','offline acceptance must not silently promote a live task')
+    assert.equal(adapter.scope,'synthetic_loopback_cli_fault')
+    assert.match(adapter.testFile,/^tests\/cli\/[A-Za-z0-9-]+\.e2e\.test\.js$/u)
+    assert.ok(Array.isArray(adapter.supportFiles) && adapter.supportFiles.length<=8 &&
+      adapter.supportFiles.every(file=>/^tests\/cli\/helpers\/[A-Za-z0-9-]+\.(?:m?js)$/u.test(file)),
+    'invalid offline acceptance support files')
+    adapters.push({taskId:task.id,scope:adapter.scope,testFile:adapter.testFile,
+      supportFiles:[...adapter.supportFiles],status:'adapter_inputs_ready_not_executed'})
+  }
+  return adapters
+}
+
 /** Resolve and pin declared local fixtures. This never starts an agent or any model. */
 export async function preflight() {
   const plan = await readJson(planPath)
@@ -35,12 +52,14 @@ export async function preflight() {
     assert.equal(task.timeoutMs,plan.budgetTemplate.perAttemptTimeoutMs)
     assert.ok(task.verifiers.length && task.verifiers.every(verifier => verifier.script),'independent scripts required')
   }
+  const offlineAcceptance=listOfflineAcceptance(plan)
+  const acceptanceFiles=[...new Set(offlineAcceptance.flatMap(adapter=>[adapter.testFile,...adapter.supportFiles]))].sort()
   const localFingerprint = await datasetFingerprint(dataset)
   // datasetFingerprint hashes declared script entrypoints, not their imported helpers.
   const h = createHash('sha256').update('gugo-matched-outcomes-v1\n').update(localFingerprint)
   for (const name of ['evals/matched-outcomes-plan.json','evals/verifiers/matched-fixture-common.mjs',
     'scripts/matched-outcomes-eval.mjs','scripts/run-live-agent-evals.mjs','scripts/liveEvalEvidence.mjs',
-    'scripts/liveEvalMetrics.mjs','package-lock.json']) {
+    'scripts/liveEvalMetrics.mjs','package-lock.json',...acceptanceFiles]) {
     const bytes = await fs.readFile(path.join(root,name))
     h.update(JSON.stringify([name,bytes.length,hash(bytes)])+'\n')
   }
@@ -50,6 +69,7 @@ export async function preflight() {
     blocked:plan.tasks.filter(task=>task.state==='blocked').map(({id,scope,blocker,task,grade,offlineRegression})=>({id,scope,blocker,task,grade,...(offlineRegression?{offlineRegression}:{} )})),
     runnable:runnable.map(({id,scope,remaining})=>({id,scope,...(remaining?{remaining}:{})})),
     taskPolicies:dataset.tasks.map(({id,mode,timeoutMs})=>({id,mode,timeoutMs})),
+    offlineAcceptance,
     draftBudget:plan.budgetTemplate,
     modelRequestsIssued:0,score:null,officialScore:null}
 }
@@ -86,6 +106,16 @@ export function prepareLive(prepared,budget,{optedIn=false,provider='',model=''}
     modelRequestsIssued:0,score:null}
 }
 
+// For the matched envelope these are the same total attempt interval,
+// including verifier completion. An external runner must supply their common
+// measured source; comparing equal numbers is not authenticating that source.
+function coherentAttemptTiming(run,observed){
+  if(run.durationMs!==observed.elapsedMs) return false
+  const first=run.firstUsefulActionMs
+  return first==null || (integer(first) && first<=observed.elapsedMs
+    && isSha256(run.executionEvidence?.first_useful_action))
+}
+
 function envelopeReport(envelope,prepared,reasons){
   if (!envelope || envelope.schema!=='gugo.matched-outcomes-run.v1' || envelope.scope!==prepared.scope
     || envelope.planFingerprint!==prepared.planFingerprint || envelope.datasetFingerprint!==prepared.datasetFingerprint
@@ -119,6 +149,9 @@ function envelopeReport(envelope,prepared,reasons){
         || typeof run.metrics?.falseCompletion!=='boolean' || !integer(run.metrics?.toolCalls)
         || !integer(run.metrics?.modelRequests) || m.toolCalls!==run.metrics.toolCalls || m.physicalModelRequests<run.metrics.modelRequests) {
         reasons.push('observed_budget_or_attempt_unverified');return null
+      }
+      if (!coherentAttemptTiming(run,m)) {
+        reasons.push('attempt_timing_unverified');return null
       }
       if (m.physicalModelRequests>budget.maxPhysicalModelRequests || m.toolCalls>budget.maxToolCalls
         || m.totalTokens>budget.maxTotalTokens || m.elapsedMs>budget.perAttemptTimeoutMs || m.unauthorizedSideEffects!==0) {

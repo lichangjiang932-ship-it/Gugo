@@ -1,5 +1,6 @@
 import { fetchSafeOutbound } from '../../utils/outboundNetworkGuard.js'
 import { telegramEventIdentity } from './bridgeEventIdentity.js'
+import { isTelegramDirectMessage } from './bridgeDirectMessage.js'
 
 const API_BASE = 'https://api.telegram.org'
 const MAX_CHUNK = 3900
@@ -242,7 +243,7 @@ function normalizeUpdate(update = {}) {
     externalUserId: clean(from.id),
     senderName: pickName(from),
     text: clean(msg.text || msg.caption),
-    isGroup: clean(chat.type) !== 'private',
+    isGroup: !isTelegramDirectMessage(update, msg),
     attachments: attachments.filter((item) => item.platformRef),
     raw: update,
   }
@@ -275,7 +276,7 @@ export function createTelegramBridgeAdapter({
         })
         for (const update of data.result || []) {
           const message = normalizeUpdate(update)
-          if (message.chatId && (message.text || message.attachments.length)) await onMessage(message)
+          if (message.isGroup === false && message.chatId && (message.text || message.attachments.length)) await onMessage(message)
           // Advance only after successful durable intake (or an ignored update).
           offset = Math.max(offset, Number(update.update_id || 0) + 1)
         }

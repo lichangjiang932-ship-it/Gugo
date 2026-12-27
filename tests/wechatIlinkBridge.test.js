@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   _wechatIlinkInternals,
+  createWechatIlinkBridgeAdapter,
   getWechatIlinkQrcode,
 } from '../server/adapters/social/wechatIlinkBridge.js'
 
@@ -54,4 +55,65 @@ test('WeChat iLink bot tokens are not forwarded across redirects', async () => {
   assert.equal(requests.length, 1)
   assert.equal(requests[0].init.headers.Authorization, 'Bearer bot-secret')
   assert.equal(requests.some(({ url }) => url.includes('credential-thief.example.test')), false)
+})
+
+
+test('WeChat direct poll ignores group, bot, and conflicting recipient before caching context or dispatch', async () => {
+  const user = 'fixture-user@im.wechat'
+  const botId = 'fixture-bot@im.bot'
+  const base = {
+    message_type: 1, message_id: 12, from_user_id: user, to_user_id: botId,
+    context_token: 'direct-context', item_list: [{ type: 1, text_item: { text: 'hello' } }],
+  }
+  const group = { ...base, group_id: 'fixture-room', context_token: 'group-context' }
+  assert.equal(_wechatIlinkInternals.normalizeInbound(base, botId).isGroup, false)
+  assert.equal(_wechatIlinkInternals.normalizeInbound(group, botId).isGroup, true)
+  assert.equal(_wechatIlinkInternals.normalizeInbound({ ...base, message_type: 2 }, botId).isGroup, true)
+  assert.equal(_wechatIlinkInternals.normalizeInbound({ ...base, to_user_id: 'other@im.bot' }, botId).isGroup, true)
+  assert.equal(_wechatIlinkInternals.normalizeInbound({ ...base, from_user_id: 'room@chatroom' }, botId).isGroup, true)
+  assert.equal(_wechatIlinkInternals.normalizeInbound({ ...base, message_type: undefined }, botId).isGroup, true)
+  const received = []
+  const sent = []
+  let polls = 0
+  let enteredNextPoll
+  const nextPoll = new Promise(resolve => { enteredNextPoll = resolve })
+  const adapter = createWechatIlinkBridgeAdapter({
+    integration: { config: { botId }, secret: { botToken: 'fixture-token' } },
+    onMessage: async message => { received.push(message) },
+    lookup: async () => [{ address: '93.184.216.34', family: 4 }],
+    fetchImpl: async (url, init) => {
+      if (String(url).endsWith('/getupdates')) {
+        polls++
+        if (polls === 1) {
+          return new Response(JSON.stringify({ ret: 0, get_updates_buf: 'fixture-cursor', msgs: [
+            base, group, { ...base, message_type: 2, context_token: 'self-context' },
+            { ...base, to_user_id: 'other@im.bot', context_token: 'conflicting-context' },
+          ] }))
+        }
+        enteredNextPoll()
+        return new Promise((resolve, reject) => {
+          const abort = () => reject(Object.assign(new Error('fixture stopped'), { name: 'AbortError' }))
+          if (init.signal?.aborted) abort()
+          else init.signal?.addEventListener('abort', abort, { once: true })
+        })
+      }
+      assert.match(String(url), /\/sendmessage$/)
+      sent.push(JSON.parse(init.body))
+      return new Response('{"ret":0}')
+    },
+  })
+  let deadline
+  try {
+    await adapter.start()
+    await Promise.race([nextPoll, new Promise((resolve, reject) => { deadline = setTimeout(() => reject(new Error('fixture poll timeout')), 5000) })])
+    assert.equal(received.length, 1)
+    assert.equal(received[0].externalUserId, user)
+    assert.equal(received[0].isGroup, false)
+    await adapter.sendMessage({ chatId: user, text: 'mock-only reply' })
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].msg.context_token, 'direct-context')
+  } finally {
+    if (deadline) clearTimeout(deadline)
+    await adapter.stop()
+  }
 })

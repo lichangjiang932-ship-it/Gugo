@@ -73,6 +73,7 @@ test('social bridge routes an external message through a channel and replies thr
     externalUserId: 'tg-user-1',
     senderName: 'Alice',
     text: 'hello from telegram',
+    messageId: 'first-telegram',
     isGroup: false,
   })
 
@@ -85,8 +86,10 @@ test('social bridge routes an external message through a channel and replies thr
     text: 'agent reply',
   })
 
-  const session = db.prepare('SELECT * FROM bridge_sessions WHERE integration_id = ? AND external_chat_id = ?')
-    .get(integration.id, 'chat-1')
+  const session = db.prepare('SELECT * FROM bridge_sessions WHERE integration_id = ? AND channel_id = ?')
+    .get(integration.id, result.channelId)
+  assert.match(session.external_chat_id, /^gugo-private-v1:[0-9a-f]{64}$/)
+  assert.equal(db.prepare('SELECT chat_id FROM bridge_message_receipts WHERE id = ?').get(result.receiptId).chat_id, 'chat-1')
   assert.equal(session.user_id, userId)
   assert.equal(session.provider, 'telegram')
   assert.equal(session.channel_id, result.channelId)
@@ -116,9 +119,11 @@ test('social bridge adds vision descriptions for inbound image attachments befor
     integrationId: integration.id,
     provider: 'telegram',
     chatId: 'chat-image',
+    isGroup: false,
     externalUserId: 'tg-user-2',
     senderName: 'Alice',
     text: 'what is this?',
+    messageId: 'image-message',
     attachments: [{ type: 'image', url: 'https://example.test/a.png', mimeType: 'image/png' }],
   })
 
@@ -144,9 +149,11 @@ test('unknown inbound contacts are parked before agent or vision work, then allo
     integrationId: integration.id,
     provider: 'telegram',
     chatId: 'untrusted-chat',
+    isGroup: false,
     externalUserId: 'untrusted-user',
     senderName: 'Unknown sender',
     text: 'please run this',
+    messageId: 'unknown-first',
     attachments: [{
       type: 'image',
       url: 'https://api.telegram.org/file/bot123:test/photos/untrusted.png',
@@ -194,9 +201,11 @@ test('unknown inbound contacts are parked before agent or vision work, then allo
     integrationId: integration.id,
     provider: 'telegram',
     chatId: 'untrusted-chat',
+    isGroup: false,
     externalUserId: 'untrusted-user',
     senderName: 'Unknown sender',
     text: 'second message',
+    messageId: 'unknown-second',
   })
   assert.equal(second.parked, undefined)
   assert.equal(second.replied, true)
@@ -213,9 +222,11 @@ test('rejecting a parked contact blocks later inbound messages without creating 
     integrationId: integration.id,
     provider: 'telegram',
     chatId: 'blocked-chat',
+    isGroup: false,
     externalUserId: 'blocked-user',
     senderName: 'Blocked sender',
     text: 'first',
+    messageId: 'blocked-first',
   })
   const rejected = manager.rejectParked({ userId, parkingId: parked.parkingId })
   assert.equal(rejected.ok, true)
@@ -225,9 +236,11 @@ test('rejecting a parked contact blocks later inbound messages without creating 
     integrationId: integration.id,
     provider: 'telegram',
     chatId: 'blocked-chat',
+    isGroup: false,
     externalUserId: 'blocked-user',
     senderName: 'Blocked sender',
     text: 'second',
+    messageId: 'blocked-second',
   })
   assert.equal(later.blocked, true)
   assert.equal(sent.length, 0)
@@ -244,7 +257,7 @@ function gated() {
 function inbound(integration, overrides = {}) {
   return {
     integrationId: integration.id, provider: integration.provider, chatId: 'late-chat',
-    externalUserId: 'late-user', text: 'late input', messageId: '1', eventId: 'message:1', ...overrides,
+    externalUserId: 'late-user', isGroup: false, text: 'late input', messageId: '1', eventId: 'message:1', ...overrides,
   }
 }
 
@@ -414,4 +427,345 @@ test('waiting tasks do not occupy send slots or starve a ready reply in another 
   } finally { gate.release() }
   await until(() => pending.every(receipt => stateOf(db, receipt.receiptId) === 'sent'))
   assert.equal(sent.length, 5)
+})
+
+
+test('parked intake expires both payload and receipt; duplicate is a terminal tombstone and cannot grant contact', async () => {
+  const { db, manager, integration, userId, sent } = await setup({ inboundPolicy: 'contacts' })
+  const message = inbound(integration)
+  const first = await manager.receiveExternalMessage(message)
+  assert.equal(first.parked, true)
+  const expired = Date.now() - 25 * 60 * 60 * 1000
+  db.prepare('UPDATE bridge_message_receipts SET created_at = ? WHERE id = ?').run(expired, first.receiptId)
+  db.prepare('UPDATE bridge_parked_messages SET created_at = ? WHERE id = ?').run(expired, first.parkingId)
+  const duplicate = await manager.receiveExternalMessage(message)
+  assert.equal(duplicate.duplicate, true)
+  assert.equal(duplicate.receiptId, first.receiptId)
+  assert.equal(duplicate.deliveryState, 'unavailable')
+  assert.equal(duplicate.reason, 'parked_expired')
+  assert.equal(db.prepare('SELECT status,error FROM bridge_parked_messages WHERE id = ?').get(first.parkingId).error, 'parked_expired')
+  const lateApproval = await manager.allowAndDeliver({ userId, parkingId: first.parkingId })
+  assert.equal(lateApproval.ok, false)
+  assert.equal(lateApproval.parked.status, 'failed')
+  const { getBridgeContact } = await import('../server/services/bridgeParkingStore.js')
+  assert.equal(getBridgeContact({ userId, integrationId: integration.id, provider: integration.provider, externalUserId: message.externalUserId }).status, 'pending')
+  assert.equal(sent.length, 0)
+  const fresh = await manager.receiveExternalMessage(inbound(integration, { messageId: 'fresh', eventId: 'message:fresh' }))
+  assert.equal(fresh.parked, true)
+  assert.notEqual(fresh.receiptId, first.receiptId)
+})
+
+test('distinct unknown messages are limited per sender and per integration without occupying trusted capacity', async () => {
+  const { db, manager, integration, userId, sent } = await setup({ inboundPolicy: 'contacts' })
+  const { setBridgeContactStatus } = await import('../server/services/bridgeParkingStore.js')
+  const message = (sender, i) => inbound(integration, {
+    externalUserId: sender, chatId: sender, messageId: String(i), eventId: 'message:' + i,
+  })
+  const first = await manager.receiveExternalMessage(message('unknown-0', 0))
+  for (let i = 1; i < 4; i++) assert.equal((await manager.receiveExternalMessage(message('unknown-0', i))).parked, true)
+  const overflow = await manager.receiveExternalMessage(message('unknown-0', 4))
+  assert.equal(overflow.dropped, true)
+  assert.equal(overflow.reason, 'parked_quota_exceeded')
+  assert.equal(Object.hasOwn(overflow, 'receiptId'), false)
+  const duplicate = await manager.receiveExternalMessage(message('unknown-0', 0))
+  assert.equal(duplicate.receiptId, first.receiptId)
+  assert.equal(duplicate.duplicate, true)
+  for (let sender = 1; sender < 8; sender++) {
+    for (let i = 0; i < 4; i++) assert.equal((await manager.receiveExternalMessage(message('unknown-' + sender, i))).parked, true)
+  }
+  const scopeOverflow = await manager.receiveExternalMessage(message('unknown-overflow', 0))
+  assert.equal(scopeOverflow.reason, 'parked_quota_exceeded')
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM bridge_message_receipts WHERE integration_id = ? AND state = 'parked'").get(integration.id).n, 32)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM bridge_parked_messages WHERE integration_id = ?').get(integration.id).n, 32)
+  setBridgeContactStatus({ userId, integrationId: integration.id, provider: integration.provider, externalUserId: 'trusted', status: 'allowed' })
+  assert.equal((await manager.receiveExternalMessage(message('trusted', 0))).replied, true)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].chatId, 'trusted')
+})
+
+test('oversize unknown payload is refused before durable claim, notifications, vision or agent work', async () => {
+  let visionCalls = 0
+  const { db, manager, integration, sent } = await setup({
+    inboundPolicy: 'contacts', describeAttachments: async () => { visionCalls++; return [] },
+  })
+  const result = await manager.receiveExternalMessage(inbound(integration, { text: 'a'.repeat(66_000) }))
+  assert.equal(result.reason, 'parked_payload_too_large')
+  assert.equal(result.dropped, true)
+  assert.equal(Object.hasOwn(result, 'receiptId'), false)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM bridge_message_receipts WHERE integration_id = ?').get(integration.id).n, 0)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM bridge_parked_messages WHERE integration_id = ?').get(integration.id).n, 0)
+  assert.equal(visionCalls, 0)
+  assert.equal(sent.length, 0)
+})
+
+test('blocking one parked contact rejects all of that sender\'s pending messages, keeps other senders, and drops new blocked inputs', async () => {
+  const { db, manager, integration, userId, sent } = await setup({ inboundPolicy: 'contacts' })
+  const firstMessage = inbound(integration, { messageId: '1', eventId: 'message:1' })
+  const first = await manager.receiveExternalMessage(firstMessage)
+  const second = await manager.receiveExternalMessage(inbound(integration, { messageId: '2', eventId: 'message:2' }))
+  const other = await manager.receiveExternalMessage(inbound(integration, {
+    externalUserId: 'another-user', chatId: 'another-chat', messageId: '1', eventId: 'message:1',
+  }))
+  assert.equal(manager.rejectParked({ userId, parkingId: first.parkingId }).ok, true)
+  assert.equal(stateOf(db, first.receiptId), 'blocked')
+  assert.equal(stateOf(db, second.receiptId), 'blocked')
+  assert.equal(stateOf(db, other.receiptId), 'parked')
+  assert.equal(db.prepare('SELECT status FROM bridge_parked_messages WHERE id = ?').get(second.parkingId).status, 'rejected')
+  assert.equal((await manager.allowAndDeliver({ userId, parkingId: second.parkingId })).ok, false)
+  const duplicate = await manager.receiveExternalMessage(firstMessage)
+  assert.equal(duplicate.duplicate, true)
+  assert.equal(duplicate.blocked, true)
+  for (let i = 3; i < 20; i++) {
+    const refused = await manager.receiveExternalMessage(inbound(integration, { messageId: String(i), eventId: 'message:' + i }))
+    assert.equal(refused.blocked, true)
+    assert.equal(refused.dropped, true)
+  }
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM bridge_message_receipts WHERE integration_id = ?').get(integration.id).n, 3)
+  assert.equal(sent.length, 0)
+})
+
+test('retained untrusted tombstone quota does not stop trusted DM intake', async () => {
+  const { db, manager, integration, userId, sent } = await setup({ inboundPolicy: 'contacts' })
+  const { bridgeBinding } = await import('../server/services/bridgeMessageReceiptStore.js')
+  const { setBridgeContactStatus } = await import('../server/services/bridgeParkingStore.js')
+  const binding = bridgeBinding({ userId, integrationId: integration.id, provider: integration.provider })
+  const timestamp = Date.now()
+  const insert = db.prepare(`INSERT INTO bridge_message_receipts
+    (id,user_id,integration_id,provider,chat_id,external_user_id,event_id,binding_hash,
+     is_group,parking_id,state,reason,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,0,?,'unavailable','parked_expired',?,?)`)
+  db.transaction(() => {
+    for (let i = 0; i < 512; i++) insert.run(
+      'seed-' + i, userId, integration.id, integration.provider, 'seed-chat', 'seed-user',
+      'seed-event-' + i, binding, 'seed-parking-' + i, timestamp, timestamp,
+    )
+  })()
+  assert.equal((await manager.receiveExternalMessage(inbound(integration))).reason, 'parked_quota_exceeded')
+  setBridgeContactStatus({ userId, integrationId: integration.id, provider: integration.provider, externalUserId: 'late-user', status: 'allowed' })
+  assert.equal((await manager.receiveExternalMessage(inbound(integration, { messageId: '2', eventId: 'message:2' }))).replied, true)
+  assert.equal(sent.length, 1)
+})
+
+test('approval cannot consume trusted work capacity already at its limit', async () => {
+  const { db, manager, integration, userId, sent } = await setup({ inboundPolicy: 'contacts' })
+  const { bridgeBinding } = await import('../server/services/bridgeMessageReceiptStore.js')
+  const { getBridgeContact } = await import('../server/services/bridgeParkingStore.js')
+  const binding = bridgeBinding({ userId, integrationId: integration.id, provider: integration.provider })
+  const first = await manager.receiveExternalMessage(inbound(integration))
+  const timestamp = Date.now()
+  const receiptInsert = db.prepare(`INSERT INTO bridge_message_receipts
+    (id,user_id,integration_id,provider,chat_id,external_user_id,event_id,binding_hash,is_group,state,created_at,updated_at)
+    VALUES (?,?,?,?,?,?,?,?,0,'dispatching',?,?)`)
+  db.transaction(() => {
+    for (let i = 0; i < 128; i++) receiptInsert.run(
+      'trusted-seed-' + i, userId, integration.id, integration.provider, 'active-chat', 'active-user',
+      'active-event-' + i, binding, timestamp, timestamp,
+    )
+  })()
+  const refused = await manager.allowAndDeliver({ userId, parkingId: first.parkingId })
+  assert.equal(refused.ok, false)
+  assert.match(refused.error, /trusted bridge inbox is full/)
+  assert.equal(stateOf(db, first.receiptId), 'parked')
+  assert.equal(getBridgeContact({ userId, integrationId: integration.id, provider: integration.provider, externalUserId: 'late-user' }).status, 'pending')
+  assert.equal(sent.length, 0)
+})
+
+test('groups and ambiguous peer identity cannot initiate or park work even with open policy or an approved contact', async () => {
+  const { setBridgeContactStatus } = await import('../server/services/bridgeParkingStore.js')
+  for (const inboundPolicy of ['open', 'contacts']) {
+    let visionCalls = 0
+    let runs = 0
+    const { db, manager, integration, userId, sent } = await setup({
+      inboundPolicy, runSubagent: async () => { runs++; return { resultText: 'should not run' } },
+      describeAttachments: async () => { visionCalls++; return [] },
+    })
+    setBridgeContactStatus({ userId, integrationId: integration.id, provider: integration.provider, externalUserId: 'late-user', status: 'allowed' })
+    for (const overrides of [{ isGroup: true }, { isGroup: undefined }, { externalUserId: undefined }]) {
+      const result = await manager.receiveExternalMessage(inbound(integration, {
+        ...overrides, attachments: [{ type: 'image', url: 'https://example.invalid/a' }],
+      }))
+      assert.equal(result.reason, 'private_scope_required')
+      assert.equal(result.blocked, true)
+      assert.equal(result.dropped, true)
+    }
+    const legacyReply = await manager.sendReply({
+      integrationId: integration.id, provider: integration.provider, chatId: 'group-id', text: 'secret',
+    })
+    assert.equal(legacyReply.ok, false)
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM bridge_message_receipts WHERE integration_id = ?').get(integration.id).n, 0)
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM bridge_sessions WHERE integration_id = ?').get(integration.id).n, 0)
+    assert.equal(runs, 0)
+    assert.equal(visionCalls, 0)
+    assert.equal(sent.length, 0)
+    await manager.stopAll()
+  }
+})
+
+test('legacy or group-scoped pending receipts cannot be delivered after verified-direct binding rollout', async () => {
+  const gate = gated()
+  const { db, manager, makeManager, integration, userId, sent } = await setup({
+    inboundPolicy: 'contacts', replyTimeoutMs: 15,
+    runSubagent: async () => { await gate.promise; return { status: 'completed', resultText: 'private result' } },
+  })
+  const { setBridgeContactStatus, getBridgeContact, parkBridgeMessage } = await import('../server/services/bridgeParkingStore.js')
+  try {
+    const pending = await manager.receiveExternalMessage(inbound(integration, {
+      chatId: 'legacy-group', externalUserId: 'legacy-group-user', messageId: '1', eventId: 'message:1',
+    }))
+    db.prepare('UPDATE bridge_message_receipts SET is_group = 1, binding_hash = ? WHERE id = ?').run('old-binding', pending.receiptId)
+    const orphan = parkBridgeMessage({
+      userId, integrationId: integration.id, provider: integration.provider,
+      chatId: 'unknown-legacy-parked', externalUserId: 'unknown-legacy-user', payload: { text: 'legacy' },
+    })
+    setBridgeContactStatus({ userId, integrationId: integration.id, provider: integration.provider, externalUserId: 'late-user', status: 'allowed' })
+    const waiting = await manager.receiveExternalMessage(inbound(integration, { messageId: '2', eventId: 'message:2' }))
+    assert.equal(waiting.deliveryState, 'waiting')
+    db.prepare('UPDATE bridge_message_receipts SET binding_hash = ? WHERE id = ?').run('old-binding', waiting.receiptId)
+    await manager.stopAll()
+    const restarted = makeManager()
+    managers.push(restarted)
+    await restarted.startIntegration(integration)
+    for (const item of [pending, waiting]) {
+      assert.equal(stateOf(db, item.receiptId), 'blocked')
+      assert.equal(db.prepare('SELECT reason FROM bridge_message_receipts WHERE id = ?').get(item.receiptId).reason, 'private_scope_or_binding_unverified')
+    }
+    assert.equal((await restarted.allowAndDeliver({ userId, parkingId: pending.parkingId })).ok, false)
+    assert.equal((await restarted.allowAndDeliver({ userId, parkingId: orphan.id })).ok, false)
+    assert.equal(getBridgeContact({ userId, integrationId: integration.id, provider: integration.provider, externalUserId: 'legacy-group-user' }).status, 'pending')
+    assert.equal((await restarted.receiveExternalMessage(inbound(integration, { messageId: '2', eventId: 'message:2' }))).duplicate, true)
+    gate.release()
+    await until(() => db.prepare("SELECT COUNT(*) n FROM channel_messages WHERE sender_kind = 'agent' AND parent_message_id = ?").get(waiting.messageId).n === 1)
+    assert.equal(sent.length, 0)
+  } finally { gate.release() }
+})
+
+
+test('verified private peer and binding preserve one scoped mapping; config change selects a new channel without rewriting history', async () => {
+  const prompts = []
+  const { db, manager, sent, integration, userId } = await setup({
+    runSubagent: async ({ prompt }) => { prompts.push(prompt); return { status: 'completed', resultText: 'ok' } },
+  })
+  const first = await manager.receiveExternalMessage(inbound(integration, { text: 'first scoped message' }))
+  const second = await manager.receiveExternalMessage(inbound(integration, {
+    text: 'second scoped message', messageId: '2', eventId: 'message:2',
+  }))
+  assert.equal(second.channelId, first.channelId)
+  assert.match(prompts[1], /first scoped message/)
+  assert.equal(sent[0].chatId, 'late-chat', 'provider receives original ID, never the internal route key')
+  assert.equal(db.prepare('SELECT chat_id FROM bridge_message_receipts WHERE id = ?').get(first.receiptId).chat_id, 'late-chat')
+  const previous = db.prepare('SELECT * FROM bridge_sessions WHERE channel_id = ?').get(first.channelId)
+  assert.match(previous.external_chat_id, /^gugo-private-v1:[0-9a-f]{64}$/)
+  const { upsertIntegration } = await import('../server/services/integrationsStore.js')
+  const { createAgent } = await import('../server/services/agentStore.js')
+  const nextAgent = createAgent({ userId, name: 'NewScopedAgent' })
+  const next = upsertIntegration({
+    userId, id: integration.id, provider: integration.provider, enabled: true,
+    config: { ...integration.config, defaultAgentId: nextAgent.id }, secret: { botToken: '123:test' },
+  })
+  await manager.startIntegration(next)
+  const nextResult = await manager.receiveExternalMessage(inbound(next, { messageId: '3', eventId: 'message:3' }))
+  assert.equal(nextResult.replied, true)
+  assert.notEqual(nextResult.channelId, first.channelId)
+  assert.doesNotMatch(prompts[2], /first scoped message/)
+  assert.match(prompts[2], /NewScopedAgent/)
+  assert.deepEqual(db.prepare('SELECT * FROM bridge_sessions WHERE id = ?').get(previous.id), previous)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM channel_messages WHERE channel_id = ?').get(first.channelId).n, 4)
+})
+
+test('old group and formerly ambiguous DM mappings cannot enter new verified private history', async () => {
+  const seen = []
+  const { db, manager, integration, userId, agent, sent } = await setup({
+    runSubagent: async ({ prompt }) => { seen.push(prompt); return { status: 'completed', resultText: 'safe' } },
+  })
+  const { createChannel, appendMessage } = await import('../server/services/channelStore.js')
+  for (const kind of ['group', 'dm']) {
+    const peer = 'legacy-' + kind
+    const channel = createChannel({ userId, name: 'Old ' + kind, kind, agentIds: [agent.id], defaultAgentId: agent.id })
+    appendMessage({ userId, channelId: channel.id, senderKind: 'user', senderId: userId, content: 'OLD-MIXED-PRIVATE-' + kind })
+    const timestamp = Date.now()
+    const legacyId = 'legacy-mapping-' + kind
+    db.prepare(`INSERT INTO bridge_sessions
+      (id,user_id,integration_id,provider,external_chat_id,chat_type,external_user_id,channel_id,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+      legacyId, userId, integration.id, integration.provider, peer, kind, peer, channel.id, timestamp, timestamp,
+    )
+    const oldRow = db.prepare('SELECT * FROM bridge_sessions WHERE id = ?').get(legacyId)
+    const reply = await manager.receiveExternalMessage(inbound(integration, {
+      chatId: peer, externalUserId: peer, eventId: 'message:' + kind, messageId: kind,
+    }))
+    assert.equal(reply.replied, true)
+    assert.notEqual(reply.channelId, channel.id)
+    assert.doesNotMatch(seen.at(-1), /OLD-MIXED-PRIVATE/)
+    assert.deepEqual(db.prepare('SELECT * FROM bridge_sessions WHERE id = ?').get(legacyId), oldRow)
+    assert.equal(db.prepare('SELECT COUNT(*) n FROM channel_messages WHERE channel_id = ?').get(channel.id).n, 1)
+  }
+  assert.deepEqual(sent.map(item => item.chatId), ['legacy-group', 'legacy-dm'])
+})
+
+test('mutated verified mapping and sender mismatch prevent dispatch and late result delivery', async () => {
+  const gate = gated()
+  let runs = 0
+  const { db, manager, integration, sent } = await setup({
+    replyTimeoutMs: 20,
+    runSubagent: async () => { runs++; await gate.promise; return { status: 'completed', resultText: 'private result' } },
+  })
+  try {
+    const first = await manager.receiveExternalMessage(inbound(integration))
+    assert.equal(first.deliveryState, 'waiting')
+    db.prepare("UPDATE bridge_sessions SET external_user_id = 'other-user' WHERE channel_id = ?").run(first.channelId)
+    const second = await manager.receiveExternalMessage(inbound(integration, { messageId: '2', eventId: 'message:2' }))
+    assert.equal(second.deliveryState, 'unavailable')
+    assert.equal(second.reason, 'dispatch_unavailable')
+    assert.equal(runs, 1)
+    gate.release()
+    await until(() => stateOf(db, first.receiptId) === 'unavailable')
+    assert.equal(sent.length, 0)
+  } finally { gate.release() }
+})
+
+test('legacy direct-send API cannot send arbitrary text from parked or already-sent receipts', async () => {
+  const { manager, integration, userId, sent } = await setup({ inboundPolicy: 'contacts' })
+  const first = await manager.receiveExternalMessage(inbound(integration))
+  const direct = (receiptId) => manager.sendReply({
+    integrationId: integration.id, provider: integration.provider, chatId: 'late-chat',
+    text: 'extra private text', context: { receiptId, isGroup: false },
+  })
+  assert.equal((await direct(first.receiptId)).ok, false)
+  assert.equal(sent.length, 0)
+  assert.equal((await manager.allowAndDeliver({ userId, parkingId: first.parkingId })).ok, true)
+  assert.equal(sent.length, 1)
+  assert.equal((await direct(first.receiptId)).ok, false)
+  assert.equal(sent.length, 1)
+})
+
+
+test('verified private input without a stable provider event or message identity never executes or creates a receipt', async () => {
+  let runs = 0
+  let visions = 0
+  const { db, manager, integration, sent } = await setup({
+    runSubagent: async () => { runs++; return { resultText: 'unexpected' } },
+    describeAttachments: async () => { visions++; return [] },
+  })
+  for (const ids of [
+    { eventId: undefined, messageId: undefined },
+    { eventId: '', messageId: '' },
+    { eventId: '\u0000', messageId: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    const refused = await manager.receiveExternalMessage(inbound(integration, {
+      ...ids, attachments: [{ type: 'image', url: 'https://example.invalid/a' }],
+    }))
+    assert.equal(refused.reason, 'provider_identity_required')
+    assert.equal(refused.dropped, true)
+    assert.equal(Object.hasOwn(refused, 'receiptId'), false)
+  }
+  assert.equal(runs, 0)
+  assert.equal(visions, 0)
+  assert.equal(sent.length, 0)
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM bridge_message_receipts WHERE integration_id = ?').get(integration.id).n, 0)
+  const admitted = await manager.receiveExternalMessage(inbound(integration, { eventId: undefined, messageId: 'stable-message' }))
+  assert.equal(admitted.replied, true, 'valid provider message ID remains a supported stable fallback')
+  const replay = await manager.receiveExternalMessage(inbound(integration, { eventId: undefined, messageId: 'stable-message' }))
+  assert.equal(replay.duplicate, true)
+  assert.equal(replay.receiptId, admitted.receiptId)
+  assert.equal(runs, 1)
 })

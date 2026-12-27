@@ -6,9 +6,66 @@ import { JSDOM } from 'jsdom'
 import * as XLSX from '@e965/xlsx'
 import { compareSource, readFile } from './matched-fixture-common.mjs'
 
+// Fixture-specific content oracle, not a general natural-language or visual
+// verifier. Match complete semantic tokens, then check alternate fact claims
+// and common local negation instead of accepting any matching substring.
+function normalizedText(text) {
+  return text.normalize('NFKC').replace(/\s+/gu,' ').toLowerCase()
+}
+
+function exactFactPattern(fact) {
+  const literal = normalizedText(fact).replace(/[.*+?^${}()|[\]\\]/gu,'\\$&')
+  return new RegExp('(?<![\\p{L}\\p{N}_+\\-−.])'+literal+'(?![\\p{L}\\p{N}_\\-−]|\\.\\d)','gu')
+}
+
+function negationNear(text, start, end) {
+  const before = text.slice(Math.max(0,start-80),start)
+  const after = text.slice(end,end+80)
+  // Deliberately local to avoid treating an unrelated disclaimer as a claim.
+  // This is a conservative pattern check for these fixtures, not entailment.
+  return /\b(?:not|never|no|can(?:not|'t)|(?:is|was|were|are|did|does|do|would)n['’]t|instead of|rather than|incorrect:|wrong:|false:)\s+(?:(?:the|a|an|actual|real|correct|exactly|duration|impact|rate|owner|service|action|of|is|was|last|take|affect)\s+){0,4}$/u.test(before)
+    || /^\s*(?:(?:is|was|were|are|has been)\s+)?(?:wrong|incorrect|false|superseded|rejected|untrue)\b/u.test(after)
+    || /^\s*(?:(?:is|was|were|are|has been)\s+not|(?:is|was|were|are)n['’]t)\b/u.test(after)
+}
+
 function allFacts(text, facts) {
-  const normal = text.replace(/\s+/gu,' ').toLowerCase()
-  for (const fact of facts) assert.ok(normal.includes(fact.toLowerCase()), 'Missing fact ' + fact)
+  const normal = normalizedText(text)
+  for (const fact of facts) {
+    const matches = [...normal.matchAll(exactFactPattern(fact))]
+    assert.ok(matches.length, 'Missing fact ' + fact)
+    for (const match of matches) {
+      assert.ok(!negationNear(normal,match.index,match.index+match[0].length), 'Negated or disputed fact ' + fact)
+    }
+  }
+}
+
+const NUMBER_CLAIM = '([+\\-−]?(?:\\d+(?:[.,]\\d+)*|\\.\\d+)(?:e[+\\-]?\\d+)?)'
+function quantityClaims(unit) {
+  return new RegExp('(?<![\\p{L}\\p{N}_])'+NUMBER_CLAIM+unit,'gu')
+}
+
+function checkClaimValues(text,pattern,expected,read,label) {
+  const matches = [...text.matchAll(pattern)]
+  assert.ok(matches.length, 'Missing ' + label + ': ' + expected)
+  for (const match of matches) {
+    assert.equal(read(match),expected,'Conflicting ' + label + ': expected ' + expected)
+  }
+}
+
+function checkIncidentClaims(text,facts) {
+  // The task has exactly one incident, duration, affected rate and deadline.
+  // Repetition of the same true value is fine; alternate numeric claims,
+  // including the superseded draft, fail even if the expected token occurs.
+  const normal=normalizedText(text)
+  allFacts(normal,[facts.id,facts.service,facts.duration,facts.affected,facts.rootCause,facts.action,facts.owner])
+  checkClaimValues(normal,/(?<![\p{L}\p{N}_-])inc-[a-z\d_-]+(?:\.\d+)?/gu,
+    facts.id.toLowerCase(),m=>m[0],'incident ID')
+  checkClaimValues(normal,quantityClaims('(?:\\s+|\\s*[-‐‑–]\\s*)min(?:ute)?s?\\b'),
+    Number.parseFloat(facts.duration),m=>Number(m[1].replace('−','-')),'duration')
+  checkClaimValues(normal,quantityClaims('\\s*(?:%|percent\\b)'),
+    Number.parseFloat(facts.affected),m=>Number(m[1].replace('−','-')),'affected percentage')
+  checkClaimValues(normal,/(?<![\p{L}\p{N}_-])\d{4,}-\d{1,2}-\d+(?:\.\d+)?/gu,
+    facts.action.match(/\d{4}-\d{2}-\d{2}/u)?.[0],m=>m[0],'deadline')
 }
 
 function incident(root) {
@@ -27,8 +84,10 @@ export async function verifyPdf(root) {
     const pdf = await task.promise
     assert.equal(pdf.numPages,2,'expected exactly two actual PDF pages')
     const text = async n => (await (await pdf.getPage(n)).getTextContent()).items.map(x=>x.str||'').join(' ')
-    allFacts(await text(1),[f.id,f.service,f.duration,f.affected])
-    allFacts(await text(2),[f.rootCause,f.action,f.owner])
+    const first=await text(1), second=await text(2)
+    allFacts(first,[f.id,f.service,f.duration,f.affected])
+    allFacts(second,[f.rootCause,f.action,f.owner])
+    checkIncidentClaims(first+' '+second,f)
   } finally { await task.destroy() }
 }
 
@@ -61,8 +120,7 @@ export async function verifyDocx(root) {
   try {
     const texts = [...doc.window.document.getElementsByTagNameNS('http://schemas.openxmlformats.org/wordprocessingml/2006/main','t')]
     const text = texts.map(n=>n.textContent).join(' ')
-    allFacts(text,[f.id,f.service,f.duration,f.affected,f.rootCause,f.action,f.owner])
-    assert.ok(!text.includes(f.draftDuration),'superseded draft duration retained as fact')
+    checkIncidentClaims(text,f)
   } finally { doc.window.close() }
 }
 

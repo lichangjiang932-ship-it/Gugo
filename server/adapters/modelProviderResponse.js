@@ -9,7 +9,7 @@ import { createEmptyModelResponseError } from './sseLifecycle.js'
 import { getProviderReplayContext } from './providerReplayState.js'
 import { normalizeModelProviderStopDiagnostic } from '../../shared/modelProviderStopDiagnostic.js'
 import { redactModelConfigSecrets } from './modelProxyErrors.js'
-import { contextOverflowFromProviderPayload, isParsedContextOverflow, providerFailureUsage } from './modelContextOverflow.js'
+import { contextOverflowFromProviderPayload, isParsedContextOverflow, providerFailureUsage, recordProviderErrorGeneration } from './modelContextOverflow.js'
 
 export function stripEmbeddedReasoning(value) {
   const text = String(value || '')
@@ -112,6 +112,7 @@ export function extractModelResponseError(data) {
   error.fromUpstream = true
   const usage = providerFailureUsage(data)
   if (usage) error.usage = usage
+  recordProviderErrorGeneration(error, data, usage)
   return error
 }
 
@@ -129,6 +130,12 @@ export function modelHttpResponseError(data, response, text = '') {
   error.status = response.status
   error.fromUpstream = true
   error.retryAfter = response.headers?.get?.('retry-after') ?? null
+  // Non-JSON HTTP failures use a synthetic raw-only body, not parsed generated
+  // output. Structured envelopes (even without an error wrapper) can carry
+  // real output evidence and must not become pre-generation rejection receipts.
+  if (!(typeof data?.raw === 'string' && Object.keys(data).length === 1)) {
+    recordProviderErrorGeneration(error, data, providerFailureUsage(data))
+  }
   return error
 }
 

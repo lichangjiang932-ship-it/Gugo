@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { fetchSafeOutbound } from '../../utils/outboundNetworkGuard.js'
 import { messageEventIdentity } from './bridgeEventIdentity.js'
+import { isWechatIlinkDirectMessage } from './bridgeDirectMessage.js'
 
 const DEFAULT_BASE_URL = 'https://ilinkai.weixin.qq.com'
 const LONG_POLL_MS = 40_000
@@ -57,7 +58,7 @@ function extractText(items = []) {
   return ''
 }
 
-function normalizeInbound(msg = {}) {
+function normalizeInbound(msg = {}, botId = '') {
   const from = clean(msg.from_user_id)
   const attachments = []
   for (const item of msg.item_list || []) {
@@ -75,7 +76,7 @@ function normalizeInbound(msg = {}) {
     externalUserId: from,
     senderName: from.split('@')[0] || from,
     text: extractText(msg.item_list),
-    isGroup: false,
+    isGroup: !isWechatIlinkDirectMessage(msg, botId),
     attachments,
     raw: msg,
   }
@@ -122,9 +123,14 @@ export function createWechatIlinkBridgeAdapter({ integration, onMessage, fetchIm
           base_info: { channel_version: '1.0.0' },
         }, LONG_POLL_MS)
         for (const msg of data.msgs || []) {
-          const inbound = normalizeInbound(msg)
-          if (!inbound.chatId || inbound.chatId.endsWith('@im.bot')) continue
-          if (msg.context_token) contextTokens.set(inbound.chatId, msg.context_token)
+          const botId = clean(integration?.config?.botId)
+          // Reject group/unidentified envelopes before reading message items or
+          // allowing them to populate the private reply-context cache.
+          if (!isWechatIlinkDirectMessage(msg, botId)) continue
+          const inbound = normalizeInbound(msg, botId)
+          if (typeof msg.context_token === 'string' && msg.context_token && msg.context_token.length <= 8192) {
+            contextTokens.set(inbound.chatId, msg.context_token)
+          }
           if (inbound.text || inbound.attachments.length) await onMessage(inbound)
         }
         if (data.get_updates_buf) updateBuffer = data.get_updates_buf
@@ -213,4 +219,4 @@ export async function pollWechatIlinkQrcode({ qrcodeId, fetchImpl = fetch, looku
   return { status: 'waiting' }
 }
 
-export const _wechatIlinkInternals = Object.freeze({ fetchIlinkOutbound })
+export const _wechatIlinkInternals = Object.freeze({ fetchIlinkOutbound, normalizeInbound })

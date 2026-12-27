@@ -7,6 +7,7 @@ import { getWechatIlinkQrcode, pollWechatIlinkQrcode } from '../adapters/social/
 import { getParkedBridgeMessage, listParkedBridgeMessages } from '../services/bridgeParkingStore.js'
 import { verifyBridgeWebhook } from '../utils/webhookVerification.js'
 import { telegramEventIdentity, messageEventIdentity } from '../adapters/social/bridgeEventIdentity.js'
+import { isTelegramDirectMessage, isFeishuDirectMessage, qqDirectUserId } from '../adapters/social/bridgeDirectMessage.js'
 
 function clean(value) {
   return String(value ?? '').trim()
@@ -48,7 +49,7 @@ function normalizeTelegram(body, integrationId) {
     externalUserId: clean(from.id),
     senderName: pickName(from),
     text: clean(msg.text || msg.caption),
-    isGroup: clean(chat.type) !== 'private',
+    isGroup: !isTelegramDirectMessage(body, msg),
     attachments,
     raw: body,
   }
@@ -80,7 +81,7 @@ function normalizeFeishu(body, integrationId) {
     externalUserId: clean(sender.open_id || sender.user_id || sender.union_id || sender.id),
     senderName: clean(event.sender?.sender_type || sender.name || sender.open_id || 'Feishu user'),
     text: clean(text),
-    isGroup: clean(message.chat_type || message.chatType) !== 'p2p',
+    isGroup: body.header?.event_type !== 'im.message.receive_v1' || !isFeishuDirectMessage(event),
     ...messageEventIdentity(message.message_id),
     attachments,
     raw: body,
@@ -91,7 +92,8 @@ function normalizeQQ(body, integrationId) {
   const data = body.d || body.data || body
   const author = data.author || data.member || {}
   const groupId = data.group_openid || data.group_id || data.guild_id || data.channel_id
-  const userId = data.author?.id || data.user_openid || data.openid || data.user_id
+  const directUserId = qqDirectUserId(body, data)
+  const userId = directUserId || data.author?.member_openid || data.author?.user_openid || data.author?.id || data.user_openid || data.openid || data.user_id
   return {
     integrationId,
     provider: 'qq',
@@ -99,7 +101,7 @@ function normalizeQQ(body, integrationId) {
     externalUserId: clean(userId),
     senderName: pickName(author),
     text: clean(data.content || data.text || data.message),
-    isGroup: !!groupId,
+    isGroup: directUserId === null,
     ...messageEventIdentity(data.id || data.msg_id),
     attachments: [],
     raw: body,
@@ -122,7 +124,9 @@ function normalizeWechat(body, integrationId, provider) {
     externalUserId: clean(userId),
     senderName: clean(data.senderName || data.sender_name || data.nickname || userId),
     text: clean(data.text || data.content || data.message),
-    isGroup: !!(data.isGroup || data.is_group),
+    // The iLink bridge authenticates private inbound messages through polling,
+    // not this generic HTTP callback format.
+    isGroup: true,
     attachments,
     raw: body,
   }
@@ -140,7 +144,8 @@ function normalizeWebhook(provider, body, integrationId) {
     externalUserId: clean(body.userId || body.user_id || body.from),
     senderName: clean(body.senderName || body.name || body.userName),
     text: clean(body.text || body.content || body.message),
-    isGroup: !!body.isGroup,
+    // Unknown/custom callback schemas cannot attest a private conversation.
+    isGroup: true,
     attachments: Array.isArray(body.attachments) ? body.attachments : [],
     raw: body,
   }
@@ -182,7 +187,12 @@ export function createBridgeRequestHandler({
           return sendJson(res, 200, { challenge: body.challenge })
         }
         const message = normalizeWebhook(provider, body, integrationId)
-        if (!message.chatId) return sendJson(res, 400, { ok: false, error: 'chatId missing' })
+        // Verify the signature above even for ignored events, but acknowledge
+        // non-private/unknown events without starting adapters or revealing
+        // contact approval, session IDs, or other owner state.
+        if (message.isGroup !== false || !message.externalUserId || !message.chatId) {
+          return sendJson(res, 200, { ok: true })
+        }
         if (manager.startIntegration && !manager.hasIntegration?.(integrationId)) {
           if (integration?.enabled) await manager.startIntegration(integration)
         }

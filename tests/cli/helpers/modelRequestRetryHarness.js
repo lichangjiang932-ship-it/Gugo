@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { respondToModelCatalog } from './modelCatalog.js'
 import { tmpdir } from 'node:os'
@@ -8,6 +9,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { CLI_PATH, NETWORK_GUARD, MODEL_NAME, isolatedEnvironment } from './artifactCompletionHarness.js'
 
+export const MATCHED_PRESERVED_INPUT_TEXT = 'MATCHED_UNKNOWN_PROVIDER_INPUT_UNCHANGED'
 export const RETRY_OUTPUT_TEXT = 'CLI_MODEL_RETRY_OUTPUT_VERIFIED_EXACTLY_ONCE'
 export const RETRY_FINAL_TEXT = 'CLI_MODEL_RETRY_TASK_COMPLETED'
 export const RETRY_WRITE_ID = 'cli_model_retry_write_once'
@@ -16,7 +18,7 @@ export const RETRY_DELIVER_ID = 'cli_model_retry_deliver_once'
 export const RETRY_PARTIAL_ID = 'cli_model_retry_unfinished_call'
 export const RETRY_IDLE_MS = 1200
 const ROOT_PREFIX = 'gugo-cli-model-retry-'
-const SCENARIOS = new Set(['healthy', 'grace', 'http_429', 'http_503', 'http_408', 'partial_rst', 'partial_idle', 'malformed_stream', 'cancel'])
+const SCENARIOS = new Set(['healthy', 'grace', 'http_429', 'http_503', 'http_408', 'partial_rst', 'partial_idle', 'partial_after_confirmed_write', 'malformed_stream', 'cancel'])
 
 async function seedIsolatedProvider(t, paths, env, port) {
   const moduleUrl = (name) => new URL(`../../../server/${name}`, import.meta.url).href
@@ -66,7 +68,9 @@ function snapshot(paths) {
         payload: JSON.parse(row.payload_json) }))
     const checkpoint = db.prepare('SELECT state_json FROM turn_checkpoints ORDER BY updated_at DESC LIMIT 1').get()
     const effects = db.prepare("SELECT tool_call_id, tool_name, status, args_digest FROM side_effect_executions WHERE effect_kind = 'tool' ORDER BY prepared_at, tool_call_id").all()
-    return { events, checkpoint: checkpoint ? JSON.parse(checkpoint.state_json) : null, effects }
+    const executionLeases=db.prepare('SELECT COUNT(*) AS count FROM turn_execution_leases').get().count
+    const recoveryResolutions=db.prepare('SELECT COUNT(*) AS count FROM model_request_recovery_resolutions').get().count
+    return { events, checkpoint: checkpoint ? JSON.parse(checkpoint.state_json) : null, effects, executionLeases, recoveryResolutions }
   } finally { db.close() }
 }
 
@@ -123,6 +127,12 @@ function providerFor(paths, scenario, idleMs) {
       if (res.destroyed || res.writableEnded) return
       record.beforeFault = snapshot(paths)
       record.partialFileExists = existsSync(paths.partial)
+      if (scenario === 'partial_after_confirmed_write') {
+        const bytes=readFileSync(paths.target)
+        const stat=statSync(paths.target,{bigint:true})
+        record.confirmedOutput={sha256:createHash('sha256').update(bytes).digest('hex'),
+          bytes:bytes.length,mtimeNs:String(stat.mtimeNs)}
+      }
       state.onPartial?.()
       if (kind === 'rst') {
         if (typeof res.socket?.resetAndDestroy === 'function') res.socket.resetAndDestroy()
@@ -197,6 +207,12 @@ function providerFor(paths, scenario, idleMs) {
         } else if (scenario === 'malformed_stream') {
           startStream(res)
           res.end('data: {malformed upstream frame}\n\n')
+        } else if (scenario === 'partial_after_confirmed_write' && write) {
+          assert.equal(state.mainRequests.length,2,'the uncertain provider request must not be replayed')
+          assert.equal(readFileSync(paths.target,'utf8'),RETRY_OUTPUT_TEXT)
+          // The next scripted request is sent only after receiving the
+          // actual tool result from the real CLI. Interrupt a distinct tool.
+          unfinished(res,'rst')
         } else if (scenario === 'cancel' || (first && ['partial_rst', 'partial_idle'].includes(scenario))) {
           unfinished(res, ['partial_idle', 'cancel'].includes(scenario) ? 'idle' : 'rst')
         } else if (!write) {
@@ -229,13 +245,16 @@ function providerFor(paths, scenario, idleMs) {
   return { state, server, dispose() { for (const timer of timers) clearTimeout(timer); timers.clear() } }
 }
 
-function runProcess(t, paths, env, providerId, provider, { timeoutMs, cancelOnPartial = false } = {}) {
+function runProcess(t, paths, env, providerId, provider, { timeoutMs, cancelOnPartial = false, resumeTurnId = null } = {}) {
   return new Promise((resolveRun, reject) => {
     const signalBridge = 'data:text/javascript,' + encodeURIComponent('process.on("message",value=>{if(value==="cancel-cli-fixture"){process.emit("SIGINT");process.disconnect()}})')
+    const prompt='Create '+basename(paths.target)+' in the current workspace containing exactly '+RETRY_OUTPUT_TEXT+
+      '. Then reopen it with read_file, verify its text and report '+RETRY_FINAL_TEXT+'.'
+    const initialPrompt=paths.source ? prompt+' Preserve '+basename(paths.source)+' unchanged.' : prompt
+    const initialArgs=resumeTurnId ? ['--resume',resumeTurnId] :
+      [initialPrompt,'--mode','bypass','--provider',providerId,'--model',MODEL_NAME]
     const argv = ['--import', NETWORK_GUARD, ...(cancelOnPartial ? ['--import', signalBridge] : []), CLI_PATH, 'run',
-        `Create ${basename(paths.target)} in the current workspace containing exactly ${RETRY_OUTPUT_TEXT}. Then reopen it with read_file, verify its text and report ${RETRY_FINAL_TEXT}.`,
-        '--mode', 'bypass', '--provider', providerId, '--model', MODEL_NAME,
-      '--cwd', paths.workspace, '--output', 'jsonl', ...(timeoutMs ? ['--timeout', String(timeoutMs)] : [])]
+      ...initialArgs,'--cwd', paths.workspace, '--output', 'jsonl', ...(timeoutMs ? ['--timeout', String(timeoutMs)] : [])]
     const child = spawn(process.execPath, argv, { cwd: paths.workspace, env, windowsHide: true,
       stdio: cancelOnPartial ? ['pipe', 'pipe', 'pipe', 'ipc'] : ['pipe', 'pipe', 'pipe'] })
     let stdout = ''
@@ -270,6 +289,10 @@ export async function createModelRequestRetryHarness(t, scenario, { idleMs = RET
   for (const directory of Object.values(paths)) mkdirSync(directory, { recursive: true })
   Object.assign(paths, { root, database: join(paths.data, 'app.db'), target: join(paths.workspace, 'retry-output.txt'),
     partial: join(paths.workspace, 'unfinished-output.txt') })
+  if (scenario === 'partial_after_confirmed_write') {
+    paths.source=join(paths.workspace,'locked-input.txt')
+    writeFileSync(paths.source,MATCHED_PRESERVED_INPUT_TEXT,'utf8')
+  }
   writeFileSync(join(paths.config, 'runtime.json'), JSON.stringify({ env: {} }), 'utf8')
   const provider = providerFor(paths, scenario, idleMs)
   t.after(async () => {

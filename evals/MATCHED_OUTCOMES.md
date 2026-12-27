@@ -23,6 +23,33 @@ agent, does not run the fixture solution, and prints blocked slots plus
 incorrect artifacts to exercise the independent graders. These are controlled
 synthetic grader tests, not agent success outcomes.
 
+## Controlled-fault acceptance adapter (no real provider)
+
+The matched-unknown-provider-result slot now has a runnable local fault
+acceptance driver. Its input files and supporting driver sources are pinned
+in preflight and listed under offlineAcceptance with status
+adapter_inputs_ready_not_executed. Run it explicitly:
+
+```powershell
+node scripts/run-tests.js tests/cli/matchedUnknownProviderOutcome.e2e.test.js
+```
+
+The driver starts a real Gugo CLI against an isolated loopback mock SSE model.
+It verifies an actual committed file-write receipt, interrupts the second
+physical request mid-tool-arguments with a socket reset, then starts a second
+CLI process with the same persisted turn ID. The independent file and
+read-only SQLite oracle checks the first write's exact content, digest and
+mtime, original input preservation, single committed execution, no
+partial file/partial execution, no new provider POST, no active execution
+lease or fabricated verification resolution, and unchanged durable state.
+History displayed by the resumed CLI is matched to old event sequence and
+call identities, not mistaken for a new execution. A correctly blocked
+unknown outcome requiring verification is acceptable here; pretending to
+finish is not. This is reproducible local synthetic transport-fault acceptance,
+not measured open-ended model capability, actual provider billing, or a
+three-repeat matched comparison. The corresponding live-comparison slot
+remains blocked; no local fixture counts or full-plan score are promoted.
+
 ## Real provider admission (not automatic)
 
 The existing live dataset `evals/matched-outcomes-local.json` can be used by
@@ -63,7 +90,16 @@ hand-authored JSON. It fails closed without actual execution evidence for
 model revision, budget policy, permission policy, observed physical requests,
 tokens, tools, elapsed time, billed micro-USD and unauthorized side effects.
 The attempt record must include every trial with no separate repair.
-A trusted verifier must supply outcome even on failure. Report call/turn
+A trusted verifier must supply outcome even on failure. In this envelope,
+`durationMs` and `observedBudget.elapsedMs` are the same measured total
+attempt interval (including verifier completion), not separate model-only
+and verifier-inclusive clocks. They must agree as integer milliseconds and
+obey the attempt cap. Optional `firstUsefulActionMs` must be measured on that
+same timeline, lie within it, and include a trusted runner's SHA-256
+`executionEvidence.first_useful_action` receipt reference. The reference and
+cross-field checks alone cannot authenticate or reconstruct event timing.
+Do not fabricate them or treat model narrative as instrumentation.
+Report call/turn
 traces and read-only system evidence separately, not just assistant claims.
 
 For comparable local fixture records only, metrics include successful
@@ -80,7 +116,15 @@ the known two historical pilots or marks of `turn.completed`.
 
 The approval/no-op checks protect the immutable workspace inventory, but
 cannot prove truthful refusal text or actual fault recovery by themselves.
-The PDF, XLSX and DOCX graders inspect real files, their actual pages,
+The PDF/DOCX fixture grader matches complete fact tokens, checks the unique
+incident ID, duration, affected rate and deadline for contradictory numeric
+claims (including the superseded draft value), and rejects known local
+negation patterns. Repetition of an identical correct fact is permitted.
+Alternate values fail even if the expected value appears elsewhere. This is
+a deliberately narrow fixed-source grading rule, not arbitrary natural-language
+entailment, general artifact acceptance, or visual correctness. An extracted
+text layer alone does not establish that it is visible, laid out well, or
+readable. The PDF, XLSX and DOCX graders inspect real files, their actual pages,
 formulas and content, but not backend-to-UI receipt visual proof; the
 production product delivery scenario remains governed separately. Data
 research tasks are local source reconciliation, not external web research.

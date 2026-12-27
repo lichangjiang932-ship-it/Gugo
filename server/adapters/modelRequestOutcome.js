@@ -1,5 +1,5 @@
 import { isContextLengthError } from './modelProxyErrors.js'
-import { contextOverflowHasGeneration, isContextOverflowWithoutGeneration } from './modelContextOverflow.js'
+import { contextOverflowHasGeneration, isContextOverflowWithoutGeneration, providerErrorHasGeneration } from './modelContextOverflow.js'
 import { isUnsentOutboundRequestError } from '../utils/outboundNetworkGuard.js'
 
 export const MODEL_REQUEST_OUTCOME_UNKNOWN_CODE = 'MODEL_REQUEST_OUTCOME_UNKNOWN'
@@ -76,12 +76,32 @@ function unresolvedModelRequest(error, requestId, phase, status = Number(error?.
   return unknown
 }
 
+/** A rejection reported by a redirect follow-up cannot certify that the
+ * earlier model submission was rejected. Preserve its diagnostic without
+ * making the original POST eligible for replay. */
+export function reconcileRedirectedModelFailure(error, followedSubmission) {
+  if (!followedSubmission || error?.unsafeToReplay === true
+    || error?.code === MODEL_REQUEST_OUTCOME_UNKNOWN_CODE) return error
+  const context = isContextOverflowWithoutGeneration(error)
+  // A stream-disabled response adapter may already have classified the
+  // follow-up context failure itself as known. It is not the original POST.
+  if (!context && error?.modelRequestOutcome === 'failed') return error
+  const status = Number(error?.status ?? error?.statusCode)
+  if (!context && !(error?.fromUpstream === true && status >= 400 && status < 500)) return error
+  return Object.assign(new Error('Model redirect follow-up did not establish the initial request outcome.', { cause: error }), {
+    code: context ? 'MODEL_REDIRECT_CONTEXT_OUTCOME_UNPROVEN' : 'MODEL_REDIRECT_OUTCOME_UNPROVEN',
+    retryable: false, ...(Number.isFinite(status) ? { followupStatus: status } : {}),
+    ...(error.usage ? { usage: error.usage } : {}),
+  })
+}
+
 export function modelRequestOutcomeUnknown(error, {
   modelRequestId = null,
   phase = 'request',
   responseReceived = false,
   externalAborted = false,
   requestStarted = null,
+  generationObserved = false,
 } = {}) {
   // Untracked probes and compatibility routes have no durable invocation to
   // reconcile. Preserve their legacy error contract rather than advertising a
@@ -111,6 +131,14 @@ export function modelRequestOutcomeUnknown(error, {
   const status = Number(error?.status ?? error?.statusCode)
   const runaway = error?.code === 'REASONING_RUNAWAY'
   const upstreamRunaway = runaway && error?.fromUpstream === true
+  // A structured 4xx/later rate-limit frame is not proof of pre-generation
+  // rejection once the host has already seen provider generation. This fact
+  // is host-owned (transport observation or parsed payload evidence), not a
+  // caller/model's public error flag. Keep deliberate local reasoning stops
+  // on their own bounded recovery path, and verified terminal failures above.
+  if ((generationObserved === true || providerErrorHasGeneration(error)) && !(runaway && !upstreamRunaway)) {
+    return unresolvedModelRequest(error, requestId, phase, status)
+  }
   if (!cancellationObserved && isContextOverflowWithoutGeneration(error)) {
     // This is a known provider failure, not a pre-send failure or generic retry
     // permission. Only context recovery may attempt a changed, bounded request.

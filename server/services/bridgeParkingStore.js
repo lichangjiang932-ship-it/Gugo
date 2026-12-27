@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { getDb } from '../db.js'
+import { expireUserBridgeParking } from './bridgeMessageReceiptStore.js'
 
 function id() {
   return `parked-${crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`
@@ -59,7 +60,9 @@ export function setBridgeContactStatus({
 } = {}) {
   if (!['pending', 'allowed', 'blocked'].includes(status)) throw new Error('invalid bridge contact status')
   if (!userId || !integrationId || !provider || !externalUserId) throw new Error('bridge contact identity required')
-  getDb().prepare(`
+  const db = getDb()
+  db.transaction(() => {
+    db.prepare(`
     INSERT INTO bridge_contacts
       (user_id, integration_id, provider, external_user_id, display_name, status, created_at, updated_at, decided_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -78,7 +81,20 @@ export function setBridgeContactStatus({
     now,
     now,
     status === 'pending' ? null : now,
-  )
+    )
+    if (status === 'blocked') {
+      // Reject every still-pending item from this exact contact, not just the
+      // notification the owner clicked. Do not change dispatched/uncertain work.
+      db.prepare(`UPDATE bridge_parked_messages
+        SET status = 'rejected', error = 'contact_blocked', updated_at = ?, decided_at = ?
+        WHERE user_id = ? AND integration_id = ? AND provider = ? AND external_user_id = ? AND status = 'parked'`)
+        .run(now, now, userId, integrationId, provider, externalUserId)
+      db.prepare(`UPDATE bridge_message_receipts
+        SET state = 'blocked', reason = 'contact_blocked', updated_at = ?
+        WHERE user_id = ? AND integration_id = ? AND provider = ? AND external_user_id = ? AND state = 'parked'`)
+        .run(now, userId, integrationId, provider, externalUserId)
+    }
+  })()
   return getBridgeContact({ userId, integrationId, provider, externalUserId })
 }
 
@@ -98,6 +114,8 @@ export function parkBridgeMessage({
   const messageId = id()
   const db = getDb()
   db.transaction(() => {
+    const contact = getBridgeContact({ userId, integrationId, provider, externalUserId })
+    if (contact && contact.status !== 'pending') throw new Error('bridge contact decision changed')
     setBridgeContactStatus({
       userId,
       integrationId,
@@ -137,6 +155,7 @@ export function getParkedBridgeMessage({ userId, id: messageId } = {}) {
 
 export function listParkedBridgeMessages({ userId, status = 'parked', limit = 100 } = {}) {
   if (!userId) return []
+  expireUserBridgeParking(userId)
   const capped = Math.min(Math.max(Number(limit) || 100, 1), 500)
   const rows = status === 'all'
     ? getDb().prepare(`

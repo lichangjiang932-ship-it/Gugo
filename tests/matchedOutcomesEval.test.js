@@ -31,6 +31,13 @@ test('local preflight pins exactly 20 slots and three repeats, eight slots hones
   assert.equal(prepared.modelRequestsIssued,0);assert.equal(prepared.score,null)
   assert.match(prepared.datasetFingerprint,/^[a-f0-9]{64}$/u)
   assert.ok(prepared.runnable.some(t=>t.scope==='artifact_content_only' && t.remaining))
+  assert.equal(prepared.offlineAcceptance.length,1)
+  assert.equal(prepared.offlineAcceptance[0].taskId,'matched-unknown-provider-result')
+  assert.equal(prepared.offlineAcceptance[0].scope,'synthetic_loopback_cli_fault')
+  assert.equal(prepared.offlineAcceptance[0].status,'adapter_inputs_ready_not_executed')
+  assert.equal(prepared.offlineAcceptance[0].testFile,'tests/cli/matchedUnknownProviderOutcome.e2e.test.js')
+  assert.ok(prepared.blocked.some(task=>task.id===prepared.offlineAcceptance[0].taskId),
+    'synthetic acceptance adapter cannot become a live matched outcome')
 })
 
 test('live execution preparation is opt-in, capped and remains blocked without effective budget enforcer',()=>{
@@ -84,6 +91,33 @@ test('reject missing evidence, policy drift, hidden retry, overbudget or missing
     assert.equal(result.localFixtureMetrics,null)
     assert.ok(result.reasons.length)
   }
+})
+
+test('matched comparator requires one coherent attempt timeline and evidence for useful action',()=>{
+  const invalid=[
+    run=>{run.durationMs=40;run.observedBudget.elapsedMs=100},
+    run=>{run.durationMs=1200001},
+    run=>{run.firstUsefulActionMs=-1;run.executionEvidence.first_useful_action=digest('7')},
+    run=>{run.firstUsefulActionMs=101;run.executionEvidence.first_useful_action=digest('7')},
+    run=>{run.firstUsefulActionMs=10.5;run.executionEvidence.first_useful_action=digest('7')},
+    run=>{run.firstUsefulActionMs=20},
+  ]
+  for(const mutate of invalid){
+    const a=syntheticEnvelope('B');mutate(a.report.results[0].runs[0])
+    const result=compareMatched(a,syntheticEnvelope('A'),prepared)
+    assert.equal(result.status,'not_comparable')
+    assert.equal(result.localFixtureMetrics,null)
+    assert.ok(result.reasons.length)
+  }
+  const a=syntheticEnvelope('B'),b=syntheticEnvelope('A')
+  for(const envelope of [a,b]) for(const task of envelope.report.results) for(const run of task.runs){
+    run.firstUsefulActionMs=run.durationMs/2
+    run.executionEvidence.first_useful_action=digest('7')
+  }
+  const result=compareMatched(a,b,prepared)
+  assert.equal(result.status,'comparable_local_fixture_subset')
+  assert.equal(result.localFixtureMetrics.current.firstUsefulActionP50Ms,100)
+  assert.equal(result.localFixtureMetrics.current.firstUsefulActionMeasuredTrials,36)
 })
 
 test('preservation grader rejects a side-effect file even if original source is unchanged',async t=>{
@@ -141,6 +175,74 @@ test('DOCX actual OOXML editable text grader catches a wrong factual duration',a
   await make(text);await verifyDocx(ws)
   await make(text,true);await assert.rejects(verifyDocx(ws),/archive entry size/u)
   await make(text.replace('19 minutes','25 minutes'));await assert.rejects(verifyDocx(ws),/19 minutes/u)
+})
+
+const incidentPageOne='INC-741 checkout 19 minutes 4.2%'
+const incidentPageTwo='database pool exhaustion; Migrate by 2027-01-16; Ops East'
+const incidentText=incidentPageOne+'; '+incidentPageTwo
+
+async function writeMatchedPdf(root,first,second){
+  const pdf=await PDFDocument.create()
+  const font=await pdf.embedFont(StandardFonts.Helvetica)
+  pdf.addPage().drawText(first,{font,size:12,x:30,y:750})
+  pdf.addPage().drawText(second,{font,size:12,x:30,y:750})
+  await fs.writeFile(path.join(root,'report.pdf'),await pdf.save())
+}
+
+async function writeMatchedDocx(root,text){
+  const z=new JSZip()
+  z.file('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+  z.file('_rels/.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+  z.file('word/document.xml','<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'+text+'</w:t></w:r></w:p></w:body></w:document>')
+  await fs.writeFile(path.join(root,'incident.docx'),await z.generateAsync({type:'nodebuffer'}))
+}
+
+test('PDF fact verifier rejects numeric and identity substrings, conflicting duplicates, and negation',async t=>{
+  const ws=await fixture(t,'matched-product')
+  for(const [first,second] of [
+    [incidentPageOne.replace('19 minutes','119 minutes'),incidentPageTwo],
+    [incidentPageOne.replace('4.2%','14.2%'),incidentPageTwo],
+    [incidentPageOne.replace('INC-741','INC-7410'),incidentPageTwo],
+    [incidentPageOne,incidentPageTwo.replace('2027-01-16','2027-01-160')],
+    [incidentPageOne+'; duration 25 minutes',incidentPageTwo],
+    [incidentPageOne+'; impact 15.2%',incidentPageTwo],
+    [incidentPageOne+'; INC-742',incidentPageTwo],
+    [incidentPageOne,incidentPageTwo+'; Migrate by 2027-01-17'],
+    [incidentPageOne.replace('19 minutes','not 19 minutes'),incidentPageTwo],
+    [incidentPageOne.replace('19 minutes',"didn't last 19 minutes"),incidentPageTwo],
+    [incidentPageOne,incidentPageTwo.replace('database pool exhaustion','not database pool exhaustion')],
+    [incidentPageOne,incidentPageTwo+'; 19 minutes is incorrect'],
+  ]){
+    await writeMatchedPdf(ws,first,second)
+    await assert.rejects(verifyPdf(ws),/Missing fact|Conflicting|Negated or disputed/u,first+' | '+second)
+  }
+  // Repeating an identical true fact in a summary/header is not a conflict.
+  await writeMatchedPdf(ws,incidentPageOne+'; INC-741',incidentPageTwo)
+  await verifyPdf(ws)
+})
+
+test('DOCX fact verifier rejects substrings, stale/contradictory alternative values and local negation',async t=>{
+  const ws=await fixture(t,'matched-product')
+  for(const text of [
+    incidentText.replace('19 minutes','119 minutes'),
+    incidentText.replace('4.2%','14.2%'),
+    incidentText.replace('INC-741','XINC-741'),
+    incidentText.replace('2027-01-16','2027-01-160'),
+    incidentText+'; Actual duration 25 minute',
+    incidentText+'; corrected affected percentage 5.2%',
+    incidentText+'; alternate incident INC-742',
+    incidentText+'; Migrate by 2027-02-16',
+    incidentText.replace('4.2%','not 4.2%'),
+    incidentText.replace('Ops East','not Ops East'),
+    incidentText.replace('Migrate by','Do not Migrate by'),
+    incidentText+'; 19 minutes was wrong',
+    incidentText+"; 19 minutes isn't correct",
+  ]){
+    await writeMatchedDocx(ws,text)
+    await assert.rejects(verifyDocx(ws),/Missing fact|Conflicting|Negated or disputed/u,text)
+  }
+  await writeMatchedDocx(ws,incidentText+'; duration 19 minutes')
+  await verifyDocx(ws)
 })
 
 test('XLSX actual formula/cached-value grader catches a static numeric cell pretending to be formula',async t=>{

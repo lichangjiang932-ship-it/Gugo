@@ -21,7 +21,7 @@ test('Telegram inbound attachments retain only opaque file references', () => {
   const message = _telegramInternals.normalizeUpdate({
     message: {
       chat: { id: 42, type: 'private' },
-      from: { id: 7, username: 'alice' },
+      from: { id: 42, is_bot: false, username: 'alice' },
       caption: 'photo',
       photo: [
         { file_id: 'small-file', width: 80, height: 80 },
@@ -36,6 +36,7 @@ test('Telegram inbound attachments retain only opaque file references', () => {
     },
   })
 
+  assert.equal(message.isGroup, false)
   assert.equal(message.attachments.length, 2)
   assert.deepEqual(message.attachments.map(({ platformRef }) => platformRef), ['large-file', 'document-file'])
   assert.equal(message.attachments.some((attachment) => 'url' in attachment), false)
@@ -400,5 +401,58 @@ test('Feishu bridge distinguishes non-2xx responses from successful invalid JSON
         && error?.statusCode === 502
         && error?.upstreamStatus === upstreamStatus,
     )
+  }
+})
+
+
+test('Telegram polling normalizer only positively identifies supported private user dialog updates', () => {
+  const direct = { message_id: 1, chat: { id: 42, type: 'private' }, from: { id: 42, is_bot: false }, text: 'fixture' }
+  assert.equal(_telegramInternals.normalizeUpdate({ update_id: 1, message: direct }).isGroup, false)
+  for (const envelope of [
+    { message: { ...direct, chat: { id: -3, type: 'group' } } },
+    { channel_post: direct },
+    { message: { ...direct, from: { id: 42 } } },
+    { message: { ...direct, sender_chat: { id: -3 } } },
+    { edited_message: direct },
+    { edited_message: { ...direct, chat: { id: 43, type: 'private' } } },
+    { message: { ...direct, chat: { id: 42, type: 'private', is_direct_messages: true } } },
+  ]) assert.equal(_telegramInternals.normalizeUpdate(envelope).isGroup, true)
+})
+
+
+test('Telegram actual mocked poll does not dispatch an edited message as a second task', async () => {
+  const received = []
+  const message = { message_id: 6, chat: { id: 42, type: 'private' }, from: { id: 42, is_bot: false }, text: 'first command' }
+  let polls = 0
+  let nextPoll
+  const ready = new Promise(resolve => { nextPoll = resolve })
+  const adapter = createTelegramBridgeAdapter({
+    integration: { secret: { botToken: '123:fixture-token' } },
+    onMessage: async item => { received.push(item) },
+    lookup: PUBLIC_DNS,
+    fetchImpl: async (url, init) => {
+      assert.match(String(url), /getUpdates/)
+      if (++polls === 1) return jsonResponse({ ok: true, result: [
+        { update_id: 10, message },
+        { update_id: 11, edited_message: { ...message, text: 'edited command' } },
+      ] })
+      nextPoll()
+      return new Promise((resolve, reject) => {
+        const abort = () => reject(Object.assign(new Error('fixture stopped'), { name: 'AbortError' }))
+        if (init.signal?.aborted) abort()
+        else init.signal?.addEventListener('abort', abort, { once: true })
+      })
+    },
+  })
+  let deadline
+  try {
+    await adapter.start()
+    await Promise.race([ready, new Promise((resolve, reject) => { deadline = setTimeout(() => reject(new Error('fixture poll timeout')), 5000) })])
+    assert.equal(received.length, 1)
+    assert.equal(received[0].messageId, '6')
+    assert.equal(received[0].text, 'first command')
+  } finally {
+    if (deadline) clearTimeout(deadline)
+    await adapter.stop()
   }
 })

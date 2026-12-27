@@ -6,6 +6,7 @@
 import https from 'node:https'
 import { fetchSafeOutbound, isPureLocalModeEnabled, resolvePublicHost, pinnedLookup } from '../../utils/outboundNetworkGuard.js'
 import { messageEventIdentity } from './bridgeEventIdentity.js'
+import { isFeishuDirectMessage } from './bridgeDirectMessage.js'
 
 const CONNECT_TIMEOUT_MS = 20_000
 const HEALTH_POLL_MS = 2_000
@@ -72,7 +73,7 @@ export function normalizeFeishuSocketEvent(event, integrationId) {
   if (!text && !attachments.length) return null
   return {
     integrationId, provider: 'feishu', chatId, externalUserId: senderId,
-    senderName: senderId, text, isGroup: chatType === 'group', messageId, eventId, attachments,
+    senderName: senderId, text, isGroup: !isFeishuDirectMessage(event), messageId, eventId, attachments,
   }
 }
 

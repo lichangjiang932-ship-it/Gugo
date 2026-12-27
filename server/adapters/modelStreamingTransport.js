@@ -1,3 +1,4 @@
+import { parseModelResponseBody, readModelResponseText } from './modelResponseBody.js'
 import { getProviderReplayContext } from './providerReplayState.js'
 import { getModelWireDiagnostics } from './modelWireDiagnostics.js'
 
@@ -13,7 +14,7 @@ import {
   extractUsage,
   modelHttpResponseError,
 } from './modelProviderResponse.js'
-import { isContextOverflowWithoutGeneration, markContextOverflowGeneration } from './modelContextOverflow.js'
+import { markContextOverflowGeneration, providerPayloadCarriesGeneration } from './modelContextOverflow.js'
 import { requestNonStreamingAsEvents } from './modelNonStreaming.js'
 import {
   createCompatibleModelStreamState,
@@ -30,7 +31,7 @@ import {
 import { redactModelError } from './modelProxyErrors.js'
 import {
   modelRequestOutcomeUnknown,
-  throwIfModelRequestAbortedBeforeSend,
+  reconcileRedirectedModelFailure, throwIfModelRequestAbortedBeforeSend,
 } from './modelRequestOutcome.js'
 import { fetchWithEnvProxy } from './proxyFetch.js'
 import { createToolArgumentProgressTracker, hasModelContentProgress } from './modelStreamProgress.js'
@@ -38,7 +39,7 @@ import { modelToolArgumentsIdleMs } from './modelStreamTiming.js'
 import { createUsageTrailerReader, requestsCompatibleUsageTrailer } from './modelStreamUsageTrailer.js'
 import { mergeCumulativeUsage } from './modelUsage.js'
 import { createReasoningLoopDetector } from './reasoningLoopDetector.js'
-import { createExecutionShortStepStopper, isExecutionShortStepStop } from './modelShortStepStop.js'
+import { cancelOpenReader, createExecutionShortStepStopper, isExecutionShortStepStop } from './modelShortStepStop.js'
 
 const BUFFERED_REASONING_PROGRESS_INTERVAL_MS = 1000
 
@@ -81,7 +82,17 @@ function reasoningLoopError(detection, { native = false } = {}) {
 }
 
 async function abortRunawayReasoning({ reader, controller, error }) {
-  try { await reader.cancel(error) } catch { /* best effort */ }
+  // A hung provider cancellation must not defeat the hard reasoning ceiling.
+  // Only confirmed local reader cancellation keeps the known-stop path.
+  const cancelled = await cancelOpenReader(reader, error, controller.signal, { timeoutMs: 250 })
+  if (controller.signal.aborted) throw controller.signal.reason
+  if (!cancelled) {
+    const unconfirmed = Object.assign(new Error('Model reasoning stop could not be confirmed; no complete result was verified.'), {
+      code: 'MODEL_STREAM_REASONING_STOP_UNCONFIRMED', retryable: false,
+    })
+    controller.abort(unconfirmed)
+    throw unconfirmed
+  }
   controller.abort(error)
   throw error
 }
@@ -238,13 +249,23 @@ function verifyStreamTerminal({ sawProviderEvent, trackedRequest, sawTerminal })
   throw error
 }
 
+function streamResponseFailure(chunk, lastUsage, generation) {
+  const error = extractModelResponseError(chunk)
+  if (!error) return null
+  const usage = error.usage || lastUsage
+  if (usage) error.usage = usage
+  generation.observed ||= Number(usage?.completionTokens) > 0 || Number(usage?.reasoningTokens) > 0
+  if (generation.observed) markContextOverflowGeneration(error)
+  return error
+}
+
 async function* consumeStreamingResponse({
   drainQueued,
   response,
   profile,
   providerRequest,
   providerAdapter,
-  onFirstByte, onReportedModel,
+  onFirstByte, onReportedModel, generation,
   env,
   tools,
   toolChoice,
@@ -277,7 +298,6 @@ async function* consumeStreamingResponse({
   let lastUsage = null
   let sawProviderEvent = false
   let sawTerminal = false
-  let generationObserved = false
   const argumentProgress = createToolArgumentProgressTracker()
   const recordProgress = (kind) => armTimer('idle', kind === 'tool_arguments'
     ? modelToolArgumentsIdleMs(profile.timeouts.idleMs) : profile.timeouts.idleMs)
@@ -295,20 +315,17 @@ async function* consumeStreamingResponse({
       return
     }
     const chunk = decoded.data
+    generation.observed ||= providerPayloadCarriesGeneration(chunk)
     onReportedModel?.(chunk?.model ?? chunk?.message?.model ?? chunk?.response?.model)
-    const responseError = extractModelResponseError(chunk)
+    const responseError = streamResponseFailure(chunk, lastUsage, generation)
     if (responseError) {
-      const reportedUsage = responseError.usage || lastUsage
-      if (reportedUsage) {
-        responseError.usage = reportedUsage
-        yield { type: 'usage', usage: reportedUsage }
-      }
-      if (generationObserved || Number(reportedUsage?.completionTokens) > 0) markContextOverflowGeneration(responseError)
+      if (responseError.usage) yield { type: 'usage', usage: responseError.usage }
       throw responseError
     }
     if (nativeStreamState) {
       const events = consumeNativeProviderStreamPayload(chunk, nativeStreamState)
       const actionable = nativeFrameHasActionableOutput(nativeStreamState, events)
+      generation.observed ||= actionable
       const terminal = Boolean(nativeStreamState.finished || nativeStreamState.finishReason)
         || events.some(event => event.type === 'finish')
       const commitsStep = reasoningGuard.commit(actionable || terminal, actionable)
@@ -318,7 +335,8 @@ async function* consumeStreamingResponse({
       const nativeEvents = consumeNativeFrameWithProgress(events, nativeStreamState, argumentProgress, recordProgress, announcedToolIndexes)
       for (const event of nativeEvents) {
         if ((['text', 'reasoning'].includes(event.type) && String(event.delta || '').length > 0)
-          || ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)) generationObserved = true
+          || ['tool_call_ready', 'tool_call_progress', 'tool_calls'].includes(event.type)
+          || Number(event.usage?.completionTokens) > 0 || Number(event.usage?.reasoningTokens) > 0) generation.observed = true
         if (event.type === 'reasoning' && event.delta) yield* reasoningGuard.observe(event, { native: true, commitsStep })
         else yield event
       }
@@ -326,7 +344,7 @@ async function* consumeStreamingResponse({
       continue
     }
     const frame = normalizeCompatibleModelStreamPayload(chunk, compatibleStreamState)
-    if (frame.text?.length || frame.reasoning?.length || frame.toolCallDeltas.length) generationObserved = true
+    generation.observed ||= Boolean(frame.text?.length || frame.reasoning?.length || frame.toolCallDeltas.length)
     if (hasModelContentProgress(frame.text) || hasModelContentProgress(frame.reasoning)) recordProgress()
     const commitsStep = reasoningGuard.commit(Boolean(frame.text || frame.toolCallDeltas.some(hasToolStart)))
     if (commitsStep || (reasoningGuard.shortStepActive && frame.terminal)) {
@@ -391,10 +409,8 @@ async function* consumeStreamingResponse({
 /** Preserve upstream diagnostics without confusing an HTTP failure with EOF. */
 async function assertStreamingResponseOk(response) {
   if (response.ok) return
-  const text = await response.text()
-  let data
-  try { data = text ? JSON.parse(text) : null } catch { data = { raw: text } }
-  throw modelHttpResponseError(data, response, text)
+  const text = await readModelResponseText(response)
+  throw modelHttpResponseError(parseModelResponseBody(text, response), response, text)
 }
 
 function bindStreamAbort(externalSignal, controller) {
@@ -402,16 +418,6 @@ function bindStreamAbort(externalSignal, controller) {
   if (externalSignal?.aborted) abort()
   else externalSignal?.addEventListener('abort', abort, { once: true })
   return () => externalSignal?.removeEventListener('abort', abort)
-}
-
-function reconcileRedirectedContextFailure(error, followedModelSubmission) {
-  if (!followedModelSubmission || !isContextOverflowWithoutGeneration(error)) return error
-  // A later hop can report its own overflow but cannot prove rejection of the
-  // original submission. Keep usage evidence without giving context recovery
-  // a parsed provider error that would authorize sending the POST again.
-  return Object.assign(new Error('Model redirect follow-up did not establish the initial request outcome.', { cause: error }), {
-    code: 'MODEL_REDIRECT_CONTEXT_OUTCOME_UNPROVEN', retryable: false, ...(error.usage ? { usage: error.usage } : {}),
-  })
 }
 
 function createStreamingOutboundTracker({ config, fetchImpl, singlePhysicalAttempt, externalSignal }) {
@@ -431,7 +437,19 @@ function createStreamingOutboundTracker({ config, fetchImpl, singlePhysicalAttem
     })
   }
   return { guardedFetch, getRequestStarted: () => requestStarted,
-    reconcileContextFailure: (error, responseReceived) => reconcileRedirectedContextFailure(error, responseReceived && followedModelSubmission) }
+    reconcileFollowupFailure: (error, responseReceived) => reconcileRedirectedModelFailure(error, responseReceived && followedModelSubmission) }
+}
+
+async function* trackedNonStreamingResponse(options, reconcileFollowupFailure) {
+  try { yield* requestNonStreamingAsEvents(options) }
+  catch (error) {
+    const reconciled = reconcileFollowupFailure(error, true)
+    if (reconciled === error) throw error
+    throw modelRequestOutcomeUnknown(redactModelError(reconciled, options.config), {
+      modelRequestId: options.modelRequestId, phase: 'response', responseReceived: true,
+      requestStarted: options.getRequestStarted(), externalAborted: options.externalSignal?.aborted === true,
+    })
+  }
 }
 
 /** Provider streaming boundary: transport deadlines, frames and tool assembly. */
@@ -456,35 +474,15 @@ export async function* streamModelProviderEvents({
   }
 
   const profile = profileForConfig(config, env)
-  const { guardedFetch, getRequestStarted, reconcileContextFailure } = createStreamingOutboundTracker({
+  const { guardedFetch, getRequestStarted, reconcileFollowupFailure } = createStreamingOutboundTracker({
     config, fetchImpl, singlePhysicalAttempt, externalSignal,
   })
   if (!profile.supportsStreaming) {
-    try {
-      yield* requestNonStreamingAsEvents({
-        config,
-        messages,
-        fetchImpl: guardedFetch,
-        tools,
-        toolChoice,
-        externalSignal,
-        env,
-        profile,
-        onFirstByte,
-        onProviderAttempt,
-        modelRequestId,
-        getRequestStarted,
-        buildRequest,
-        createTimeoutError: modelTimeoutError,
-      })
-    } catch (error) {
-      const reconciled = reconcileContextFailure(error, true)
-      if (reconciled === error) throw error
-      throw modelRequestOutcomeUnknown(redactModelError(reconciled, config), {
-        modelRequestId, phase: 'response', responseReceived: true, requestStarted: getRequestStarted(),
-        externalAborted: externalSignal?.aborted === true,
-      })
-    }
+    yield* trackedNonStreamingResponse({
+      config, messages, fetchImpl: guardedFetch, tools, toolChoice, externalSignal, env,
+      profile, onFirstByte, onProviderAttempt, modelRequestId, getRequestStarted,
+      buildRequest, createTimeoutError: modelTimeoutError,
+    }, reconcileFollowupFailure)
     return
   }
 
@@ -532,6 +530,7 @@ export async function* streamModelProviderEvents({
   const releaseExternalAbort = bindStreamAbort(externalSignal, controller)
 
   let responseReceived = false
+  const generation = { observed: false }
   try {
     const response = await guardedFetch(url, { ...init, signal: controller.signal })
     responseReceived = true
@@ -543,7 +542,7 @@ export async function* streamModelProviderEvents({
       profile,
       providerRequest,
       providerAdapter,
-      onFirstByte, onReportedModel,
+      onFirstByte, onReportedModel, generation,
       env,
       tools,
       toolChoice,
@@ -569,15 +568,17 @@ export async function* streamModelProviderEvents({
         phase,
         responseReceived,
         requestStarted: getRequestStarted(),
+        generationObserved: generation.observed,
       })
     }
-    const reconciled = reconcileContextFailure(error, responseReceived)
+    const reconciled = reconcileFollowupFailure(error, responseReceived)
     throw modelRequestOutcomeUnknown(redactModelError(reconciled, config), {
       modelRequestId,
       phase: timedOutPhase || (responseReceived ? 'response' : 'request'),
       responseReceived,
       externalAborted: externalSignal?.aborted === true,
       requestStarted: getRequestStarted(),
+      generationObserved: generation.observed,
     })
   } finally {
     clearTimer()

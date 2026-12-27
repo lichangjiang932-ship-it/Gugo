@@ -2,8 +2,12 @@ import crypto from 'node:crypto'
 import { getDb } from '../db.js'
 
 const MAX_ACTIVE = 128
+const MAX_PARKED_ACTIVE = 32
+const MAX_PARKED_PER_SENDER = 4
+const MAX_PARKED_ROWS = 512
 const MAX_ROWS = 10_000
 const MAX_AGE_MS = 24 * 60 * 60 * 1000
+const VERIFIED_DIRECT_BINDING = 'verified-direct:v1'
 const DEDUP_MS = 30 * MAX_AGE_MS
 const ACTIVE = "('dispatching','parked','waiting','sending')"
 
@@ -13,10 +17,80 @@ export function bridgeBinding({ userId, integrationId, provider }) {
     WHERE id = ? AND user_id = ? AND provider = ? AND kind = 'social'
   `).get(integrationId, userId, provider)
   if (!row || row.enabled !== 1) return null
-  return crypto.createHash('sha256').update(JSON.stringify([row.config_json, row.secret_json])).digest('hex')
+  // Pre-private-verification receipts cannot prove that an absent group flag
+  // was an actual DM. Domain separation revokes only their future execution
+  // or delivery, while the original event identities still deduplicate.
+  return crypto.createHash('sha256').update(JSON.stringify([
+    VERIFIED_DIRECT_BINDING, row.config_json, row.secret_json,
+  ])).digest('hex')
+}
+
+/** Internal mapping key only. Receipts retain the actual provider chat ID. */
+export function privateBridgeRouteKey({ chatId, externalUserId, bindingHash }) {
+  const digest = crypto.createHash('sha256').update(JSON.stringify([chatId, externalUserId, bindingHash])).digest('hex')
+  return `gugo-private-v1:${digest}`
+}
+
+function expireParkedRows(db, scope, now) {
+  const cutoff = now - MAX_AGE_MS
+  db.prepare(`UPDATE bridge_message_receipts SET state = 'unavailable', reason = 'parked_expired', updated_at = ?
+    WHERE user_id = ? AND integration_id = ? AND provider = ? AND state = 'parked'
+      AND (created_at <= ? OR EXISTS (
+        SELECT 1 FROM bridge_parked_messages p WHERE p.id = bridge_message_receipts.parking_id
+          AND p.user_id = bridge_message_receipts.user_id AND p.integration_id = bridge_message_receipts.integration_id
+          AND p.provider = bridge_message_receipts.provider AND p.created_at <= ?
+      ))`).run(now, ...scope, cutoff, cutoff)
+  db.prepare(`UPDATE bridge_parked_messages SET status = 'failed', error = 'parked_expired', updated_at = ?
+    WHERE user_id = ? AND integration_id = ? AND provider = ? AND status = 'parked'
+      AND (created_at <= ? OR EXISTS (
+        SELECT 1 FROM bridge_message_receipts r WHERE r.parking_id = bridge_parked_messages.id
+          AND r.user_id = bridge_parked_messages.user_id AND r.integration_id = bridge_parked_messages.integration_id
+          AND r.provider = bridge_parked_messages.provider AND r.state = 'unavailable' AND r.reason = 'parked_expired'
+      ))`).run(now, ...scope, cutoff)
+}
+
+export function expireBridgeParking({ userId, integrationId, provider, now = Date.now() }) {
+  if (!userId || !integrationId || !provider) return
+  const db = getDb()
+  db.transaction(() => expireParkedRows(db, [userId, integrationId, provider], now))()
+}
+
+export function expireUserBridgeParking(userId, now = Date.now()) {
+  if (!userId) return
+  const db = getDb()
+  db.transaction(() => {
+    const scopes = db.prepare(`SELECT DISTINCT integration_id, provider FROM bridge_parked_messages
+      WHERE user_id = ? AND status = 'parked' AND created_at <= ?`).all(userId, now - MAX_AGE_MS)
+    for (const row of scopes) expireParkedRows(db, [userId, row.integration_id, row.provider], now)
+  })()
+}
+
+export function retireUnverifiedBridgeRoutes({ userId, integrationId, provider, bindingHash, now = Date.now() }) {
+  if (!userId || !integrationId || !provider || !bindingHash) return
+  const db = getDb()
+  const scope = [userId, integrationId, provider]
+  db.transaction(() => {
+    expireParkedRows(db, scope, now)
+    // Do not rewrite sending/dispatching outcomes; interruption recovery owns
+    // those uncertain side effects. Waiting/parked have no send in progress.
+    db.prepare(`UPDATE bridge_message_receipts SET state = 'blocked', reason = 'private_scope_or_binding_unverified', updated_at = ?
+      WHERE user_id = ? AND integration_id = ? AND provider = ?
+        AND state IN ('parked','waiting') AND (is_group <> 0 OR binding_hash <> ?)`)
+      .run(now, ...scope, bindingHash)
+    db.prepare(`UPDATE bridge_parked_messages
+      SET status = 'failed', error = 'private_scope_or_binding_unverified', updated_at = ?
+      WHERE user_id = ? AND integration_id = ? AND provider = ? AND status = 'parked'
+        AND NOT EXISTS (
+          SELECT 1 FROM bridge_message_receipts r WHERE r.parking_id = bridge_parked_messages.id
+            AND r.user_id = bridge_parked_messages.user_id AND r.integration_id = bridge_parked_messages.integration_id
+            AND r.provider = bridge_parked_messages.provider AND r.is_group = 0
+            AND r.state = 'parked' AND r.binding_hash = ?
+        )`).run(now, ...scope, bindingHash)
+  })()
 }
 
 function trimReceipts(db, scope, now) {
+  expireParkedRows(db, scope, now)
   // Retain pending receipts; terminal/uncertain tombstones expire after the bounded 30-day dedup window.
   db.prepare(`UPDATE bridge_message_receipts SET state = 'unknown', reason = 'interrupted', updated_at = ?
     WHERE user_id = ? AND integration_id = ? AND provider = ?
@@ -32,12 +106,31 @@ function trimReceipts(db, scope, now) {
     .run(...scope, now - DEDUP_MS)
 }
 
+function countBridgeIntake(db, scope, externalUserId) {
+  return db.prepare(`SELECT COUNT(*) AS total,
+    SUM(CASE WHEN state IN ('dispatching','waiting','sending') THEN 1 ELSE 0 END) AS trusted_active,
+    SUM(CASE WHEN state = 'parked' THEN 1 ELSE 0 END) AS parked_active,
+    SUM(CASE WHEN parking_id IS NOT NULL THEN 1 ELSE 0 END) AS parked_rows,
+    SUM(CASE WHEN state = 'parked' AND external_user_id = ? THEN 1 ELSE 0 END) AS sender_parked
+    FROM bridge_message_receipts WHERE user_id = ? AND integration_id = ? AND provider = ?`)
+    .get(externalUserId, ...scope)
+}
+
+export function hasTrustedBridgeCapacity({ userId, integrationId, provider }) {
+  return countBridgeIntake(getDb(), [userId, integrationId, provider], null).trusted_active < MAX_ACTIVE
+}
+
 export function claimBridgeReceipt({ userId, integrationId, provider, chatId, externalUserId,
-  eventId, providerMessageId, isGroup, bindingHash, now = Date.now() }) {
+  eventId, providerMessageId, isGroup, bindingHash, intakeClass = 'trusted', now = Date.now() }) {
   const db = getDb()
   const scope = [userId, integrationId, provider]
   return db.transaction(() => {
-    const event = eventId || `local:${crypto.randomUUID()}`
+    if (!['trusted', 'parked', 'blocked'].includes(intakeClass)) throw new Error('invalid bridge intake class')
+    // Refresh parked expiry before observing a duplicate so expired inbox rows
+    // cannot remain approvable when the platform replays the original event.
+    trimReceipts(db, scope, now)
+    if (typeof eventId !== 'string' || !eventId) throw new Error('stable bridge event identity required')
+    const event = eventId
     const existing = db.prepare(`SELECT * FROM bridge_message_receipts
       WHERE user_id = ? AND integration_id = ? AND provider = ? AND chat_id = ? AND event_id = ?`)
       .get(...scope, chatId, event)
@@ -48,11 +141,18 @@ export function claimBridgeReceipt({ userId, integrationId, provider, chatId, ex
       }
       return { receipt: existing, duplicate: true }
     }
-    trimReceipts(db, scope, now)
-    const count = db.prepare(`SELECT COUNT(*) AS total,
-      SUM(CASE WHEN state IN ${ACTIVE} THEN 1 ELSE 0 END) AS active
-      FROM bridge_message_receipts WHERE user_id = ? AND integration_id = ? AND provider = ?`).get(...scope)
-    if (count.total >= MAX_ROWS || count.active >= MAX_ACTIVE) {
+    // Rejected inputs do not get new durable rows: they have no model, vision,
+    // or external send side effect. Existing admitted-event tombstones remain
+    // authoritative above. Otherwise a blocked sender could fill trusted
+    // storage indefinitely by sending arbitrary IDs.
+    if (intakeClass === 'blocked') return { refused: 'contact_blocked' }
+    const count = countBridgeIntake(db, scope, externalUserId)
+    if (intakeClass === 'parked') {
+      if (count.total >= MAX_ROWS - MAX_PARKED_ROWS || count.parked_rows >= MAX_PARKED_ROWS
+        || count.parked_active >= MAX_PARKED_ACTIVE || count.sender_parked >= MAX_PARKED_PER_SENDER) {
+        return { refused: 'parked_quota_exceeded' }
+      }
+    } else if (count.total >= MAX_ROWS || count.trusted_active >= MAX_ACTIVE) {
       throw Object.assign(new Error('Bridge inbox is full; retry later'), { statusCode: 429, code: 'BRIDGE_INBOX_FULL' })
     }
     const id = crypto.randomUUID()
@@ -91,11 +191,13 @@ export function listWaitingBridgeReceipts({ userId, integrationId, provider }) {
 
 export function readReceiptReply(receipt) {
   const valid = getDb().prepare(`SELECT 1 FROM bridge_sessions s
-    JOIN channels c ON c.id = s.channel_id AND c.user_id = s.user_id AND c.archived_at IS NULL
+    JOIN channels c ON c.id = s.channel_id AND c.user_id = s.user_id AND c.archived_at IS NULL AND c.kind = 'dm'
     JOIN channel_messages m ON m.channel_id = c.id AND m.id = ? AND m.sender_kind = 'user' AND m.sender_id = c.user_id
     WHERE s.user_id = ? AND s.integration_id = ? AND s.provider = ?
-      AND s.external_chat_id = ? AND s.channel_id = ?`)
-    .get(receipt.message_id, receipt.user_id, receipt.integration_id, receipt.provider, receipt.chat_id, receipt.channel_id)
+      AND s.external_chat_id = ? AND s.channel_id = ? AND s.chat_type = 'dm' AND s.external_user_id = ?`)
+    .get(receipt.message_id, receipt.user_id, receipt.integration_id, receipt.provider,
+      privateBridgeRouteKey({ chatId: receipt.chat_id, externalUserId: receipt.external_user_id, bindingHash: receipt.binding_hash }),
+      receipt.channel_id, receipt.external_user_id)
   if (!valid) return { valid: false }
   const reply = getDb().prepare(`SELECT content FROM channel_messages
     WHERE channel_id = ? AND sender_kind = 'agent' AND parent_message_id = ?
