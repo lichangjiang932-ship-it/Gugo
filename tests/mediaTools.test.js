@@ -160,7 +160,10 @@ function mediaResolverFixture(t, outcomes, platform = 'win32') {
   const ffmpeg = path.join(root, 'package.exe')
   const alternative = path.join(root, 'ffmpeg.exe')
   const ffprobe = path.join(root, 'ffprobe.exe')
-  for (const file of [ffmpeg, alternative, ffprobe]) fs.writeFileSync(file, 'fixture')
+  // The Windows resolver still checks executable permissions on the host filesystem.
+  for (const file of [ffmpeg, alternative, ffprobe]) {
+    fs.writeFileSync(file, 'fixture', { mode: 0o700 })
+  }
   const calls = []
   const resolve = createTransformBinaryResolver({
     platform,
