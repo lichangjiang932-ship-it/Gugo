@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { resolveObjectURL } from 'node:buffer'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import DirectFilePreview, { DirectHtmlUrlPreview } from '../../src/pages/ChatSplit/preview/DirectFilePreview.jsx'
+import PreviewBody from '../../src/pages/ChatSplit/preview/PreviewBody.jsx'
 import { listPreviewRenderers } from '../../src/pages/ChatSplit/preview/previewRendererRegistry.js'
 import { DirectFileToolbar } from '../../src/pages/ChatSplit/preview/PreviewChrome.jsx'
 
@@ -36,10 +38,44 @@ test('direct-file preview registry preserves every built-in kind and fallback', 
   for (const descriptor of byKind.values()) assert.equal(typeof descriptor.component, 'function')
 })
 
+test('the sidebar opens direct XLSX files and chat worksheets in the same read-only grid', async () => {
+  const dom = setupDom()
+  const element = dom.window.document.getElementById('root')
+  const root = createRoot(element)
+  const Workbook = listPreviewRenderers().find(entry => entry.kind === 'xlsx').descriptor.component
+  const sheets = [
+    { name: '目录', rows: [['序号', '项目'], ['1', '水星']] },
+    { name: '明细', rows: [['名称', '数量'], ['水星', '42']], cells: { B2: { formula: '=6*7', number: 42, source: 'cached' } } },
+  ]
+  const t = key => key
+  try {
+    await act(async () => root.render(<Workbook preview={{ sheets }} t={t} />))
+    assert.equal(element.querySelector('[role="grid"]')?.getAttribute('aria-readonly'), 'true')
+    assert.equal(element.querySelector('[role="columnheader"]').textContent, 'A')
+    assert.equal(element.querySelector('[data-cell="A1"]').textContent, '序号')
+    const detail = [...element.querySelectorAll('button')].find(button => button.textContent === '明细')
+    await act(async () => detail.click())
+    await act(async () => element.querySelector('[data-cell="B2"]').click())
+    assert.equal(element.querySelector('[data-cell="B2"]').textContent, '42')
+    assert.equal(element.querySelector('[aria-label="chatPreview.sheetFormula"]').value, '=6*7')
+    await act(async () => root.render(<PreviewBody preview={{ type: 'xlsx', rows: sheets[0].rows }} t={t} />))
+    assert.equal(element.querySelector('[role="grid"] [data-cell="B2"]').textContent, '水星')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
 test('native image, audio, and video previews expose loading and failure states', async () => {
   const dom = setupDom()
   const rootElement = dom.window.document.getElementById('root')
   const root = createRoot(rootElement)
+  const originalFetch = globalThis.fetch
+  const requests = []
+  globalThis.fetch = async url => {
+    requests.push(url)
+    return new Response('test bytes', { headers: { 'content-type': 'image/avif' } })
+  }
   const cases = [
     ['image', 'photo.avif', 'img'],
     ['audio', 'voice.opus', 'audio'],
@@ -70,10 +106,17 @@ test('native image, audio, and video previews expose loading and failure states'
       const retriedMedia = rootElement.querySelector(selector)
       assert.notEqual(retriedMedia, media, `${kind} retry remount`)
       assert.notEqual(retriedMedia.getAttribute('src'), failedUrl, `${kind} retry URL`)
-      assert.match(retriedMedia.getAttribute('src'), /previewRetry=1/, `${kind} retry cache buster`)
+      const retryRequest = kind === 'image' ? requests.at(-1) : retriedMedia.getAttribute('src')
+      assert.match(retryRequest, /previewRetry=1/, `${kind} retry cache buster`)
+      if (kind === 'image') {
+        assert.equal(requests.length, 2)
+        assert.match(retriedMedia.getAttribute('src'), /^blob:/)
+        assert.equal(resolveObjectURL(failedUrl), undefined)
+      }
     }
   } finally {
     await act(async () => root.unmount())
+    globalThis.fetch = originalFetch
     dom.window.close()
   }
 })
@@ -759,6 +802,158 @@ test('direct-file toolbar names the file and offers no download action of its ow
     assert.equal(rootElement.querySelector('[data-testid="preview-file-path"]').textContent, '季度报告.docx')
     assert.match(rootElement.querySelector('[data-testid="preview-open-menu-title"]').textContent, /季度报告.docx/)
     assert.equal(rootElement.querySelector('[data-file-family="word"]') !== null, true, 'a Word file shows the Word glyph')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('oversized images offer the original before loading, and oversized decoded dimensions release the image', async () => {
+  const dom = setupDom()
+  const element = dom.window.document.getElementById('root')
+  const root = createRoot(element)
+  const file = { filename: 'photo.png' }
+  const t = key => key
+  try {
+    await act(async () => root.render(<DirectFilePreview file={{ ...file, size: 80 * 1024 * 1024 }} t={t} url="/photo.png" />))
+    assert.equal(element.querySelectorAll('img').length, 0)
+    assert.ok(element.querySelector('a[href="/photo.png"]'))
+    assert.match(element.textContent, /imageTooLarge/)
+    await act(async () => root.render(<DirectFilePreview file={file} t={t} url="/small.png" />))
+    const image = element.querySelector('img')
+    Object.defineProperties(image, { naturalWidth: { value: 8000 }, naturalHeight: { value: 8000 } })
+    await act(async () => image.dispatchEvent(new dom.window.Event('load')))
+    assert.equal(element.querySelectorAll('img').length, 0)
+    assert.match(element.textContent, /imageTooLarge/)
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('code preview preserves the exact program and highlights tokens without interpreting markup', async () => {
+  const dom = setupDom()
+  const element = dom.window.document.getElementById('root')
+  const root = createRoot(element)
+  const Code = listPreviewRenderers().find(entry => entry.kind === 'code').descriptor.component
+  const text = 'def run():\n    return "<img src=x>"\n'
+  try {
+    await act(async () => root.render(<Code preview={{ text, kind: 'code' }} file={{ filename: 'run.py' }} />))
+    assert.equal(element.querySelector('pre').textContent, text)
+    assert.equal(element.querySelectorAll('img').length, 0)
+    assert.equal(element.querySelector('.hljs-keyword')?.textContent, 'def')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('oversized HTML and chunked images fall back without mounting active content', async () => {
+  const dom = setupDom()
+  const element = dom.window.document.getElementById('root')
+  const root = createRoot(element)
+  const t = key => key
+  const originalFetch = globalThis.fetch
+  let requests = 0
+  let cancelled = false
+  globalThis.fetch = async () => {
+    requests++
+    let sent = 0
+    const chunk = new Uint8Array(1024 * 1024)
+    return new Response(new ReadableStream({
+      pull(controller) {
+        if (sent++ < 18) controller.enqueue(chunk)
+        else controller.close()
+      },
+      cancel() { cancelled = true },
+    }))
+  }
+  try {
+    await act(async () => root.render(<DirectFilePreview file={{ filename: 'large.html', size: 10 * 1024 * 1024 }}
+      url="/api/artifacts/large.html" t={t} />))
+    assert.equal(requests, 0)
+    assert.equal(element.querySelectorAll('iframe').length, 0)
+    assert.match(element.textContent, /htmlTooLarge/)
+    await act(async () => root.render(<DirectFilePreview file={{ filename: 'large.png' }} url="/api/artifacts/large.png" t={t} />))
+    assert.equal(requests, 1)
+    assert.equal(cancelled, true)
+    assert.equal(element.querySelectorAll('img').length, 0)
+    assert.match(element.textContent, /imageTooLarge/)
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.fetch = originalFetch
+    dom.window.close()
+  }
+})
+
+test('the saved worksheet opens at the right tab and navigates around hidden cells using real addresses', async () => {
+  const dom = setupDom()
+  const element = dom.window.document.getElementById('root')
+  const root = createRoot(element)
+  const Workbook = listPreviewRenderers().find(entry => entry.kind === 'xlsx').descriptor.component
+  const preview = {
+    activeSheet: 1,
+    sheets: [
+      { name: 'Index', rows: [['Go']] },
+      {
+        name: 'Report', rows: [['Name', 'Amount'], ['One', '42']], showGridLines: false,
+        rowIndices: [0, 2, 3], colIndices: [0, 2, 3], freeze: { rows: 1, columns: 1 },
+        cells: { C3: { number: 42, formula: '=6*7', appearance: { vertical: 'top', borders: { borderBottom: '3px double #006B48' } } } },
+      },
+    ],
+  }
+  try {
+    await act(async () => root.render(<Workbook preview={preview} t={key => key} />))
+    const grid = element.querySelector('[role="grid"]')
+    assert.equal(grid.getAttribute('aria-label'), 'Report')
+    assert.equal(grid.dataset.gridlines, 'false')
+    assert.equal(grid.querySelectorAll('[data-cell="B2"]').length, 0)
+    assert.equal(grid.querySelectorAll('[role="columnheader"]')[1].textContent, 'C')
+    assert.equal(grid.querySelectorAll('[role="rowheader"]')[1].textContent, '3')
+    const cell = grid.querySelector('[data-cell="C3"]')
+    assert.match(cell.style.borderBottom, /3px double/)
+    assert.equal(cell.style.alignContent, 'start')
+    for (const key of ['ArrowRight', 'ArrowDown']) {
+      await act(async () => grid.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key, bubbles: true })))
+    }
+    assert.equal(element.querySelector('.sheet-address').textContent, 'C3')
+    assert.equal(element.querySelector('.sheet-formula input').value, '=6*7')
+    assert.equal(cell.getAttribute('aria-selected'), 'true')
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
+test('column width follows the current worksheet and fit resets only that sheet', async () => {
+  const dom = setupDom()
+  const element = dom.window.document.getElementById('root')
+  const root = createRoot(element)
+  const Workbook = listPreviewRenderers().find(entry => entry.kind === 'xlsx').descriptor.component
+  const sheets = ['First', 'Second'].map(name => ({ name, widths: [110, 90], rows: [['Name', 'Price'], ['Item', '10']] }))
+  const width = () => element.querySelector('[data-cell="A1"]').style.width
+  const select = index => act(async () => element.querySelectorAll('.sheet-tab-scroll button')[index].click())
+  const resize = async () => {
+    const handle = element.querySelector('[role="columnheader"] [role="separator"]')
+    assert.ok(handle)
+    await act(async () => handle.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+  }
+  try {
+    await act(async () => root.render(<Workbook preview={{ sheets }} t={key => key} />))
+    const initial = width()
+    await resize()
+    const resized = width()
+    assert.ok(parseFloat(resized) > parseFloat(initial))
+    await select(1)
+    assert.equal(width(), initial)
+    await resize()
+    await select(0)
+    assert.equal(width(), resized)
+    await act(async () => element.querySelector('[aria-label="chatPreview.sheetFit"]').click())
+    assert.equal(width(), initial)
+    await select(1)
+    assert.equal(width(), resized)
+    assert.equal(sheets[0].widths[0], 110)
   } finally {
     await act(async () => root.unmount())
     dom.window.close()

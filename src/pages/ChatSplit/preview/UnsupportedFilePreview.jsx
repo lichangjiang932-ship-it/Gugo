@@ -12,7 +12,7 @@ const BUTTON_CLASS = 'inline-flex h-8 items-center gap-1.5 rounded-full border b
  * which is what a reader wants from a file the pane cannot show; a browser tab
  * keeps the plain link to the original.
  */
-export default function UnsupportedFilePreview({ file, t, url }) {
+export default function UnsupportedFilePreview({ file, t, url, detail }) {
   const [state, setState] = useState({ busy: false, message: null })
   const capabilities = desktopFileCapabilities({ ...file, url: file?.url || url })
   const filename = file?.filename || file?.title || 'file'
@@ -29,7 +29,7 @@ export default function UnsupportedFilePreview({ file, t, url }) {
     <div data-testid="unsupported-file-preview" className="flex h-full min-h-[320px] flex-col items-center justify-center gap-3 bg-paper-2 p-6 text-center">
       <FileTypeGlyph name={filename} type={file?.type} size={44} />
       <p className="max-w-xs break-words text-sm font-medium text-ink">{filename}</p>
-      <p className="max-w-xs text-xs leading-5 text-ink-fade">{t(capabilities.supported ? 'chatPreview.unsupportedDesktopHint' : 'chatPreview.unsupportedHint')}</p>
+      <p className="max-w-xs text-xs leading-5 text-ink-fade">{detail || t(capabilities.supported ? 'chatPreview.unsupportedDesktopHint' : 'chatPreview.unsupportedHint')}</p>
       {capabilities.supported ? (
         <div className="flex flex-wrap items-center justify-center gap-2">
           <button type="button" data-testid="unsupported-open-default-app" disabled={state.busy || !capabilities.canOpen} onClick={() => perform('open')} className={BUTTON_CLASS}>

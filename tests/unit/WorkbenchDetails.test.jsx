@@ -5,7 +5,8 @@ import { act } from 'react'
 import DiffReviewPanel from '../../src/pages/ChatSplit/rightWorkbench/diffReview/DiffReviewPanel.jsx'
 import { PreviewHeader } from '../../src/pages/ChatSplit/preview/PreviewChrome.jsx'
 import FileIdentity from '../../src/pages/ChatSplit/preview/FileIdentity.jsx'
-import { DocxPreview, HtmlPreview, PptxPreview, SourceView, XlsxPreview } from '../../src/pages/ChatSplit/preview/ArtifactRenderers.jsx'
+import WorkbookPreview from '../../src/pages/ChatSplit/preview/WorkbookPreview.jsx'
+import { DocxPreview, HtmlPreview, PptxPreview, SourceView } from '../../src/pages/ChatSplit/preview/ArtifactRenderers.jsx'
 import DirectFilePreview from '../../src/pages/ChatSplit/preview/DirectFilePreview.jsx'
 const t = key => key
 async function mount(node) {
@@ -75,23 +76,24 @@ test('only the same-page DOCX fallback body and XLSX content root keep the origi
       { type: 'paragraph', text: '正文 body' },
       { type: 'bullet', text: <span data-authored-font style={{ fontFamily: 'Georgia' }}>Authored font</span> },
     ]} />
-    <XlsxPreview rows={[
+    <WorkbookPreview t={key => key} sheets={[{ name: 'Sheet1', rows: [
       ['Name', 'Value'],
       ['正文 cell', <span data-authored-font style={{ fontFamily: 'Tahoma' }}>Authored cell</span>],
-    ]} />
+    ] }]} />
     <SourceView content="const exact = 1" />
   </div>)
   try {
     const body = [...view.element.querySelectorAll('.chat-document-page p')].find(node => node.textContent === '正文 body').parentElement
-    const workbook = view.element.querySelector('table').parentElement
+    const workbook = view.element.querySelector('.sheet-surface')
     assert.equal(body.style.fontFamily, 'var(--font-artifact-default)')
     assert.equal(workbook.style.fontFamily, 'var(--font-artifact-default)')
     assert.equal(view.element.querySelector('.chat-document-page').style.fontFamily, '')
     assert.equal(view.element.querySelector('.font-display').style.fontFamily, '', 'the document title retains its display face')
     assert.equal(view.element.querySelector('[data-host-chrome]').style.fontFamily, '')
     assert.equal(body.querySelector('p').style.fontFamily, '', 'do not stamp a font onto descendants')
-    assert.equal(workbook.querySelector('td').style.fontFamily, '')
+    assert.equal(workbook.querySelector('[role="gridcell"]').style.fontFamily, '')
     assert.deepEqual([...view.element.querySelectorAll('[data-authored-font]')].map(node => node.style.fontFamily), ['Georgia', 'Tahoma'])
+    assert.ok(workbook.querySelector('.font-mono [role="rowheader"]'))
     assert.ok([...workbook.querySelectorAll('.font-mono')].every(node => node.style.fontFamily === ''), 'row numbers keep their mono utility')
     assert.ok(view.element.querySelector('pre.font-mono'))
     assert.equal(view.element.querySelector('pre').style.fontFamily, '')

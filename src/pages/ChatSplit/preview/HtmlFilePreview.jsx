@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AlertCircle } from 'lucide-react'
+import { MAX_PREVIEW_HTML_BYTES } from '../../../../shared/previewLimits.js'
+import UnsupportedFilePreview from './UnsupportedFilePreview.jsx'
 import { Spinner as LoaderCircle } from '../../../components/ui/LoadingState.jsx'
 import {
   createArtifactHtmlPreviewSession,
@@ -19,7 +21,12 @@ import {
   withPreviewRetry,
 } from './previewUrl.js'
 
+function HtmlTooLarge({ file, t, url }) {
+  return <UnsupportedFilePreview file={file} t={t} url={url} detail={t('chatPreview.htmlTooLarge')} />
+}
+
 export function InteractiveHtmlFilePreview({ file, t, url }) {
+  if (file.size > MAX_PREVIEW_HTML_BYTES) return <HtmlTooLarge file={file} t={t} url={url} />
   if (isManagedArtifactPreviewUrl(url)) {
     return <ManagedHtmlArtifactPreview file={file} t={t} url={url} />
   }
@@ -75,6 +82,7 @@ function LocalReceiptHtmlPreview({ file, t, url }) {
   }, [retryVersion, url])
 
   if (state.error) {
+    if (state.error.code === 'LOCAL_HTML_PREVIEW_ENTRY_TOO_LARGE') return <HtmlTooLarge file={file} t={t} url={url} />
     const serviceUnavailable = [
       'LOCAL_HTML_PREVIEW_NOT_READY',
       'LOCAL_HTML_PREVIEW_RUNTIME_MISMATCH',
@@ -141,6 +149,7 @@ function ManagedHtmlArtifactPreview({ file, t, url }) {
     setRetryVersion((value) => value + 1)
   }
   if (state.error) {
+    if (state.error.code === 'ARTIFACT_HTML_PREVIEW_TOO_LARGE') return <HtmlTooLarge file={file} t={t} url={url} />
     const detail = [state.error.message, state.error.hint]
       .map((value) => String(value || '').trim())
       .filter((value, index, values) => value && values.indexOf(value) === index)

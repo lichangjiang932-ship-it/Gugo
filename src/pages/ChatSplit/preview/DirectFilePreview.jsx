@@ -2,13 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { AlertCircle } from 'lucide-react'
 import { Spinner as LoaderCircle } from '../../../components/ui/LoadingState.jsx'
 import MarkdownRenderer from '../../../components/MarkdownRenderer.jsx'
-import { classifyDirectFile, loadDirectFilePreview } from '../../../lib/directFilePreview.js'
+import { classifyDirectFile, directFileExtension, loadDirectFilePreview } from '../../../lib/directFilePreview.js'
 import { DOCX_PREVIEW_OPTIONS, buildDocxSrcdoc, docxPageWidthPx } from '../../../lib/docxPreview.js'
 import { previewScale, useElementWidth, usePreviewZoom } from './previewZoomState.js'
-import { DocxPreview, SourceView, XlsxPreview } from './ArtifactRenderers.jsx'
+import { CodeView, DocxPreview, SourceView } from './ArtifactRenderers.jsx'
 import PptxFilePreview from './PptxFilePreview.jsx'
 import { InteractiveHtmlFilePreview } from './HtmlFilePreview.jsx'
-import { NativePreviewRenderer, WorkbookPreview } from './NativePreviewRenderers.jsx'
+import { NativePreviewRenderer } from './NativePreviewRenderers.jsx'
+import WorkbookPreview from './WorkbookPreview.jsx'
+import WorkspacePdfPreview from './WorkspacePdfPreview.jsx'
 import { PreviewFallbackActions, PreviewStatus } from './PreviewPrimitives.jsx'
 import { BUILTIN_PREVIEW_RENDERER_OWNER, previewRendererRegistry } from './previewRendererRegistry.js'
 import { withPreviewRetry } from './previewUrl.js'
@@ -52,11 +54,11 @@ function DirectFilePreviewRequest({ file, url, t }) {
     loadDirectFilePreview({
       file: previewFile,
       url: requestUrl,
-      fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
+      signal: controller.signal,
     }).then((result) => {
       if (!controller.signal.aborted) setLoadState({ key: requestKey, preview: result, error: '' })
     }).catch((cause) => {
-      if (!controller.signal.aborted) setLoadState({ key: requestKey, preview: null, error: cause?.message || String(cause) })
+      if (!controller.signal.aborted) setLoadState({ key: requestKey, preview: null, error: cause?.message || String(cause), code: cause?.code })
     })
     return () => controller.abort()
   }, [needsFetch, previewFile, requestKey, requestUrl])
@@ -67,6 +69,9 @@ function DirectFilePreviewRequest({ file, url, t }) {
   const error = currentLoadState?.error || ''
 
   if (loading) return <PreviewStatus icon={<LoaderCircle className="h-6 w-6 animate-spin" />} text={t('chatPreview.loadingFile')} />
+  if (currentLoadState?.code === 'PREVIEW_TOO_LARGE') {
+    return <UnsupportedFilePreview file={file} t={t} url={url} detail={t('chatPreview.fileTooLarge')} />
+  }
   if (error) return <PreviewStatus
     icon={<AlertCircle className="h-6 w-6" />}
     text={t('chatPreview.previewFailed')}
@@ -244,20 +249,23 @@ function PptxFileRenderer(props) {
   return <PptxFilePreview {...props} />
 }
 
-function WorkbookFileRenderer({ preview }) {
-  return <WorkbookPreview sheets={preview.sheets || []} />
-}
-
-function CsvFileRenderer({ preview }) {
-  return <XlsxPreview rows={preview.rows || []} />
+function WorkbookFileRenderer({ preview, file, t }) {
+  const csv = preview.kind === 'csv'
+  const sheets = csv ? [{ name: file.filename || 'CSV', rows: preview.rows }] : preview.sheets
+  return <div className="flex h-full min-h-0 flex-col">
+    {preview.truncated && <p className="px-3 py-1 text-xs text-ink-fade" role="status">{t(csv ? 'chatPreview.csvLimited' : 'chatPreview.workspaceTableLimited')}</p>}
+    <div className="min-h-0 flex-1"><WorkbookPreview sheets={sheets} activeSheet={preview.activeSheet} t={t} /></div>
+  </div>
 }
 
 function MarkdownFileRenderer({ preview }) {
   return <div data-testid="workbench-markdown-reader" className="workbench-markdown-reader"><MarkdownRenderer>{preview.text}</MarkdownRenderer></div>
 }
 
-function SourceFileRenderer({ preview }) {
-  return <SourceView content={preview.text || ''} />
+function SourceFileRenderer({ preview, file }) {
+  const content = preview.text || ''
+  if (preview.kind === 'text') return <SourceView content={content} wrap />
+  return <CodeView content={content} extension={directFileExtension(file) || preview.kind} />
 }
 
 function UnsupportedFileRenderer({ file, t, url }) {
@@ -274,14 +282,14 @@ function UnsupportedFileRenderer({ file, t, url }) {
 // guessed later from the DOM.
 const builtInPreviewRenderers = [
   ['image', { component: NativePreviewRenderer, drawsInApp: true }],
-  ['pdf', { component: NativePreviewRenderer }],
+  ['pdf', { component: WorkspacePdfPreview, drawsInApp: true }],
   ['audio', { component: NativePreviewRenderer }],
   ['video', { component: NativePreviewRenderer }],
   ['html', { component: HtmlPreviewRenderer }],
   ['docx', { component: DocxFileRenderer, needsFetch: true }],
   ['pptx', { component: PptxFileRenderer, needsFetch: true, drawsInApp: true }],
   ['xlsx', { component: WorkbookFileRenderer, needsFetch: true, drawsInApp: true }],
-  ['csv', { component: CsvFileRenderer, needsFetch: true, drawsInApp: true }],
+  ['csv', { component: WorkbookFileRenderer, needsFetch: true, drawsInApp: true }],
   ['markdown', { component: MarkdownFileRenderer, needsFetch: true, drawsInApp: true }],
   ['json', { component: SourceFileRenderer, needsFetch: true, drawsInApp: true }],
   ['xml', { component: SourceFileRenderer, needsFetch: true, drawsInApp: true }],

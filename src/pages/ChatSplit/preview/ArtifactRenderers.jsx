@@ -1,7 +1,9 @@
 import { useMemo, useRef } from 'react'
+import { common, createLowlight } from 'lowlight'
 import { buildHtmlPreview } from '../../../lib/presentationExport.js'
 import { buildHtmlDocument, isHtmlDeckLike } from '../../../lib/artifactPreview.js'
 import { useT } from '../../../i18n/I18nProvider.jsx'
+import { MAX_PREVIEW_HTML_BYTES } from '../../../../shared/previewLimits.js'
 import './previewReading.css'
 
 function currentDocumentNonce() {
@@ -9,15 +11,25 @@ function currentDocumentNonce() {
   return document.querySelector('script[nonce]')?.nonce || ''
 }
 
+function exceedsHtmlLimit(html) {
+  if (!html || html.length * 3 <= MAX_PREVIEW_HTML_BYTES) return false
+  return html.length > MAX_PREVIEW_HTML_BYTES || new TextEncoder().encode(html).length > MAX_PREVIEW_HTML_BYTES
+}
+
 export function HtmlPreview({ html, previewType }) {
   const { t } = useT()
   const nonce = useMemo(() => currentDocumentNonce(), [])
   const srcDoc = useMemo(
-    () => buildHtmlDocument(html, { nonce, previewType }),
+    () => {
+      if (exceedsHtmlLimit(html)) return null
+      const document = buildHtmlDocument(html, { nonce, previewType })
+      return exceedsHtmlLimit(document) ? null : document
+    },
     [html, nonce, previewType],
   )
   const iframeRef = useRef(null)
-  const isDeck = useMemo(() => isHtmlDeckLike(html), [html])
+  const isDeck = useMemo(() => srcDoc !== null && isHtmlDeckLike(html), [html, srcDoc])
+  if (srcDoc === null) return <p className="p-5 text-sm text-ink-soft" role="status">{t('chatPreview.htmlTooLarge')}</p>
   const sendDeckCommand = (type) => iframeRef.current?.contentWindow?.postMessage({ type }, '*')
   return <div className={`relative w-full h-full ${isDeck ? 'html-deck-stage' : ''}`}><iframe ref={iframeRef} title={t('chatPreview.htmlTitle')} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" srcDoc={srcDoc} className={isDeck ? 'html-deck-frame border-0 bg-white' : 'w-full h-full border-0 bg-white'} />{isDeck && <div className="absolute left-3 bottom-3 z-10 flex items-center gap-1 rounded-full border border-ink-fade/30 bg-paper/85 p-1 shadow-sm backdrop-blur"><button type="button" onClick={() => sendDeckCommand('yma-deck-prev')} className="h-7 px-2 rounded-full text-xs text-ink-soft hover:bg-paper-2 hover:text-accent-ink" title={t('chatPreview.previousPage')}>{t('chatPreview.previousPage')}</button><button type="button" onClick={() => sendDeckCommand('yma-deck-next')} className="h-7 px-2 rounded-full text-xs text-ink-soft hover:bg-paper-2 hover:text-accent-ink" title={t('chatPreview.nextPage')}>{t('chatPreview.nextPage')}</button></div>}</div>
 }
@@ -38,10 +50,33 @@ function DocumentBlock({ block }) {
   return <p className="break-words">{block.text}</p>
 }
 
-export function XlsxPreview({ rows }) {
-  const header = rows[0] || []
-  const body = rows.slice(1)
-  return <div className="h-full overflow-auto bg-paper" style={{ fontFamily: 'var(--font-artifact-default)' }}><table className="min-w-full border-collapse text-xs"><thead><tr><th className="sticky left-0 top-0 z-20 border-b border-r border-ink-fade/30 bg-paper-2 px-2 py-2 font-mono text-[0.625rem] text-ink-fade">#</th>{header.map((cell, index) => <th key={`${index}-${cell}`} className="sticky top-0 z-10 whitespace-nowrap border-b border-r border-ink-fade/30 bg-paper-2 px-3 py-2 text-left font-semibold text-ink shadow-[0_1px_0_rgb(var(--color-ink-rgb)/0.04)]">{cell || `Column ${index + 1}`}</th>)}</tr></thead><tbody>{body.map((row, rowIndex) => <tr key={`${rowIndex}-${row.join('|')}`} className={rowIndex % 2 ? 'bg-paper-2/30' : 'bg-paper'}><td className="sticky left-0 z-10 border-b border-r border-ink-fade/30 bg-paper-2/90 px-2 py-2 text-right font-mono text-[0.625rem] text-ink-fade">{rowIndex + 1}</td>{header.map((_, cellIndex) => <td key={cellIndex} className="max-w-[260px] truncate border-b border-r border-ink-fade/20 px-3 py-2 text-ink-soft" title={row[cellIndex] || ''}>{row[cellIndex] || ''}</td>)}</tr>)}</tbody></table></div>
+const highlighter = createLowlight(common)
+const languageAliases = {
+  jsx: 'javascript', mjs: 'javascript', cjs: 'javascript', tsx: 'typescript',
+  htm: 'xml', html: 'xml', svg: 'xml', vue: 'xml', svelte: 'xml', sh: 'bash', yml: 'yaml',
+}
+
+// Only map token classes and text. The source itself is never parsed as HTML.
+function sourceTokens(nodes) {
+  return nodes.map((node, index) => node.type === 'text' ? node.value
+    : <span key={index} className={node.properties.className?.join(' ')}>{sourceTokens(node.children)}</span>)
+}
+
+export function CodeView({ content, extension }) {
+  const language = languageAliases[extension] || extension
+  const result = useMemo(() => {
+    // Bound tokenization and the line-number gutter independently of the file size limit.
+    if (content.length > 100_000 || !language || !highlighter.registered(language)) return null
+    const lines = content.split('\n').length
+    if (lines > 3000) return null
+    const tokens = highlighter.highlight(language, content)
+    return { nodes: sourceTokens(tokens.children), numbers: Array.from({ length: lines }, (_, index) => index + 1).join('\n') }
+  }, [content, language])
+  if (!result) return <SourceView content={content} />
+  return <div className="workbench-source-reader workbench-code-reader chat-code-block font-mono" data-testid="workbench-source-reader">
+    <span className="workbench-line-numbers" aria-hidden="true">{result.numbers}</span>
+    <pre><code className="hljs">{result.nodes}</code></pre>
+  </div>
 }
 
 export function SourceView({ content, wrap = false }) {

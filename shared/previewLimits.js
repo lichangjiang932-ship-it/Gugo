@@ -1,0 +1,1 @@
+export const MAX_PREVIEW_HTML_BYTES = 8 * 1024 * 1024

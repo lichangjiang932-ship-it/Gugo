@@ -114,6 +114,19 @@ function runAuditCommand() {
   })
 }
 
+// npm may put the useful transport failure next to an empty error object.
+// Extract only the status or cause, since the request can contain private URLs.
+function registryFailure(report, stderr) {
+  const status = Number(report.statusCode)
+  if (Number.isInteger(status) && status >= 400 && status < 600) return 'registry HTTP ' + status
+  const message = [report.code, report.message, report.error?.detail, stderr].join(' ')
+  const code = message.match(/\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EPROTO|EACCES|EPERM|CERT_HAS_EXPIRED|UNABLE_TO_VERIFY_LEAF_SIGNATURE)\b/)
+  if (code) return 'registry request failed (' + code[0] + ')'
+  if (/certificate|self.signed/i.test(message)) return 'registry certificate verification failed'
+  if (/timed? ?out/i.test(message)) return 'registry request timed out'
+  return 'registry audit endpoint returned an error'
+}
+
 function parseAuditResult(result) {
   const fail = detail => { throw new Error(`Production dependency audit could not run: ${detail}`) }
   if (result?.error) fail(result.error.code || result.error.message)
@@ -125,9 +138,9 @@ function parseAuditResult(result) {
     const detail = String(result?.stderr || result?.error?.message || result?.stdout || 'npm audit returned no JSON').trim()
     fail(detail)
   }
-  if (report?.error) {
+  if (report?.error || report?.statusCode >= 400) {
     const error = report.error
-    fail(typeof error === 'string' ? error : error.summary || error.message || error.code || 'unknown npm audit error')
+    fail(typeof error === 'string' ? error : error?.code || error?.summary || error?.message || registryFailure(report, result.stderr))
   }
   const entries = report?.vulnerabilities
   if (!entries || typeof entries !== 'object' || Array.isArray(entries)) fail('missing vulnerabilities object')

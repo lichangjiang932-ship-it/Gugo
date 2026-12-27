@@ -89,7 +89,7 @@ test('an artifact preview body that throws is contained, and another tab starts 
   const dom = setupDom()
   const { default: RightPreviewPane } = await import('../../src/pages/ChatSplit/RightPreviewPane.jsx')
   const { createPreviewTab } = await import('../../src/pages/ChatSplit/preview/previewTabs.js')
-  // A workbook preview without rows: XlsxPreview reads rows[0] and throws.
+  // A malformed workbook without rows must stay inside the preview error boundary.
   const broken = { messageId: 'm-broken', content: '', preview: { type: 'xlsx', filename: 'broken.xlsx', title: 'broken.xlsx' } }
   const healthy = { messageId: 'm-healthy', content: 'plain text body', preview: { type: 'text', filename: 'notes.txt', title: 'notes.txt' } }
   const tabs = [createPreviewTab(broken), createPreviewTab(healthy)]

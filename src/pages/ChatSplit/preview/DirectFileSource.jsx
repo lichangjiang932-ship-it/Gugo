@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { AlertCircle } from 'lucide-react'
 import { Spinner as LoaderCircle } from '../../../components/ui/LoadingState.jsx'
 import { loadDirectFileSource } from '../../../lib/directFileSource.js'
-import { SourceView } from './ArtifactRenderers.jsx'
+import { directFileExtension } from '../../../lib/directFilePreview.js'
+import { CodeView } from './ArtifactRenderers.jsx'
 import { PreviewStatus, RetryPreviewButton } from './PreviewPrimitives.jsx'
 
 const SOURCE_ERROR_KEYS = {
@@ -35,5 +36,5 @@ export default function DirectFileSource({ file, url, t }) {
       detail={t(SOURCE_ERROR_KEYS[state.errorCode] || 'chatPreview.sourceFailed')} errorCode={state.errorCode}
       action={<RetryPreviewButton onClick={() => setAttempt((current) => current + 1)} t={t} />} />
   }
-  return <SourceView content={state.text} />
+  return <CodeView content={state.text} extension={directFileExtension(file)} />
 }

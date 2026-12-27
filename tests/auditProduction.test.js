@@ -112,3 +112,23 @@ test('production audit rejects changed dependency versions and expired exception
   assert.equal(expired.problems.length, 2)
   assert.match(expired.problems[0], /exception expired/)
 })
+
+test('npm audit reports registry status and transport errors without leaking the registry request', () => {
+  const url = 'https://internal.invalid/private/audit?auth=private-key'
+  const run = body => runProductionAudit({
+    delays: [0],
+    run: () => ({ status: 1, stdout: JSON.stringify({ error: { summary: '', detail: '' }, ...body }) }),
+  })
+  for (const [body, expected] of [
+    [{ statusCode: 503, message: 'Service Unavailable ' + url }, /HTTP 503/],
+    [{ message: 'request to ' + url + ' failed, reason: connect ECONNREFUSED' }, /ECONNREFUSED/],
+    [{ message: 'request to ' + url + ' failed, reason: unable to verify the first certificate' }, /certificate/i],
+    [{ message: 'POST ' + url }, /registry/i],
+  ]) {
+    assert.throws(() => run(body), error => {
+      assert.match(error.message, expected)
+      assert.doesNotMatch(error.message, /private-key|internal\.invalid/)
+      return true
+    })
+  }
+})

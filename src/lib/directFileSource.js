@@ -1,5 +1,6 @@
 import { getAuthToken } from './accountClient.js'
-import { classifyDirectFile, directFileExtension } from './directFilePreview.js'
+import { readPreviewBytes } from './previewBytes.js'
+import { classifyDirectFile, decodePreviewText, directFileExtension } from './directFilePreview.js'
 
 const SOURCE_KINDS = new Set(['html', 'markdown', 'json', 'xml', 'code', 'text', 'csv'])
 const SOURCE_BYTE_LIMIT = 4 * 1024 * 1024
@@ -32,36 +33,6 @@ function sourceTooLarge() {
   return Object.assign(new Error('File exceeds the source preview limit'), { code: 'SOURCE_PREVIEW_TOO_LARGE' })
 }
 
-async function readBoundedSource(response) {
-  if (Number(response.headers?.get?.('content-length')) > SOURCE_BYTE_LIMIT) {
-    await response.body?.cancel?.()
-    throw sourceTooLarge()
-  }
-  if (!response.body?.getReader) {
-    const buffer = await response.arrayBuffer()
-    if (buffer.byteLength > SOURCE_BYTE_LIMIT) throw sourceTooLarge()
-    return new TextDecoder().decode(buffer)
-  }
-  const reader = response.body.getReader()
-  const decoder = new TextDecoder()
-  let size = 0
-  let text = ''
-  try {
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) return text + decoder.decode()
-      size += value.byteLength
-      if (size > SOURCE_BYTE_LIMIT) {
-        await reader.cancel()
-        throw sourceTooLarge()
-      }
-      text += decoder.decode(value, { stream: true })
-    }
-  } finally {
-    reader.releaseLock()
-  }
-}
-
 export async function loadDirectFileSource({ file, url, signal, fetchImpl = fetch }) {
   if (!canViewDirectFileSource(file)) {
     throw Object.assign(new Error('Source preview is unavailable for this file type'), { code: 'SOURCE_PREVIEW_UNSUPPORTED' })
@@ -76,5 +47,5 @@ export async function loadDirectFileSource({ file, url, signal, fetchImpl = fetc
         : response.status === 404 ? 'SOURCE_PREVIEW_MISSING' : 'SOURCE_PREVIEW_FAILED',
     })
   }
-  return readBoundedSource(response)
+  return decodePreviewText(await readPreviewBytes(response, SOURCE_BYTE_LIMIT, sourceTooLarge, signal))
 }

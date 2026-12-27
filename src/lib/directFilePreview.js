@@ -1,3 +1,5 @@
+import { readPreviewBytes } from './previewBytes.js'
+import { isBinaryChangePath } from './currentFileContent.js'
 import { assertPptxPreviewPackage, readPptxFilePreview } from './pptxFilePreview.js'
 import { PPTX_PREVIEW_BYTE_LIMITS, readPptxXmlText } from './pptxPreviewArchive.js'
 
@@ -24,23 +26,40 @@ export function directFileExtension(file = {}) {
   return /^[a-z0-9]{1,12}$/.test(declaredType) ? declaredType : ''
 }
 
-export function classifyDirectFile(file = {}) {
-  const extension = directFileExtension(file)
-  const mime = String(file.mimeType || file.type || '').split(';', 1)[0].trim().toLowerCase()
-  if (mime === 'application/pdf' || extension === 'pdf') return 'pdf'
-  if (mime.startsWith('image/') || IMAGE_EXTENSIONS.has(extension)) return 'image'
-  if (mime.startsWith('audio/') || AUDIO_EXTENSIONS.has(extension)) return 'audio'
-  if (mime.startsWith('video/') || VIDEO_EXTENSIONS.has(extension)) return 'video'
-  if (extension === 'docx' || mime.includes('wordprocessingml')) return 'docx'
-  if (['xlsx', 'xls', 'xlsm', 'xlsb', 'ods'].includes(extension) || mime.includes('spreadsheet') || mime.includes('excel')) return 'xlsx'
-  if (['pptx', 'pptm'].includes(extension) || mime.includes('presentationml')) return 'pptx'
-  if (['html', 'htm'].includes(extension) || mime.includes('text/html')) return 'html'
-  if (MARKDOWN_EXTENSIONS.has(extension) || mime.includes('markdown')) return 'markdown'
-  if (extension === 'json' || mime.includes('json')) return 'json'
-  if (extension === 'xml' || mime.includes('xml')) return 'xml'
-  if (['csv', 'tsv'].includes(extension) || mime.includes('csv') || mime.includes('tab-separated')) return 'csv'
+function extensionKind(extension) {
+  if (extension === 'pdf') return 'pdf'
+  if (IMAGE_EXTENSIONS.has(extension)) return 'image'
+  if (AUDIO_EXTENSIONS.has(extension)) return 'audio'
+  if (VIDEO_EXTENSIONS.has(extension)) return 'video'
+  if (extension === 'docx') return 'docx'
+  if (['xlsx', 'xls', 'xlsm', 'xlsb', 'xltx', 'xltm', 'ods'].includes(extension)) return 'xlsx'
+  if (['pptx', 'pptm'].includes(extension)) return 'pptx'
+  if (['html', 'htm'].includes(extension)) return 'html'
+  if (MARKDOWN_EXTENSIONS.has(extension)) return 'markdown'
+  if (extension === 'json' || extension === 'xml') return extension
+  if (extension === 'csv' || extension === 'tsv') return 'csv'
   if (CODE_EXTENSIONS.has(extension)) return 'code'
-  if (TEXT_EXTENSIONS.has(extension) || mime.startsWith('text/')) return 'text'
+  if (TEXT_EXTENSIONS.has(extension)) return 'text'
+  if (isBinaryChangePath('file.' + extension)) return 'unsupported'
+}
+
+export function classifyDirectFile(file = {}) {
+  const kind = extensionKind(directFileExtension(file))
+  if (kind) return kind
+  const mime = String(file.mimeType || file.type || '').split(';', 1)[0].trim().toLowerCase()
+  if (mime === 'application/pdf') return 'pdf'
+  if (mime.startsWith('image/')) return 'image'
+  if (mime.startsWith('audio/')) return 'audio'
+  if (mime.startsWith('video/')) return 'video'
+  if (mime.includes('wordprocessingml')) return 'docx'
+  if (mime.includes('spreadsheet') || mime.includes('excel')) return 'xlsx'
+  if (mime.includes('presentationml')) return 'pptx'
+  if (mime.includes('text/html')) return 'html'
+  if (mime.includes('markdown')) return 'markdown'
+  if (mime.includes('json')) return 'json'
+  if (mime.includes('xml')) return 'xml'
+  if (mime.includes('csv') || mime.includes('tab-separated')) return 'csv'
+  if (mime.startsWith('text/')) return 'text'
   return 'unsupported'
 }
 
@@ -141,74 +160,118 @@ export async function parsePptxPreview(input, filename = 'presentation.pptx') {
   return { title, slides, content, width: original?.width, height: original?.height }
 }
 
-export async function parseXlsxPreview(input) {
-  const module = await import('@e965/xlsx')
-  const XLSX = module.default || module
-  const workbook = XLSX.read(new Uint8Array(input), { type: 'array' })
-  const sheets = workbook.SheetNames.slice(0, 24).map((name) => ({
-    name,
-    rows: XLSX.utils.sheet_to_json(workbook.Sheets[name], {
-      header: 1,
-      raw: false,
-      defval: '',
-      blankrows: false,
-    }).slice(0, 2_000).map((row) => row.slice(0, 100).map((cell) => String(cell ?? ''))),
-  }))
-  if (!sheets.length) throw new Error('Invalid spreadsheet: no worksheets were found')
-  return { sheets }
+export async function parseXlsxPreview(input, signal) {
+  signal?.throwIfAborted()
+  if (typeof Worker === 'undefined') {
+    const { readWorkbookPreview } = await import('./workbookPreviewData.js')
+    return readWorkbookPreview(input)
+  }
+  const worker = new Worker(new URL('./workbookPreview.worker.js', import.meta.url), { type: 'module' })
+  let timeout
+  let abort
+  try {
+    return await new Promise((resolve, reject) => {
+      abort = () => reject(signal.reason)
+      signal?.addEventListener('abort', abort, { once: true })
+      timeout = setTimeout(() => reject(new Error('Workbook preview timed out')), 15000)
+      worker.onerror = event => reject(new Error(event.message || 'Workbook preview failed'))
+      worker.onmessage = ({ data }) => {
+        if (data.error) reject(new Error(data.error))
+        else resolve(data.preview)
+      }
+      worker.postMessage(input)
+    })
+  } finally {
+    clearTimeout(timeout)
+    signal?.removeEventListener('abort', abort)
+    worker.terminate()
+  }
 }
 
-export function parseDelimitedPreview(text, delimiter = ',') {
+function delimitedTable(text, delimiter) {
   const rows = []
   let row = []
   let cell = ''
   let quoted = false
+  let truncated = false
   const input = String(text || '')
+  const finishCell = () => {
+    if (row.length < 100) row.push(cell)
+    else truncated = true
+    cell = ''
+  }
   for (let index = 0; index < input.length; index += 1) {
     const char = input[index]
     if (char === '"') {
       if (quoted && input[index + 1] === '"') { cell += '"'; index += 1 }
       else quoted = !quoted
     } else if (char === delimiter && !quoted) {
-      row.push(cell); cell = ''
+      finishCell()
     } else if ((char === '\n' || char === '\r') && !quoted) {
       if (char === '\r' && input[index + 1] === '\n') index += 1
-      row.push(cell); rows.push(row); row = []; cell = ''
-      if (rows.length >= 2_000) break
-    } else cell += char
+      finishCell()
+      rows.push(row)
+      row = []
+      if (rows.length === 2_000) {
+        if (index + 1 < input.length) truncated = true
+        break
+      }
+    } else if (row.length < 100) cell += char
+    else truncated = true
   }
-  if (cell || row.length) { row.push(cell); rows.push(row) }
-  return rows.map((cells) => cells.slice(0, 100))
+  if (cell || row.length) {
+    finishCell()
+    rows.push(row)
+  }
+  return { rows, truncated }
 }
 
-function assertPreviewSize(response, limit) {
-  const declared = Number(response.headers?.get?.('content-length'))
-  if (Number.isFinite(declared) && declared > limit) throw new Error('File is too large to preview safely')
+export function parseDelimitedPreview(text, delimiter = ',') {
+  return delimitedTable(text, delimiter).rows
 }
 
-function decodeText(bytes) {
-  return new TextDecoder('utf-8', { fatal: false }).decode(bytes).replace(/^\uFEFF/, '')
+function fileTooLarge() {
+  return Object.assign(new Error('File is too large to preview safely'), { code: 'PREVIEW_TOO_LARGE' })
 }
 
-export async function loadDirectFilePreview({ file = {}, url = '', fetchImpl = fetch } = {}) {
+export function decodePreviewText(bytes) {
+  const data = new Uint8Array(bytes)
+  if (data[0] === 0xff && data[1] === 0xfe) return new TextDecoder('utf-16le').decode(data)
+  if (data[0] === 0xfe && data[1] === 0xff) return new TextDecoder('utf-16be').decode(data)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(data)
+  } catch {
+    // Windows text and spreadsheet exports commonly use GBK without a BOM.
+    return new TextDecoder('gb18030').decode(data)
+  }
+}
+
+export async function loadDirectFilePreview({ file = {}, url = '', fetchImpl = fetch, signal } = {}) {
   const kind = classifyDirectFile(file)
   if (['pdf', 'image', 'audio', 'video', 'unsupported'].includes(kind)) return { kind, url }
-  const response = await fetchImpl(url, { credentials: 'same-origin', cache: 'no-store' })
+  const response = await fetchImpl(url, { credentials: 'same-origin', cache: 'no-store', signal })
   if (!response.ok) throw new Error(`Could not load file preview (${response.status})`)
   const office = ['docx', 'xlsx', 'pptx'].includes(kind)
-  assertPreviewSize(response, office ? OFFICE_PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT)
-  const buffer = await response.arrayBuffer()
-  if (buffer.byteLength > (office ? OFFICE_PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT)) throw new Error('File is too large to preview safely')
+  const limit = office ? OFFICE_PREVIEW_LIMIT : TEXT_PREVIEW_LIMIT
+  const bytes = await readPreviewBytes(response, limit, fileTooLarge, signal)
+  const buffer = bytes.buffer
   if (kind === 'docx') return { kind, ...(await parseDocxPreview(buffer, file.filename || file.title)), bytes: buffer }
-  if (kind === 'xlsx') return { kind, ...(await parseXlsxPreview(buffer)) }
+  if (kind === 'xlsx') return { kind, ...(await parseXlsxPreview(buffer, signal)) }
   if (kind === 'pptx') return { kind, ...(await parsePptxPreview(buffer, file.filename || file.title)) }
-  let text = decodeText(buffer)
+  let text = decodePreviewText(buffer)
   if (kind === 'json') {
     try { text = JSON.stringify(JSON.parse(text), null, 2) } catch { /* show the original invalid JSON */ }
   }
   if (kind === 'csv') {
-    const delimiter = directFileExtension(file) === 'tsv' ? '\t' : ','
-    return { kind, text, rows: parseDelimitedPreview(text, delimiter) }
+    const separator = /^sep=([,;\t|])\r?\n/i.exec(text)
+    const header = text.split(/\r?\n/, 1)[0].replace(/"(?:[^"]|"")*"/g, '')
+    let delimiter = directFileExtension(file) === 'tsv' ? '\t' : ','
+    if (separator) delimiter = separator[1]
+    else if (delimiter === ',' && !header.includes(',')) {
+      if (header.includes('\t')) delimiter = '\t'
+      else if (header.includes(';')) delimiter = ';'
+    }
+    return { kind, text, ...delimitedTable(text.slice(separator?.[0].length || 0), delimiter) }
   }
   return { kind, text, html: kind === 'html' ? text : undefined }
 }
