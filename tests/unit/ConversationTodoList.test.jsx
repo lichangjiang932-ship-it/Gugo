@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import { act, useState } from 'react'
+import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import ChatPrimaryView from '../../src/pages/ChatSplit/chatSplitView/ChatPrimaryView.jsx'
 import ChatSessionHeaderBar from '../../src/pages/ChatSplit/chatSplitView/ChatSessionHeaderBar.jsx'
-import PlanCard from '../../src/pages/ChatSplit/chatSplitView/PlanCard.jsx'
 import { translateKey } from '../../src/i18n/translations.js'
 
 const t = (key, values = {}) => translateKey(key, 'en').replace(/\{(\w+)\}/g, (_, name) => values[name])
@@ -26,15 +25,13 @@ function setupDom() {
 const messages = [{ id: 'reply', role: 'assistant', content: 'Working on the request.', meta: { streaming: true } }]
 
 function ConversationWithPlan({ todos }) {
-  const [open, setOpen] = useState(false)
   return <>
-    <ChatSessionHeaderBar todos={todos} planVisible={open} onOpenPlan={() => setOpen(true)} onClosePlan={() => setOpen(false)} t={t} />
+    <ChatSessionHeaderBar activeSession={{ todos }} t={t} />
     <ChatPrimaryView messages={messages} todos={todos} isGenerating viewTab="chat" t={t} />
-    {open && <PlanCard todos={todos} onClose={() => setOpen(false)} t={t} />}
   </>
 }
 
-test('live todos update the header and its plan, without a second checklist below the reply', async (testContext) => {
+test('live todos do not add a header toggle or a checklist below the reply', async (testContext) => {
   const dom = setupDom()
   const mount = document.getElementById('root')
   const root = createRoot(mount)
@@ -49,18 +46,10 @@ test('live todos update the header and its plan, without a second checklist belo
   assert.doesNotMatch(transcript.textContent, /Read the spec|Building the page/)
   assert.equal(transcript.querySelector('[data-testid="conversation-todos"]'), null)
 
-  const toggle = mount.querySelector('[data-testid="header-plan-toggle"]')
-  const progress = () => mount.querySelector('[data-testid="header-plan-progress"]').textContent
-  assert.equal(progress(), '1/2')
-  await act(async () => toggle.click())
-  const plan = mount.querySelector('[data-testid="plan-card"]')
-  assert.match(plan.textContent, /Read the spec/)
-  assert.match(plan.textContent, /Building the page/)
-
+  assert.equal(mount.querySelector('[data-testid="header-plan-toggle"]'), null)
   await act(async () => root.render(<ConversationWithPlan todos={todos.map(todo => ({ ...todo, status: 'completed' }))} />))
-  assert.equal(progress(), '2/2')
-  assert.equal(plan.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '2')
-  assert.deepEqual([...plan.querySelectorAll('[data-testid="workbench-plan-task"]')].map(row => row.dataset.status), ['completed', 'completed'])
+  assert.equal(mount.querySelector('[data-testid="header-plan-progress"]'), null)
+  assert.equal(mount.querySelector('[data-testid="plan-card"]'), null)
   assert.equal(transcript.querySelector('[data-testid="conversation-todos"]'), null)
 })
 

@@ -294,7 +294,7 @@ test('workbench preference defaults to closed and round-trips', () => {
   }
 })
 
-test('the tool panel and the plan card are controlled by two independent switches', () => {
+test('the tool panel ignores legacy plan visibility preferences', () => {
   const chat = readSourceTree('../src/pages/ChatSplit/')
   const prefs = read('../src/lib/chatUiPreferences.js')
   const index = read('../src/pages/ChatSplit/index.jsx')
@@ -313,16 +313,9 @@ test('the tool panel and the plan card are controlled by two independent switche
   assert.doesNotMatch(index, /workbenchOpen[\s\S]{0,60}writePlanVisible/)
   assert.doesNotMatch(index, /planVisible[\s\S]{0,60}writeWorkbenchOpen/)
 
-  // And the reverse: the card's own close only writes the card.
-  // Plan-close effects and independent switches are exercised through the production hook in unit/ChatHeaderContract.test.jsx.
-
-  // The card floats over the conversation, driven straight from `planVisible`,
-  // and is anchored inside the conversation column rather than over the window —
-  // the region opens and closes beside it constantly, and a card pinned to the
-  // window would slide out from under the reader every time the panel arrived.
   const splitView = read('../src/pages/ChatSplit/ChatSplitView.jsx')
-  assert.ok(splitView.includes('<PlanCard'), 'the plan card floats over the conversation')
-  assert.match(splitView, /planVisible && \(/)
+  assert.doesNotMatch(splitView, /<PlanCard|planVisible/)
+  assert.doesNotMatch(index, /usePlanCardState/)
   assert.doesNotMatch(read('../src/pages/ChatSplit/chatSplitView/ChatRightPanels.jsx'), /<PlanCard/, 'the card is not a pane of the region')
   assert.doesNotMatch(read('../src/pages/ChatSplit/dock/dockStore.js'), /'plan'/, 'the dock no longer holds the plan')
 })

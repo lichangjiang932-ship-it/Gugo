@@ -2626,14 +2626,6 @@ html[data-animations="false"] .chat-run-timeline .chat-tool-step[data-status="ru
   }
 }
 
-/* Eight toolbar controls take ~250px. Below this the title would be crushed to a
-   single clipped glyph, so it yields; the toolbar keeps the panel identifiable. */
-@container workbench-surface (max-width: 340px) {
-  .workbench-header-title {
-    display: none;
-  }
-}
-
 /* The preview bar keeps its name, its state dot and its buttons at any width;
    the words beside them are what a narrow panel cannot afford. */
 @container workbench-surface (max-width: 300px) {

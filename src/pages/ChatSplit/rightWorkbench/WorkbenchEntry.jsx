@@ -14,9 +14,8 @@ import { TOOL_GLYPHS } from './workbenchToolGlyphs.js'
  * order: the tool name ellipsizes before the key chip is clipped, because the
  * name is recoverable from the icon and the tooltip while the key is not.
  *
- * The conversation diff is a panel tab. Repository-wide Git stays on its page.
  */
-const DETAILS = { files: 'entryFiles', browser: 'entryBrowser', terminal: 'entryTerminal', diff: 'entryDiff' }
+const DETAILS = { files: 'entryFiles', browser: 'entryBrowser', terminal: 'entryTerminal' }
 
 export default function WorkbenchEntry({ contributedTabs = [], onTabChange, t }) {
   // Every tool is a tab of this panel. The browser and the terminal used to be

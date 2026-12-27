@@ -5,6 +5,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 
 import { I18nProvider } from '../../src/i18n/I18nProvider.jsx'
+import RightPreviewPane from '../../src/pages/ChatSplit/RightPreviewPane.jsx'
 import ChatComposer from '../../src/pages/ChatSplit/ChatComposer.jsx'
 import ReviewCommentsProvider from '../../src/pages/ChatSplit/preview/ReviewCommentsProvider.jsx'
 import { createPreviewTab } from '../../src/pages/ChatSplit/preview/previewTabs.js'
@@ -66,6 +67,31 @@ function baseProps(overrides = {}) {
   }
 }
 
+test('the embedded workbench returns to the launcher independently of browser history', async () => {
+  const dom = setupDom()
+  const root = createRoot(document.getElementById('root'))
+  const picked = []
+  const find = id => document.querySelector(`[data-testid="${id}"]`)
+  try {
+    for (const workbenchTab of ['entry', 'files', 'terminal', 'browser']) {
+      const props = baseProps({ workbenchTab, onWorkbenchTabChange: tab => picked.push(tab) })
+      await act(async () => root.render(<I18nProvider><ChatRightPanels {...props} /></I18nProvider>))
+      assert.ok(find('workbench-close'))
+      assert.equal(Boolean(find('workbench-tool-switch')), workbenchTab === 'browser')
+      if (workbenchTab === 'entry') {
+        assert.equal(find('workbench-back-home'), null)
+        assert.equal(document.querySelectorAll('[data-testid="workbench-entry-row"]').length, 3)
+      } else {
+        await act(async () => find('workbench-back-home').click())
+      }
+    }
+    assert.deepEqual(picked, ['entry', 'entry', 'entry'])
+  } finally {
+    await act(async () => root.unmount())
+    dom.window.close()
+  }
+})
+
 test('the workbench alone takes the top pane, with nothing below it', async () => {
   const dom = setupDom()
   const root = createRoot(dom.window.document.getElementById('root'))
@@ -74,6 +100,7 @@ test('the workbench alone takes the top pane, with nothing below it', async () =
     await act(async () => root.render(<I18nProvider><ChatRightPanels {...baseProps()} /></I18nProvider>))
     assert.ok(el().querySelector('[data-testid="right-pane-grid"]'), 'the region lays its panes out')
     assert.ok(el().querySelector('[data-testid="right-pane-top"] [data-testid="right-workbench"]'))
+    assert.match(el().querySelector('[data-testid="workbench-files"]').textContent, /会话文件（0）/)
     assert.equal(el().querySelector('[data-testid="right-pane-bottom"]'), null, 'nothing is below an empty bottom row')
     assert.equal(el().querySelector('[data-testid="direct-file-pane"]'), null)
   } finally {
@@ -92,10 +119,8 @@ test('an open file joins the workbench in the bottom row instead of replacing it
     ))
     assert.ok(el().querySelector('[data-testid="right-pane-top"] [data-testid="right-workbench"]'), 'the workbench keeps its pane')
     assert.ok(el().querySelector('[data-testid="right-pane-bottom-right"] [data-testid="direct-file-pane"]'), 'the file gets its own')
-    assert.equal(
-      el().querySelector('[data-testid="workbench-tool-switch"] [aria-current="page"]').getAttribute('data-tool'),
-      'files',
-    )
+    assert.equal(el().querySelector('#right-workbench [data-testid="workbench-tool-switch"]'), null)
+    assert.ok(el().querySelector('#right-workbench [data-testid="workbench-back-home"]'))
     assert.ok(el().querySelector('[data-testid="workbench-files"]'), 'the workspace files panel is still rendered')
   } finally {
     await act(async () => root.unmount())
@@ -164,13 +189,10 @@ test('file previews share one set of panel controls and show tabs only for multi
     assert.equal(more.closest('details').open, true)
     await act(async () => find('preview-open-menu').dispatchEvent(new dom.window.MouseEvent('pointerdown', { bubbles: true })))
     assert.equal(more.closest('details').open, false)
-    const request = find('preview-annotate-toggle')
-    assert.equal(request.getAttribute('aria-expanded'), 'false')
-    await act(async () => request.click())
-    assert.equal(request.getAttribute('aria-expanded'), 'true')
-    assert.ok(find('preview-annotation-bar'))
-    assert.equal(dom.window.document.activeElement, find('preview-annotation-note'))
-    await act(async () => request.click())
+    assert.equal(find('preview-annotate-toggle'), null)
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', {
+      key: '>', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
+    })))
     assert.equal(find('preview-annotation-bar'), null)
     await render([pdf, image])
     assert.equal(find('preview-header').querySelectorAll('[role="tab"]').length, 2)
@@ -185,6 +207,12 @@ test('file previews share one set of panel controls and show tabs only for multi
   }
 })
 
+// Standalone previews still support annotations when a revision handler is supplied.
+function StandalonePreview({ sessionId, previewArtifact, previewTabs, previewActiveId, onWorkbenchSend, onInsertText }) {
+  return <RightPreviewPane key={sessionId} artifact={previewArtifact} previewTabs={previewTabs}
+    activePreviewId={previewActiveId} onSendRevision={onWorkbenchSend} onInsertRevision={onInsertText} />
+}
+
 test('file selection follows the pointer, clips reverse drags and only sends a confirmed comment', async () => {
   const dom = setupDom()
   const root = createRoot(document.getElementById('root'))
@@ -195,7 +223,7 @@ test('file selection follows the pointer, clips reverse drags and only sends a c
   })
   const find = id => document.querySelector(`[data-testid="preview-${id}"]`)
   try {
-    await act(async () => root.render(<I18nProvider><ChatRightPanels {...props} /></I18nProvider>))
+    await act(async () => root.render(<I18nProvider><StandalonePreview {...props} /></I18nProvider>))
     await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', {
       key: '>', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true,
     })))
@@ -239,7 +267,7 @@ test('an element click captures its text without activating it, and a new image 
   })
   const find = id => document.querySelector(`[data-testid="preview-${id}"]`)
   try {
-    await act(async () => root.render(<I18nProvider><ChatRightPanels {...props} /></I18nProvider>))
+    await act(async () => root.render(<I18nProvider><StandalonePreview {...props} /></I18nProvider>))
     await act(async () => find('annotate-toggle').click())
     const layer = find('selection')
     layer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300 })
@@ -287,7 +315,7 @@ test('continuous comments reach the composer together and ACK only clears submit
       <ReviewCommentsProvider state={{ activeSessionId: session }} workspace="project">
         <ChatComposer input={input} activeSessionId={session} setInput={noop} attachments={[]} setAttachments={noop}
           modelOptions={[]} onSend={options => { sends.push(options); return false }} />
-        <ChatRightPanels {...baseProps({ sessionId: session, workbenchOpen: false, previewArtifact: PREVIEW_ARTIFACT })} />
+        <StandalonePreview {...baseProps({ sessionId: session, workbenchOpen: false, previewArtifact: PREVIEW_ARTIFACT })} />
       </ReviewCommentsProvider>
     </I18nProvider>,
   ))
@@ -421,7 +449,7 @@ test('a frame comment stays in its own pane and omits the query and fragment', a
     })))
     const layer = find('preview-selection')
     assert.ok(find('embedded-browser-viewport').contains(layer))
-    assert.equal(find('preview-annotate-toggle').getAttribute('aria-expanded'), 'false')
+    assert.equal(find('preview-annotate-toggle'), null)
     layer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 })
     await act(async () => layer.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
     await act(async () => layer.dispatchEvent(new MouseEvent('pointerup', { clientX: 80, clientY: 30, bubbles: true })))
@@ -454,7 +482,7 @@ test('revision drafts stay with their tab and clear only after acceptance', asyn
       previewTabs: [pdf, other], previewActiveId: tab.id,
       onWorkbenchSend: () => new Promise(resolve => pending.push(resolve)),
     })
-    root.render(<I18nProvider><ChatRightPanels {...props} /></I18nProvider>)
+    root.render(<I18nProvider><StandalonePreview {...props} /></I18nProvider>)
   })
   const typeNote = value => act(async () => {
     const field = find('annotation-note')

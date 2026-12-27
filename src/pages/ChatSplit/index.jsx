@@ -13,7 +13,6 @@ import { recordChatFeedback } from '../../lib/evolutionClient.js'
 import { readContextUsageVisible, readDesktopPetVisible, readWorkbenchOpen } from '../../lib/chatUiPreferences.js'
 import { useToast } from '../../components/Toast.jsx'
 import { useT } from '../../i18n/I18nProvider.jsx'
-import usePlanCardState from './usePlanCardState.js'
 import useChatOverlays from './useChatOverlays.js'
 import ReviewCommentsProvider from './preview/ReviewCommentsProvider.jsx'
 import ChatSplitView from './ChatSplitView.jsx'
@@ -221,9 +220,6 @@ export default function ChatSplit() {
   const { forkingMessageId, handleForkMessage, handleOpenSessionBranch } = useChatSessionBranches(
     { activeSessionId, dispatch, isGenerating, navigate, stateRef, t, toast },
   )
-  const {
-    onOpenPlan, onClosePlan, planCardVisible,
-  } = usePlanCardState({ activeSession, todos: sessionTodos })
 
   const { openPreview } = useChatOverlays({
     dispatch, isGenerating, messages, sessionId: activeSessionId || '',
@@ -239,8 +235,7 @@ export default function ChatSplit() {
       contextWindowKnown={selectedContextWindowKnown} contextWindowSource={selectedContextWindowSource}
       selectedConfigRevision={selectedConfigRevision}
       directoryApproval={directory.directoryApproval} input={input} isGenerating={isGenerating} messages={messages} messageRouteHash={location.hash}
-      planVisible={planCardVisible} onOpenPlan={onOpenPlan}
-      sessionTodos={sessionTodos} onClosePlan={onClosePlan}
+      sessionTodos={sessionTodos}
       modelOptions={modelOptions} modelReadiness={modelReadiness} onPause={handlePause} onApprovalModeChange={approvals.changeApprovalMode}
       onClearWorkspace={handleWorkspaceClear} onSelectWorkspace={handleWorkspaceSelect}
       onAuthorizeDirectoryRequest={handleAuthorizeDirectoryRequest} onRejectDirectoryRequest={handleRejectDirectoryRequest}
@@ -277,7 +272,14 @@ export default function ChatSplit() {
       onSend={handleSend} onSlashCommandSelect={executeSlashEntry}
       onSubmitFeedback={(value) => recordChatFeedback(value, stateRef.current.activeSessionId)}
       onToolApproval={onToolApproval} onVoiceClick={handleVoice} onWorkbenchSend={handleWorkbenchSend}
-      onWorkbenchTabChange={setWorkbenchTab} onWorkbenchToggle={() => setWorkbenchOpen((open) => !open)}
+      onWorkbenchTabChange={(tab) => {
+        setWorkbenchTab(tab)
+        setWorkbenchOpen(true)
+      }}
+      onWorkbenchToggle={() => {
+        if (!workbenchOpen) setWorkbenchTab('entry')
+        setWorkbenchOpen(!workbenchOpen)
+      }}
       previewArtifact={state.previewArtifact} previewTabs={state.previewTabs} previewActiveId={state.previewActiveId}
       resumeAvailable={resumeAvailable} continueSameTaskAvailable={continueSameTaskAvailable}
       handleContinueSameTask={handleContinueSameTask} manualRetryAvailable={manualRetryAvailable}

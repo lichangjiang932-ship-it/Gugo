@@ -50,13 +50,12 @@ test('chat split view delegates the right region without changing its API', () =
   assert.match(rightPanels, /top=\{showWorkbench \?/)
   // The panes below are a list rather than a fixed pair: the change review and
   // an open file each put one in, and the row divides what is there instead of
-  // reserving two places and leaving one empty. The task list is not one of
-  // them — it floats over the conversation, in the view itself.
+  // reserving two places and leaving one empty. The conversation has no floating task list.
   assert.match(rightPanels, /bottoms=\{\[/)
   assert.match(rightPanels, /dockState\.panel === 'diff' \? \{/)
   assert.match(rightPanels, /previewArtifact \? \{/)
   assert.match(rightPanels, /<RightPreviewPane/)
-  assert.match(view, /<PlanCard/)
+  assert.doesNotMatch(view, /<PlanCard/)
   assert.doesNotMatch(rightPanels, /<PlanCard/)
   assert.match(rightPanels, /<RightWorkbench/)
 })

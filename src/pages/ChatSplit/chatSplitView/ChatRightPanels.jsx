@@ -10,15 +10,6 @@ import RightPaneGrid from '../rightPanes/RightPaneGrid.jsx'
 import RightPreviewPane from '../RightPreviewPane.jsx'
 import RightWorkbench from '../RightWorkbench.jsx'
 
-/**
- * The right region: the workbench above, and the task list and the open file
- * sharing the space below it.
- *
- * These used to be one slot with a ternary in it — the workbench and the preview
- * taking turns, and the task list in a separate column beside them, so opening
- * anything evicted whatever was there. Each is its own pane now, and they are
- * placed rather than arbitrated: the region holds what the reader has open.
- */
 export default function ChatRightPanels({
   onInsertText,
   workbenchOpen,
@@ -74,17 +65,6 @@ export default function ChatRightPanels({
     })
   }
 
-  // The region is open when any of its panes is wanted — not only when the tool
-  // panel is. Each pane answers for itself; the grid draws nothing when none of
-  // them wants the room.
-  //
-  // Inside the tool panel the two levels are the tab: the entry list is the front
-  // door and a tool is the room behind it, so choosing a tool is what closes the
-  // list and Back (`workbench-tool-entry`) is what brings it back. The list used
-  // to be suppressed whenever anything else was open, which made Back look like
-  // it had closed the panel: the tab did return to `entry` and the pane was then
-  // hidden for having nothing but the list to show. It can share the region with
-  // the review and an open file; it simply is not what a tool tab shows.
   const showWorkbench = workbenchOpen
 
   return (

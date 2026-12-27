@@ -240,7 +240,7 @@ function toggleAnnotation(draft, updateDraft) {
 function DirectFileContent({ file, pane, resident, multiple, closePane, draft, updateDraft, isGenerating, onSendRevision, onInsertRevision, t }) {
   const zoom = usePreviewZoomState()
   const annotateOpen = draft.open === true
-  const canAnnotate = typeof onSendRevision === 'function' || typeof onInsertRevision === 'function'
+  const canAnnotate = !resident && (typeof onSendRevision === 'function' || typeof onInsertRevision === 'function')
   const filename = String(file?.filename || file?.title || 'artifact')
   const filePath = String(file?.path || file?.localPath || '').trim()
   const extension = String(filename.split('.').pop() || '').toLowerCase()

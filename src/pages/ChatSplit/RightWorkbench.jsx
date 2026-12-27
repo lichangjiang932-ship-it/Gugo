@@ -164,6 +164,10 @@ export default function RightWorkbench({
           panel no longer hugs the screen edge with a vertical strip of its own. */}
       <div className="right-workbench-surface flex min-w-0 flex-1 flex-col overflow-hidden">
         <RightWorkbenchFrame
+          activeTab={activeTab}
+          contributedTabs={contributedTabs}
+          onClose={onClose}
+          onTabChange={onTabChange}
           beginResize={beginResize}
           embedded={embedded}
           isGenerating={isGenerating}
@@ -172,13 +176,15 @@ export default function RightWorkbench({
           resizeWithKeyboard={resizeWithKeyboard}
           statusMessage={statusMessage}
           t={t}
-          toolbar={(
+          toolbar={(!embedded || activeTab === 'browser') && (
             <WorkbenchToolbar
+              embedded={embedded}
+              showPanelControls={!embedded}
               activeTab={activeTab}
               contributedTabs={contributedTabs}
               onClose={onClose}
               onPickElement={elementPicker.toggle}
-              onResetWidth={resetWidth}
+              onResetWidth={embedded ? undefined : resetWidth}
               onScreenshot={takeScreenshot}
               picking={elementPicker.picking}
               onTabChange={onTabChange}

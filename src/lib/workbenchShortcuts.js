@@ -19,7 +19,6 @@ export const WORKBENCH_TOOLS = Object.freeze([
   Object.freeze({ id: 'files', labelKey: 'workbench.workspaceFiles', ctrl: true, alt: true, key: 'f' }),
   Object.freeze({ id: 'browser', labelKey: 'workbench.browser', ctrl: true, alt: false, key: 't' }),
   Object.freeze({ id: 'terminal', labelKey: 'workbench.terminal', ctrl: true, alt: false, key: '\\' }),
-  Object.freeze({ id: 'diff', labelKey: 'diffReview.title', ctrl: true, alt: true, key: 'd' }),
 ])
 
 export const WORKBENCH_TOOL_IDS = Object.freeze(WORKBENCH_TOOLS.map((tool) => tool.id))

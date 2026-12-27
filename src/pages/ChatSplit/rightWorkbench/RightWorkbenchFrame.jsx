@@ -1,3 +1,5 @@
+import { ArrowLeft, X } from 'lucide-react'
+import { WORKBENCH_TOOLS } from '../../../lib/workbenchShortcuts.js'
 import { clampWidth, MIN_WIDTH } from './rightWorkbenchLayout.js'
 
 /**
@@ -6,6 +8,10 @@ import { clampWidth, MIN_WIDTH } from './rightWorkbenchLayout.js'
  * `toolbar`, so this file only knows where it sits, never what it does.
  */
 export default function RightWorkbenchFrame({
+  activeTab,
+  contributedTabs = [],
+  onClose,
+  onTabChange,
   beginResize,
   embedded = false,
   isGenerating,
@@ -16,6 +22,10 @@ export default function RightWorkbenchFrame({
   t,
   toolbar,
 }) {
+  const tool = WORKBENCH_TOOLS.find(item => item.id === activeTab)
+    || contributedTabs.find(item => item.tabId === activeTab)
+  const title = tool?.labelKey ? t(tool.labelKey) : tool?.label || t('workbench.title')
+  const buttonClass = 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-ink-soft hover:bg-ink/[0.06] hover:text-ink'
   return (
     <>
       {/* Embedded, the region around this pane owns the edge the reader drags —
@@ -38,16 +48,30 @@ export default function RightWorkbenchFrame({
       )}
 
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink/10 px-3">
-        <div className="workbench-header-title min-w-0 flex-1">
+        {embedded && activeTab !== 'entry' && (
+          <button type="button" data-testid="workbench-back-home" className={buttonClass}
+            title={t('workbench.entryHome')} aria-label={t('workbench.entryHome')} onClick={() => onTabChange('entry')}>
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <h2 className="truncate text-xs font-semibold text-ink">{t('workbench.title')}</h2>
-            <span className={`h-1.5 w-1.5 shrink-0 rounded-pill ${isGenerating ? 'animate-pulse bg-running' : 'bg-success'}`} aria-hidden="true" />
+            <h2 className="truncate text-xs font-semibold text-ink">{title}</h2>
+            {isGenerating && <span className="h-1.5 w-1.5 shrink-0 rounded-pill bg-running motion-safe:animate-pulse" aria-hidden="true" />}
           </div>
-          <p className="mt-0.5 truncate text-xs leading-5 text-ink-fade" title={statusMessage || undefined}>
-            {statusMessage || t(isGenerating ? 'workbench.active' : 'workbench.ready')}
-          </p>
+          {(statusMessage || isGenerating) && (
+            <p className="truncate text-xs leading-5 text-ink-fade" title={statusMessage || undefined}>
+              {statusMessage || t('workbench.active')}
+            </p>
+          )}
         </div>
         {toolbar}
+        {embedded && (
+          <button type="button" data-testid="workbench-close" className={buttonClass}
+            title={t('workbench.close')} aria-label={t('workbench.close')} onClick={onClose}>
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
       </header>
     </>
   )

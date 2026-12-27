@@ -78,6 +78,7 @@ function previewEvent(name) {
  */
 export default function WorkbenchToolbar({
   activeTab,
+  embedded = false,
   filePreview = false,
   showPanelControls = true,
   closeLabelKey = 'workbench.close',
@@ -109,7 +110,7 @@ export default function WorkbenchToolbar({
   // reference means by back and forward; on the other tabs there is no page, so
   // they walk between the entry page and the tool, and the tooltips say which.
   const page = usePreviewPageStatus()
-  const pageHistory = activeTab === 'browser' && Boolean(page.url || page.backend === 'host')
+  const pageHistory = onPreview && Boolean(embedded || page.url || page.backend === 'host')
   const backEnabled = pageHistory ? page.canGoBack : activeTab !== 'entry'
   const forwardEnabled = pageHistory ? page.canGoForward : Boolean(forwardTo)
   const backTitle = pageHistory ? t('workbench.browserBack') : t('workbench.entryBack')
@@ -165,7 +166,7 @@ export default function WorkbenchToolbar({
         <RequestChangesIcon />
         {onPreview && page.url && <span className="hidden">{t('chatPreview.annotateToggle')}</span>}
       </button>}
-      {!filePreview && <button type="button" data-testid="workbench-tool-refresh" disabled={!onPreview}
+      {!embedded && !filePreview && <button type="button" data-testid="workbench-tool-refresh" disabled={!onPreview}
         onClick={() => previewEvent(PREVIEW_EVENT.reload)}
         aria-label={t('workbench.browserReload')} title={t('workbench.browserReload')} className={BUTTON}>
         <RotateCw className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
@@ -247,14 +248,13 @@ export default function WorkbenchToolbar({
             <Copy className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0 flex-1">{t('workbench.copyWorkspace')}</span>
           </button>}
-          <span className="my-1 block h-px bg-ink/10" aria-hidden="true" />
-          <button type="button" role="menuitem" data-testid="preview-menu-reset" onClick={() => { closeMenu(); onResetWidth?.() }}
+          {onResetWidth && <button type="button" role="menuitem" data-testid="preview-menu-reset" onClick={() => { closeMenu(); onResetWidth?.() }}
             className={MENU_ITEM}>
             {t('workbench.resetWidth')}
-          </button>
+          </button>}
         </div>
       </details>
-      {!filePreview && <button type="button" data-testid="workbench-tool-open-external" disabled={!onPreview}
+      {!embedded && !filePreview && <button type="button" data-testid="workbench-tool-open-external" disabled={!onPreview}
         onClick={() => previewEvent(PREVIEW_EVENT.openExternal)}
         aria-label={t('workbench.previewOpenWindow')} title={t('workbench.previewOpenWindow')} className={BUTTON}>
         <OpenInWindowIcon />

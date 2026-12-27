@@ -31,22 +31,22 @@ test('the entry page lists every tool with the key that reaches it', async () =>
     root.render(<HashRouter><WorkbenchEntry onTabChange={(tool) => picked.push(tool)} t={t} /></HashRouter>)
   })
   const rows = [...document.querySelectorAll('[data-testid="workbench-entry-row"]')]
-  assert.deepEqual(rows.map((row) => row.dataset.tool), ['files', 'browser', 'terminal', 'diff'])
+  assert.deepEqual(rows.map((row) => row.dataset.tool), ['files', 'browser', 'terminal'])
   // Each row shows its own shortcut, from the same definitions the key handler uses.
   const chips = [...document.querySelectorAll('[data-testid="workbench-entry-shortcut"]')]
     .map((chip) => chip.textContent)
-  assert.equal(chips.length, 4)
+  assert.equal(chips.length, 3)
   assert.match(chips[0], /Alt\+F$/u)
   assert.match(chips[1], /T$/u)
   // One click on a row picks that tool.
   await act(async () => {
     rows[1].dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
-  await act(async () => rows[3].click())
-  assert.deepEqual(picked, ['browser', 'diff'])
+  await act(async () => rows[2].click())
+  assert.deepEqual(picked, ['browser', 'terminal'])
   assert.equal(readDockState().panel, '', 'the dock is not asked for a tool any more')
   assert.equal(document.querySelector('[data-testid="workbench-entry-git"]'), null)
-  assert.equal(document.querySelectorAll('[data-testid="workbench-entry-row"]').length, 4)
+  assert.equal(document.querySelectorAll('[data-testid="workbench-entry-row"]').length, 3)
   assert.equal(window.location.hash, '#/')
   await act(async () => root.unmount())
 })

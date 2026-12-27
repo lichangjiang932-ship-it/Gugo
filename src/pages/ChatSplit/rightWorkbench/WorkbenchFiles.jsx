@@ -117,7 +117,7 @@ function ScopedWorkbenchFiles({ artifacts, onOpenArtifact, t, workspacePath = ''
         </button>}
         {openPath
           ? <FileIdentity preview={{ path: openPath }} t={t} />
-          : <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{t('workbench.workspaceFiles')}</span>}
+          : <span className="min-w-0 flex-1 truncate text-xs font-semibold text-ink">{t('workbench.sessionFiles', { count: artifacts.length })}</span>}
       </div>
       {openPath ? (
         <div className="min-h-0 flex-1 overflow-auto p-3" data-testid="workbench-file-content">
