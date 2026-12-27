@@ -6,7 +6,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { checkContinuousPdf, checkLongPdf, createProductionPdfFixtures } from './production-receipts-pdf.mjs'
+import { checkContinuousPdf, checkLongPdf, createProductionPdfFixtures, TAB_GEOMETRY_FILE } from './production-receipts-pdf.mjs'
 const script = fileURLToPath(import.meta.url)
 const checkout = path.resolve(path.dirname(script),'..')
 assert.ok(path.isAbsolute(checkout),'production source root must be absolute')
@@ -16,7 +16,7 @@ const pause = ms => new Promise(resolve=>setTimeout(resolve,ms))
 const sessionId='prod-preview-fixture-session'
 const turnId='prod-preview-fixture-turn'
 const checklistTurnId='prod-checklist-fixture-turn'
-const files=[['receipt-pdf','verified-sample.pdf'],['receipt-docx','verified-sample.docx'],['receipt-xlsx','verified-sample.xlsx'],['receipt-long-pdf','verified-long.pdf']]
+const files=[['receipt-pdf',TAB_GEOMETRY_FILE],['receipt-docx','verified-sample.docx'],['receipt-xlsx','verified-sample.xlsx'],['receipt-long-pdf','verified-long.pdf']]
 const helperFile=['retained-helper','verification-worknote.txt']
 const docxMarker='PRODUCTION_DOCX_RECEIPT_MARKER'
 const xlsxMarker='PRODUCTION_XLSX_RECEIPT_MARKER'

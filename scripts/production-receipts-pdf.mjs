@@ -109,26 +109,38 @@ function controls({ page, pane, loc, waitFor, runRoot }) {
     next: () => loc('workspace-pdf-next'), prev: () => loc('workspace-pdf-previous') }
 }
 
+export const TAB_GEOMETRY_FILE = 'verified-receipt-with-very-long-pdf-filename-for-tab-layout.pdf'
+
 async function verifyTabPlusGeometry(page) {
   const plus = page.getByTestId('workspace-tab-new')
   await plus.waitFor({ state: 'visible', timeout: 10000 })
   const geometry = await plus.evaluate(button => {
     const list = button.previousElementSibling
     const last = [...(list?.querySelectorAll('[role="tab"]') || [])].at(-1)
-    if (list?.getAttribute('role') !== 'tablist' || !last) return null
+    const close = last?.parentElement.querySelector('[data-testid="workspace-tab-close"]')
+    if (list?.getAttribute('role') !== 'tablist' || !last || !close) return null
     const plusRect = button.getBoundingClientRect()
     const listRect = list.getBoundingClientRect()
     const tabRect = last.parentElement.getBoundingClientRect()
+    const closeRect = close.getBoundingClientRect()
+    const plusGlyph = button.querySelector('svg')?.getBoundingClientRect()
+    const closeGlyph = close.querySelector('svg')?.getBoundingClientRect()
     const expand = button.parentElement.querySelector('[data-testid="workspace-expand"]')?.getBoundingClientRect()
     return { tabCount: list.querySelectorAll('[role="tab"]').length,
       plusGap: plusRect.left - listRect.right, finalTabGap: plusRect.left - tabRect.right,
+      closeGap: plusRect.left - closeRect.right,
+      glyphGap: plusGlyph && closeGlyph ? plusGlyph.left - closeGlyph.right : null,
+      tabWidth: tabRect.width, fullLabelLength: last.getAttribute('aria-label')?.length || 0,
       listWidth: list.clientWidth, scrollWidth: list.scrollWidth,
       freeWidth: expand ? expand.left - plusRect.right : null }
   })
   assert.ok(geometry && geometry.tabCount > 0 && geometry.listWidth + 2 >= geometry.scrollWidth, 'expected a fitting tab strip for the synthetic initial file')
-  assert.ok(geometry.plusGap >= -1 && geometry.plusGap <= 12
-    && geometry.finalTabGap >= -1 && geometry.finalTabGap <= 16,
-  'the plus control is not immediately after the final visible tab')
+  assert.ok(geometry.tabWidth <= 186 && geometry.fullLabelLength >= 55, 'long fixture must exercise the capped filename tab')
+  assert.ok(geometry.plusGap >= -1 && geometry.plusGap <= 5
+    && geometry.finalTabGap >= -1 && geometry.finalTabGap <= 6
+    && geometry.closeGap >= -1 && geometry.closeGap <= 8
+    && geometry.glyphGap !== null && geometry.glyphGap >= 0 && geometry.glyphGap <= 20,
+  'the plus control is not immediately after the final close affordance: ' + JSON.stringify(geometry))
   return geometry
 }
 export async function checkContinuousPdf(driver) {
@@ -159,6 +171,7 @@ export async function checkContinuousPdf(driver) {
 
   await page.setViewportSize({ width: 900, height: 760 })
   const narrow = await c.capture('verified-pdf-one-narrow', 'red', 1)
+  const narrowTabPlus = await verifyTabPlusGeometry(page)
   assert.ok(narrow.paneWidth < normal.paneWidth && narrow.contained, 'narrow fit-width did not contain the page')
   await c.zoom().selectOption('200')
   // At manual zoom, clipping is intentional. Verify the raster grew and its
@@ -178,7 +191,7 @@ export async function checkContinuousPdf(driver) {
   const worker = report.assets.find(a => a.path === '/assets/' + workers[0])
   assert.ok(worker, 'browser did not request the production PDF worker')
   assert.match(worker.mime || '', /^(?:text|application)\/javascript(?:;|$)/i)
-  return { receipt, tabPlus, initial, normal, afterWheel, two, narrow, enlarged, restored, narrowTwo, worker }
+  return { receipt, tabPlus, narrowTabPlus, initial, normal, afterWheel, two, narrow, enlarged, restored, narrowTwo, worker }
 }
 
 export async function checkLongPdf(driver) {
@@ -274,7 +287,7 @@ export async function checkLongPdf(driver) {
     await page.screenshot({ path: path.join(driver.runRoot, 'verified-long-pdf-low-zoom.png'), animations: 'disabled' })
     const savedPage = Number(await c.pageInput().inputValue())
     const savedPosition = await c.position()
-    const shortTab = page.locator('[data-testid="workspace-tab"][aria-label="verified-sample.pdf"]')
+    const shortTab = page.getByRole('tab', { name: TAB_GEOMETRY_FILE, exact: true })
     const longTab = page.locator('[data-testid="workspace-tab"][aria-label="verified-long.pdf"]')
     await shortTab.click()
     await waitFor(() => shortTab.getAttribute('aria-selected').then(v => v === 'true'), 'original PDF tab did not activate')

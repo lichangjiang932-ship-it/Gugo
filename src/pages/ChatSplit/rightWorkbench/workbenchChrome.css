@@ -82,6 +82,10 @@ html [data-testid="workbench-entry"] button.workbench-launcher-tool[data-tool]:h
   max-width: 72%;
 }
 
+/* The tab list has no grow factor, so a fitting strip occupies just its tabs.
+   Each tab uses a concrete max-width; a percent cap would depend on the list's
+   own intrinsic width and reserve invisible space after a truncated label.
+   When tabs overflow, shrink only the scrollable list, not the plus button. */
 .workbench-tab-list {
   flex: 0 1 auto;
 }

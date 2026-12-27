@@ -20,7 +20,8 @@ test('workspace navigation and contextual file actions occupy separate rows, wit
     await act(async () => root.unmount())
     dom.window.close()
   })
-  const file = { filename: 'report.pdf', path: 'D:/project/report.pdf', type: 'pdf' }
+  const filename = 'verified-receipt-with-very-long-pdf-filename-for-tab-layout.pdf'
+  const file = { filename, path: 'D:/project/' + filename, type: 'pdf' }
   const allTabs = [
     { id: 'entry', kind: 'tool', tool: 'entry' },
     { id: 'pdf', kind: 'artifact', artifact: { directFile: file }, preview: { filename: file.filename, type: file.type } },
@@ -58,7 +59,14 @@ test('workspace navigation and contextual file actions occupy separate rows, wit
   assert.equal(activeTab().parentElement.dataset.active, 'true')
   const closeButtons = [...document.querySelectorAll('[data-testid="workspace-tab-close"]')]
   assert.deepEqual(closeButtons.map(button => button.tabIndex), [-1, 0])
-  assert.ok(activeTab().querySelector('[data-filename-extension]'))
+  assert.equal(activeTab().querySelector('[data-filename-extension]').textContent, '.pdf')
+  assert.equal(activeTab().getAttribute('aria-label'), filename, 'truncation keeps the full accessible name')
+  const tab = activeTab().parentElement
+  assert.ok(tab.classList.contains('max-w-[185px]'), 'cap the tab without a cyclic percentage of the list')
+  assert.ok(!tab.className.includes('100%'), 'intrinsic tab list width cannot depend on its own percentage')
+  assert.ok(tab.classList.contains('shrink-0'), 'tabs scroll instead of shrinking until labels and close controls vanish')
+  assert.ok(find('workspace-tab-new').classList.contains('shrink-0'))
+  assert.ok(find('workspace-tab-new').previousElementSibling.classList.contains('overflow-x-auto'))
 
   activeTab().focus()
   await act(async () => key(activeTab(), 'ArrowLeft'))
