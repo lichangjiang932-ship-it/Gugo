@@ -71,6 +71,10 @@ test('MarkdownRenderer wires <img> click to FullscreenMediaModal', () => {
   assert.match(source, /FullscreenMediaModal/)
   assert.match(source, /cursor-zoom-in/)
   assert.match(source, /setFullscreen/)
-  assert.match(source, /img: MarkdownImageRenderer/)
+  // Chat Markdown defaults to clickable images; workspace Markdown opts out
+  // rather than emitting a direct image element or opening its fullscreen view.
+  assert.match(source, /allowImages = true/)
+  assert.match(source, /img:\s*allowImages\s*\?\s*MarkdownImageRenderer\s*:\s*WorkspaceImagePlaceholder/)
+  assert.match(source, /data-testid="workspace-markdown-image-blocked"/)
   assert.match(source, /onOpen=\{setFullscreen\}/)
 })

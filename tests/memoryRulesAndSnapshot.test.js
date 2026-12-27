@@ -10,7 +10,7 @@ import { buildMemorySystemBlock } from '../server/services/memoryPromptRendering
 import { memoryQueryTerms, scoreMemoryRelevance } from '../server/services/memoryRelevance.js'
 import { prepareMemoryInjectionContext } from '../server/services/memoryContextService.js'
 import { dispatchMemoryTool } from '../server/utils/memoryTools.js'
-import { getMemory, upsertMemory } from '../server/services/memoryStore.js'
+import { getMemory, selectActiveMemoriesForInjection, upsertMemory } from '../server/services/memoryStore.js'
 import {
   clearWorkspaceInstructionsCache,
   readWorkspaceInstructions,
@@ -100,6 +100,17 @@ test('project memories saved via remember are workspace-scoped and do not bleed 
   })
   assert.ok(inRepoA.memoryIds.includes(storedA.id), 'Repo A project memory should load inside Repo A')
   assert.ok(inRepoA.memoryIds.includes(userPref.id), 'User memory should load inside Repo A')
+  assert.match(inRepoA.text, /Redis cluster on port 6380/u)
+
+  // The production selector must fence other workspaces before lexical scoring,
+  // candidate limits, and prompt assembly. Do not disclose out-of-scope IDs
+  // merely to populate the late defense-in-depth suppression diagnostic.
+  const selectedB = selectActiveMemoriesForInjection({
+    userId: USER, query: 'Redis port', projectDirectory: repoB, deferFitting: true,
+  })
+  assert.deepEqual(selectedB.memories.map(memory => memory.id), [userPref.id])
+  assert.equal(selectedB.diagnostics.lexical.scanned, 1)
+  assert.equal(selectedB.diagnostics.candidateCount, 1)
 
   const inRepoB = prepareMemoryInjectionContext({
     userId: USER,
@@ -109,8 +120,12 @@ test('project memories saved via remember are workspace-scoped and do not bleed 
     touch: false,
   })
   assert.equal(inRepoB.memoryIds.includes(storedA.id), false, 'Repo A project memory must not bleed into Repo B')
-  assert.ok(inRepoB.diagnostics.suppressedMemoryIds.includes(storedA.id))
-  assert.ok(inRepoB.memoryIds.includes(userPref.id), 'User memory stays available in Repo B')
+  assert.deepEqual(inRepoB.memoryIds, [userPref.id])
+  assert.doesNotMatch(inRepoB.text, /Repo A|6380/u)
+  assert.match(inRepoB.text, /Always report Redis port numbers/u)
+  assert.equal(inRepoB.diagnostics.failed, false)
+  assert.equal(inRepoB.diagnostics.retrieval.candidateCount, 1)
+  assert.deepEqual(inRepoB.diagnostics.suppressedMemoryIds, [])
 })
 
 test('readWorkspaceInstructions loads trusted scoped project directories without WORKSPACE_FS_ENABLED and discovers .claude/CLAUDE.md and modular rules', (t) => {

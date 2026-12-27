@@ -195,7 +195,8 @@ export async function executeAuthorizedTool({
   } = dependencies
   const preparedSideEffect = sideEffectExecution.prepare(executionArgs, { resumeExecuting: resumedExecutingSideEffect })
   if (preparedSideEffect.replayed) {
-    discardDshAdapterApprovalProof(gate.dshAdapterApprovalProof)
+    // A confirmed ledger replay needs no new authorization gate.
+    discardDshAdapterApprovalProof(gate?.dshAdapterApprovalProof)
     return { result: preparedSideEffect.result, toolExecutionAttempted: false, artifactId: null, artifactIds: [], clarification: null }
   }
   const sideEffectInput = preparedSideEffect.input

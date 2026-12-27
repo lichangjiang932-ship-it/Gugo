@@ -1,4 +1,4 @@
-import { estimateContextTokens } from '../services/contextCompactionMetrics.js'
+import { estimateContextTokens } from '../utils/contextTokenEstimate.js'
 import { applyBudget, initialStepLimit, planBudget } from './modelBudget.js'
 
 function outputField(protocol) {

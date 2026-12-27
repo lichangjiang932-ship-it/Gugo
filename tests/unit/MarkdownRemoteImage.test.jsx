@@ -123,3 +123,23 @@ test('opening the real Markdown fullscreen view does not refetch or revoke its d
   assert.equal(document.querySelector('img')?.getAttribute('src'), src)
   assert.deepEqual(view.revoked, [])
 })
+test('explicitly image-disabled Markdown renders inert placeholders for local and remote images', async (context) => {
+  const requests = []
+  const view = await mountImage(context, async (url) => {
+    requests.push(url)
+    assert.fail('image-disabled Markdown must not request image bytes')
+  })
+  const markdown = '![private remote](https://public.example.test/tracking.png)\n\n![private local](/assets/synthetic.png)'
+  const serverMarkup = renderToStaticMarkup(<MarkdownRenderer allowImages={false}>{markdown}</MarkdownRenderer>)
+  assert.doesNotMatch(serverMarkup, /<img|rel="preload"|tracking\.png|synthetic\.png/)
+  await view.render(<MarkdownRenderer allowImages={false}>{markdown}</MarkdownRenderer>)
+  const placeholders = [...document.querySelectorAll('[data-testid="workspace-markdown-image-blocked"]')]
+  assert.deepEqual(placeholders.map((element) => element.textContent), ['private remote', 'private local'])
+  assert.equal(document.querySelector('img'), null)
+  for (const element of placeholders) {
+    await act(async () => element.dispatchEvent(new view.dom.window.MouseEvent('click', { bubbles: true })))
+  }
+  assert.equal(document.querySelector('[role="dialog"]'), null)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(view.revoked, [])
+})

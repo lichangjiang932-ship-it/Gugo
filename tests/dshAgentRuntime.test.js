@@ -29,6 +29,7 @@ const { admitDshAdapterApproval, mintDshAdapterApprovalProof, consumeDshAdapterA
 const { normalizeEffectiveCapabilityResponse } = await import('../src/lib/capabilityInventoryClient.js')
 const { resolveTurnToolSpecs } = await import('../server/services/turnToolSpecs.js')
 const { executeServerTool } = await import('../server/services/toolLoopHeuristics.js')
+const { executeAuthorizedTool } = await import('../server/services/loop/runtime-toolCallExecution.js')
 const { resolveToolImplementationRevisions } = await import('../server/services/toolImplementationRevision.js')
 const { listEffectiveCapabilityInventory } = await import('../server/services/capabilityInventoryService.js')
 const { listAllSpecs, getToolMetadata } = await import('../server/services/toolRegistry.js')
@@ -316,6 +317,36 @@ test('one-use admission rejects changed call, invalid/oversized args, expired pr
   const proof = mintDshAdapterApprovalProof({ approval: terminal, expected, args: ARGS })
   assert.ok(proof)
   fakeNow += 86_400_010
+  assert.equal(consumeDshAdapterApprovalProof(proof, {
+    job: { userId: OWNER, id: expected.stepId, sessionId: expected.sessionId }, name: TOOL, args: ARGS,
+    toolCallId: expected.toolCallId, dynamicToolRegistrationId: reg.registrationId, dshAdapterApprovalScope: expected,
+  }), false)
+  assert.equal(mintDshAdapterApprovalProof({ approval: terminal, expected, args: ARGS }), null)
+})
+
+test('confirmed ledger replay discards an existing DSH proof without new authorization or execution', async () => {
+  assert.equal(enableDshFixture(OWNER).fixture.state, 'enabled')
+  const reg = registration()
+  const expected = {
+    userId: OWNER, origin: 'chat', jobId: null, stepId: 'proof-replay-turn', sessionId: `${OWNER}-session`,
+    toolName: TOOL, toolCallId: 'proof-replayed-call', dynamicToolRegistrationId: reg.registrationId,
+  }
+  const approval = { ...expected, id: 'replay-proof-approval', status: 'pending', expiresAt: Date.now() + 60_000, args: ARGS }
+  assert.equal(admitDshAdapterApproval({ approval, toolCallId: expected.toolCallId, dynamicToolRegistrationId: reg.registrationId }), true)
+  const terminal = { ...approval, status: 'approved', decidedBy: OWNER, effectiveArgs: ARGS }
+  const proof = mintDshAdapterApprovalProof({ approval: terminal, expected, args: ARGS })
+  assert.ok(proof)
+  const result = await executeAuthorizedTool({
+    state: {
+      goalExecutionValidationError: () => assert.fail('confirmed output must not be reauthorized'),
+      executeTool: () => assert.fail('confirmed output must not execute again'),
+    },
+    toolName: TOOL, call: { id: expected.toolCallId }, executionArgs: ARGS, gate: { dshAdapterApprovalProof: proof },
+    sideEffectExecution: { prepare: () => ({ replayed: true, result: { ok: true, receipt: 'existing' } }) },
+    dependencies: {},
+  })
+  assert.deepEqual(result.result, { ok: true, receipt: 'existing' })
+  assert.equal(result.toolExecutionAttempted, false)
   assert.equal(consumeDshAdapterApprovalProof(proof, {
     job: { userId: OWNER, id: expected.stepId, sessionId: expected.sessionId }, name: TOOL, args: ARGS,
     toolCallId: expected.toolCallId, dynamicToolRegistrationId: reg.registrationId, dshAdapterApprovalScope: expected,
