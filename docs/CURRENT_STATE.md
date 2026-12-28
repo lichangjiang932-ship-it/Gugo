@@ -16,6 +16,8 @@
 
 ## 当前验收与发布
 
+- [P1 运行时评测清单](P1_RUNTIME_EVALUATION.md)列出 Node 版本选择、离线反例和真实模型准入条件。[344cad8 的生产预览记录](review-evidence/production-preview-344cad8.json)保留 9 项浏览器检查的结果和构建摘要。
+- 冻结回执 v3 在构建后执行[生产预览门禁](PRODUCTION_PREVIEW_GATE.md)，共 17 项。生成回执需要与 `.nvmrc` 一致的 Node 22 和相应的原生依赖。v2 回执可用 `npm run verify:receipt:check` 做历史核验。
 - 本机 Windows 桌面为主要运行环境，网页用于开发。版本与启动脚本见 [package.json](../package.json)。
 - 合并前检查以 [CI 工作流](../.github/workflows/ci.yml) 为准。发布前用 npm run verify:receipt 核对对应提交的冻结回执；回执提交之后或仅涉及非冻结文件（如 docs/）的提交用 npm run verify:receipt:source 核对当前冻结源码摘要，精确提交匹配仍用 npm run verify:receipt:current。
 - 签名和 Windows 子进程网络隔离的适用范围及关闭条件见 [开放债务](DEBT.md)。

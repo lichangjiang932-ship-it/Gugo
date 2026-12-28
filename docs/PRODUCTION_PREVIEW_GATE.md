@@ -75,8 +75,10 @@ requests. The browser uses a clean context, permits only the test origin, and
 does not use the user's browser profile. The test server is stopped and its
 exit verified. Do not repoint it at an existing session or user storage.
 
-This is intentionally an opt-in production web gate pending CI provisioning of
-Playwright/Chromium. It does not test the packaged Electron executable or
-prove native Office fidelity. Retain the existing package startup checks, and
-run this production gate plus actual packaged Electron reader checks before
-claiming packaged visual behavior.
+Frozen receipt v3 runs this gate after the production build. The release
+workflow provisions Playwright and Chromium outside the checkout. For local
+receipt generation, use the Node major in `.nvmrc` with matching native
+dependencies and set the browser variables above before `npm run verify:receipt`.
+The receipt records all nine observations, the browser version, the clean
+source commit and the SHA-256 of the built index. Packaged Electron startup
+and reader behavior require separate checks.

@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
-export const RECEIPT_SCHEMA_VERSION = 2
+export const RECEIPT_SCHEMA_VERSION = 3
 export const DEFAULT_MAX_AGE_DAYS = 30
 
 export const SCOPED_DIRS = Object.freeze([
@@ -22,12 +22,8 @@ export const SCOPED_ROOT_FILES = Object.freeze([
   'tsconfig.type-ratchet.json',
 ])
 
-export const REQUIRED_GATE_NAMES = Object.freeze([
-  'lint', 'audit:functions', 'audit:prod', 'licenses', 'deps:check',
-  'typecheck', 'debt:check', 'i18n:keys', 'i18n:check', 'desktop:check',
-  'benchmark:checkpoint', 'benchmark:search', 'eval:docs', 'eval:offline',
-  'build', 'full-test-suite',
-])
+const PREVIEW_GATE = 'verify:production-receipts'
+export const REQUIRED_GATE_NAMES = Object.freeze(buildGateSpecs(1).map(gate => gate.name))
 
 // The generated top-level release/ is outside SCOPED_DIRS. The nested
 // scripts/release/ contains signing, packaging and publication source.
@@ -98,6 +94,7 @@ function buildGateSpecs(testConcurrency) {
     { name: 'eval:docs', npmArgs: ['run', 'eval:docs'] },
     { name: 'eval:offline', npmArgs: ['run', 'eval:offline'], env: { TEST_CONCURRENCY: '1' }, parseTap: true },
     { name: 'build', npmArgs: ['run', 'build'] },
+    { name: PREVIEW_GATE, npmArgs: ['run', PREVIEW_GATE] },
     {
       name: 'full-test-suite',
       npmArgs: ['test'],
@@ -107,7 +104,46 @@ function buildGateSpecs(testConcurrency) {
   ]
 }
 
-function runGateCommand(root, gate) {
+function validateProductionPreview(report, headCommit, distIndexSha256) {
+  if (!report || report.sourceCommit !== headCommit || report.sourceDirty !== false) {
+    return 'preview requires a clean checkout of the receipt commit'
+  }
+  if (typeof distIndexSha256 !== 'string' || !/^[a-f0-9]{64}$/u.test(distIndexSha256) ||
+      report.distIndexSha256 !== distIndexSha256) {
+    return 'preview build digest mismatch'
+  }
+  if (typeof report.browserVersion !== 'string' || !report.browserVersion.trim() ||
+      report.workerExit !== 0 || report.fatal ||
+      !Array.isArray(report.blocked) || report.blocked.length ||
+      !Array.isArray(report.pageErrors) || report.pageErrors.length) {
+    return 'preview browser, network or worker evidence invalid'
+  }
+  const checks = report.checks
+  if (!Array.isArray(checks) || checks.length !== 9 ||
+      checks.some(check => typeof check?.name !== 'string' || !check.name.trim() ||
+        check.pass !== true || !check.evidence || typeof check.evidence !== 'object' ||
+        Array.isArray(check.evidence) || !Object.keys(check.evidence).length) ||
+      new Set(checks.map(check => check.name)).size !== checks.length) {
+    return 'preview requires nine distinct passing checks with evidence'
+  }
+  return null
+}
+
+export function capturePreview(output, headCommit, distIndexSha256) {
+  const reportPath = /^REPORT (.+)$/mu.exec(output)?.[1]
+  if (!reportPath || !path.isAbsolute(reportPath) || path.basename(reportPath) !== 'report.json') {
+    throw new Error('missing production preview REPORT')
+  }
+  const { value: report, error } = readBundleJson(path.dirname(reportPath), 'report.json')
+  if (error) throw new Error(error)
+  const problem = validateProductionPreview(report, headCommit, distIndexSha256)
+  if (problem) throw new Error(problem)
+  // Keep the nine observations without the temporary home, port or request log.
+  const { sourceCommit, sourceDirty, browserVersion, checks, blocked, pageErrors, workerExit } = report
+  return { sourceCommit, sourceDirty, distIndexSha256, browserVersion, checks, blocked, pageErrors, workerExit }
+}
+
+function runGateCommand(root, gate, headCommit, buildDigest) {
   const started = Date.now()
   const isWin = process.platform === 'win32'
   const cmd = isWin ? 'cmd.exe' : 'npm'
@@ -122,6 +158,20 @@ function runGateCommand(root, gate) {
   const output = `${res.stdout || ''}\n${res.stderr || ''}`
   const exitCode = res.status ?? 1
   const entry = { name: gate.name, command: `npm ${gate.npmArgs.join(' ')}`, exitCode, durationMs }
+  if (exitCode === 0 && (gate.name === 'build' || gate.name === PREVIEW_GATE)) {
+    try {
+      if (gate.name === 'build') {
+        entry.distIndexSha256 = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'dist/index.html'))).digest('hex')
+      } else {
+        entry.report = capturePreview(res.stdout, headCommit, buildDigest)
+        entry.summary = `${entry.report.checks.length}/9 (browser ${entry.report.browserVersion})`
+      }
+    } catch (error) {
+      entry.exitCode = 1
+      entry.evidenceError = error.message
+      console.error(`[verify-frozen] ${gate.name}: ${error.message}`)
+    }
+  }
   if (gate.parseTap) {
     const counts = parseTapCounts(output)
     entry.pass = counts.pass
@@ -141,8 +191,8 @@ function runGateCommand(root, gate) {
     const m = output.match(/(\d+\/\d+\s*\([^)]+\))/u)
     if (m) entry.summary = m[1]
   }
-  console.log(`[verify-frozen] ${gate.name}: exit=${exitCode} durationMs=${durationMs}${entry.pass != null ? ` pass=${entry.pass} fail=${entry.fail}` : ''}`)
-  if (exitCode !== 0) {
+  console.log(`[verify-frozen] ${gate.name}: exit=${entry.exitCode} durationMs=${durationMs}${entry.pass != null ? ` pass=${entry.pass} fail=${entry.fail}` : ''}`)
+  if (entry.exitCode !== 0) {
     console.error(`[verify-frozen] FAILED ${gate.name}:\n${output.slice(-2500)}`)
   }
   return entry
@@ -186,7 +236,8 @@ export function validateVerificationReceipt(receipt, manifest, {
 } = {}) {
   const errors = []
   if (!receipt || typeof receipt !== 'object') return { ok: false, errors: ['receipt must be an object'] }
-  if (receipt.schemaVersion !== RECEIPT_SCHEMA_VERSION) {
+  const historicalV2 = receipt.schemaVersion === 2 && liveScope === null && liveHead === null
+  if (receipt.schemaVersion !== RECEIPT_SCHEMA_VERSION && !historicalV2) {
     errors.push(`schemaVersion must be ${RECEIPT_SCHEMA_VERSION} (got ${receipt.schemaVersion})`)
   }
   if (!Number.isFinite(maxAgeDays) || maxAgeDays < 0) errors.push('maxAgeDays must be finite and non-negative')
@@ -272,7 +323,14 @@ export function validateVerificationReceipt(receipt, manifest, {
     }
   }
   for (const required of REQUIRED_GATE_NAMES) {
+    if (historicalV2 && required === PREVIEW_GATE) continue
     if (!seen.has(required)) errors.push(`missing required gate: ${required}`)
+  }
+  if (seen.has(PREVIEW_GATE)) {
+    const build = gates.find(gate => gate?.name === 'build')
+    const preview = gates.find(gate => gate?.name === PREVIEW_GATE)
+    const problem = validateProductionPreview(preview.report, base.headCommit, build?.distIndexSha256)
+    if (problem) errors.push(problem)
   }
   const hasRepeat = seen.has('full-test-suite-repeat')
   if (execCfg.consecutiveFullRuns === 2 && !hasRepeat) {
@@ -357,11 +415,12 @@ export function verifyReceiptDirectory(dirPath, {
 
 export function inspectEvidenceInventory(root = process.cwd()) {
   const base = path.join(root, 'docs', 'review-evidence')
+  const v3Receipts = []
   const v2Receipts = []
   const legacyV1Receipts = []
   const unreceiptedLegacyDirs = []
   if (!fs.existsSync(base)) {
-    return { v2Receipts, legacyV1Receipts, unreceiptedLegacyDirs }
+    return { v3Receipts, v2Receipts, legacyV1Receipts, unreceiptedLegacyDirs }
   }
   for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
@@ -374,18 +433,21 @@ export function inspectEvidenceInventory(root = process.cwd()) {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
       if (parsed?.schemaVersion === RECEIPT_SCHEMA_VERSION) {
+        v3Receipts.push({ dir, name: entry.name, generatedAt: String(parsed.generatedAt || '') })
+      } else if (parsed?.schemaVersion === 2) {
         v2Receipts.push({ dir, name: entry.name, generatedAt: String(parsed.generatedAt || '') })
       } else {
         legacyV1Receipts.push({ dir, name: entry.name, schemaVersion: parsed?.schemaVersion ?? 1 })
       }
     } catch {
-      v2Receipts.push({ dir, name: entry.name, generatedAt: '' })
+      v3Receipts.push({ dir, name: entry.name, generatedAt: '' })
     }
   }
+  v3Receipts.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))
   v2Receipts.sort((a, b) => b.generatedAt.localeCompare(a.generatedAt))
   legacyV1Receipts.sort((a, b) => a.name.localeCompare(b.name))
   unreceiptedLegacyDirs.sort((a, b) => a.name.localeCompare(b.name))
-  return { v2Receipts, legacyV1Receipts, unreceiptedLegacyDirs }
+  return { v3Receipts, v2Receipts, legacyV1Receipts, unreceiptedLegacyDirs }
 }
 
 export function findLatestV2ReceiptDirs(root = process.cwd()) {
@@ -405,7 +467,7 @@ function writeReceiptBundle({ outDir, verification, manifest }) {
   const ciRows = Object.entries(verification.ciJobParity)
     .map(([job, info]) => `| \`${job}\` | \`${info.status}\` | ${info.note} |`)
     .join('\n')
-  const readme = `# Frozen 16-Gate Verification Receipt (${path.basename(outDir)})
+  const readme = `# Frozen ${REQUIRED_GATE_NAMES.length}-Gate Verification Receipt (${path.basename(outDir)})
 
 - **Schema Version**: \`${verification.schemaVersion}\` (generated by \`scripts/verify-frozen-release.mjs\`)
 - **Branch / Commit**: \`${verification.baseline.branch}\` @ \`${verification.baseline.headCommit}\` (push state: ${verification.baseline.pushed === true ? 'pushed' : verification.baseline.pushed === false ? 'not pushed' : 'not verified'}, clean tree: \`${verification.baseline.codeCommitted}\`)
@@ -473,7 +535,13 @@ function runFrozenVerification(root, { 'out-dir': output, repeat }) {
       parseTap: true,
     })
   }
-  const results = specs.map((gate) => runGateCommand(root, gate))
+  const results = []
+  let buildDigest
+  for (const gate of specs) {
+    const result = runGateCommand(root, gate, headCommit, buildDigest)
+    if (gate.name === 'build') buildDigest = result.distIndexSha256
+    results.push(result)
+  }
   const after = computeFrozenSourceScope(root)
   const changedDuringRun = [...new Set([...Object.keys(before.manifest), ...Object.keys(after.manifest)])]
     .filter((key) => before.manifest[key] !== after.manifest[key])
@@ -651,9 +719,9 @@ function main(argv) {
   }
   if (options['check-latest'] || options['check-current'] || sourceOnly) {
     const inventory = inspectEvidenceInventory(root)
-    const found = inventory.v2Receipts
+    const found = inventory.v3Receipts.length ? inventory.v3Receipts : inventory.v2Receipts
     if (found.length === 0) {
-      console.error('[verify-receipt] FAIL: no schemaVersion=2 verification.json found under docs/review-evidence/')
+      console.error('[verify-receipt] FAIL: no v2 or v3 verification.json found under docs/review-evidence/')
       return 1
     }
     const latest = found[0]
@@ -664,7 +732,7 @@ function main(argv) {
     }
     console.log(
       `[verify-receipt] PASS ${latest.name} (${scope}; generatedAt=${latest.generatedAt}, `
-      + `inventory: v2=${inventory.v2Receipts.length}, legacyV1=${inventory.legacyV1Receipts.length}, unreceiptedLegacy=${inventory.unreceiptedLegacyDirs.length})`,
+      + `inventory: v3=${inventory.v3Receipts.length}, v2=${inventory.v2Receipts.length}, legacyV1=${inventory.legacyV1Receipts.length}, unreceiptedLegacy=${inventory.unreceiptedLegacyDirs.length})`,
     )
     return 0
   }

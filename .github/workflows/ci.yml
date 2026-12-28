@@ -89,6 +89,12 @@ jobs:
       - run: npm ci
       - name: Set isolated receipt path
         run: echo "RECEIPT_DIR=$RUNNER_TEMP/release-receipt" >> "$GITHUB_ENV"
+      - name: Prepare Chromium for the production preview gate
+        run: |
+          preview="$RUNNER_TEMP/receipt-browser"
+          npm install --prefix "$preview" --no-save --no-audit --no-fund --ignore-scripts playwright@1.64.0
+          node "$preview/node_modules/playwright/cli.js" install --with-deps chromium
+          echo "GUGO_VERIFY_PLAYWRIGHT_MODULE=$preview/node_modules/playwright" >> "$GITHUB_ENV"
       - name: Generate fresh evidence outside the checkout
         run: |
           test "$(git rev-parse --verify 'HEAD^{commit}')" = "$RELEASE_COMMIT"

@@ -1,0 +1,690 @@
+{
+  "sourceCommit": "344cad828778bb73bd515757c4ed33edc062f236",
+  "sourceDirty": false,
+  "distIndexSha256": "f44a019385bb88dc388071aee2bb8cadab727c26639161393edf325e61812a93",
+  "browserVersion": "159.0.4402.78",
+  "checks": [
+    {
+      "name": "production static module MIME and absent asset is not SPA HTML",
+      "pass": true,
+      "evidence": {
+        "worker": "pdf.worker.min-yatZIOMy.mjs",
+        "mime": "text/javascript; charset=utf-8",
+        "missing": 404
+      }
+    },
+    {
+      "name": "verified receipt denies anonymous, invalid and wrong-turn access",
+      "pass": true,
+      "evidence": {
+        "anonymous": 401,
+        "invalidCredential": 401,
+        "correct": 200,
+        "mime": "application/pdf",
+        "wrongTurn": 404,
+        "missing": 404
+      }
+    },
+    {
+      "name": "unlinked intermediate receipt chips are folded but reachable",
+      "pass": true,
+      "evidence": {
+        "closedByDefault": true,
+        "retainedIntermediateReachable": true,
+        "receiptCount": 5
+      }
+    },
+    {
+      "name": "synthetic assistant checklist stays inline without a duplicate header checklist",
+      "pass": true,
+      "evidence": {
+        "inlineLists": 1,
+        "items": [
+          "completed",
+          "in_progress"
+        ],
+        "headerDuplicate": false,
+        "collapsed": true
+      }
+    },
+    {
+      "name": "verified PDF paints distinct pages reached by default wheel scroll, active page tracking, jump and fit zoom",
+      "pass": true,
+      "evidence": {
+        "receipt": {
+          "path": "/api/local-files/verified/receipt-pdf",
+          "status": 200,
+          "bytes": 1195,
+          "mime": "application/pdf",
+          "authTransport": "header",
+          "clickGeometry": {
+            "immediateAfterCollapse": true,
+            "x": 474,
+            "y": 480.65625,
+            "width": 470.1875,
+            "height": 34,
+            "hit": true
+          },
+          "click": {
+            "connected": true,
+            "events": [
+              {
+                "type": "pointerdown",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 709.0900268554688,
+                "y": 497.6499938964844
+              },
+              {
+                "type": "pointerup",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 709.0900268554688,
+                "y": 497.6499938964844
+              },
+              {
+                "type": "click",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 709,
+                "y": 497
+              }
+            ]
+          }
+        },
+        "tabPlus": {
+          "tabCount": 1,
+          "plusGap": 2,
+          "finalTabGap": 2,
+          "closeGap": 4,
+          "glyphGap": 15,
+          "tabWidth": 185,
+          "fullLabelLength": 63,
+          "listWidth": 185,
+          "scrollWidth": 185,
+          "freeWidth": 181
+        },
+        "narrowTabPlus": {
+          "tabCount": 1,
+          "plusGap": 2,
+          "finalTabGap": 2,
+          "closeGap": 4,
+          "glyphGap": 15,
+          "tabWidth": 185,
+          "fullLabelLength": 63,
+          "listWidth": 185,
+          "scrollWidth": 185,
+          "freeWidth": 141
+        },
+        "initial": {
+          "top": 0,
+          "left": 0,
+          "height": 752,
+          "fullHeight": 1348,
+          "width": 460,
+          "fullWidth": 460
+        },
+        "normal": {
+          "width": 440,
+          "height": 660,
+          "paneWidth": 466,
+          "backingWidth": 440,
+          "backingHeight": 660,
+          "visibleWidth": 440,
+          "visibleHeight": 660,
+          "viewportHeight": 752,
+          "contained": true,
+          "red": 3.4207988980716255,
+          "blue": 0.0168732782369146,
+          "light": 95.82059228650138,
+          "dark": 0.2668732782369146,
+          "visibleMarkerRed": 9934,
+          "visibleMarkerBlue": 49
+        },
+        "afterWheel": {
+          "top": 596,
+          "left": 0,
+          "height": 752,
+          "fullHeight": 1348,
+          "width": 460,
+          "fullWidth": 460
+        },
+        "two": {
+          "width": 440,
+          "height": 660,
+          "paneWidth": 466,
+          "backingWidth": 440,
+          "backingHeight": 660,
+          "visibleWidth": 440,
+          "visibleHeight": 660,
+          "viewportHeight": 752,
+          "contained": true,
+          "red": 0.002066115702479339,
+          "blue": 3.4362947658402203,
+          "light": 95.78615702479338,
+          "dark": 0.27892561983471076,
+          "visibleMarkerRed": 6,
+          "visibleMarkerBlue": 9979
+        },
+        "narrow": {
+          "width": 400,
+          "height": 600,
+          "paneWidth": 426,
+          "backingWidth": 400,
+          "backingHeight": 600,
+          "visibleWidth": 400,
+          "visibleHeight": 600,
+          "viewportHeight": 612,
+          "contained": true,
+          "red": 3.410833333333333,
+          "blue": 0.04541666666666667,
+          "light": 95.83083333333333,
+          "dark": 0.22416666666666665,
+          "visibleMarkerRed": 8186,
+          "visibleMarkerBlue": 109
+        },
+        "enlarged": {
+          "width": 720,
+          "scrollWidth": 736,
+          "clientWidth": 420
+        },
+        "restored": {
+          "width": 400,
+          "height": 600,
+          "paneWidth": 426,
+          "backingWidth": 400,
+          "backingHeight": 600,
+          "visibleWidth": 400,
+          "visibleHeight": 600,
+          "viewportHeight": 612,
+          "contained": true,
+          "red": 3.410833333333333,
+          "blue": 0.04541666666666667,
+          "light": 95.83083333333333,
+          "dark": 0.22416666666666665,
+          "visibleMarkerRed": 8186,
+          "visibleMarkerBlue": 109
+        },
+        "narrowTwo": {
+          "width": 400,
+          "height": 600,
+          "paneWidth": 426,
+          "backingWidth": 400,
+          "backingHeight": 600,
+          "visibleWidth": 400,
+          "visibleHeight": 600,
+          "viewportHeight": 612,
+          "contained": true,
+          "red": 0.0008333333333333334,
+          "blue": 3.4575,
+          "light": 95.81875,
+          "dark": 0.23333333333333334,
+          "visibleMarkerRed": 2,
+          "visibleMarkerBlue": 8298
+        },
+        "worker": {
+          "path": "/assets/pdf.worker.min-yatZIOMy.mjs",
+          "status": 200,
+          "mime": "text/javascript; charset=utf-8"
+        }
+      }
+    },
+    {
+      "name": "60-page PDF far jumps and bounded virtualized slots and canvas backing stores",
+      "pass": true,
+      "evidence": {
+        "receipt": {
+          "path": "/api/local-files/verified/receipt-long-pdf",
+          "status": 200,
+          "bytes": 16966,
+          "mime": "application/pdf",
+          "authTransport": "header",
+          "clickGeometry": {
+            "stableFrames": 6,
+            "changes": 0,
+            "first": {
+              "x": 437.75,
+              "y": 522.65625,
+              "width": 159.15625,
+              "height": 34,
+              "scrollTop": 0,
+              "hit": true
+            },
+            "last": {
+              "x": 437.75,
+              "y": 522.65625,
+              "width": 159.15625,
+              "height": 34,
+              "scrollTop": 0,
+              "hit": true
+            }
+          },
+          "click": {
+            "connected": true,
+            "events": [
+              {
+                "type": "pointerdown",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 781.260009765625,
+                "y": 539.6500244140625
+              },
+              {
+                "type": "pointerup",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 781.260009765625,
+                "y": 539.6500244140625
+              },
+              {
+                "type": "click",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 781,
+                "y": 539
+              }
+            ]
+          }
+        },
+        "pages": 60,
+        "first": {
+          "width": 440,
+          "height": 660,
+          "paneWidth": 466,
+          "backingWidth": 440,
+          "backingHeight": 660,
+          "visibleWidth": 440,
+          "visibleHeight": 660,
+          "viewportHeight": 752,
+          "contained": true,
+          "red": 3.4207988980716255,
+          "blue": 0.0168732782369146,
+          "light": 95.82059228650138,
+          "dark": 0.2668732782369146,
+          "visibleMarkerRed": 9934,
+          "visibleMarkerBlue": 49
+        },
+        "middle": {
+          "width": 440,
+          "height": 586.65625,
+          "paneWidth": 466,
+          "backingWidth": 440,
+          "backingHeight": 586,
+          "visibleWidth": 440,
+          "visibleHeight": 586.65625,
+          "viewportHeight": 752,
+          "contained": true,
+          "red": 0.003490536766987279,
+          "blue": 3.8194228979211915,
+          "light": 95.21331058020478,
+          "dark": 0.3234564070741545,
+          "visibleMarkerRed": 9,
+          "visibleMarkerBlue": 9848
+        },
+        "last": {
+          "width": 440,
+          "height": 586.65625,
+          "paneWidth": 466,
+          "backingWidth": 440,
+          "backingHeight": 586,
+          "visibleWidth": 440,
+          "visibleHeight": 586.65625,
+          "viewportHeight": 752,
+          "contained": true,
+          "red": 0.003490536766987279,
+          "blue": 3.819035060502637,
+          "light": 95.20594166925225,
+          "dark": 0.32578343158547934,
+          "visibleMarkerRed": 9,
+          "visibleMarkerBlue": 9847
+        },
+        "prior": {
+          "width": 440,
+          "height": 733.328125,
+          "paneWidth": 466,
+          "backingWidth": 440,
+          "backingHeight": 733,
+          "visibleWidth": 440,
+          "visibleHeight": 733.328125,
+          "viewportHeight": 752,
+          "contained": true,
+          "red": 3.0801190623837282,
+          "blue": 0.017053206002728513,
+          "light": 96.19372442019099,
+          "dark": 0.2641696638968126,
+          "visibleMarkerRed": 9934,
+          "visibleMarkerBlue": 55
+        },
+        "beginning": {
+          "top": 0,
+          "left": 0,
+          "height": 752,
+          "fullHeight": 40324,
+          "width": 460,
+          "fullWidth": 460
+        },
+        "middlePosition": {
+          "top": 19561,
+          "left": 0,
+          "height": 752,
+          "fullHeight": 40144,
+          "width": 460,
+          "fullWidth": 460
+        },
+        "end": {
+          "top": 39466,
+          "left": 0,
+          "height": 752,
+          "fullHeight": 40218,
+          "width": 460,
+          "fullWidth": 460
+        },
+        "mixedWide": {
+          "width": 4800,
+          "height": 720,
+          "paneWidth": 466,
+          "backingWidth": 4800,
+          "backingHeight": 720,
+          "visibleWidth": 458,
+          "visibleHeight": 720,
+          "viewportHeight": 752,
+          "contained": false,
+          "red": 5.166666666666667,
+          "blue": 0,
+          "light": 93.93799189814816,
+          "dark": 0.7745949074074074,
+          "visibleMarkerRed": 8880,
+          "visibleMarkerBlue": 0
+        },
+        "widePosition": {
+          "top": 32760,
+          "left": 0,
+          "height": 752,
+          "fullHeight": 65164,
+          "width": 460,
+          "fullWidth": 4816
+        },
+        "mixedNarrow": {
+          "width": 460,
+          "height": 1200,
+          "paneWidth": 466,
+          "backingWidth": 460,
+          "backingHeight": 1200,
+          "visibleWidth": 452,
+          "visibleHeight": 744,
+          "viewportHeight": 752,
+          "contained": false,
+          "red": 0.003260869565217391,
+          "blue": 3.131521739130435,
+          "light": 96.10652173913043,
+          "dark": 0.43043478260869567,
+          "visibleMarkerRed": 18,
+          "visibleMarkerBlue": 17286
+        },
+        "narrowPosition": {
+          "top": 33492,
+          "left": 16,
+          "height": 752,
+          "fullHeight": 65164,
+          "width": 460,
+          "fullWidth": 4816
+        },
+        "farWidth": {
+          "top": 47808,
+          "left": 16,
+          "height": 752,
+          "fullHeight": 65164,
+          "width": 460,
+          "fullWidth": 736
+        },
+        "lowZoomVisible": [
+          {
+            "page": 58,
+            "markerPixels": 1612
+          },
+          {
+            "page": 59,
+            "markerPixels": 1650
+          },
+          {
+            "page": 60,
+            "markerPixels": 1665
+          }
+        ],
+        "savedPage": 59,
+        "savedPosition": {
+          "top": 16082,
+          "left": 0,
+          "height": 752,
+          "fullHeight": 16834,
+          "width": 460,
+          "fullWidth": 460
+        },
+        "restoredShort": {
+          "width": 440,
+          "height": 660,
+          "paneWidth": 466,
+          "backingWidth": 440,
+          "backingHeight": 660,
+          "visibleWidth": 440,
+          "visibleHeight": 595,
+          "viewportHeight": 752,
+          "contained": true,
+          "red": 0.002066115702479339,
+          "blue": 3.4362947658402203,
+          "light": 95.78615702479338,
+          "dark": 0.27892561983471076,
+          "visibleMarkerRed": 6,
+          "visibleMarkerBlue": 9979
+        },
+        "restoredLong": {
+          "width": 180,
+          "height": 300,
+          "paneWidth": 466,
+          "backingWidth": 180,
+          "backingHeight": 300,
+          "visibleWidth": 180,
+          "visibleHeight": 300,
+          "viewportHeight": 752,
+          "contained": true,
+          "red": 3.0555555555555554,
+          "blue": 0.02962962962962963,
+          "light": 95.75740740740741,
+          "dark": 0.18518518518518517,
+          "visibleMarkerRed": 1650,
+          "visibleMarkerBlue": 16
+        },
+        "restoredPosition": {
+          "top": 16082,
+          "left": 0,
+          "height": 752,
+          "fullHeight": 16834,
+          "width": 460,
+          "fullWidth": 460
+        },
+        "mounted": {
+          "canvases": 4,
+          "slots": 4
+        },
+        "observedPeak": {
+          "canvases": 6,
+          "slots": 6,
+          "pixels": 5788800,
+          "samples": 483
+        }
+      }
+    },
+    {
+      "name": "verified DOCX card opens actual original package and visible layout marker",
+      "pass": true,
+      "evidence": {
+        "receipt": {
+          "path": "/api/local-files/verified/receipt-docx",
+          "status": 200,
+          "bytes": 1542,
+          "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "authTransport": "same-origin-query",
+          "clickGeometry": {
+            "stableFrames": 6,
+            "changes": 0,
+            "first": {
+              "x": 316,
+              "y": 522.65625,
+              "width": 187.9375,
+              "height": 34,
+              "scrollTop": 0,
+              "hit": true
+            },
+            "last": {
+              "x": 316,
+              "y": 522.65625,
+              "width": 187.9375,
+              "height": 34,
+              "scrollTop": 0,
+              "hit": true
+            }
+          },
+          "click": {
+            "connected": true,
+            "events": [
+              {
+                "type": "pointerdown",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 409.9599914550781,
+                "y": 539.6500244140625
+              },
+              {
+                "type": "pointerup",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 409.9599914550781,
+                "y": 539.6500244140625
+              },
+              {
+                "type": "click",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 409,
+                "y": 539
+              }
+            ]
+          }
+        },
+        "section": {
+          "width": 436.546875,
+          "height": 81.375
+        },
+        "frameWidth": 466,
+        "frameHeight": 797
+      }
+    },
+    {
+      "name": "verified workbook card opens actual bytes and calculated cell",
+      "pass": true,
+      "evidence": {
+        "receipt": {
+          "path": "/api/local-files/verified/receipt-xlsx",
+          "status": 200,
+          "bytes": 16091,
+          "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          "authTransport": "same-origin-query",
+          "clickGeometry": {
+            "stableFrames": 6,
+            "changes": 0,
+            "first": {
+              "x": 511.9375,
+              "y": 522.65625,
+              "width": 181.75,
+              "height": 34,
+              "scrollTop": 0,
+              "hit": true
+            },
+            "last": {
+              "x": 511.9375,
+              "y": 522.65625,
+              "width": 181.75,
+              "height": 34,
+              "scrollTop": 0,
+              "hit": true
+            }
+          },
+          "click": {
+            "connected": true,
+            "events": [
+              {
+                "type": "pointerdown",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 602.8099975585938,
+                "y": 539.6500244140625
+              },
+              {
+                "type": "pointerup",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 602.8099975585938,
+                "y": 539.6500244140625
+              },
+              {
+                "type": "click",
+                "tag": "SPAN",
+                "inside": true,
+                "trusted": true,
+                "prevented": false,
+                "connected": true,
+                "x": 602,
+                "y": 539
+              }
+            ]
+          }
+        },
+        "formulaResult": 40
+      }
+    },
+    {
+      "name": "no external requests or browser runtime errors",
+      "pass": true,
+      "evidence": {
+        "blocked": 0,
+        "pageErrors": 0
+      }
+    }
+  ],
+  "blocked": [],
+  "pageErrors": [],
+  "workerExit": 0
+}

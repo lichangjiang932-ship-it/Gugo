@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import {
   RECEIPT_SCHEMA_VERSION,
   REQUIRED_GATE_NAMES,
+  capturePreview,
   computeFrozenSourceScope,
   computeManifestAggregateSha256,
   inspectEvidenceInventory,
@@ -17,6 +18,10 @@ import {
 } from '../scripts/verify-frozen-release.mjs'
 import { selectAffectedTests } from '../scripts/select-affected-tests.mjs'
 import { licenseAllowed } from '../scripts/licenseExpression.mjs'
+
+const preview = JSON.parse(fs.readFileSync(new URL(
+  '../docs/review-evidence/production-preview-344cad8.json', import.meta.url,
+), 'utf8'))
 
 function makeValidBundle() {
   const manifest = {
@@ -43,7 +48,7 @@ function makeValidBundle() {
     },
     baseline: {
       branch: 'feat/test',
-      headCommit: 'c'.repeat(40),
+      headCommit: preview.sourceCommit,
       codeCommitted: true,
       uncommittedEntriesAtVerification: 0,
       pushed: false,
@@ -73,11 +78,51 @@ function makeValidBundle() {
       command: name === 'full-test-suite' ? 'npm test' : `npm run ${name}`,
       exitCode: 0,
       durationMs: 100,
+      ...(name === 'build' ? { distIndexSha256: preview.distIndexSha256 } : {}),
+      ...(name === 'verify:production-receipts' ? { report: structuredClone(preview) } : {}),
       ...(name === 'full-test-suite' ? { testFiles: 1240, pass: 10344, fail: 0 } : {}),
     })),
   }
   return { receipt, manifest }
 }
+
+test('production preview is bound to the clean build and all nine checks in a frozen receipt', (t) => {
+  assert.equal(REQUIRED_GATE_NAMES.length, 17)
+  assert.deepEqual(REQUIRED_GATE_NAMES.slice(-3), ['build', 'verify:production-receipts', 'full-test-suite'])
+  assert.equal(preview.sourceCommit, '344cad828778bb73bd515757c4ed33edc062f236')
+  assert.equal(preview.distIndexSha256, 'f44a019385bb88dc388071aee2bb8cadab727c26639161393edf325e61812a93')
+  const root = tempReceiptProject(t)
+  const capture = () => capturePreview(`REPORT ${path.join(root, 'report.json')}\r\n`, preview.sourceCommit, preview.distIndexSha256)
+  assert.throws(capture, /missing/u)
+  writeProjectFile(root, 'report.json', JSON.stringify({ ...preview, runRoot: root, assets: [], receipts: [] }))
+  assert.deepEqual(capture(), preview)
+  for (const mutate of [
+    report => { report.sourceCommit = 'f'.repeat(40) },
+    report => { report.sourceDirty = true },
+    report => { report.distIndexSha256 = 'a'.repeat(64) },
+    report => { report.checks.pop() },
+    report => { report.checks[1] = report.checks[0] },
+    report => { report.checks[0].pass = false },
+    report => { delete report.checks[0].evidence },
+    report => { report.pageErrors.push('renderer failed') },
+    report => { report.blocked.push('external') },
+    report => { report.workerExit = 1 },
+  ]) {
+    const { receipt, manifest } = makeValidBundle()
+    mutate(receipt.gates.find(gate => gate.name === 'verify:production-receipts').report)
+    assert.match(validateVerificationReceipt(receipt, manifest).errors.join(' '), /preview/u)
+  }
+})
+
+test('16-gate v2 receipts are historical evidence only', () => {
+  const { receipt, manifest } = makeValidBundle()
+  receipt.gates = receipt.gates.filter(gate => gate.name !== 'verify:production-receipts')
+  assert.match(validateVerificationReceipt(receipt, manifest).errors.join(' '), /missing required gate: verify:production-receipts/u)
+  receipt.schemaVersion = 2
+  assert.equal(validateVerificationReceipt(receipt, manifest).ok, true)
+  const liveScope = { aggregateSha256: receipt.frozenSource.aggregateSha256Before }
+  assert.match(validateVerificationReceipt(receipt, manifest, { liveScope }).errors.join(' '), /schemaVersion/u)
+})
 
 test('validateVerificationReceipt accepts complete CI-parity receipts and rejects tampering, drift, staleness, and non-serial win32 runs', () => {
   const { receipt, manifest } = makeValidBundle()
@@ -278,16 +323,16 @@ test('pre-commit hook and package scripts preserve static, behavioral, and recei
   assert.equal(pkg.scripts['verify:receipt:source'], 'node scripts/verify-frozen-release.mjs --check-source')
 })
 
-test('every checked-in schemaVersion=2 frozen verification receipt passes machine verification', () => {
+test('every checked-in v2 and v3 frozen verification receipt passes machine verification', () => {
   const inventory = inspectEvidenceInventory(process.cwd())
   assert.ok(inventory.v2Receipts.length >= 1, 'at least one v2 receipt must be checked in')
-  for (const entry of inventory.v2Receipts) {
+  for (const entry of [...inventory.v2Receipts, ...inventory.v3Receipts]) {
     const result = verifyReceiptDirectory(entry.dir, { maxAgeDays: 90 })
     assert.deepEqual(result, { ok: true, errors: [] }, `receipt ${entry.name} failed validation: ${result.errors.join('; ')}`)
   }
 })
 
-test('inspectEvidenceInventory honestly separates v2 receipts, legacy v1 receipts, and unreceipted legacy directories', (t) => {
+test('inspectEvidenceInventory separates v3 receipts, v2 receipts, legacy v1 receipts, and unreceipted legacy directories', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-evidence-inv-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const base = path.join(root, 'docs', 'review-evidence')
@@ -295,11 +340,15 @@ test('inspectEvidenceInventory honestly separates v2 receipts, legacy v1 receipt
   fs.mkdirSync(path.join(base, 'legacy-v1'), { recursive: true })
   fs.mkdirSync(path.join(base, 'live-eval-legacy'), { recursive: true })
   const { receipt } = makeValidBundle()
+  writeProjectFile(base, 'v3-dir/verification.json', JSON.stringify(receipt))
+  receipt.schemaVersion = 2
+  receipt.gates = receipt.gates.filter(gate => gate.name !== 'verify:production-receipts')
   fs.writeFileSync(path.join(base, 'v2-dir', 'verification.json'), JSON.stringify(receipt))
   fs.writeFileSync(path.join(base, 'legacy-v1', 'verification.json'), JSON.stringify({ kind: 'old' }))
   fs.writeFileSync(path.join(base, 'live-eval-legacy', 'README.md'), '# legacy live eval\n')
 
   const inv = inspectEvidenceInventory(root)
+  assert.deepEqual(inv.v3Receipts.map((e) => e.name), ['v3-dir'])
   assert.deepEqual(inv.v2Receipts.map((e) => e.name), ['v2-dir'])
   assert.deepEqual(inv.legacyV1Receipts.map((e) => e.name), ['legacy-v1'])
   assert.deepEqual(inv.unreceiptedLegacyDirs.map((e) => e.name), ['live-eval-legacy'])
@@ -356,6 +405,7 @@ function receiptAt(root, head) {
   const { receipt } = makeValidBundle()
   const { manifest, fileCount, aggregateSha256 } = computeFrozenSourceScope(root)
   receipt.baseline.headCommit = head
+  receipt.gates.find(gate => gate.name === 'verify:production-receipts').report.sourceCommit = head
   Object.assign(receipt.frozenSource, {
     fileCount, aggregateSha256Before: aggregateSha256, aggregateSha256After: aggregateSha256,
   })
