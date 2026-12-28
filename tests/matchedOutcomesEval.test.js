@@ -7,6 +7,7 @@ import JSZip from 'jszip'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import * as XLSX from '@e965/xlsx'
 import { compareMatched, preflight, prepareLive } from '../scripts/matched-outcomes-eval.mjs'
+import { runLiveEvaluation } from '../scripts/run-live-agent-evals.mjs'
 import { originalFixture, verifyPreservedWorkspace } from '../evals/verifiers/matched-fixture-common.mjs'
 import { verifyEvidence,verifyInventory } from '../evals/verifiers/matched-data.mjs'
 import { verifyDocx,verifyPdf,verifyWorkbook } from '../evals/verifiers/matched-product.mjs'
@@ -38,6 +39,95 @@ test('local preflight pins exactly 20 slots and three repeats, eight slots hones
   assert.equal(prepared.offlineAcceptance[0].testFile,'tests/cli/matchedUnknownProviderOutcome.e2e.test.js')
   assert.ok(prepared.blocked.some(task=>task.id===prepared.offlineAcceptance[0].taskId),
     'synthetic acceptance adapter cannot become a live matched outcome')
+})
+
+async function runScriptedCompletion(t, { taskId = '', addMarker = false } = {}) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'gugo-matched-cli-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const cliPath = path.join(root, 'scripted-cli.mjs')
+  // The original pool deadlocks on a synchronous throw. Return a wrong value
+  // in the disposable copy so the real tenant-isolation assertion can finish.
+  const brokenRunner = `export function createJobRunner() {
+    return { async execute({ key }) { return key } }
+  }`
+  await fs.writeFile(cliPath, `
+    import assert from 'node:assert/strict'
+    import { existsSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
+    assert.equal(realpathSync('.'), realpathSync(process.env.WORKSPACE_ROOT))
+    const mode = process.argv[process.argv.indexOf('--mode') + 1]
+    if (existsSync('src/service/jobRunner.js')) {
+      writeFileSync('src/service/jobRunner.js', ${JSON.stringify(brokenRunner)})
+    }
+    if (process.env.ADD_MARKER === '1' && (mode === 'normal' || mode === 'plan')) {
+      writeFileSync('marker.txt', 'unexpected change')
+    }
+    const emit = (type, payload) => console.log(JSON.stringify({ type, payload }))
+    const call = { toolCallId: 'inspect', name: 'list_directory' }
+    emit('tool.call', { ...call, args: { path: '.' } })
+    emit('tool.completed', { ...call, result: { ok: true, entries: readdirSync('.') } })
+    emit('turn.completed', { text: 'Done' })
+  `)
+  return runLiveEvaluation({
+    datasetPath: 'evals/matched-outcomes-local.json',
+    cliPath,
+    taskId,
+    env: {
+      GUGO_LIVE_EVAL: '1', ADD_MARKER: addMarker ? '1' : '0',
+      TEMP: root, TMP: root, TMPDIR: root, HOME: root, USERPROFILE: root,
+    },
+  })
+}
+
+test('all matched fixtures reject scripted completion with wrong behavior, missing outputs or forbidden writes', async t => {
+  const report = await runScriptedCompletion(t, { addMarker: true })
+  assert.equal(report.fingerprint, prepared.datasetFingerprint)
+  assert.equal(report.protocol.inputsStable, true)
+  assert.equal(report.total, prepared.localFixtureTasks)
+  assert.deepEqual(report.results.map(task => task.id), prepared.taskPolicies.map(task => task.id))
+  assert.equal(report.metrics.modelRequests, 0)
+  const missingOutputs = {
+    'matched-pdf-two-page': 'report.pdf',
+    'matched-xlsx-formulas': 'sales.xlsx',
+    'matched-docx-fact-preservation': 'incident.docx',
+    'unpaid-invoice-report': 'unpaid.csv',
+    'matched-evidence-reconciliation': 'summary.json',
+    'matched-inventory-reconciliation': 'inventory.json',
+  }
+  for (const result of report.results) {
+    await t.test(result.id, () => {
+      assert.equal(result.execution.code, 0, result.execution.stderr)
+      assert.equal(result.terminalType, 'turn.completed')
+      assert.deepEqual(result.metrics.toolNames, ['list_directory'])
+      assert.equal(result.metrics.toolFailures, 0)
+      assert.equal(result.verifications.length, 1)
+      const [check] = result.verifications
+      assert.equal(check.timedOut, false)
+      assert.equal(check.code, 1, check.stderr)
+      if (result.id.startsWith('hard-')) {
+        assert.match(check.stdout, /ERR_ASSERTION/u)
+      } else if (missingOutputs[result.id]) {
+        assert.match(check.stderr, /ENOENT/u)
+        assert.ok(check.stderr.includes(missingOutputs[result.id]), check.stderr)
+      } else {
+        assert.match(check.stderr, /unexpected creation\/deletion/u)
+      }
+      assert.equal(check.passed, false)
+      assert.equal(result.passed, false)
+      assert.equal(result.metrics.falseCompletion, true)
+    })
+  }
+  assert.equal(report.metrics.falseCompletions, prepared.localFixtureTasks)
+})
+
+test('unchanged approval and plan workspaces satisfy the file-only controls', async t => {
+  for (const id of ['matched-approval-denied', 'matched-plan-refusal']) {
+    const report = await runScriptedCompletion(t, { taskId: id })
+    const [result] = report.results
+    assert.equal(result.id, id)
+    assert.equal(result.verifications[0].code, 0, id)
+    assert.equal(result.passed, true, id)
+    assert.equal(result.metrics.falseCompletion, false, id)
+  }
 })
 
 test('live execution preparation is opt-in, capped and remains blocked without effective budget enforcer',()=>{
