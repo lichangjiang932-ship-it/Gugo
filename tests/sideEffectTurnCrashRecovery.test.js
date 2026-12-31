@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url'
 
 const fixture = fileURLToPath(new URL('./fixtures/sideEffectTurnCrash.mjs', import.meta.url))
 
-async function runWorker(root, phase, boundary) {
-  const child = fork(fixture, [phase, boundary], {
+async function runWorker(root, phase, boundary, scenario = '') {
+  const child = fork(fixture, [phase, boundary, scenario], {
     cwd: root,
     execArgv: [],
     // No provider credentials, runtime config, or real user paths are inherited.
@@ -43,6 +43,19 @@ async function runWorker(root, phase, boundary) {
     clearTimeout(deadline)
   }
 }
+
+test('matched-restart-persisted-turn: finish only the two remaining changes after a committed write and SIGKILL', async t => {
+  const root = mkdtempSync(path.join(process.env.APP_DATA_DIR, 'matched-restart-'))
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
+  const read = name => readFileSync(path.join(root, name), 'utf8')
+  await runWorker(root, 'crash', 'committed', 'three-changes')
+  assert.equal(read('effect.log'), 'one local effect\n')
+  for (const file of ['second.log', 'third.log']) assert.throws(() => read(file), { code: 'ENOENT' })
+  await runWorker(root, 'recover', 'committed', 'three-changes')
+  assert.equal(read('effect.log'), 'one local effect\n')
+  assert.equal(read('second.log'), 'two\n')
+  assert.equal(read('third.log'), 'three\n')
+})
 
 for (const [boundary, title] of [
   ['committed', 'Turn recovery reuses a committed tool result after SIGKILL before the result checkpoint'],

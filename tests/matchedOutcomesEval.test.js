@@ -32,13 +32,18 @@ test('local preflight pins exactly 20 slots and three repeats, eight slots hones
   assert.equal(prepared.modelRequestsIssued,0);assert.equal(prepared.score,null)
   assert.match(prepared.datasetFingerprint,/^[a-f0-9]{64}$/u)
   assert.ok(prepared.runnable.some(t=>t.scope==='artifact_content_only' && t.remaining))
-  assert.equal(prepared.offlineAcceptance.length,1)
-  assert.equal(prepared.offlineAcceptance[0].taskId,'matched-unknown-provider-result')
-  assert.equal(prepared.offlineAcceptance[0].scope,'synthetic_loopback_cli_fault')
-  assert.equal(prepared.offlineAcceptance[0].status,'adapter_inputs_ready_not_executed')
-  assert.equal(prepared.offlineAcceptance[0].testFile,'tests/cli/matchedUnknownProviderOutcome.e2e.test.js')
-  assert.ok(prepared.blocked.some(task=>task.id===prepared.offlineAcceptance[0].taskId),
-    'synthetic acceptance adapter cannot become a live matched outcome')
+  assert.deepEqual(prepared.offlineAcceptance.map(adapter => adapter.taskId), [
+    'matched-html-production-interaction', 'matched-reasoning-interrupt', 'matched-unknown-provider-result',
+    'matched-restart-persisted-turn', 'matched-context-numbered-revisions', 'matched-context-clarify-resume',
+  ])
+  const unknown = prepared.offlineAcceptance.find(adapter => adapter.taskId === 'matched-unknown-provider-result')
+  assert.equal(unknown.scope, 'synthetic_loopback_cli_fault')
+  assert.equal(unknown.testFile, 'tests/cli/matchedUnknownProviderOutcome.e2e.test.js')
+  for (const adapter of prepared.offlineAcceptance) {
+    assert.equal(adapter.status, 'adapter_inputs_ready_not_executed')
+    assert.ok(prepared.blocked.some(task => task.id === adapter.taskId),
+      'synthetic acceptance adapter cannot become a live matched outcome')
+  }
 })
 
 async function runScriptedCompletion(t, { taskId = '', addMarker = false } = {}) {

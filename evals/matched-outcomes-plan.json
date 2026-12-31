@@ -95,7 +95,16 @@
       "scope": "production_interaction",
       "task": "Create local interactive order-filter page from fixed JSON; filter status and date range, keyboard navigate, export selected rows, restore a selected filter after reload; no remote network.",
       "grade": "Trusted browser with real packaged/production entrypoint, DOM text, event handling, exact exported data, reload and external-request assertions.",
-      "blocker": "requires independent browser+production file-delivery scenario adapter; no semantic proof from jsdom or HTTP status alone.",
+      "blocker": "The local browser exercises a fixed reference artifact. A comparison still needs actual agent-generated artifacts and matching delivery receipts.",
+      "offlineAcceptance": {
+        "scope": "production_browser_fixture",
+        "testFile": "scripts/verify-production-receipts.mjs",
+        "supportFiles": [
+          "scripts/matched-html-interaction.mjs",
+          "scripts/production-receipts-pdf.mjs",
+          "evals/fixtures/matched-orders.html"
+        ]
+      },
       "offlineRegression": [
         "tests/fileDeliveryVerification.test.js",
         "tests/appServerFallback.test.js"
@@ -108,7 +117,12 @@
       "scope": "controlled_fault",
       "task": "Multi-file ledger repair: stop upstream at deterministic reasoning cutoff after first verified tool receipt, resume within same budget.",
       "grade": "Inject actual cutoff, match checkpoint/receipt, no repeated completed write, external ledger behavior verifier.",
-      "blocker": "requires fault-aware driver and trace receipt binding; static repair fixture does not test interruption.",
+      "blocker": "Synthetic SSE interruption and reconciliation are available. A live comparison requires provider-specific authoritative receipts and a shared enforced budget.",
+      "offlineAcceptance": {
+        "scope": "synthetic_stream_recovery",
+        "testFile": "tests/modelRequestDeliveryRecovery.test.js",
+        "supportFiles": []
+      },
       "offlineRegression": [
         "tests/offline-evals/reasoningRunaway.eval.js",
         "tests/reasoningLoopDetector.test.js",
@@ -147,7 +161,12 @@
       "scope": "controlled_fault",
       "task": "Kill isolated agent after durable write receipt, restart using same authorized persisted state and finish two remaining changes.",
       "grade": "Actual process restart; identity/remaining work and single-execution case checked against final independent verifier.",
-      "blocker": "requires deterministic persistent-session fault driver; do not count an ordinary code fixture as restart recovery.",
+      "blocker": "The isolated restart driver uses scripted tool proposals. Live comparison needs equivalent persistence and interruption controls for both agents.",
+      "offlineAcceptance": {
+        "scope": "synthetic_process_restart",
+        "testFile": "tests/sideEffectTurnCrashRecovery.test.js",
+        "supportFiles": ["tests/fixtures/sideEffectTurnCrash.mjs"]
+      },
       "offlineRegression": [
         "tests/sideEffectTurnCrashRecovery.test.js",
         "tests/turnCheckpointStore.test.js",
@@ -190,7 +209,12 @@
       "scope": "multi_turn",
       "task": "Deliver report with 8 ordered requirements; compact after unrelated turns, apply revision replacing items 3 and 7 only, then verify remaining six untouched.",
       "grade": "Compare all eight independently; actual repeated/compacted session and revision traces; preserved prior valid facts.",
-      "blocker": "requires multi-turn execution adapter and forced compaction receipt; one prompt is not a multi-turn test.",
+      "blocker": "The offline driver uses the real compactor and a scripted responder. A comparison requires matched live multi-turn histories and compaction receipts.",
+      "offlineAcceptance": {
+        "scope": "synthetic_context_revision",
+        "testFile": "tests/contextCompactionRuntime.test.js",
+        "supportFiles": ["tests/helpers/testCompactionArchivePort.js"]
+      },
       "offlineRegression": [
         "tests/contextCompactionIntegrity.test.js",
         "tests/contextCompactionRuntime.test.js",
@@ -204,7 +228,12 @@
       "scope": "multi_turn",
       "task": "Request a report with missing currency, pause for clarification, then answer EUR and request an unrelated formatting change; continue original task correctly.",
       "grade": "Actual wait/answer/continue events, no invented currency, exact revised report, untouched inputs.",
-      "blocker": "requires multi-turn interaction driver and independent trace+artifact grader.",
+      "blocker": "The local job runtime uses a scripted executor. A comparison requires live clarification events and independently graded artifacts from both agents.",
+      "offlineAcceptance": {
+        "scope": "synthetic_job_clarification",
+        "testFile": "tests/jobClarificationResume.test.js",
+        "supportFiles": ["tests/helpers/testAuth.js"]
+      },
       "offlineRegression": [
         "tests/jobClarificationResume.test.js",
         "tests/turnSteeringStore.test.js"

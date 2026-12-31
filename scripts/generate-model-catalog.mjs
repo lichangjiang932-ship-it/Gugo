@@ -5,7 +5,7 @@
  * Why a generated snapshot at all, rather than only fetching at runtime:
  *
  * - This app is local-first and its tests are offline and deterministic
- *   (AGENTS.md §8). A provider catalogue that exists only behind a network call
+ *   (AGENTS.md). A provider catalogue that exists only behind a network call
  *   would make first run, offline use, and the whole test suite depend on a
  *   third party.
  * - The previous arrangement was the opposite failure: a hand-maintained list of

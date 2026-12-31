@@ -36,9 +36,9 @@ function json(value) {
   try { return JSON.parse(value) } catch { return null }
 }
 
-function safeLocalUrl(value) {
+function safeLocalUrl(value, base) {
   try {
-    const url = new URL(value)
+    const url = new URL(value, base)
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return ''
     if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) return ''
     // Do not retain query parameters or fragments, which may carry credentials.
@@ -80,9 +80,9 @@ function actualImage(result) {
 }
 
 export function makeOutcomeEvidence(s, saved = {}) {
-  let origin = '', baseline = null, action = null
+  let origin = '', projectPage = '', baseline = null, action = null
   const generatedTargets = new Set((Array.isArray(saved.generatedTargets) ? saved.generatedTargets : []).filter(x => typeof x === 'string').slice(-20))
-  function reset() { origin = ''; baseline = null; action = null }
+  function reset() { origin = ''; projectPage = ''; baseline = null; action = null }
   function rememberArtifact(result) {
     for (const artifact of [result, ...(Array.isArray(result.artifacts) ? result.artifacts : [])]) {
       if (!artifact?.artifactId && !artifact?.id) continue
@@ -112,7 +112,10 @@ export function makeOutcomeEvidence(s, saved = {}) {
       // A new page invalidates the baseline/action sequence, including a
       // navigation to an external site. The start receipt remains authoritative.
       baseline = null; action = null
-      if (call.name === 'preview_stop_server' || !safeLocalUrl(call.args?.url) || new URL(call.args.url).origin !== origin) origin = ''
+      projectPage = safeLocalUrl(result.projectPreviewUrl)
+      const target = safeLocalUrl(call.args?.url, projectPage ? origin : undefined)
+      if (call.name === 'preview_stop_server' || !target || new URL(target).origin !== origin ||
+          (projectPage && target !== projectPage)) origin = ''
       return null
     }
     if (call.name === 'inspect_visual_artifact' && actualImage(result)
@@ -124,6 +127,7 @@ export function makeOutcomeEvidence(s, saved = {}) {
     if (call.name === 'preview_screenshot' && origin && actualImage(result)) {
       const view = result.verificationView
       const url = safeLocalUrl(view?.url)
+      if (projectPage && url !== projectPage) return null
       if (!url || new URL(url).origin !== origin || view?.hasVisibleContent !== true || view?.emptyRoot === true) return null
       return { kind: 'visual_review', tool: call.name, path: url, target: url,
         digest: hash(result.image.data), width: Number(view.width) || 0, height: Number(view.height) || 0 }
@@ -141,7 +145,7 @@ export function makeOutcomeEvidence(s, saved = {}) {
     }
     if (call.name === 'preview_inspect_dom') {
       const after = visibleDom(result, origin)
-      if (!after) { baseline = null; action = null; return null }
+      if (!after || (projectPage && after.url !== projectPage)) { baseline = null; action = null; return null }
       const prior = action
       baseline = after; action = null
       if (!prior || !prior.selector || prior.before.url !== after.url || prior.before.pageKey !== after.pageKey) return null

@@ -23,7 +23,30 @@ agent, does not run the fixture solution, and prints blocked slots plus
 incorrect artifacts to exercise the independent graders. These are controlled
 synthetic grader tests, not agent success outcomes.
 
-## Controlled-fault acceptance adapter (no real provider)
+## Offline acceptance
+
+Run `npm run build` and configure [local Playwright and Chromium](../docs/PRODUCTION_PREVIEW_GATE.md).
+Then run `npm run eval:matched:offline`. This command checks six scenarios
+with the real host components and controlled inputs. It requires every named
+test, the browser report and a stable plan fingerprint. The output lists the
+passed scenarios and the temporary browser evidence path.
+
+| Scenario | Evidence |
+| --- | --- |
+| `matched-reasoning-interrupt` | A synthetic SSE cutoff after a written and read-back balance. The host blocks replay until a matching synthetic provider receipt resolves the in-flight request. A separate check recomputes the balance and count from immutable entries. |
+| `matched-unknown-provider-result` | Two real CLI processes, a loopback model stub and read-only SQLite checks as described below. |
+| `matched-restart-persisted-turn` | A hard process stop between ledger commit and checkpoint. A new worker recovers the same Turn, verifies the first write and completes two pending changes exactly once. |
+| `matched-context-numbered-revisions` | A scripted responder receives compacted model input after unrelated turns. Independent assertions compare eight ordered entries before and after requests to revise 3 and 7. |
+| `matched-context-clarify-resume` | A real waiting job consumes the EUR answer once, resumes the same step and produces the formatted total from an immutable order list. |
+| `matched-html-production-interaction` | Edge or Chromium opens a fixed managed HTML artifact through the built workbench. The driver filters by status and date, selects rows by keyboard, compares the exported CSV text and reloads the sandboxed frame. |
+
+These six live slots and the two official holdouts stay blocked for paired
+model scoring. The browser case exercises a reference page in the existing
+managed artifact sandbox. The task driver and test inputs are pinned by
+preflight. Run the HTML case separately with
+`npm run verify:production-receipts -- --matched-html`.
+
+### Unknown provider outcome
 
 The matched-unknown-provider-result slot now has a runnable local fault
 acceptance driver. Its input files and supporting driver sources are pinned

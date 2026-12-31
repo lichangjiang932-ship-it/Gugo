@@ -10,3 +10,19 @@ paths = [
   '''docs/review-evidence/[^/]+/frozen-source\.json''',
   '''docs/review-evidence/[^/]+/source-manifest[^/]*\.json''',
 ]
+
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^docs/failed-verification-runs/[^/]+/frozen-source\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"[^"]+": "[0-9a-f]{64}",?\s*$''']
+
+[[rules]]
+id = "sentry-access-token"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^docs/failed-verification-runs/[^/]+/frozen-source\.json$''']
+regexTarget = "line"
+regexes = ['''^\s*"[^"]+": "[0-9a-f]{64}",?\s*$''']

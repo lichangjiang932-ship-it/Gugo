@@ -47,6 +47,7 @@
     "eval:reliability": "node scripts/eval-reliability.mjs",
     "eval:live": "node scripts/run-live-agent-evals.mjs",
     "eval:matched:preflight": "node scripts/matched-outcomes-eval.mjs preflight",
+    "eval:matched:offline": "node scripts/matched-outcomes-eval.mjs offline",
     "eval:matched:compare": "node scripts/matched-outcomes-eval.mjs compare",
     "eval:matched:prepare-live": "node scripts/matched-outcomes-eval.mjs prepare-live",
     "bench:terminal": "node benchmarks/terminal-bench/run-terminal-bench.mjs",

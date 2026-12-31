@@ -121,6 +121,51 @@ test('proactive waterline compacts before the engine model request', async () =>
   assert.match(sentMessages.find((message) => message?.meta?.compaction)?.content || '', /User direction/)
 })
 
+test('matched-context-numbered-revisions: change only rows 3 and 7 after an actual multi-turn compaction', async () => {
+  const original = ['cedar', 'oak', 'maple', 'ash', 'elm', 'pine', 'fir', 'beech']
+  const initial = original.map((name, index) => (index + 1) + '=' + name).join(' ')
+  const revision = 'Revise R218 only with 3=birch 7=willow. Keep the six other entries.'
+  let history = []
+  let compactions = 0
+  async function turn(content) {
+    history.push({ role: 'user', content })
+    const result = await callModelWithContextRecovery({
+      messages: history, contextWindow: 4096, semanticSummary: false, tools: TOOLS,
+      isContextLengthError: () => false,
+      callModel: async ({ messages }) => {
+        const current = messages.at(-1).content
+        if (current.startsWith('Unrelated')) return { content: 'Acknowledged.' }
+        if (current === revision) {
+          assert.ok(messages.some(message => message.meta?.compaction))
+          assert.equal(messages.some(message => message.content.startsWith('Create register R218')), false)
+        }
+        // The scripted responder can only read the actual post-compaction input.
+        const visible = messages.map(message => message.content).join('\n')
+        const rows = new Map()
+        for (const [, number, value] of visible.matchAll(/\b([1-8])=([a-z]+)\b/gu)) {
+          rows.set(Number(number), value)
+        }
+        return { content: JSON.stringify([...rows.entries()].sort(([a], [b]) => a - b)) }
+      },
+    })
+    if (result.recovery.compacted) compactions++
+    history = [...result.messages, { role: 'assistant', content: result.response.content }]
+    return result.response.content
+  }
+
+  const first = JSON.parse(await turn('Create register R218 with these ordered rows. ' + initial))
+  assert.deepEqual(first, original.map((name, i) => [i + 1, name]))
+  for (let round = 0; round < 12; round++) {
+    await turn('Unrelated note ' + round + ' ' + 'context padding '.repeat(130))
+  }
+  assert.ok(compactions > 0)
+  assert.equal(history[0].content, 'Create register R218 with these ordered rows. ' + initial)
+  const final = JSON.parse(await turn(revision))
+  assert.deepEqual(final, [[1, 'cedar'], [2, 'oak'], [3, 'birch'], [4, 'ash'],
+    [5, 'elm'], [6, 'pine'], [7, 'willow'], [8, 'beech']])
+  assert.deepEqual(final.filter(([id, name]) => name !== first[id - 1][1]), [[3, 'birch'], [7, 'willow']])
+})
+
 test('explicitly disabled semantic compaction makes no summary-model calls', async () => {
   const messages = Array.from({ length: 30 }, (_, index) => ({
     role: index % 2 ? 'assistant' : 'user',

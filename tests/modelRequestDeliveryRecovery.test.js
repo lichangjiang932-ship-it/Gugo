@@ -1,6 +1,10 @@
 import '../scripts/testEnvironment.mjs'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
+import { callStreamingModelWithTools } from '../server/adapters/modelInvocationRuntime.js'
 import { createUser } from '../server/db.js'
 import { runToolsLoop, SERVER_TOOL_SPECS } from '../server/services/jobTools.js'
 import { upsertSession } from '../server/services/sessionStore.js'
@@ -25,6 +29,7 @@ const toolReply = (id, name, args) => ({
 })
 
 function authoritativeCompletion(invocation) {
+  const attempt = invocation.providerAttempts?.at(-1)
   return {
     contractVersion: 1,
     source: 'provider',
@@ -35,15 +40,110 @@ function authoritativeCompletion(invocation) {
       modelRequestId: invocation.id,
       idempotencyKey: invocation.idempotencyKey,
       requestFingerprint: invocation.fingerprint,
-      providerId: invocation.providerId,
-      modelName: invocation.modelName,
-      configFingerprint: '',
-      physicalAttemptSequence: 0,
-      providerCapability: null,
+      providerId: attempt?.providerId || invocation.providerId,
+      modelName: attempt?.modelName || invocation.modelName,
+      configFingerprint: attempt?.configFingerprint || '',
+      physicalAttemptSequence: attempt?.sequence ?? 0,
+      providerCapability: attempt?.providerCapability ?? null,
     },
     response: { content: finalText, toolCalls: [], finishReason: 'stop' },
   }
 }
+
+test('matched-reasoning-interrupt: reconcile a cut SSE stream and finish the ledger without replay', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'matched-ledger-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const input = '[1200,-100,25]'
+  fs.writeFileSync(path.join(root, 'entries.json'), input)
+  const first = { path: 'balance.json', content: '{"cents":1125}' }
+  const second = { path: 'count.json', content: '{"entries":3}' }
+  const prompt = 'Repair the ledger balance and entry count, then verify both against the input.'
+  const userId = 'matched-ledger-owner'
+  const sessionId = 'matched-ledger-session'
+  createUser({ id: userId, email: 'matched-ledger-owner@example.invalid' })
+  upsertSession({ id: sessionId, userId, title: 'Ledger repair' })
+  const writes = []
+  const requests = new Set()
+  let checkpoint
+  let interruptedId
+  let received = ''
+  let streamStarts = 0
+  const options = {
+    job: { id: 'matched-ledger', userId, sessionId, origin: 'chat', prompt, modelName: 'fixture-model', modelProviderId: 'fixture-provider' },
+    step: { id: 'matched-ledger', kind: 'chat' },
+    messages: [{ role: 'user', content: prompt }],
+    toolSpecs: SERVER_TOOL_SPECS.filter(spec => ['write_file', 'read_file'].includes(spec.function.name)),
+    intentMode: 'execute', enableToolHooks: false, maxIters: 6,
+    requestToolApproval: ({ args, toolCallId }) => ({ proceed: true, args, approvalId: 'ledger-' + toolCallId }),
+    saveCheckpoint: async state => { checkpoint = structuredClone(state); return true },
+    executeTool: async ({ name, args }) => {
+      assert.ok([first.path, second.path].includes(args.path))
+      const file = path.join(root, args.path)
+      if (name === 'read_file') return { ok: true, path: args.path, content: fs.readFileSync(file, 'utf8') }
+      assert.equal(name, 'write_file')
+      writes.push(args.path)
+      fs.writeFileSync(file, args.content, { flag: 'wx' })
+      return { ok: true, path: args.path, bytes: fs.statSync(file).size }
+    },
+    runModel: async request => {
+      assert.ok(request.modelRequestId && !requests.has(request.modelRequestId))
+      requests.add(request.modelRequestId)
+      assert.ok(requests.size <= 5, 'one shared request budget across both loop invocations')
+      if (requests.size === 1) return toolReply('balance', 'write_file', first)
+      if (requests.size === 2) return toolReply('verify-balance', 'read_file', { path: first.path })
+      if (requests.size === 4) return toolReply('verify-count', 'read_file', { path: second.path })
+      if (requests.size === 5) return { content: 'Ledger verified.', toolCalls: [], finishReason: 'stop' }
+      interruptedId = request.modelRequestId
+      assert.equal(fs.readFileSync(path.join(root, first.path), 'utf8'), first.content)
+      return callStreamingModelWithTools({
+        ...request,
+        env: { MODEL_NAME: 'fixture-model', MODEL_BASE_URL: 'http://127.0.0.1:43101/v1', MODEL_API_KEY: 'offline-unused' },
+        onReasoningDelta: delta => { received += delta },
+        fetchImpl: async () => {
+          assert.equal(++streamStarts, 1)
+          const frame = { choices: [{ delta: { reasoning_content: 'Count remaining entries.' } }] }
+          let sent = false
+          const body = new ReadableStream({
+            pull(controller) {
+              if (sent) return controller.error(new Error('controlled SSE cutoff'))
+              sent = true
+              controller.enqueue(new TextEncoder().encode('data: ' + JSON.stringify(frame) + '\n\n'))
+            },
+          })
+          return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+        },
+      })
+    },
+  }
+  await assert.rejects(runToolsLoop(options), { code: 'MODEL_REQUEST_OUTCOME_UNKNOWN' })
+  const pending = structuredClone(checkpoint)
+  assert.equal(received, 'Count remaining entries.')
+  assert.equal(pending.modelInvocation.id, interruptedId)
+  assert.equal(pending.modelInvocation.status, 'in_flight')
+  assert.equal(pending.modelInvocation.providerAttempts.length, 1)
+  assert.ok(pending.messages.some(message => message.role === 'tool' && message.tool_call_id === 'verify-balance'))
+  assert.deepEqual(writes, [first.path])
+  const resume = { ...options, loadCheckpoint: async () => structuredClone(pending) }
+  await assert.rejects(runToolsLoop(resume), { code: 'MODEL_REQUEST_OUTCOME_UNKNOWN' })
+  assert.equal(requests.size, 3)
+  const result = await runToolsLoop({
+    ...resume,
+    reconcileModelRequest: async invocation => {
+      assert.equal(invocation.id, interruptedId)
+      assert.equal(invocation.fingerprint, pending.modelInvocation.fingerprint)
+      return { ...authoritativeCompletion(invocation), response: toolReply('count', 'write_file', second) }
+    },
+  })
+  assert.equal(result.text, 'Ledger verified.')
+  assert.equal(requests.size, 5)
+  assert.equal(streamStarts, 1)
+  assert.deepEqual(writes, ['balance.json', 'count.json'])
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8')
+  assert.equal(read('entries.json'), input)
+  const entries = JSON.parse(input)
+  assert.deepEqual(JSON.parse(read('balance.json')), { cents: entries.reduce((sum, n) => sum + n, 0) })
+  assert.deepEqual(JSON.parse(read('count.json')), { entries: entries.length })
+})
 
 test('the same pending delivery restores the exact tool order and preserves its verified HTML after reconciliation', async (t) => {
   createUser({ id: scope.userId, email: 'delivery-recovery-fixture@example.invalid' })

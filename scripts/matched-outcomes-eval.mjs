@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -23,14 +24,27 @@ function listOfflineAcceptance(plan){
     const adapter=task.offlineAcceptance
     if(!adapter) continue
     assert.equal(task.state,'blocked','offline acceptance must not silently promote a live task')
-    assert.equal(adapter.scope,'synthetic_loopback_cli_fault')
-    assert.match(adapter.testFile,/^tests\/cli\/[A-Za-z0-9-]+\.e2e\.test\.js$/u)
-    assert.ok(Array.isArray(adapter.supportFiles) && adapter.supportFiles.length<=8 &&
-      adapter.supportFiles.every(file=>/^tests\/cli\/helpers\/[A-Za-z0-9-]+\.(?:m?js)$/u.test(file)),
-    'invalid offline acceptance support files')
+    assert.match(task.id, /^matched-[a-z0-9-]+$/u)
+    assert.ok(Array.isArray(adapter.supportFiles) && adapter.supportFiles.length <= 8)
+    if (adapter.scope === 'production_browser_fixture') {
+      assert.equal(task.id, 'matched-html-production-interaction')
+      assert.equal(adapter.testFile, 'scripts/verify-production-receipts.mjs')
+      for (const file of adapter.supportFiles) {
+        assert.match(file, /^(?:scripts\/[a-z-]+\.mjs|evals\/fixtures\/[a-z-]+\.html)$/u)
+      }
+    } else if (adapter.scope === 'synthetic_loopback_cli_fault') {
+      assert.match(adapter.testFile, /^tests\/cli\/[A-Za-z0-9-]+\.e2e\.test\.js$/u)
+      for (const file of adapter.supportFiles) assert.match(file, /^tests\/cli\/helpers\/[A-Za-z0-9-]+\.m?js$/u)
+    } else {
+      assert.ok(['synthetic_stream_recovery', 'synthetic_process_restart', 'synthetic_context_revision',
+        'synthetic_job_clarification'].includes(adapter.scope))
+      assert.match(adapter.testFile, /^tests\/[A-Za-z0-9]+\.test\.js$/u)
+      for (const file of adapter.supportFiles) assert.match(file, /^tests\/(?:fixtures|helpers)\/[A-Za-z0-9]+\.m?js$/u)
+    }
     adapters.push({taskId:task.id,scope:adapter.scope,testFile:adapter.testFile,
       supportFiles:[...adapter.supportFiles],status:'adapter_inputs_ready_not_executed'})
   }
+  assert.equal(adapters.length, 6)
   return adapters
 }
 
@@ -206,17 +220,63 @@ export function compareMatched(current,baseline,prepared) {
     reasons:[...new Set(reasons)],localFixtureMetrics:eligible?{baseline:localMetrics(b),current:localMetrics(a)}:null}
 }
 
+function runOfflineDriver(args) {
+  // Preserve the browser installation and OS paths, never an inherited live
+  // opt-in, model configuration, database, workspace, or Node preload hook.
+  const inherited = new Set([
+    'SYSTEMROOT', 'WINDIR', 'PATH', 'PATHEXT', 'COMSPEC', 'TMP', 'TEMP', 'TMPDIR',
+    'HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'LANG', 'LC_ALL', 'TZ',
+    'GUGO_VERIFY_PLAYWRIGHT_MODULE', 'GUGO_VERIFY_BROWSER_PATH', 'PLAYWRIGHT_BROWSERS_PATH',
+  ])
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => inherited.has(name.toUpperCase())))
+  const child = spawnSync(process.execPath, args, {
+    cwd: root, env, windowsHide: true, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+  })
+  if (child.error) throw child.error
+  if (child.status !== 0) {
+    throw new Error(args[0] + ' failed\n' + child.stdout.slice(-2000) + '\n' + child.stderr.slice(-1500))
+  }
+  return child.stdout
+}
+
+async function offlineAcceptance(prepared) {
+  const browser = prepared.offlineAcceptance.find(item => item.scope === 'production_browser_fixture')
+  assert.ok(browser, 'missing production browser adapter')
+  const tests = prepared.offlineAcceptance.filter(item => item !== browser)
+  const names = tests.map(item => item.taskId).join('|')
+  const tap = runOfflineDriver(['scripts/run-tests.js', '--test-name-pattern=^(' + names + '):',
+    ...tests.map(item => item.testFile)])
+  const passed = [...tap.matchAll(/^ok \d+ - (matched-[a-z0-9-]+):[^\r\n]*$/gmu)]
+    .filter(match => !/ # (SKIP|TODO)\b/iu.test(match[0])).map(match => match[1])
+  assert.deepEqual(passed.sort(), tests.map(item => item.taskId).sort(), 'missing or repeated acceptance tests')
+  const output = runOfflineDriver([browser.testFile, '--matched-html'])
+  const reportFile = /^REPORT (.+)$/mu.exec(output)?.[1]
+  assert.ok(reportFile, 'missing HTML interaction report')
+  const report = await readJson(reportFile)
+  assert.equal(report.matchedHtml?.restored, true)
+  assert.deepEqual(report.blocked, [])
+  assert.deepEqual(report.pageErrors, [])
+  assert.equal(report.workerExit, 0)
+  assert.equal((await preflight()).planFingerprint, prepared.planFingerprint, 'adapter inputs changed during verification')
+  return {
+    scope: 'offline_acceptance', planFingerprint: prepared.planFingerprint,
+    passed: [...passed, browser.taskId], browserReport: reportFile, blockedLiveTasks: prepared.blocked.length,
+    realProviderRequestsIssued: 0, score: null, officialScore: null,
+  }
+}
+
 async function main(argv){
   const command=argv[0]||'preflight'
   const prepared=await preflight()
   let result
   if (command==='preflight' && argv.length<=1) result=prepared
+  else if (command==='offline' && argv.length===1) result=await offlineAcceptance(prepared)
   else if (command==='prepare-live' && argv.length===5 && argv[1]==='--approve-live') {
     result=prepareLive(prepared,await readJson(argv[4]),{optedIn:process.env.GUGO_LIVE_EVAL==='1',provider:argv[2],model:argv[3]})
   } else if (command==='compare' && argv.length===3) {
     result=compareMatched(await readJson(argv[2]),await readJson(argv[1]),prepared)
     if(result.status==='not_comparable')process.exitCode=1
-  } else throw new Error('Usage: matched-outcomes-eval.mjs preflight | prepare-live --approve-live PROVIDER MODEL BUDGET.json | compare BASELINE.json CURRENT.json')
+  } else throw new Error('Usage: matched-outcomes-eval.mjs preflight | offline | prepare-live --approve-live PROVIDER MODEL BUDGET.json | compare BASELINE.json CURRENT.json')
   process.stdout.write(JSON.stringify(result,null,2)+'\n')
 }
 

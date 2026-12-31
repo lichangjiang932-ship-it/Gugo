@@ -6,6 +6,15 @@ import test from 'node:test'
 
 import { clearWorkspaceInstructionsCache, readWorkspaceInstructions } from '../server/services/workspaceInstructions.js'
 
+test('repository instructions share a single root policy within 100 lines', () => {
+  const root = path.resolve(import.meta.dirname, '..')
+  const policy = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8')
+  const claude = fs.readFileSync(path.join(root, 'CLAUDE.md'), 'utf8')
+  assert.equal(claude.trim(), '@AGENTS.md')
+  const lines = (text) => text.split(/\r?\n/).length - Number(text.endsWith('\n'))
+  assert.ok(lines(policy) + lines(claude) <= 100, 'root instructions exceed 100 lines')
+})
+
 test('workspace instructions are opt-in with file access and prefer AGENTS.md', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gugo-instructions-'))
   try {

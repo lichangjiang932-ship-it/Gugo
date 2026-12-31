@@ -43,6 +43,7 @@ const { grantLocalPath } = await import('../server/services/localFileAccessServi
 const { setWorkspaceTrust } = await import('../server/services/workspaceTrustService.js')
 const { readPreviewConfig, writePreviewAutoVerify } = await import('../server/services/previewConfig.js')
 const { readPreviewServerState, stopPreviewServer, waitForPreviewServer } = await import('../server/services/previewServerStore.js')
+const { executePreviewTool } = await import('../server/services/previewTools.js')
 const { issueTestSession } = await import('./helpers/testAuth.js')
 
 const { token, userId } = issueTestSession({ email: 'preview-routes@example.com' })
@@ -270,6 +271,92 @@ test('the autoVerify switch is the one field the app writes, and it persists', a
   assert.equal(raw.version, '0.0.1')
   assert.equal(raw.configurations[0].name, 'flexible')
   writePreviewAutoVerify({ workspaceRoot: workspace, autoVerify: true })
+})
+
+test('project HTML navigation stays on the ready server of this owner and workspace', async t => {
+  const scope = { userId, workspaceRoot: workspace }
+  const seen = []
+  async function requestFacts({ ops }) {
+    seen.push(ops[0].url)
+    assert.equal(await (await fetch(ops[0].url)).text(), 'preview ok')
+    return { ok: true, results: [{ kind: 'navigate', ok: true }] }
+  }
+  const navigate = (url, options = {}) => executePreviewTool('preview_navigate', { url }, {
+    ...scope, requestFacts, ...options,
+  })
+  const relative = './pages/订单 list.html'
+  assert.equal((await navigate(relative)).ok, false)
+  const port = await reservePort()
+  writeLaunch([{ name: 'local', program: 'node', args: ['preview-server.cjs'], port, autoPort: true }])
+  t.after(() => stopPreviewServer(scope))
+  const ready = await executePreviewTool('preview_start_server', {}, scope)
+  assert.equal(ready.ok, true)
+  assert.equal((await navigate(relative, { userId: userId + '-other' })).ok, false)
+  assert.equal((await navigate(relative, { workspaceRoot: configDir })).ok, false)
+  for (const bad of ['//example.invalid/x.html', '/other.html', '../outside.html', 'x/%2e%2e/y.html',
+    'C:\\secret.html', 'file:///secret.html', 'a.html?next=other.html', 'file.txt']) {
+    assert.equal((await navigate(bad)).ok, false, bad)
+  }
+  assert.deepEqual(seen, [])
+  const opened = await navigate(relative)
+  assert.equal(opened.ok, true, opened.error)
+  assert.equal(opened.projectPreviewUrl, new URL(relative, ready.url).href)
+  assert.deepEqual(seen, [opened.projectPreviewUrl])
+  try {
+    setUserToolPermission({ userId, toolName: 'preview_start_server', enabled: false })
+    const revoked = await navigate(relative)
+    assert.equal(revoked.ok, false)
+    assert.equal(revoked.code, 'TOOL_DISABLED')
+  } finally {
+    setUserToolPermission({ userId, toolName: 'preview_start_server', enabled: true })
+  }
+  const interrupted = await navigate(relative, { requestFacts: async () => {
+    await stopPreviewServer(scope)
+    return { ok: true, results: [{ kind: 'navigate', ok: true }] }
+  } })
+  assert.equal(interrupted.ok, false)
+  assert.equal(interrupted.code, 'PREVIEW_SERVER_CHANGED')
+  assert.equal((await navigate(relative)).ok, false)
+  assert.equal(seen.length, 1)
+})
+
+test('project preview cannot start or reuse a host command when the shell requires isolation', async t => {
+  const saved = {
+    SHELL_SANDBOX_MODE: process.env.SHELL_SANDBOX_MODE,
+    SHELL_SANDBOX_NETWORK: process.env.SHELL_SANDBOX_NETWORK,
+    SHELL_REQUIRE_OS_ISOLATION: process.env.SHELL_REQUIRE_OS_ISOLATION,
+  }
+  t.after(async () => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await stopPreviewServer({ userId, workspaceRoot: workspace })
+  })
+  const port = await reservePort()
+  writeLaunch([{ name: 'isolated', program: 'node', args: ['preview-server.cjs'], port, autoPort: true }])
+  const start = () => call('/api/preview/start', { body: { workspaceRoot: workspace } })
+  process.env.SHELL_SANDBOX_MODE = 'host'
+  process.env.SHELL_REQUIRE_OS_ISOLATION = '1'
+  const required = await start()
+  assert.equal(required.status, 403)
+  assert.equal(required.body.error.code, 'SHELL_OS_ISOLATION_REQUIRED')
+  process.env.SHELL_REQUIRE_OS_ISOLATION = '0'
+  process.env.SHELL_SANDBOX_MODE = 'docker'
+  assert.equal((await start()).status, 403)
+  assert.equal(readPreviewServerState({ userId, workspaceRoot: workspace }).status, 'stopped')
+
+  process.env.SHELL_SANDBOX_MODE = 'host'
+  process.env.SHELL_SANDBOX_NETWORK = 'allow'
+  assert.equal((await start()).status, 200)
+  await waitUntilReady()
+  process.env.SHELL_SANDBOX_NETWORK = 'deny'
+  const reuse = await start()
+  assert.equal(reuse.status, 403)
+  assert.equal(reuse.body.error.code, 'SHELL_NETWORK_ISOLATION_REQUIRED')
+  await stopPreviewServer({ userId, workspaceRoot: workspace })
+  assert.equal((await start()).status, 403)
+  assert.equal(readPreviewServerState({ userId, workspaceRoot: workspace }).status, 'stopped')
 })
 
 test('the two real switches turn starting a command off', async () => {

@@ -1,4 +1,4 @@
-import { startPreviewServer, stopPreviewServer, waitForPreviewServer } from './previewServerStore.js'
+import { resolveProjectHtmlPage, startPreviewServer, stopPreviewServer, waitForPreviewServer } from './previewServerStore.js'
 import { requestPageFacts } from './previewPageFacts.js'
 import { PREVIEW_TOOL_SPECS } from './previewToolSpecs.js'
 
@@ -214,9 +214,25 @@ export async function executePreviewTool(name, args = {}, {
     })
   }
   if (name === 'preview_navigate') {
-    const url = previewUrl(args.url)
-    if (!url) return verdict({ success: false, code: 'PREVIEW_URL_INVALID', error: '预览只接受 http(s) 地址' })
-    return runPageAction({ workspaceRoot, userId, kind: 'navigate', ops: [{ kind: 'navigate', url }], signal, requestFacts })
+    const navigate = url => runPageAction({
+      workspaceRoot, userId, kind: 'navigate', ops: [{ kind: 'navigate', url }], signal, requestFacts,
+    })
+    const absolute = previewUrl(args.url)
+    if (absolute) return navigate(absolute)
+    try {
+      const page = resolveProjectHtmlPage({ userId, workspaceRoot, input: args.url })
+      if (!page) return verdict({ success: false, code: 'PREVIEW_URL_INVALID',
+        error: '预览只接受 http(s) 地址或已启动项目预览服务的相对 HTML 路径' })
+      const result = await navigate(page.url)
+      if (!result.ok) return result
+      if (!page.isCurrent()) {
+        return verdict({ success: false, code: 'PREVIEW_SERVER_CHANGED', error: '导航期间项目预览服务已变更' })
+      }
+      return { ...result, projectPreviewUrl: page.url }
+    } catch (error) {
+      if (error?.statusCode !== 403) throw error
+      return verdict({ success: false, code: error.code || 'PREVIEW_SHELL_DENIED', error: error.message })
+    }
   }
   throw new Error(`Unknown preview tool: ${name}`)
 }

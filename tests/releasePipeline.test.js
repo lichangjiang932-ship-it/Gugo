@@ -274,6 +274,32 @@ test('scheduled debt check is read-only, lightweight, and manually runnable', ()
   assert.equal(packageMetadata.scripts['debt:check'], 'node --test tests/codeDebt.test.js')
 })
 
+function isFrozenSourceManifest(source) {
+  const manifest = JSON.parse(source)
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) return false
+  const entries = Object.entries(manifest)
+  return entries.length > 0 && entries.every(([file, digest]) => (
+    file && !path.posix.isAbsolute(file) && !file.includes('\\') && !file.includes(':')
+    && !file.split('/').some((part) => !part || part === '..' || part === '.')
+    && typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)
+  ))
+}
+
+test('failed verification snapshots contain only relative paths and SHA-256 digests', () => {
+  const base = 'docs/failed-verification-runs'
+  for (const entry of fs.readdirSync(path.join(ROOT, base), { withFileTypes: true })) {
+    const file = base + '/' + entry.name + '/frozen-source.json'
+    if (entry.isDirectory() && fs.existsSync(path.join(ROOT, file))) {
+      assert.ok(isFrozenSourceManifest(read(file)), file)
+    }
+  }
+  const digest = 'a'.repeat(64)
+  assert.ok(isFrozenSourceManifest(JSON.stringify({ 'src/main.js': digest })))
+  for (const invalid of [{}, [digest], { '../outside': digest }, { file: [digest] }, { file: 'x'.repeat(64) }]) {
+    assert.equal(isFrozenSourceManifest(JSON.stringify(invalid)), false)
+  }
+})
+
 test('Release secret scanning cannot pass without scanning an explicit checkout ref', () => {
   const ci = read('.github/workflows/ci.yml')
   const ignoreEntries = read('.gitleaksignore')

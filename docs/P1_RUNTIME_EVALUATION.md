@@ -70,6 +70,18 @@ npm.cmd run verify:production-receipts
 
 生产构建后用 Playwright 1.64.0 和 Edge 159.0.4402.78 运行预览门禁，**9/9 通过**。覆盖静态资源、回执访问权限、折叠文件、内联清单、双页 PDF、60 页 PDF、DOCX、工作簿和浏览器异常检查。外部请求 0 次，页面错误 0 个，服务进程退出码 0。报告中的 `dist/index.html` SHA-256 为 `f44a019385bb88dc388071aee2bb8cadab727c26639161393edf325e61812a93`。
 
+## 离线场景复跑
+
+构建后，在已指定 Playwright 和浏览器的同一终端执行 `npm.cmd run eval:matched:offline`。验收要求包括 5 个运行时场景和 1 个浏览器场景全部通过，运行前后输入指纹一致。详见[场景、替身和证据范围](../evals/MATCHED_OUTCOMES.md#offline-acceptance)。
+
+其中，订单页面使用固定受管 HTML 产物。浏览器通过工作台打开页面，在沙箱内按状态和日期筛选、用键盘选择两行、核对 CSV 文本，再重载并检查筛选条件。输出中的 `browserReport` 指向带有 `matchedHtml`、9 项预览检查、网络与页面错误记录的本次报告。
+
+## 344cad8 的远端结果
+
+[GitHub Actions 运行 52304316381](https://github.com/lichangjiang932-ship-it/Gugo/actions/runs/52304316381)共 14 项成功、1 项失败、1 项按条件跳过。Windows 和 Ubuntu 各 4 个分片覆盖 1,399 个常规测试文件。排除单独执行的离线套件后，Windows 共 12,050 项（通过 12,027、跳过 23），Ubuntu 共 12,051 项（通过 11,965、跳过 86）。
+
+密钥扫描报告的 68 条记录均指向 `a4456d1` 归档的失败回执 `dot-p0-reliability-2026-12-27-rerun/frozen-source.json`。按回执源码提交 `d8f24cb` 重算，2 条与 Git 对象字节一致，66 条与 Windows CRLF 检出字节一致。扫描作业状态为失败。
+
 ## 证据边界
 
 - PDF、XLSX、DOCX 夹具只验证文件内容。生产网页检查使用合成回执。交互式本地 HTML 工具验证遵循[现有预览范围](PREVIEW_INTEGRATION_2026-12-27.md)。

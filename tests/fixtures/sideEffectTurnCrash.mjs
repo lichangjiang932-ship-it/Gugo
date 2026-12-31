@@ -17,7 +17,12 @@ import { listTurnEvents } from '../../server/services/turnEventStore.js'
 import { createTurnExecutionLeaseCoordinator } from '../../server/services/turnExecutionLeaseRuntime.js'
 import { getTurnExecutionLease, isTurnExecutionLeaseActive } from '../../server/services/turnExecutionLeaseStore.js'
 
-const [phase, boundary] = process.argv.slice(2)
+const [phase, boundary, scenario] = process.argv.slice(2)
+const remaining = scenario === 'three-changes' ? [
+  { id: 'change-two', path: 'second.log', content: 'two\n' },
+  { id: 'change-three', path: 'third.log', content: 'three\n' },
+] : []
+const dispatched = []
 assert.ok(['crash', 'recover'].includes(phase) && ['committed', 'executing'].includes(boundary))
 assert.equal(typeof process.send, 'function', 'this fixture requires a test parent and IPC')
 const root = process.cwd()
@@ -31,6 +36,11 @@ const result = { ok: true, path: args.path, receipt: 'fixture-append' }
 const reply = 'The saved tool result was recovered.'
 const readCallId = 'verify-local-effect'
 const readArgs = { path: args.path }
+const recoverySteps = [{ id: readCallId, name: 'read_file', args: readArgs }]
+for (const { id, path, content } of remaining) {
+  recoverySteps.push({ id, name: toolName, args: { path, content } })
+  recoverySteps.push({ id: 'verify-' + id, name: 'read_file', args: { path } })
+}
 const toolSpecs = SERVER_TOOL_SPECS.filter((spec) => [toolName, 'read_file'].includes(spec.function?.name))
 const ledger = getSideEffectExecutionLedger()
 const owner = (workerPhase) => `side-effect-${workerPhase}-worker`
@@ -100,16 +110,30 @@ const engine = new TurnEngine({
     if (modelCalls === 1) {
       const message = messages.find(({ role, tool_call_id }) => role === 'tool' && tool_call_id === toolCallId)
       recoveredResult = message ? JSON.parse(message.content) : null
-      return propose(readCallId, 'read_file', readArgs)
+    } else {
+      const prior = recoverySteps[modelCalls - 2].id
+      assert.ok(messages.some(m => m.role === 'tool' && m.tool_call_id === prior))
     }
-    return { content: reply, toolCalls: [] }
+    const next = recoverySteps[modelCalls - 1]
+    return next ? propose(next.id, next.name, next.args) : { content: reply, toolCalls: [] }
   },
   executeTool: async ({ name, toolCallId: id, args: input }) => {
     if (name === 'read_file') {
+      const target = recoverySteps[modelCalls - 1]
+      const expectedPath = target.args.path
+      assert.equal(id, target.id)
+      assert.equal(input.path, expectedPath)
       readCalls += 1
-      assert.equal(id, readCallId)
-      assert.equal(input.path, args.path)
-      return { ok: true, path: args.path, content: readFileSync(path.join(root, args.path), 'utf8') }
+      return { ok: true, path: expectedPath, content: readFileSync(path.join(root, expectedPath), 'utf8') }
+    }
+    if (phase === 'recover' && remaining.length) {
+      const next = remaining[dispatched.length]
+      assert.equal(name, toolName)
+      assert.equal(id, next.id)
+      assert.deepEqual(input, { path: next.path, content: next.content })
+      appendFileSync(path.join(root, next.path), next.content)
+      dispatched.push(id)
+      return { ok: true, path: next.path, receipt: id }
     }
     writeCalls += 1
     assert.equal(name, toolName)
@@ -127,7 +151,8 @@ try {
     createUser({ id: scope.userId, email: 'side-effect-crash@example.invalid' })
     setApprovalMode({ userId: scope.userId, mode: 'bypass' })
     upsertSession({ id: scope.sessionId, userId: scope.userId, title: 'Side-effect crash fixture' })
-    await engine.startTurn({ ...scope, content: 'Write a line to the fixture log.', modelName: 'offline-fixture', intentMode: 'execute' })
+    const content = remaining.length ? 'Append one line to each of the three fixture logs in order.' : 'Write a line to the fixture log.'
+    await engine.startTurn({ ...scope, content, modelName: 'offline-fixture', intentMode: 'execute' })
     await engine.waitForTurn(scope)
     assert.fail(`crash boundary not reached: ${JSON.stringify(turnEvents().at(-1))}`)
   }
@@ -151,8 +176,9 @@ try {
   const terminal = turnEvents().at(-1)
   const interaction = getSideEffectTurnInteraction({ ...scope, toolCallId })
   if (boundary === 'committed') {
-    assert.equal(modelCalls, 2, 'only verification and final-response model rounds should run')
-    assert.equal(readCalls, 1)
+    assert.equal(modelCalls, 1 + recoverySteps.length, JSON.stringify({ dispatched, terminal }))
+    assert.deepEqual(dispatched, remaining.map(change => change.id))
+    assert.equal(readCalls, 1 + remaining.length)
     assert.deepEqual(recoveredResult, { ...result, sideEffectLedgerReplay: true })
     assert.equal(terminal?.type, 'turn.completed', JSON.stringify(terminal))
     assert.equal(terminal.payload.text, reply)

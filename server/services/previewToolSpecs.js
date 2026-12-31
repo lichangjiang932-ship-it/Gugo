@@ -26,7 +26,7 @@ const definitions = [
     { selector: { type: 'string', minLength: 1, maxLength: 400 }, text: { type: 'string', maxLength: 4_000 } },
     ['selector', 'text']],
   ['preview_navigate',
-    'Open a URL in the preview panel. Addresses on this machine open directly; an address elsewhere on the internet opens only after the reader approves it once.',
+    'Open HTTP(S) in the preview panel. After preview_start_server, use a relative HTML path such as ./orders.html on that project server. Inspect the DOM before and after a click or type. External addresses require approval.',
     { url: { type: 'string', maxLength: 2_048 } },
     ['url']],
 ]

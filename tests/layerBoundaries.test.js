@@ -50,7 +50,10 @@ function collectLayerEdges() {
         sourceType: file.endsWith('.cjs') ? 'script' : 'module',
       })
       for (const load of loads) {
-        if (!load.specifier.startsWith('.')) continue
+        if (!load.specifier.startsWith('.')) {
+          edges.push({ fromRel, fromLayer, toRel: load.specifier, toLayer: 'external', line: load.line })
+          continue
+        }
         const target = path.resolve(path.dirname(file), load.specifier)
         const toRel = path.relative(ROOT, target).split(path.sep).join('/')
         const toLayer = layerOf(toRel)
@@ -76,6 +79,16 @@ test('zero-violation architectural layer boundaries hold across shared and serve
     && (e.toLayer === 'server/routes' || e.toRel === 'server/db.js')
   ))
 
+  const external = edges.filter((e) => e.toLayer === 'external')
+  const httpFrameworks = external.filter((e) => (
+    e.fromRel.startsWith('server/') && /^(express|fastify|koa)(\/|$)/.test(e.toRel)
+  ))
+  const servicesToReact = external.filter((e) => (
+    e.fromLayer === 'server/services' && /^react(-dom)?(\/|$)/.test(e.toRel)
+  ))
+
+  assert.deepEqual(httpFrameworks, [], 'server/ must use the existing HTTP stack')
+  assert.deepEqual(servicesToReact, [], 'server/services/ must not import React')
   assert.deepEqual(sharedToApp, [], 'shared/ must remain independent of server/ and src/')
   assert.deepEqual(servicesToRoutes, [], 'server/services/ must not import server/routes/')
   assert.deepEqual(adaptersToRoutes, [], 'server/adapters/ must not import server/routes/')

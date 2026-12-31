@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Order selection</title></head>
+<body>
+<main>
+  <label>Status <select id="status">
+    <option value="">All</option><option>Paid</option><option>Pending</option>
+  </select></label>
+  <label>From <input type="date" id="from"></label>
+  <label>Through <input type="date" id="through"></label>
+  <fieldset><legend>Orders</legend><div id="orders"></div></fieldset>
+  <button id="export">Export selected rows</button>
+  <pre id="csv" aria-live="polite"></pre>
+</main>
+<script type="application/json" id="data">
+[
+  {"id":"A1","status":"Paid","day":"2026-02-01","cents":450},
+  {"id":"A2","status":"Pending","day":"2026-02-03","cents":725},
+  {"id":"A3","status":"Paid","day":"2026-02-03","cents":1050},
+  {"id":"A4","status":"Paid","day":"2026-02-04","cents":0},
+  {"id":"A5","status":"Paid","day":"2026-02-05","cents":-75},
+  {"id":"A6","status":"Paid","day":"2026-02-06","cents":900}
+]
+</script>
+<script>
+  const rows = JSON.parse(document.querySelector('#data').textContent)
+  const filters = ['status', 'from', 'through'].map(id => document.getElementById(id))
+  const container = document.querySelector('#orders')
+  const output = document.querySelector('#csv')
+  const saved = new URLSearchParams(location.hash.slice(1))
+  function render() {
+    const [status, start, end] = filters.map(field => field.value)
+    output.textContent = ''
+    container.replaceChildren()
+    for (const row of rows) {
+      if (status && row.status !== status || start && row.day < start || end && row.day > end) continue
+      const label = document.createElement('label')
+      const box = document.createElement('input')
+      box.type = 'checkbox'
+      box.value = row.id
+      label.append(box, [row.id, row.status, row.day, row.cents].join(' '))
+      container.append(label, document.createElement('br'))
+    }
+  }
+  for (const field of filters) {
+    field.value = saved.get(field.id) || ''
+    field.addEventListener('change', () => {
+      location.hash = new URLSearchParams(filters.map(item => [item.id, item.value]))
+      render()
+    })
+  }
+  document.querySelector('#export').addEventListener('click', () => {
+    const selected = new Set(Array.from(container.querySelectorAll(':checked'), item => item.value))
+    const lines = rows.filter(row => selected.has(row.id))
+      .map(row => [row.id, row.status, row.day, row.cents].join(','))
+    output.textContent = ['id,status,date,cents', ...lines].join('\n')
+  })
+  render()
+</script>
+</body>
+</html>

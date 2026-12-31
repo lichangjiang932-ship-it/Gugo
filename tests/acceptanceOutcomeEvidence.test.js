@@ -91,6 +91,28 @@ test('visual review requires a genuine bound capture; a workspace preview screen
   assert.equal(t.row('visual_review').status, 'passed')
 })
 
+test('project HTML navigation keeps interaction evidence bound to the active preview origin and route', () => {
+  const page = new URL('orders.html', url).href
+  for (const [requested, observed, expected] of [
+    ['./orders.html', page, 'passed'],
+    ['./orders.html', url, 'pending'],
+    ['./orders.html', 'http://127.0.0.1:8112/orders.html', 'pending'],
+    ['./other.html', page, 'pending'],
+    ['https://example.invalid/orders.html', page, 'pending'],
+  ]) {
+    const t = makeGate('Acceptance criteria: click "Save" button shows "Saved"')
+    t.observe('preview_start_server', 'start', {}, { url })
+    t.observe('preview_navigate', 'open', { url: requested }, { projectPreviewUrl: page })
+    t.observe('preview_inspect_dom', 'before', {}, dom('Ready', observed))
+    t.observe('preview_click', 'click', { selector: '#save' }, {
+      output: JSON.stringify({ ok: true, selector: '#save', text: 'Save', url: observed }),
+    })
+    t.observe('preview_inspect_dom', 'after', {}, dom('Saved', observed))
+    t.review('interaction_review', 'after')
+    assert.equal(t.row('interaction_review').status, expected, observed)
+  }
+})
+
 test('a successful HTTP response, click alone, wrong-route action or unrelated state change is not functional acceptance', () => {
   const t = makeGate('Acceptance criteria: click "Save" button shows "Saved"')
   t.observe('preview_start_server', 'start', {}, { url })

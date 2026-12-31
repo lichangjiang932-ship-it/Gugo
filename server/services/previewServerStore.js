@@ -4,6 +4,8 @@ import net from 'node:net'
 import path from 'node:path'
 
 import { assertToolPermitted, resolveForShellCwd } from '../adapters/fsShellSupport.js'
+import { effectiveShellIsolation, hostShellRefusal } from '../utils/bashGuard.js'
+import { resolveShellNetworkAllowed } from '../utils/shellIsolationProfile.js'
 import { sanitizeChildEnv } from '../utils/sensitiveEnv.js'
 import { terminateProcessTree } from '../utils/processTreeTermination.js'
 import { readPreviewConfig, resolveConfigurationCwd } from './previewConfig.js'
@@ -140,6 +142,30 @@ export function readPreviewServerState({ userId, workspaceRoot } = {}) {
   return summaryOf(servers.get(previewServerKey(userId, workspaceRoot)))
 }
 
+// Resolve a page served by this project's active launch. Never turn a path
+// into a file URL or start a listener merely because the model named a file.
+export function resolveProjectHtmlPage({ userId, workspaceRoot, input }) {
+  const relative = String(input || '').trim().replace(/^\.\//u, '')
+  if (!userId || !/\.html?$/iu.test(relative) || /[:\\%?#\p{Cc}]/u.test(relative)) return null
+  const segments = relative.split('/')
+  if (segments.some(segment => !segment || segment === '.' || segment === '..')) return null
+  const key = previewServerKey(userId, workspaceRoot)
+  const record = servers.get(key)
+  function isCurrent() {
+    if (!record?.child || servers.get(key) !== record || record.status !== 'ready' || previewHostRefusal()) return false
+    assertToolPermitted(userId, 'preview_start_server')
+    resolveForShellCwd(record.cwd, { userId })
+    return true
+  }
+  if (!isCurrent()) return null
+  // previewConfig has already restricted this origin to HTTP(S) loopback.
+  const target = new URL(record.url)
+  const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80))
+  if (port !== record.port) return null
+  target.pathname = '/' + relative
+  return target.href.length <= 2048 ? { url: target.href, isCurrent } : null
+}
+
 export function readPreviewServerLog({ userId, workspaceRoot, limit = 4_000 } = {}) {
   const record = servers.get(previewServerKey(userId, workspaceRoot))
   if (!record) return ''
@@ -190,6 +216,23 @@ function probePort(record) {
   }, 250)
   record.probe.unref?.()
   record.stopProbe = stop
+}
+
+// A launch.json command runs directly on the host. A directory grant cannot
+// make that process satisfy a required container or a network denial.
+function previewHostRefusal() {
+  const refusal = hostShellRefusal()
+  if (refusal) return { ok: false, status: 403, code: refusal.code, error: refusal.message }
+  const isolation = effectiveShellIsolation()
+  if (isolation === 'docker' || isolation === 'unavailable') {
+    return { ok: false, status: 403, code: 'SHELL_OS_ISOLATION_REQUIRED',
+      error: '当前隔离策略禁止在宿主机启动项目预览服务。' }
+  }
+  if (process.env.SHELL_SANDBOX_NETWORK?.trim() && !resolveShellNetworkAllowed()) {
+    return { ok: false, status: 403, code: 'SHELL_NETWORK_ISOLATION_REQUIRED',
+      error: '当前网络策略禁止在宿主机启动项目预览服务。' }
+  }
+  return null
 }
 
 function resolveLaunch({ configuration, workspaceRoot, userId }) {
@@ -246,8 +289,12 @@ export async function stopPreviewServer({ userId, workspaceRoot } = {}) {
  * the next start fail for a reason the reader cannot see.
  */
 export async function startPreviewServer({ userId, workspaceRoot, name = '', turnId = null } = {}) {
+  const key = previewServerKey(userId, workspaceRoot)
+  const existing = servers.get(key)
+  const reuse = existing?.child && ['starting', 'ready'].includes(existing.status) && (!name || existing.name === name)
   try {
     assertToolPermitted(userId, 'preview_start_server')
+    if (reuse) resolveForShellCwd(existing.cwd, { userId })
   } catch (error) {
     // The per-user permission table, which answers for every tool name: no
     // override means allowed, so this fires only where one was set. Reported like
@@ -259,9 +306,9 @@ export async function startPreviewServer({ userId, workspaceRoot, name = '', tur
       status: Number(error?.statusCode) || 403,
     }
   }
-  const key = previewServerKey(userId, workspaceRoot)
-  const existing = servers.get(key)
-  if (existing?.child && ['starting', 'ready'].includes(existing.status) && existing.name === (name || existing.name)) {
+  const refusal = previewHostRefusal()
+  if (refusal) return refusal
+  if (reuse) {
     return { ok: true, reused: true, ...summaryOf(existing) }
   }
   if (existing) await stopPreviewServer({ userId, workspaceRoot })
@@ -277,11 +324,14 @@ export async function startPreviewServer({ userId, workspaceRoot, name = '', tur
   if (!launch.ok) return launch
   const port = await choosePort(selected.configuration)
   if (!port.ok) return port
+  const currentRefusal = previewHostRefusal()
+  if (currentRefusal) return currentRefusal
 
   const record = {
     userId,
     workspaceRoot,
     name: selected.configuration.name,
+    cwd: launch.cwd,
     port: port.port,
     movedPort: port.moved,
     url: selected.configuration.url || `http://localhost:${port.port}`,

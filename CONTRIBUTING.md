@@ -63,8 +63,7 @@ docker compose config --quiet
 
 New behavior needs regression tests. Database changes must be additive,
 idempotent migrations and must preserve upgrades from existing installations.
-UI text must be added to all five supported locales: Chinese, English,
-Japanese, Korean, and Traditional Chinese.
+Run `npm run i18n:check` to verify UI translations.
 
 ## Pull requests
 

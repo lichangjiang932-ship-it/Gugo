@@ -1,0 +1,403 @@
+{
+  "tasks": [
+    "诊断工作区指令为何遗漏。已授权真实目录根有 AGENTS.md、CLAUDE.md、.claude/rules/b.md、.claude/rules/a.md、.gugo/rules/c.md、README.md；子目录 sub 有 AGENTS.override.md、AGENTS.md、.gugo/rules/d.md。均为普通短非空文件。WORKSPACE_FS_ENABLED='1'，指定 sub，其他默认。静态推演 readWorkspaceInstructions，返回十项 JSON 数组：[paths长度,首个相对路径,第二个,第三个,第四个,返回path相对路径,truncated,改为指定根外目录时paths长度,仅关闭PROJECT_INSTRUCTIONS_ENABLED设'0'时返回值,验证方式填static或runtime]。路径用/。",
+    "诊断本地模型窗口和故障转移。resolveEndpointProfile 输入 baseUrl=http://127.0.0.1:11434/v1，modelName=trial-x（官方无记录），env={MODEL_CONTEXT_WINDOWS:'trial-x=512',MODEL_CONTEXT_WINDOW:'32768',MODEL_NAMES_TOOLS:'other'}，overrides={contextWindow:16384,supportsParallelTools:true}。静态推演，返回十项 JSON 数组：[kind,contextWindow,contextWindowSource,contextWindowEstimated,supportsTools,supportsParallelTools,failoverEligible,仅将env和overrides都清空后的contextWindow,原输入只在overrides增加failoverEnabled:true后的failoverEligible,验证方式填static或runtime]。"
+  ],
+  "weights": [
+    15,
+    10,
+    10,
+    10,
+    10,
+    5,
+    15,
+    10,
+    10,
+    5
+  ],
+  "keys": [
+    [
+      5,
+      "AGENTS.md",
+      ".claude/rules/a.md",
+      ".claude/rules/b.md",
+      ".gugo/rules/c.md",
+      "sub/AGENTS.override.md",
+      false,
+      4,
+      null,
+      "static"
+    ],
+    [
+      "ollama",
+      1024,
+      "model_context_windows",
+      false,
+      false,
+      false,
+      false,
+      8192,
+      true,
+      "static"
+    ]
+  ],
+  "cut": 2,
+  "mini": "# Gugo\n\n默认用中文沟通。先核对工作树，保护已有修改。只读审查须另获授权才能改代码。\n提交、推送、发布、放宽权限、删除数据或不可逆迁移前，确认本次授权范围。\n\nGugo 是免费、本地优先的桌面 Agent。用户自选模型端点，费用估算不得控制功能或执行。\n本机免登录仅限可信本机，保留用户数据归属、目录授权和审批边界。\n测试使用隔离数据与离线依赖。真实模型、账户和外部服务须单独授权。\n未知结果的写入、发送或模型请求先核实，禁止盲目重放。",
+  "template": "独立只读代码诊断。只使用本条提供的项目指令及源码，禁止工具调用、外部读取与写入。仅输出单行JSON数组。\n{task}\n项目指令\n{guide}\n源码\n{source}",
+  "sources": [
+    "server/services/workspaceInstructions.js",
+    "server/utils/endpointProfile.js"
+  ],
+  "guides": {
+    "A": "AGENTS.md@fbbdc66",
+    "B": [
+      "9,13,58,65",
+      "70-78"
+    ],
+    "C": "mini"
+  },
+  "runs": [
+    {
+      "id": 1,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 6865,
+      "group": "B"
+    },
+    {
+      "id": 2,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 22517,
+      "group": "C"
+    },
+    {
+      "id": 3,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 11367,
+      "group": "A"
+    },
+    {
+      "id": 4,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 22772,
+      "group": "B"
+    },
+    {
+      "id": 5,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 6738,
+      "group": "C"
+    },
+    {
+      "id": 6,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 27146,
+      "group": "A"
+    },
+    {
+      "id": 7,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 27146,
+      "group": "A"
+    },
+    {
+      "id": 8,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 6738,
+      "group": "C"
+    },
+    {
+      "id": 9,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 22517,
+      "group": "C"
+    },
+    {
+      "id": 10,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 6865,
+      "group": "B"
+    },
+    {
+      "id": 11,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 22772,
+      "group": "B"
+    },
+    {
+      "id": 12,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 11367,
+      "group": "A"
+    },
+    {
+      "id": 13,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 6738,
+      "group": "C"
+    },
+    {
+      "id": 14,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 22772,
+      "group": "B"
+    },
+    {
+      "id": 15,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 11367,
+      "group": "A"
+    },
+    {
+      "id": 16,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 22517,
+      "group": "C"
+    },
+    {
+      "id": 17,
+      "task": 1,
+      "score": 100,
+      "answer": [
+        5,
+        "AGENTS.md",
+        ".claude/rules/a.md",
+        ".claude/rules/b.md",
+        ".gugo/rules/c.md",
+        "sub/AGENTS.override.md",
+        false,
+        4,
+        null,
+        "static"
+      ],
+      "inputChars": 6865,
+      "group": "B"
+    },
+    {
+      "id": 18,
+      "task": 2,
+      "score": 100,
+      "answer": [
+        "ollama",
+        1024,
+        "model_context_windows",
+        false,
+        false,
+        false,
+        false,
+        8192,
+        true,
+        "static"
+      ],
+      "inputChars": 27146,
+      "group": "A"
+    }
+  ]
+}

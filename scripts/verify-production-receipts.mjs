@@ -12,6 +12,7 @@ const checkout = path.resolve(path.dirname(script),'..')
 assert.ok(path.isAbsolute(checkout),'production source root must be absolute')
 const require = createRequire(path.join(checkout,'package.json'))
 const projectImport = rel => import(pathToFileURL(path.join(checkout,rel)).href)
+const matchedHtml = process.argv.includes('--matched-html')
 const pause = ms => new Promise(resolve=>setTimeout(resolve,ms))
 const sessionId='prod-preview-fixture-session'
 const turnId='prod-preview-fixture-turn'
@@ -93,6 +94,10 @@ async function runWorker() {
         {id:turnId+':assistant',role:'assistant',content:'PRODUCTION_RECEIPTS_READY',createdAt:now+3,
           modelContext:{version:1,turnId,turnCompletedAt:now+3,verifiedLocalFiles,retainedLocalFiles}},
       ]}]})
+    if (matchedHtml) {
+      const { seedOrderPreview } = await projectImport('scripts/matched-html-interaction.mjs')
+      await seedOrderPreview(owner)
+    }
     process.send?.({ready:true})
     await new Promise(resolve=>{process.once('message',resolve);process.once('disconnect',resolve)})
   } finally {
@@ -105,9 +110,11 @@ async function runWorker() {
   }
 }
 if(process.argv[2]==='--worker'){
+  assert.deepEqual(process.argv.slice(3), matchedHtml ? ['--matched-html'] : [])
   try{await runWorker();process.exit(0)}catch(error){console.error(error?.stack||error);process.exit(1)}
 }
-assert.equal(process.argv.length,2,'Use node scripts/verify-production-receipts.mjs after npm run build')
+assert.deepEqual(process.argv.slice(2), matchedHtml ? ['--matched-html'] : [],
+  'Use node scripts/verify-production-receipts.mjs [--matched-html] after npm run build')
 const {reserveFreePort}=await projectImport('scripts/smoke-test-desktop-package.mjs')
 const {createFileDeliveryEnvironment,prepareFileDeliveryDirectories}=await projectImport('scripts/file-delivery-verification/environment.mjs')
 const runRoot=await fs.mkdtemp(path.join(os.tmpdir(),'gugo-dot-production-receipts-'))
@@ -337,7 +344,9 @@ async function checkSingleChecklist() {
 }
 try{
   assert.ok(await fs.stat(path.join(checkout,'dist','index.html')).then(s=>s.isFile()))
-  child=spawn(process.execPath,[script,'--worker'],{cwd:checkout,env,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']})
+  const workerArgs = [script, '--worker']
+  if (matchedHtml) workerArgs.push('--matched-html')
+  child=spawn(process.execPath,workerArgs,{cwd:checkout,env,windowsHide:true,stdio:['ignore','pipe','pipe','ipc']})
   child.stdout.on('data',v=>{bootlog=(bootlog+v).slice(-8000)})
   child.stderr.on('data',v=>{bootlog=(bootlog+v).slice(-8000)})
   await new Promise((resolve,reject)=>{
@@ -433,6 +442,11 @@ try{
     await page.screenshot({path:path.join(runRoot,'verified-workbook.png'),animations:'disabled'})
     return {receipt,formulaResult:40}
   })
+  if (matchedHtml) {
+    const { checkOrderPreview } = await projectImport('scripts/matched-html-interaction.mjs')
+    report.matchedHtml = await checkOrderPreview(page)
+    console.log('PASS matched-html-production-interaction')
+  }
   await check('no external requests or browser runtime errors',async()=>{
     assert.deepEqual(report.blocked,[])
     assert.deepEqual(report.pageErrors,[])
